@@ -23,6 +23,8 @@ export const LOG_FIELDS: ReadonlySet<string> = new Set([
   // T-227, T-235: the switches the startup line names (on or off, fixture or none, mock or none).
   'bookings',
   'count',
+  // T-232 r2 #5: a lost morning's local trip date (YYYY-MM-DD).
+  'date',
   'db',
   'demo',
   'deploy',

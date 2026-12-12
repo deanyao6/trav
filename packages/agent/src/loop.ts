@@ -308,7 +308,6 @@ import { createJournalService } from './journal/service.js';
 import {
   forgetMemberJournal,
   forgetPlace,
-  journalForDay,
   journalNamer,
   journalView,
   visitedPlaces,
@@ -483,6 +482,11 @@ export interface AgentDeps {
    * the ideas call follows `webSearch` above (T-233).
    */
   readonly morningIdeas?: ideasMod.MorningIdeasDeps;
+  /**
+   * T-232 r2 #5: a claimed morning that did not go out (a throw, a stale
+   * skip). Group id, local date and a reason code only; error-level.
+   */
+  readonly onMorningLost?: (e: ideasMod.MorningLost) => void;
 }
 
 export interface TurnResult {
@@ -5847,18 +5851,52 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const custom = group.settings.morningTime !== undefined;
     const next = nextMorningAfterJob(trip, date, custom ? ideasMod.morningAtOf(group) : undefined);
     if (next !== undefined && parseIso(next.runAt) > parseIso(now)) scheduler.schedule(next);
-    if (parseIso(now) - parseIso(job.runAt) > RECAP_STALE_MS)
+    if (parseIso(now) - parseIso(job.runAt) > RECAP_STALE_MS) {
+      // T-232 r2 #5: a skipped morning is a lost one (error-level log, never a chat line).
+      if (!ideasMod.morningHandled(stores, group.groupId, date))
+        deps.onMorningLost?.({ groupId: group.groupId, date, reason: 'stale' });
       return silent('scheduled:morning_after:stale');
+    }
     // ---- T-232 (D-063): one morning message per local day per group, across
     // restarts (claimed before composing); the first trip day is ideas-only.
     if (!ideasMod.claimMorning(stores, group.groupId, trip.tripId, date, now))
       return silent('scheduled:morning_after:already_sent');
+    // r2 #5: a scheduled morning never posts a failure line. A throw after the
+    // claim settles the morning as lost, logs it, and stays silent; the
+    // outcome (and the ideas that went out, r2 #2) is kept with the claim.
+    const sentIdeas: { ideas: readonly ideasMod.Idea[] } = { ideas: [] };
+    try {
+      const turn = await morningAfterBody(group, trip, date, now, sentIdeas);
+      ideasMod.settleMorning(
+        stores,
+        group.groupId,
+        date,
+        turn.outbound.length > 0 ? 'sent' : 'silent',
+        turn.outbound.length > 0 ? sentIdeas.ideas : [],
+      );
+      return turn;
+    } catch (e) {
+      const reason = e instanceof TravError ? e.code : 'failed';
+      ideasMod.settleMorning(stores, group.groupId, date, 'lost');
+      deps.onMorningLost?.({ groupId: group.groupId, date, reason });
+      return silent(`scheduled:morning_after:lost:${reason}`);
+    }
+  }
+
+  /** The claimed morning: compose and send (T-232: may throw; the caller keeps it silent). */
+  async function morningAfterBody(
+    group: Group,
+    trip: Trip,
+    date: string,
+    now: IsoDateTime,
+    sentIdeas: { ideas: readonly ideasMod.Idea[] },
+  ): Promise<TurnResult> {
     const wantIdeas = ideasMod.ideasWanted(group, trip, date);
     const before = snapshotAudit(group.groupId);
     // T-234: lines still waiting for the live journal read go first.
     await tripJournal.flush(group.groupId);
     if (wantIdeas && date === trip.startDate)
-      return morningIdeasOnlyTurn(group, trip, date, now, before, true);
+      return morningIdeasOnlyTurn(group, trip, date, now, before, true, sentIdeas);
     // ---- end T-232
     const composed = await composeMorningAfter(
       {
@@ -5875,7 +5913,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (composed.kind === 'no_trip') return silent('scheduled:morning_after:no_trip');
     if (composed.kind === 'silent') {
       // T-232: nothing to recap, but the day still gets its ideas.
-      if (wantIdeas) return morningIdeasOnlyTurn(group, trip, date, now, before, false);
+      if (wantIdeas) return morningIdeasOnlyTurn(group, trip, date, now, before, false, sentIdeas);
       return silent('scheduled:morning_after:silent');
     }
     const r: Resolved = {
@@ -5893,12 +5931,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let draft: OutboundMessage = composed.message;
     let ideasNote = '';
     if (wantIdeas && composed.kind === 'ok') {
-      const res = await morningIdeasFor(group, trip, date, now);
+      // r2 #5: a throw while composing the ideas costs the ideas, never the recap.
+      const res = await safeMorningIdeasFor(group, trip, date, now);
       const withIdeas =
         res.kind === 'ok' ? ideasMod.appendIdeas(composed.message, res.ideas) : undefined;
       if (withIdeas !== undefined && ideasPassScreen(r, withIdeas, res, roastLines)) {
         draft = withIdeas;
         ideasNote = '+ideas';
+        if (res.kind === 'ok') sentIdeas.ideas = ideasMod.ideasIn(withIdeas.text, res.ideas);
       } else {
         ideasNote = `+no_ideas:${res.kind === 'none' ? res.reason : 'unfit'}`;
       }
@@ -5936,6 +5976,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   // ---------- T-232 (D-063): the morning ideas section ----------
 
+  /** r2 #5: `morningIdeasFor`, with any throw turned into no ideas (the recap still goes). */
+  async function safeMorningIdeasFor(
+    group: Group,
+    trip: Trip,
+    date: string,
+    now: IsoDateTime,
+  ): Promise<ideasMod.IdeasResult> {
+    try {
+      return await morningIdeasFor(group, trip, date, now);
+    } catch {
+      return { kind: 'none', reason: 'error' };
+    }
+  }
+
   /** The ideas for one morning, from the stores, the group thread and the seams. Never throws. */
   async function morningIdeasFor(
     group: Group,
@@ -5972,11 +6026,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     );
     // T-234 wired: the trip journal, place names only (no member names or
     // quotes reach the ideas call). A caller-supplied reader still wins.
-    const journal: ideasMod.TripJournalReader = deps.morningIdeas?.journal ?? {
-      visitedPlaces: (tripId) =>
-        visitedPlaces(stores.group, tripId as TripId, { now }).map((v) => v.place),
+    // T-232 r2 #8: a self-attested minor's entries, and places naming them, never reach it.
+    const hiddenNames = members
+      .filter((m) => m.ageSelfAttested === true && safety.isMinor(m, now))
+      .map((m) => m.displayName.trim().toLowerCase())
+      .filter((n) => n.length > 1);
+    const namesHidden = (place: string): boolean =>
+      hiddenNames.some((n) => place.toLowerCase().includes(n));
+    const journalItems = (tripId: string) =>
+      withoutUnnamed(journalView(stores.group, tripId as TripId, { now }), members, now);
+    const journalReader: ideasMod.TripJournalReader = deps.morningIdeas?.journal ?? {
+      visitedPlaces: (tripId) => journal.visited(journalItems(tripId)).map((v) => v.place),
       journalForDay: (tripId, localDay) =>
-        journalForDay(stores.group, tripId as TripId, localDay, { now })
+        journal
+          .forDay(journalItems(tripId), localDay)
           .filter((i) => i.status === 'done')
           .map((i) => i.place),
     };
@@ -6004,9 +6067,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       familySafe,
       chatLines,
       bookedToday,
-      visited: ideasMod.visitedPlaces(stores, trip, now, journal),
-      yesterday: journal.journalForDay(trip.tripId, addDays(date, -1)),
+      // r2 #8: the logged merchants and plans too: none naming a self-attested minor.
+      visited: ideasMod
+        .visitedPlaces(stores, trip, now, journalReader)
+        .filter((p) => !namesHidden(p)),
+      yesterday: journalReader
+        .journalForDay(trip.tripId, addDays(date, -1))
+        .filter((p) => !namesHidden(p)),
       privateLeak: (text) => laneText.leaks(group.groupId, text, 'strict').length > 0,
+      // r2 #2: never the same idea (or place) as the last few mornings.
+      recentIdeas: ideasMod.recentIdeasFor(stores, group.groupId, date),
     };
     // T-233 (D-062) reuse contract: same switch, per-group daily cap, spend and screens.
     const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
@@ -6026,6 +6096,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 groupId: group.groupId,
                 reason: 'request_failed',
               }),
+            // r2 #7: as `recordPartial` on a chat turn.
+            partial: (e) => {
+              const n = partialWebSearchesOf(e);
+              if (n <= 0) return;
+              const total = recordWebSearches(stores, group.groupId, trip, now, n);
+              deps.onWebSearchEvent?.({ type: 'websearch.used', groupId: group.groupId, count: n });
+              if (total >= webCfg.maxPerDay)
+                deps.onWebSearchEvent?.({
+                  type: 'websearch.capped',
+                  groupId: group.groupId,
+                  count: total,
+                });
+            },
           }
         : undefined;
     return ideasMod.buildMorningIdeas(input, {
@@ -6071,8 +6154,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     now: IsoDateTime,
     before: ReadonlySet<string>,
     first: boolean,
+    sentIdeas: { ideas: readonly ideasMod.Idea[] },
   ): Promise<TurnResult> {
-    const res = await morningIdeasFor(group, trip, date, now);
+    const res = await safeMorningIdeasFor(group, trip, date, now);
     if (res.kind !== 'ok') return silent(`scheduled:morning_ideas:none:${res.reason}`);
     const members = stores.group.members.listByGroup(group.groupId);
     const msg = ideasMod.ideasOnlyMessage(
@@ -6093,6 +6177,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
     if (msg === undefined || !ideasPassScreen(r, msg, res, []))
       return silent('scheduled:morning_ideas:none:unfit');
+    sentIdeas.ideas = ideasMod.ideasIn(msg.text, res.ideas);
     const sent = await send(r, [msg]);
     return turnOf(
       r,

@@ -93,8 +93,8 @@ import {
 import { createModelClient, readModelEnv, type ModelClient } from './model/client.js';
 import { sendTurn as sendTurnViaSendPath, type SendDeps } from './outbound/send.js';
 import { RECAP_STALE_MS } from './recaps/morningAfter.js';
-import type { MorningIdeasDeps } from './recaps/morningIdeas.js';
-import { catchUpMorningJobs, morningJobsFor } from './recaps/morningIdeas.js';
+import type { MorningIdeasDeps, MorningLost } from './recaps/morningIdeas.js';
+import { catchUpMorningJobs, lostMornings, morningJobsFor } from './recaps/morningIdeas.js';
 import { wrappedJobFor } from './recaps/wrapped.js';
 import { createV0ToolRegistry } from './tools/index.js';
 import type { ToolRegistry } from './tools/registry.js';
@@ -194,6 +194,12 @@ export interface TravRuntimeOptions {
    * journal. Web search on the ideas call follows `webSearch` above (T-233).
    */
   readonly morningIdeas?: MorningIdeasDeps;
+  /**
+   * T-232 r2 #5: a morning that did not go out (a throw after its claim, a
+   * stale skip, or one claimed in an earlier run and never sent, reported at
+   * boot). Ids, date and a reason code only; the server logs it at error level.
+   */
+  readonly onMorningLost?: (e: MorningLost) => void;
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
   /** Subscribe `agent.handleInbound` to `channel.onEvent` (default false: the caller feeds events). */
@@ -320,6 +326,10 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
         scheduler.schedule(job);
     }
   }
+  // T-232 r2 #5: a morning claimed in an earlier run that never went out
+  // (the process died mid-send) is reported once, never re-sent.
+  for (const lost of lostMornings(stores))
+    options.onMorningLost?.({ ...lost, reason: 'unsent_at_restart' });
   const groupMemory = createGroupMemory({ repo: stores.group.groupMemory, ids });
   const memberMemory = createMemberMemory({ store: stores.private, ids });
   // The latest group flight options per group (T-074): what "book option N" picks from.
@@ -413,6 +423,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
       : {}),
     // T-232: SEAM(T-234) journal for the morning ideas.
     ...(options.morningIdeas !== undefined ? { morningIdeas: options.morningIdeas } : {}),
+    ...(options.onMorningLost !== undefined ? { onMorningLost: options.onMorningLost } : {}),
   };
   const agent = createTravAgent(deps);
 

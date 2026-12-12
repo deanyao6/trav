@@ -349,6 +349,9 @@ export function createTravServer(options: TravServerOptions): TravServer {
     onLintViolation: (_o, violations) => log.warn('voice.violation', { count: violations.length }),
     // T-233 (D-062): web search events. Hosts, pattern names, kinds and
     // counts only; a page's text and a query never reach the log.
+    // T-232 r2 #5: a lost morning is an error line (ids, date and a code only).
+    onMorningLost: (e) =>
+      log.error('morning.lost', { groupId: e.groupId, date: e.date, reason: e.reason }),
     onWebSearchEvent: (e) => {
       const fields = {
         groupId: e.groupId,

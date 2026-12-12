@@ -77,6 +77,7 @@ function boot(
   life: string,
   groups: readonly ProvisionedGroup[] = [LISBON],
   env: Readonly<Record<string, string>> = {},
+  logLines: string[] = [],
 ): TravServer {
   const server = createTravServer({
     config: {
@@ -86,7 +87,7 @@ function boot(
     env: { TRAV_OFFLINE: '1', TRAV_STATE_DIR: join(w.dir, 'state'), ...env },
     clock: w.clock,
     ids: createDeterministicIdGenerator(life),
-    log: createLogger({ clock: w.clock, write: () => undefined }),
+    log: createLogger({ clock: w.clock, write: (l) => logLines.push(l) }),
     mockRelay: (chats) => {
       w.mock ??= createMockRelay({
         vendor: 'photon',
@@ -166,6 +167,38 @@ describe('T-232: the morning message on the server clock', () => {
     await b.tick();
     await b.paced.tick();
     expect(mornings(late)).toEqual([]);
+  });
+
+  it('r2 #5: a morning claimed and never sent is an error line at the next boot (group, date, reason), never a chat line', async () => {
+    const w = world('2026-12-13T09:00:00+00:00');
+    const a = boot(w, 'a');
+    await a.tick();
+    // the process died between the claim and the send
+    a.stores.group.runtime.put({
+      namespace: 'morning_sent',
+      groupId: 'grp_lisbon',
+      tripId: 'trip_lisbon',
+      key: '2026-12-13',
+      value: { at: '2026-12-13T10:00:00+00:00', state: 'claimed' },
+    });
+    await stop(a);
+    w.clock.set('2026-12-13T10:05:00+00:00');
+    const lines: string[] = [];
+    const b = boot(w, 'b', [LISBON], {}, lines);
+    await b.tick();
+    await b.paced.tick();
+    const lost = lines.filter((l) => l.includes('morning.lost'));
+    expect(lost).toHaveLength(1);
+    const rec = JSON.parse(lost[0]!) as Record<string, unknown>;
+    expect(rec).toMatchObject({
+      level: 'error',
+      event: 'morning.lost',
+      groupId: 'grp_lisbon',
+      date: '2026-12-13',
+      reason: 'unsent_at_restart',
+    });
+    expect(mornings(w)).toEqual([]);
+    expect((w.mock?.sends() ?? []).filter((s) => s.chat.kind === 'group')).toEqual([]);
   });
 });
 
