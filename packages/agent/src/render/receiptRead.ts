@@ -45,7 +45,11 @@ export interface ReceiptReadInput {
   /** One question that replaces the last line (VOICE §4.11). */
   readonly question?: string;
   /** A logged expense this looks like (same amount, close in time). */
-  readonly duplicate?: { readonly amount: Money; readonly description: string; readonly payer: string };
+  readonly duplicate?: {
+    readonly amount: Money;
+    readonly description: string;
+    readonly payer: string;
+  };
   readonly poster: MemberId;
   /** Who may tap Log it (default: the poster; a minor's receipt: their guardian). */
   readonly confirmers?: readonly MemberId[];
@@ -117,7 +121,8 @@ function summaryLine(
     }
   }
   if (unclaimed.length > 0 && pieces.length > 0) {
-    const label = drinkWithout.size > 0 && unclaimed.every((l) => !isDrinkLine(l.label)) ? 'food' : 'the rest';
+    const label =
+      drinkWithout.size > 0 && unclaimed.every((l) => !isDrinkLine(l.label)) ? 'food' : 'the rest';
     pieces.push(`${label} ${String(n)} ways`);
   }
   if (adjustments.length > 0) {
@@ -207,24 +212,35 @@ export function renderReceiptRead(
       occurredAt: expense.occurredAt,
       amount: expense.amount,
       paidBy: payer,
-      split: {
-        method: expense.split.method,
-        participants,
-        ...(excluded.length > 0
-          ? { excluded: excluded.map((id) => ({ memberId: id, name: nameOf(ctx, id) })) }
-          : {}),
-      },
+      // T-226: a family pot shows no per-person shares (the split collapses to the total).
+      split: familyTab
+        ? { method: expense.split.method, participants: [] }
+        : {
+            method: expense.split.method,
+            participants,
+            ...(excluded.length > 0
+              ? { excluded: excluded.map((id) => ({ memberId: id, name: nameOf(ctx, id) })) }
+              : {}),
+          },
       lineItems: lineItems.map((l) => ({
         label: l.label,
         amount: l.amount,
-        participants: l.claimedBy.length > 0 ? l.claimedBy : ids,
+        participants: familyTab ? [] : l.claimedBy.length > 0 ? l.claimedBy : ids,
       })),
       ...(input.lowConfidence ? { lowConfidence: true } : {}),
     },
     {
       actions: [
-        action('confirm', { label: 'Log it', allowedMemberIds: poster, textAliases: ['yes', 'log it'] }),
-        action('decline', { label: "Don't log it", allowedMemberIds: poster, textAliases: ['no', 'drop it'] }),
+        action('confirm', {
+          label: 'Log it',
+          allowedMemberIds: poster,
+          textAliases: ['yes', 'log it'],
+        }),
+        action('decline', {
+          label: "Don't log it",
+          allowedMemberIds: poster,
+          textAliases: ['no', 'drop it'],
+        }),
       ],
     },
   );

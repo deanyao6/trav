@@ -342,6 +342,36 @@ export function answerSetup(
   return { drafts: [], completed, note: `onboarding:done:${band}` };
 }
 
+/**
+ * A newcomer who never finished setup is removed: their row and whole private
+ * partition go (nothing of theirs is on the tab). On leaving the chat, and
+ * (T-170 r3) on "delete my data", so no setup DM can go out again unless they
+ * speak in the group again. The caller cancels their `onboarding_hello` job.
+ * Audit: ids only.
+ */
+export function removePending(
+  deps: OnboardingDeps,
+  group: Group,
+  m: Member,
+  now: IsoDateTime,
+  reason: 'left' | 'delete_my_data',
+): void {
+  if (!isOnboardingPending(m)) return;
+  const { stores } = deps;
+  stores.private.deletePartition(m.memberId);
+  stores.group.members.remove(m.memberId);
+  audit(stores, group, currentTripId(stores, group, now), {
+    type: 'member.left',
+    actor: { kind: 'trav', id: 'trav' },
+    visibility: 'group',
+    payload: {
+      memberId: m.memberId,
+      onboarding: 'removed',
+      ...(reason === 'delete_my_data' ? { reason } : {}),
+    },
+  });
+}
+
 export type LeftOutcome =
   /** A newcomer who never finished setup: their row and partition are gone. */
   | { readonly kind: 'pending_removed'; readonly memberId: MemberId }
@@ -366,14 +396,7 @@ export function memberLeft(
   if (m === undefined) return { kind: 'none' };
   const tripId = currentTripId(stores, group, now);
   if (m.onboarding === 'pending') {
-    stores.private.deletePartition(m.memberId);
-    stores.group.members.remove(m.memberId);
-    audit(stores, group, tripId, {
-      type: 'member.left',
-      actor: { kind: 'trav', id: 'trav' },
-      visibility: 'group',
-      payload: { memberId: m.memberId, onboarding: 'removed' },
-    });
+    removePending(deps, group, m, now, 'left');
     return { kind: 'pending_removed', memberId: m.memberId };
   }
   if (m.leftAt !== undefined) return { kind: 'none' };

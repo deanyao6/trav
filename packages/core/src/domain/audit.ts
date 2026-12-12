@@ -54,6 +54,8 @@ export type AuditEventType =
   | 'payment_profile.asked'
   /** T-230: Trav asked a member once, in DM, what they like on a trip (owner-visible; ids only). */
   | 'preferences.asked'
+  /** T-230 r2: the one prefs DM did not go out (owner-visible; ids, tries, whether Trav stopped). */
+  | 'preferences.ask_failed'
   /** T-230: a member's trip preferences were answered, set, edited, skipped or cleared (owner-visible; never the words). */
   | 'preferences.updated'
   | 'private.item_ingested'

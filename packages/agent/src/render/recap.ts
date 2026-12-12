@@ -20,11 +20,13 @@ import type {
   RecapCard,
   Trip,
 } from '@trav/core';
-import { formatClockTime, formatMoney, formatTransfer, money, safety } from '@trav/core';
+import { formatClockTime, formatMoney, formatTransfer, ledger, money, safety } from '@trav/core';
 import type { RenderContext } from './common.js';
 import { GROUP, cardMessage, nameOf } from './common.js';
 import type { SettleUpRenderInput } from './settleUp.js';
 import { buildSettleUp } from './settleUp.js';
+import type { PotSummary } from '../balances/pot.js';
+import { potBudgetLine } from '../balances/pot.js';
 
 export interface RecapPhoto {
   readonly url: string;
@@ -66,6 +68,12 @@ export interface RecapRenderInput {
   /** Pre-generated roast lines (max 2). Dropped unless every gate passes. */
   readonly roastLines?: readonly string[];
   readonly settle: SettleUpRenderInput;
+  /**
+   * T-226 (D-060): the trip is one family pot (`potFor(..., 'yesterday')`).
+   * The list is "yesterday:" with who paid, the money line is yesterday · the
+   * trip so far · the daily average, then the budget pace; no tab line.
+   */
+  readonly pot?: PotSummary;
   readonly today?: readonly {
     readonly label: string;
     readonly startsAt: IsoDateTime;
@@ -139,6 +147,9 @@ export function renderRecap(
 ): OutboundMessage & { readonly card: RecapCard } {
   const groupSize = ctx.members.filter((m) => m.active && m.role !== 'guest').length;
   const morningAfter = input.kind === 'morning_after';
+  const pot = input.pot;
+  // A family pot always lists the whole of yesterday, with who paid (T-226).
+  const yesterdayList = !morningAfter || pot !== undefined;
   const lines: string[] = [
     `${morningAfter ? 'morning after' : 'morning'}, day ${String(input.dayNumber)} ☀️`,
   ];
@@ -163,7 +174,7 @@ export function renderRecap(
           : '';
       // "yesterday:" names who paid (VOICE §4.7 C); only a confirmed adult is shown as a payer (VOICE §8: unknown age counts as a possible minor).
       const payer =
-        !morningAfter && e.amount !== undefined && e.paidBy !== undefined
+        yesterdayList && e.amount !== undefined && e.paidBy !== undefined
           ? ctx.members.find((m) => m.memberId === e.paidBy)
           : undefined;
       const on =
@@ -176,10 +187,26 @@ export function renderRecap(
       events.length > MAX_INLINE_EVENTS
         ? ` · +${String(events.length - MAX_INLINE_EVENTS)} more`
         : '';
-    lines.push(`${morningAfter ? 'last night' : 'yesterday'}: ${parts.join(' · ')}${more}`);
+    lines.push(`${yesterdayList ? 'yesterday' : 'last night'}: ${parts.join(' · ')}${more}`);
   }
-  // Nothing to list (the tab moved for something outside the window): no "€0 total" line.
-  if (events.length > 0 || input.lastNight.total.amountMinor !== 0) {
+  if (pot !== undefined) {
+    // T-226: "€122 yesterday · €410 so far, about €137 a day", then the budget pace.
+    const avg =
+      pot.dailyAverage !== undefined && pot.daysCounted >= 2
+        ? `, about ${formatMoney(pot.dailyAverage)} a day`
+        : '';
+    if (input.lastNight.total.amountMinor !== 0) {
+      lines.push(
+        `${formatMoney(input.lastNight.total)} yesterday · ${formatMoney(pot.total)} so far${avg}`,
+      );
+    } else if (pot.total.amountMinor !== 0) {
+      // Never a "€0" line: an empty pot says nothing about money.
+      lines.push(`${formatMoney(pot.total)} on the family tab so far${avg}`);
+    }
+    const budget = potBudgetLine(pot);
+    if (budget !== undefined) lines.push(budget);
+  } else if (events.length > 0 || input.lastNight.total.amountMinor !== 0) {
+    // Nothing to list (the tab moved for something outside the window): no "€0 total" line.
     lines.push(
       (input.lastNight.perPerson !== undefined
         ? `${formatMoney(input.lastNight.total)} total, ${formatMoney(input.lastNight.perPerson)} each`
@@ -191,7 +218,8 @@ export function renderRecap(
   lines.push(...roastLines);
 
   // The trip's own flag counts too, as in Wrapped (T-065 review #4).
-  const familyTab = input.settle.familyTab === true || sc.trip?.familyTab === true;
+  const familyTab =
+    input.settle.familyTab === true || pot !== undefined || ledger.isFamilyPot(sc.trip);
   const settle = buildSettleUp(
     {
       ...input.settle,
@@ -204,7 +232,9 @@ export function renderRecap(
     (a, b) => b.amount.amountMinor - a.amount.amountMinor,
   );
   const big = transfers[0];
-  if (familyTab) {
+  if (pot !== undefined) {
+    // T-226: the pot lines above are the money; no tab line.
+  } else if (familyTab) {
     // VOICE §4.7 C (family tab: one pot, no transfers, T-065).
     lines.push("everything's on the family tab, nothing to split");
   } else if (big === undefined) {

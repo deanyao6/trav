@@ -190,3 +190,30 @@ export function currencyLockedText(current: string): string {
 export function capCurrencyText(current: string): string {
   return `caps are in ${current}, so give me the amount in ${current}`;
 }
+
+// ---------- T-226: split style and the trip budget (D-060) ----------
+
+/** "@trav we're one pot" on a trip that already is. */
+export const ALREADY_ONE_POT_TEXT = 'already one family pot, nothing to settle';
+
+/** The one-line confirmation of a switch to one pot (`soFar`: what's on the tab already, if anything). */
+export function onePotText(soFar: string | undefined): string {
+  return soFar === undefined
+    ? "one family pot from here. i'll keep the totals and the budget, no settling up"
+    : `one family pot from here, the ${soFar} so far included. i'll keep the totals, no settling up`;
+}
+
+/** The one-line confirmation of a switch back to splitting evenly. */
+export function splitEvenlyText(hasMoney: boolean): string {
+  return hasMoney
+    ? 'splitting evenly from here. who paid what is all still there, "@trav balances" shows it'
+    : 'splitting evenly from here';
+}
+
+export const UNREADABLE_BUDGET_TEXT = "didn't catch the amount. try '@trav budget 1500'";
+export const NO_BUDGET_TEXT = "no trip budget set. '@trav budget 1500' sets one";
+export const BUDGET_OFF_TEXT = "budget's off. i'll still keep the totals";
+
+export function budgetCurrencyText(current: string): string {
+  return `the budget is in ${current}, the trip currency. give me the amount in ${current}`;
+}

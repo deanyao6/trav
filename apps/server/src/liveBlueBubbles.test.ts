@@ -14,9 +14,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { FakeBlueBubblesServer, MockRelay } from '@trav/adapters';
-import { createMockRelay, startFakeBlueBubblesServer } from '@trav/adapters';
-import { BARCELONA_NOW, RECEIPT_FORMAT_TEXT, defaultAttachmentsDir } from '@trav/agent';
+import type { MockRelay } from '@trav/adapters';
+import { createMockRelay } from '@trav/adapters';
+import type { FakeBlueBubblesServer } from '@trav/adapters/testing';
+import { startFakeBlueBubblesServer } from '@trav/adapters/testing';
+import {
+  BARCELONA_NOW,
+  RECEIPT_FORMAT_TEXT,
+  RECEIPT_UNAVAILABLE_TEXT,
+  defaultAttachmentsDir,
+} from '@trav/agent';
 import { createDeterministicIdGenerator, createSimulatedClock } from '@trav/core';
 import { resolveServerConfig } from './config.js';
 import { createLogger } from './log.js';
@@ -169,13 +176,13 @@ describe('T-229: the server on a live BlueBubbles line (fake server on 127.0.0.1
     expect(await post(port, hook)).toBe(200);
     await settle(server, () => mirror.sends().length > 0);
 
-    // Downloaded with the password, once, saved under a generated name.
+    // Downloaded with the password, once, as a resized copy (width 1600), saved under a generated name.
     const downloads = bb.hits().filter((h) => h.method === 'GET');
     expect(downloads).toEqual([
       {
         method: 'GET',
         path: '/api/v1/attachment/at_0_PHOTO-T229-1/download',
-        params: ['password'],
+        params: ['password', 'width'],
         passwordOk: true,
         contentType: '',
       },
@@ -226,5 +233,128 @@ describe('T-229: the server on a live BlueBubbles line (fake server on 127.0.0.1
     expect(sends[0]!.chat).toEqual({ kind: 'dm', address: BO });
     expect(sends[0]!.text).toBe(RECEIPT_FORMAT_TEXT);
     expect(existsSync(attachments) ? readdirSync(attachments) : []).toEqual([]);
+  }, 30_000);
+});
+
+/** The same webhook, rewritten as a real server might send it (another type, attachments, chat guid). */
+function rewrite(
+  hook: { rawBody: string; query?: string },
+  change: { type?: string; attachments?: unknown[]; chatGuid?: string },
+): { rawBody: string; query?: string } {
+  const body = JSON.parse(hook.rawBody) as {
+    type: string;
+    data: { attachments: unknown[]; chats: { guid: string }[] };
+  };
+  if (change.type !== undefined) body.type = change.type;
+  if (change.attachments !== undefined) body.data.attachments = change.attachments;
+  if (change.chatGuid !== undefined) body.data.chats[0]!.guid = change.chatGuid;
+  return { ...hook, rawBody: JSON.stringify(body) };
+}
+
+const RECEIPT = (): Buffer =>
+  readFileSync(join(REPO, 'fixtures', 'receipts', 'rcpt_bcn_gatblau.png'));
+
+describe('T-229 r2: what a real server may do that the fixtures did not show', () => {
+  it('a photo the server has not finished (404 twice) is retried, then read: one card', async () => {
+    const { server, bb, mirror, port } = await liveServer();
+    const hook = await mirror.memberMessage({
+      chat: { kind: 'group', chatId: CHAT },
+      from: ANA,
+      text: '@trav dinner receipt, i paid',
+      vendorMessageId: 'PHOTO-T229-LATE',
+      attachments: [{ kind: 'image', mimeType: 'image/heic', uri: 'IMG_0003.HEIC' }],
+    });
+    bb.attachment('at_0_PHOTO-T229-LATE', { bytes: RECEIPT(), notReady: { times: 2 } });
+    expect(await post(port, hook)).toBe(200);
+    await settle(server, () => mirror.sends().length > 0);
+    expect(bb.hits().filter((h) => h.method === 'GET')).toHaveLength(3);
+    const sends = mirror.sends();
+    expect(sends).toHaveLength(1);
+    expect(sends[0]!.chat).toEqual({ kind: 'group', chatId: CHAT });
+    expect(sends[0]!.text.split('\n')[0]).toBe('read it: Taverna del Gat Blau, €184 on Ana');
+  }, 30_000);
+
+  it('a photo that never becomes available: one honest DM to the poster, not a text-only reply', async () => {
+    const { server, bb, mirror, port, logs } = await liveServer();
+    const hook = await mirror.memberMessage({
+      chat: { kind: 'group', chatId: CHAT },
+      from: BO,
+      text: '@trav',
+      vendorMessageId: 'PHOTO-T229-GONE',
+      attachments: [{ kind: 'image', mimeType: 'image/jpeg', uri: 'IMG_0004.jpg' }],
+    });
+    bb.attachment('at_0_PHOTO-T229-GONE', { bytes: RECEIPT(), notReady: { times: 99 } });
+    expect(await post(port, hook)).toBe(200);
+    await settle(server, () => mirror.sends().length > 0);
+    expect(bb.hits().filter((h) => h.method === 'GET')).toHaveLength(4);
+    const sends = mirror.sends();
+    expect(sends).toHaveLength(1);
+    expect(sends[0]!.chat).toEqual({ kind: 'dm', address: BO });
+    expect(sends[0]!.text).toBe(RECEIPT_UNAVAILABLE_TEXT);
+    expect(logs.some((l) => l.includes('"type":"attachment_unreadable"'))).toBe(true);
+    for (const l of logs) expect(l).not.toContain(PASSWORD);
+  }, 30_000);
+
+  it('updated-message carrying the photo new-message lacked: the photo is read once, the words never twice', async () => {
+    const { server, bb, mirror, port } = await liveServer();
+    const hook = await mirror.memberMessage({
+      chat: { kind: 'group', chatId: CHAT },
+      from: ANA,
+      text: '@trav dinner receipt, i paid',
+      vendorMessageId: 'PHOTO-T229-UPD',
+    });
+    expect(await post(port, hook)).toBe(200);
+    await settle(server, () => false);
+    const before = mirror.sends().length;
+    bb.attachment('at_0_PHOTO-T229-UPD', { bytes: RECEIPT() });
+    const update = rewrite(hook, {
+      type: 'updated-message',
+      attachments: [
+        { guid: 'at_0_PHOTO-T229-UPD', mimeType: 'image/jpeg', transferName: 'IMG_0005.HEIC' },
+      ],
+    });
+    expect(await post(port, update)).toBe(200);
+    await settle(server, () => mirror.sends().length > before);
+    const after = mirror.sends().slice(before);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.text.split('\n')[0]).toBe('read it: Taverna del Gat Blau, €184 on Ana');
+    // Redelivered (BlueBubbles re-sends after a reconnect): nothing more, no second download.
+    expect(await post(port, update)).toBe(200);
+    expect(await post(port, hook)).toBe(200);
+    await settle(server, () => false);
+    expect(mirror.sends()).toHaveLength(before + 1);
+    expect(bb.hits().filter((h) => h.method === 'GET')).toHaveLength(1);
+  }, 30_000);
+
+  it('a DM that came in on `any;-;` is answered on that same thread; a null handle is acked, not a 400', async () => {
+    const { server, mirror, port, logs } = await liveServer();
+    const hook = await mirror.memberMessage({
+      chat: { kind: 'dm', address: ANA },
+      from: ANA,
+      text: 'what do i owe',
+      vendorMessageId: 'DM-T229-ANY',
+    });
+    expect(await post(port, rewrite(hook, { chatGuid: `any;-;${ANA}` }))).toBe(200);
+    await settle(server, () => mirror.sends().length > 0);
+    const dms = mirror
+      .requests()
+      .map((r) => (r.body as { chatGuid?: string } | undefined)?.chatGuid)
+      .filter((g): g is string => g !== undefined && g.includes(';-;'));
+    expect(dms.length).toBeGreaterThan(0);
+    expect(dms.every((g) => g === `any;-;${ANA}`)).toBe(true);
+
+    const noHandle = JSON.parse(
+      (
+        await mirror.memberMessage({
+          chat: { kind: 'group', chatId: CHAT },
+          from: BO,
+          text: 'hi',
+          vendorMessageId: 'NULL-HANDLE-1',
+        })
+      ).rawBody,
+    ) as { data: Record<string, unknown> };
+    noHandle.data['handle'] = null;
+    expect(await post(port, { ...hook, rawBody: JSON.stringify(noHandle) })).toBe(200);
+    expect(logs.some((l) => l.includes('bluebubbles message without a sender handle'))).toBe(true);
   }, 30_000);
 });

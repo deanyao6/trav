@@ -7,7 +7,9 @@
  * members only, never a minor's in the shareable card, max 6.
  */
 import type { Money, OutboundMessage, WrappedCard } from '@trav/core';
-import { formatMoney, formatTransfer, safety } from '@trav/core';
+import { formatMoney, formatTransfer, money, safety } from '@trav/core';
+import type { PotSummary } from '../balances/pot.js';
+import { potCategoriesLine } from '../balances/pot.js';
 import type { RenderContext } from './common.js';
 import { GROUP, cardMessage, nameOf, plural } from './common.js';
 import type { RecapPhoto, SafetyContext } from './recap.js';
@@ -23,6 +25,12 @@ export interface WrappedRenderInput {
     readonly currency: string;
     /** Family tab: one pot, nothing to split (VOICE §8). */
     readonly familyTab?: boolean;
+    /**
+     * T-226 (D-060): the family pot's totals. With it, line 2 adds the daily
+     * average, a categories line and the budget line follow, and there is no
+     * settle line (one pot never settles).
+     */
+    readonly pot?: PotSummary;
     /** First and last trip day, carried on the card (the share card shows them). */
     readonly startDate?: string;
     readonly endDate?: string;
@@ -87,7 +95,27 @@ export function renderWrappedForSend(
 ): WrappedRender {
   const { trip, totals } = input;
   const lines: string[] = [`${trip.name.toLowerCase()} wrapped 🎉`];
-  if (trip.familyTab === true) {
+  const pot = trip.pot;
+  if (pot !== undefined) {
+    // T-226: totals and categories, never a split or a settle.
+    const avg =
+      pot.dailyAverage !== undefined && pot.total.amountMinor > 0
+        ? ` · about ${formatMoney(pot.dailyAverage)} a day`
+        : '';
+    lines.push(
+      `${plural(trip.days, 'day')} · ${formatMoney(totals.spent)} on the family tab${avg}`,
+    );
+    const cats = potCategoriesLine(pot);
+    if (cats !== undefined) lines.push(cats);
+    const b = pot.budget;
+    if (b !== undefined) {
+      lines.push(
+        b.remaining.amountMinor >= 0
+          ? `${formatMoney(b.remaining)} under the ${formatMoney(b.total)} budget`
+          : `${formatMoney(money(-b.remaining.amountMinor, b.remaining.currency))} over the ${formatMoney(b.total)} budget`,
+      );
+    }
+  } else if (trip.familyTab === true) {
     lines.push(`${plural(trip.days, 'day')} · ${formatMoney(totals.spent)} on the family tab`);
   } else {
     const people = trip.people > 2 ? [plural(trip.people, 'person', 'people')] : [];
@@ -100,7 +128,9 @@ export function renderWrappedForSend(
       ].join(' · '),
     );
   }
-  for (const s of input.stats.slice(0, MAX_STAT_LINES)) lines.push(`${s.value} ${s.label}`);
+  // A family pot spends two lines on categories and the budget: fewer stat lines (VOICE §3.1, 14 max).
+  const statLines = pot !== undefined ? MAX_STAT_LINES - 2 : MAX_STAT_LINES;
+  for (const s of input.stats.slice(0, statLines)) lines.push(`${s.value} ${s.label}`);
   // Gated once: the same lines go into the text, the `roast` flag and the return value.
   const roastLines = gatedRoastLines(input.roastLines ?? [], ctx, sc)
     .map((l) => l.trim())
@@ -128,7 +158,8 @@ export function renderWrappedForSend(
     );
   }
 
-  const familyTab = trip.familyTab === true || input.finalSettle.familyTab === true;
+  const familyTab =
+    trip.familyTab === true || pot !== undefined || input.finalSettle.familyTab === true;
   const settle = buildSettleUp(
     { ...input.finalSettle, mode: 'final', ...(familyTab ? { familyTab: true } : {}) },
     ctx,

@@ -14,7 +14,7 @@ import { renderRecap } from '../render/recap.js';
 import { consentFor } from '../render/testkit.js';
 import { renderWrapped } from '../render/wrapped.js';
 import { myPositionText } from '../balances/ask.js';
-import { balancesFor, renderSettleUpFor, settleUpFor } from './ledger.js';
+import { balancesFor, getBalancesTool, renderSettleUpFor, settleUpFor } from './ledger.js';
 import type { TurnToolContext } from './shared.js';
 
 const G = BARCELONA.groupId;
@@ -481,10 +481,15 @@ describe('T-065: TCI family tab through the agent', () => {
     expect(msg.actions ?? []).toEqual([]);
     expect(voiceViolations(msg, TCI_GROUP.members, TCI_GROUP.trip)).toEqual([]);
 
-    // Running mode through the one-call composer.
+    // Running mode through the one-call composer: T-226, the pot's totals as
+    // text, no settle-up card (one pot never settles), Lily never a payer.
     const [running] = renderSettleUpFor(ctx, 'running', tciRender(h));
-    expect(running.card?.type).toBe('settle_up');
-    expect(running.text).toBe("everything's on the family tab, nothing to split");
+    expect(running.card).toBeUndefined();
+    expect(running.text.split('\n')[0]).toMatch(
+      /^\$806 on the family tab so far( · nothing today)?$/,
+    );
+    expect(running.text).toContain("Mom's paid $522, Dad $284");
+    expect(running.text).not.toMatch(/Lily|owes?\b|→|settle/);
   });
 
   it('get_balances: family tab text, no Lily, no transfers; the group context agrees', async () => {
@@ -495,7 +500,15 @@ describe('T-065: TCI family tab through the agent', () => {
     expect(b.balances.map((x) => x.memberId)).not.toContain(LILY);
     expect(b.balances.every((x) => x.netMinor === 0)).toBe(true);
     expect(b.totalSpentMinor).toBe(80600);
-    expect(b.text).toBe('$806 on the family tab so far, nothing to split');
+    // T-226: the pot summary (Lily's $24 is credited to her guardian, Dad).
+    expect(b.text).toBe(
+      [
+        '$806 on the family tab so far',
+        'other $404 · activities $260 · food $142',
+        "Mom's paid $522, Dad $284",
+        '$5,194 of the $6,000 budget left, about $649 a day for 8 days',
+      ].join('\n'),
+    );
     expect(b.needsGuardian).toBeUndefined();
     const via = await h.runtime.tools.run('get_balances', {}, tciCtx(h, 'mem_tci_dad', 'msg_y'));
     expect(via).toEqual(b);
@@ -552,12 +565,18 @@ describe('T-065: TCI family tab through the agent', () => {
       const b = balancesFor(ctx);
       expect(b.mode).toBe('family_tab');
       expect(b.needsGuardian).toBeUndefined();
-      expect(b.text).toBe('$806 on the family tab so far, nothing to split');
+      // T-226: no guardian, so Lily's $24 is in the total but credited to nobody.
+      expect(b.text.split('\n')[0]).toMatch(/^\$806 on the family tab so far( · nothing today)?$/);
+      expect(b.text).toContain("Mom's paid $522, Dad $260");
+      expect(b.text).not.toMatch(/Lily/);
       expect(b.balances.map((x) => x.memberId)).not.toContain(LILY);
       expect(settleUpFor(ctx, 'final').kind).toBe('ok');
       const members = h.runtime.stores.group.members.listByGroup(TG);
       const [msg] = renderSettleUpFor(ctx, 'final', tciRender(h, members));
-      expect(msg.text).toBe("everything's on the family tab, nothing to split");
+      expect(msg.text.split('\n')[0]).toMatch(
+        /^one family pot, nothing to settle\. \$806 so far( · nothing today)?$/,
+      );
+      expect(msg.card).toBeUndefined();
     }
     for (const familyTab of [false]) {
       const h = await tciHarness({ noGuardian: true, familyTab });
@@ -599,7 +618,15 @@ describe('T-065: TCI family tab through the agent', () => {
     expect(b.needsGuardian?.dm).toEqual({
       to: 'mem_tci_mom',
       text: "quick one before i settle up: who's covering Lily's share?",
+      minors: ['mem_tci_lily'],
     });
+    // T-170 r3: the model's copy (the tool) never carries the question or who it's about.
+    const viaTool = await getBalancesTool.handler({}, ctx);
+    expect(viaTool.needsGuardian).toEqual({
+      minors: [],
+      askMemberIds: b.needsGuardian?.askMemberIds,
+    });
+    expect(JSON.stringify(viaTool)).not.toContain('Lily');
     const members = store.listByGroup(TG);
     const [group, ...rest] = renderSettleUpFor(ctx, 'final', tciRender(h, members));
     expect(group.to).toEqual({ kind: 'group' });

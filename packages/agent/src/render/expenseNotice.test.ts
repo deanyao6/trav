@@ -293,3 +293,27 @@ describe('expense corrections (T-165 r2, VOICE §4.13)', () => {
     );
   });
 });
+
+describe('T-226: a family pot notice never splits', () => {
+  it('one expense: "on the family tab", no "N ways", nobody named as out', () => {
+    const e = expense({ split: { method: 'exclude', excluded: ['mem_henry'] } });
+    expect(expenseNoticeText({ expenses: [e], familyTab: true }, ctx)).toBe(
+      'Chase added Uber €18.60 · on the family tab',
+    );
+  });
+
+  it('a batch: one tail for all of it, never a per-item split', () => {
+    const a = expense();
+    const b = expense({
+      expenseId: 'exp_2',
+      description: 'Bolt',
+      amount: eur(920),
+      paidBy: [{ memberId: 'mem_chase', amount: eur(920) }],
+    });
+    const t = expenseNoticeText({ expenses: [a, b], familyTab: true }, ctx);
+    expect(t).not.toMatch(/\bways\b|\(not |\beach\b|\bowes?\b/);
+    expect(t).toMatch(/all on the family tab$/);
+    const m = renderExpenseNotice({ expenses: [a, b], familyTab: true }, ctx);
+    expect(voiceViolations(m, barcelonaMembers(), null)).toEqual([]);
+  });
+});

@@ -7,7 +7,14 @@
  */
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { doctorFailed, formatChats, formatChecks, listChats, runDoctor } from './doctor.js';
+import {
+  chatsFailed,
+  doctorFailed,
+  formatChats,
+  formatChecks,
+  listChats,
+  runDoctor,
+} from './doctor.js';
 import { loadServerEnv, repoEnvPath } from './env.js';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -24,7 +31,7 @@ async function main(): Promise<number> {
   if (process.argv.includes('--chats')) {
     const list = await listChats(options);
     console.log(formatChats(list));
-    return list.ok ? 0 : 1;
+    return chatsFailed(list) ? 1 : 0;
   }
   const checks = await runDoctor(options);
   console.log(formatChecks(checks));

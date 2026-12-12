@@ -91,6 +91,7 @@ async function main(): Promise<void> {
       nowMs: () => Date.now(),
       redactor,
       onSaved: (file) => console.log(`saved ${file}`),
+      onSkipped: (type) => console.log(`not recorded: ${type} (never saved)`),
       onRefused: (status, why) => console.log(`refused ${String(status)}: ${why}`),
     });
   } catch (e) {

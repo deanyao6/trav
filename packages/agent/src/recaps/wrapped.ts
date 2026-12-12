@@ -42,6 +42,7 @@ import {
   formatDate,
   formatIso,
   formatMoney,
+  ledger,
   safety,
   wrapped as core,
   zoneOffsetMinutes,
@@ -55,6 +56,7 @@ import type { WrappedRender, WrappedRenderInput } from '../render/wrapped.js';
 import { renderWrappedForSend } from '../render/wrapped.js';
 import type { GuardianAsk } from '../tools/ledger.js';
 import { guardianDmMessages, settleUpFor } from '../tools/ledger.js';
+import { potFor } from '../balances/pot.js';
 import { detectInjection } from '../untrusted.js';
 import type { ToolContext } from '../tools/registry.js';
 // T-234 (D-064): the trip journal's places line.
@@ -223,12 +225,14 @@ function roastCandidates(
   awards: readonly core.WrappedAward[],
   totals: core.WrappedTotals,
   members: readonly Member[],
+  /** T-226: one pot has no transfers, so no "the transfers are how you say thanks". */
+  familyPot = false,
 ): string[] {
   const name = (id: MemberId): string | undefined =>
     members.find((m) => m.memberId === id)?.displayName;
   const out: string[] = [];
   const mvp = awards.find((a) => a.id === 'mvp_spender' && !a.repeat);
-  if (mvp !== undefined && mvp.value > 0) {
+  if (!familyPot && mvp !== undefined && mvp.value > 0) {
     const who = name(mvp.memberId);
     if (who !== undefined) {
       out.push(
@@ -314,6 +318,7 @@ export async function buildWrappedInput(
     return { kind: 'needs_guardian', question: settle.question, ask: settle.ask, ctx };
 
   const familyMode = safety.isFamilyMode(group, members, now);
+  const familyPot = ledger.isFamilyPot(trip);
   const minorIds = members.filter((m) => safety.isMinor(m, now)).map((m) => m.memberId);
   const window = {
     startDate: trip.startDate,
@@ -407,21 +412,26 @@ export async function buildWrappedInput(
       currency: trip.currency,
       startDate: trip.startDate,
       endDate: trip.endDate,
-      ...(trip.familyTab ? { familyTab: true } : {}),
+      ...(familyPot ? { familyTab: true, pot: potFor(stores, trip, now) } : {}),
     },
     totals: {
       spent: totals.spent,
       perPerson: totals.perPerson,
       byCategory: totals.byCategory.map((c) => ({ category: c.category, amount: c.amount })),
     },
-    stats: statsFor(totals, groupAwards, members, trip, familyMode),
+    // A family pot's categories have their own line: no "top category" stat (T-226).
+    stats: statsFor(totals, groupAwards, members, trip, familyMode).filter(
+      (s) => !familyPot || !s.label.endsWith('the top category'),
+    ),
     awards: textOrder(awards).map((a) => ({
       title: a.title,
       memberId: a.memberId,
       evidence: a.evidence,
       basis: a.basis,
     })),
-    ...(group.settings.roastMode ? { roastLines: roastCandidates(awards, totals, members) } : {}),
+    ...(group.settings.roastMode
+      ? { roastLines: roastCandidates(awards, totals, members, familyPot) }
+      : {}),
     photos: recapPhotos.filter((p) => p.url.length > 0),
     finalSettle: (({ mode: _mode, ...rest }) => rest)(settle.input),
     closing: WRAPPED_CLOSING,

@@ -40,6 +40,8 @@ export interface NoticeRenderInput {
    * active members, as every ingestion path builds its split context.
    */
   readonly participantsUniverse?: readonly MemberId[];
+  /** T-226: the trip is one family pot. No split: "Dad added taxi €18 · on the family tab". */
+  readonly familyTab?: boolean;
 }
 
 /**
@@ -136,6 +138,9 @@ function splitPhrase(
     : `${n} (${ids.map((id) => nameOf(ctx, id)).join(', ')})`;
 }
 
+/** T-226: where a family pot's expense goes (no shares, no "N ways"). */
+export const FAMILY_TAB_PHRASE = 'on the family tab';
+
 interface NoticeItem {
   readonly actor: MemberId;
   readonly item: string;
@@ -147,6 +152,7 @@ function describe(
   expense: Expense,
   ctx: Pick<RenderContext, 'members'>,
   universe: readonly MemberId[],
+  familyTab: boolean,
 ): NoticeItem {
   const splitCtx: ledger.SplitContext = {
     memberOrder: ctx.members.map((m) => m.memberId),
@@ -155,6 +161,7 @@ function describe(
   const shares = ledger.computeShares(expense, splitCtx);
   const actor = actorOf(expense, ctx);
   const item = itemPhrase(expense, actor, ctx);
+  if (familyTab) return { actor, item, full: FAMILY_TAB_PHRASE, compact: '' };
   return {
     actor,
     item,
@@ -173,7 +180,9 @@ function batchedLine(
   const actors: MemberId[] = [];
   for (const i of visible) if (!actors.includes(i.actor)) actors.push(i.actor);
   const segments = actors.map((actor) => {
-    const mine = visible.filter((i) => i.actor === actor).map((i) => `${i.item} (${i.compact})`);
+    const mine = visible
+      .filter((i) => i.actor === actor)
+      .map((i) => (i.compact === '' ? i.item : `${i.item} (${i.compact})`));
     const list =
       mine.length === 1
         ? mine[0]!
@@ -195,16 +204,19 @@ export function expenseNoticeText(
   }
   const universe =
     input.participantsUniverse ?? ctx.members.filter((m) => m.active).map((m) => m.memberId);
-  const items = input.expenses.map((e) => describe(e, ctx, universe));
+  const familyTab = input.familyTab === true;
+  const items = input.expenses.map((e) => describe(e, ctx, universe, familyTab));
   if (items.length === 1) {
     const only = items[0]!;
     return `${nameOf(ctx, only.actor)} added ${only.item} · ${only.full}`;
   }
+  // A family pot's batch names no split per item; one tail says where it all went.
+  const tail = familyTab ? ` · all ${FAMILY_TAB_PHRASE}` : '';
   for (let shown = Math.min(NOTICE_MAX_ITEMS, items.length); shown > 1; shown--) {
-    const line = batchedLine(items, shown, ctx);
+    const line = batchedLine(items, shown, ctx) + tail;
     if (line.length <= NOTICE_MAX_CHARS) return line;
   }
-  return batchedLine(items, 1, ctx);
+  return batchedLine(items, 1, ctx) + tail;
 }
 
 /**

@@ -9,17 +9,20 @@
  *   the chat id the relay reports, the members' addresses, an optional trip.
  *   Idempotent: a group or member already stored is left as is, so editing the
  *   file never rewrites history. Strictly validated; an invalid file stops boot
- *   with the field's path, never its value.
+ *   with the field's path, never its value. T-226: `trip.splitStyle` and
+ *   `trip.budgetMinor` also fill in a stored trip that has none yet (a trip
+ *   provisioned before the file had them); a style or budget set in chat is
+ *   never overwritten.
  *
  * Anyone not provisioned who writes in a provisioned chat is a guest (they can
  * chat, never book, approve or pay; SAFETY §2.5). A chat that is not
  * provisioned gets no answer at all.
  */
 import { readFileSync } from 'node:fs';
-import { fictionalAddress } from '@trav/adapters';
+import { fictionalAddress, normalizeRelayAddress } from '@trav/adapters';
 import { BARCELONA, prefs, seedBarcelona } from '@trav/agent';
-import type { Group, IsoDateTime, Member, MemberRole, Stores, Trip } from '@trav/core';
-import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, safety } from '@trav/core';
+import type { Group, IsoDateTime, Member, MemberRole, SplitStyle, Stores, Trip } from '@trav/core';
+import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, ledger, money, safety } from '@trav/core';
 import { looksLikeAddress } from './relayState.js';
 
 export const RELAY_CHANNEL_KIND = 'imessage_relay';
@@ -47,8 +50,18 @@ export function seedBarcelonaOnRelay(stores: Stores): ReadonlyMap<string, string
 export interface ProvisionedMember {
   readonly memberId: string;
   readonly name: string;
-  /** E.164 phone number or Apple ID email, as the relay reports the sender. */
+  /**
+   * The member's first handle (E.164 phone or Apple ID email, normalized):
+   * their `senderId` in the stores.
+   */
   readonly address: string;
+  /**
+   * T-231: every handle this person texts from, `address` first (normalized:
+   * emails lowercased, phones without spaces, dashes or parentheses). Each one
+   * is the same member for inbound messages, roster changes and DMs.
+   * `parseGroupsFile` always fills it; absent means `[address]`.
+   */
+  readonly addresses?: readonly string[];
   readonly role?: 'lead' | 'member';
   /** YYYY-MM-DD. Without it the member's age is unknown (no roast mode, family-safe plans). */
   readonly birthDate?: string;
@@ -68,6 +81,14 @@ export interface ProvisionedTrip {
   readonly timeZone: string;
   readonly startDate: string;
   readonly endDate: string;
+  /**
+   * T-226: `friends` splits evenly (balances, settle-up); `family` is one pot
+   * (totals and budget, never who owes whom). Default: `friends`, or one pot
+   * when someone on the trip is under 18 (VOICE §8).
+   */
+  readonly splitStyle?: SplitStyle;
+  /** T-226: the whole-trip budget in the group currency's minor units (150000 = €1,500). */
+  readonly budgetMinor?: number;
 }
 
 export interface ProvisionedGroup {
@@ -126,8 +147,12 @@ function optLongStr(o: Record<string, unknown>, key: string, path: string): stri
   return v.trim();
 }
 
-function normalizeAddress(a: string): string {
-  return a.includes('@') ? a.toLowerCase() : a;
+/** Handles one member may list (a phone and a few Apple ID emails). */
+export const MAX_ADDRESSES = 5;
+
+/** T-231: every handle of a provisioned member, normalized, `address` first. */
+export function addressesOf(pm: ProvisionedMember): readonly string[] {
+  return [...new Set([pm.address, ...(pm.addresses ?? [])].map(normalizeRelayAddress))];
 }
 
 /** Parses and validates a groups file's JSON. Pure. */
@@ -162,12 +187,40 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
       const memberId = str(m, 'memberId', mp, ID);
       if (memberIds.has(memberId)) throw new ProvisionError(`${mp}.memberId is a duplicate`);
       memberIds.add(memberId);
-      const address = normalizeAddress(str(m, 'address', mp));
-      if (!looksLikeAddress(address)) {
-        throw new ProvisionError(`${mp}.address must be an E.164 number or an email`);
+      // T-231: `address` (one) and/or `addresses` (several handles for one
+      // person: a phone and Apple ID emails). The first is the member's own
+      // id in the stores; every one maps to the same member.
+      const own: string[] = [];
+      const take = (raw: string, at: string): void => {
+        const a = normalizeRelayAddress(raw);
+        if (!looksLikeAddress(a)) {
+          throw new ProvisionError(`${at} must be an E.164 number or an email`);
+        }
+        if (addresses.has(a)) throw new ProvisionError(`${at} is a duplicate`);
+        addresses.add(a);
+        own.push(a);
+      };
+      if (m['address'] !== undefined || m['addresses'] === undefined) {
+        take(str(m, 'address', mp), `${mp}.address`);
       }
-      if (addresses.has(address)) throw new ProvisionError(`${mp}.address is a duplicate`);
-      addresses.add(address);
+      const list = m['addresses'];
+      if (list !== undefined) {
+        if (!Array.isArray(list) || list.length === 0 || list.length > MAX_ADDRESSES) {
+          throw new ProvisionError(
+            `${mp}.addresses must be a non-empty array of at most ${String(MAX_ADDRESSES)}`,
+          );
+        }
+        for (const [ai, raw] of list.entries()) {
+          const at = `${mp}.addresses[${String(ai)}]`;
+          if (typeof raw !== 'string' || raw.trim().length === 0 || raw.length > 200) {
+            throw new ProvisionError(`${at} must be a non-empty string`);
+          }
+          // The same handle in `address` and `addresses` is allowed once.
+          if (own.includes(normalizeRelayAddress(raw))) continue;
+          take(raw, at);
+        }
+      }
+      const address = own[0]!;
       const role = optStr(m, 'role', mp);
       if (role !== undefined && role !== 'lead' && role !== 'member') {
         throw new ProvisionError(`${mp}.role must be lead or member`);
@@ -178,6 +231,7 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
         memberId,
         name: str(m, 'name', mp),
         address,
+        addresses: own,
         ...(role !== undefined ? { role } : {}),
         ...(birthDate !== undefined ? { birthDate } : {}),
         ...(preferences !== undefined ? { preferences } : {}),
@@ -187,6 +241,17 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
     if (g['trip'] !== undefined) {
       const tp = `${p}.trip`;
       const t = obj(g['trip'], tp);
+      const splitStyle = optStr(t, 'splitStyle', tp);
+      if (splitStyle !== undefined && splitStyle !== 'friends' && splitStyle !== 'family') {
+        throw new ProvisionError(`${tp}.splitStyle must be friends or family`);
+      }
+      const budgetMinor = t['budgetMinor'];
+      if (
+        budgetMinor !== undefined &&
+        (!Number.isSafeInteger(budgetMinor) || (budgetMinor as number) <= 0)
+      ) {
+        throw new ProvisionError(`${tp}.budgetMinor must be a positive integer`);
+      }
       trip = {
         tripId: str(t, 'tripId', tp, ID),
         name: str(t, 'name', tp),
@@ -195,6 +260,8 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
         timeZone: str(t, 'timeZone', tp),
         startDate: str(t, 'startDate', tp, DATE),
         endDate: str(t, 'endDate', tp, DATE),
+        ...(splitStyle !== undefined ? { splitStyle } : {}),
+        ...(budgetMinor !== undefined ? { budgetMinor: budgetMinor as number } : {}),
       };
       try {
         new Intl.DateTimeFormat('en-US', { timeZone: trip.timeZone });
@@ -266,7 +333,7 @@ export function provisionGroups(
         displayName: pm.name,
         role,
         active: true,
-        senderId: pm.address,
+        senderId: normalizeRelayAddress(pm.address),
         ageBand: 'unknown',
         joinedAt: now,
         ...(pm.birthDate !== undefined ? { birthDate: pm.birthDate } : {}),
@@ -286,9 +353,24 @@ export function provisionGroups(
         ...(pm.preferences !== undefined ? { seed: pm.preferences } : {}),
       });
     }
-    if (spec.trip !== undefined && stores.group.trips.get(spec.trip.tripId) === undefined) {
+    const stored = spec.trip === undefined ? undefined : stores.group.trips.get(spec.trip.tripId);
+    if (spec.trip !== undefined && stored !== undefined && stored.groupId === spec.groupId) {
+      // T-226: fill in what the stored trip never had; a choice made in chat stays.
+      let next: Trip = stored;
+      if (spec.trip.splitStyle !== undefined && stored.splitStyle === undefined) {
+        next = ledger.withSplitStyle(next, spec.trip.splitStyle);
+      }
+      if (spec.trip.budgetMinor !== undefined && stored.budget === undefined) {
+        next = { ...next, budget: { total: money(spec.trip.budgetMinor, stored.currency) } };
+      }
+      if (next !== stored) stores.group.trips.update(next);
+    }
+    if (spec.trip !== undefined && stored === undefined) {
       const lead = spec.members.find((m) => m.role === 'lead') ?? spec.members[0]!;
-      const trip: Trip = {
+      const hasMinor = stores.group.members
+        .listByGroup(spec.groupId)
+        .some((m) => safety.isMinor(m, now));
+      const base: Trip = {
         tripId: spec.trip.tripId,
         groupId: spec.groupId,
         name: spec.trip.name,
@@ -300,12 +382,18 @@ export function provisionGroups(
         currency: spec.currency,
         status: 'planning',
         // VOICE §8: a family tab by default when someone on the trip is under 18.
-        familyTab: stores.group.members
-          .listByGroup(spec.groupId)
-          .some((m) => safety.isMinor(m, now)),
+        familyTab: hasMinor,
         createdBy: lead.memberId,
         createdAt: now,
+        ...(spec.trip.budgetMinor !== undefined
+          ? { budget: { total: money(spec.trip.budgetMinor, spec.currency) } }
+          : {}),
       };
+      // T-226: the file's split style, when it names one (both fields kept equal).
+      const trip =
+        spec.trip.splitStyle !== undefined
+          ? ledger.withSplitStyle(base, spec.trip.splitStyle)
+          : base;
       stores.group.trips.create(trip);
     }
   }

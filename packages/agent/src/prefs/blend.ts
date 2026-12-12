@@ -22,6 +22,11 @@ export interface BlendInput {
 export interface Blend {
   /** People going (with or without preferences). */
   readonly going: number;
+  /**
+   * People who will read what Trav says with it: the whole roster in the
+   * group lane (someone out tonight still reads the group), 1 in a DM.
+   */
+  readonly readers: number;
   /** Going members with any preferences stored. */
   readonly contributors: number;
   /** Going members with at least one item they did not say in the group. */
@@ -68,7 +73,11 @@ function majority<T extends string>(values: readonly T[], tie: T | undefined): T
 
 export function blendPrefs(
   inputs: readonly BlendInput[],
-  opts: { readonly minorGoing: boolean },
+  opts: {
+    readonly minorGoing: boolean;
+    /** Who reads the reply (default: the people going). */
+    readonly readers?: number;
+  },
 ): Blend {
   const withPrefs = inputs.filter(
     (x): x is { memberId: MemberId; prefs: StoredPrefs } => x.prefs !== undefined,
@@ -98,6 +107,7 @@ export function blendPrefs(
       : undefined;
   return {
     going: inputs.length,
+    readers: Math.max(opts.readers ?? inputs.length, inputs.length),
     contributors: withPrefs.length,
     privateContributors,
     likes,
@@ -119,19 +129,33 @@ export function blendIsEmpty(b: Blend): boolean {
 }
 
 /**
- * The blend is one person's private answers in a group of more than one:
- * listing it back would quote them by subtraction, so it only shapes picks.
+ * The blend holds one member's private answers and someone else reads the
+ * reply: listing it would quote them (alone, or by subtracting what was said
+ * in the group). Based on readers, not on who is going: with Dean out
+ * tonight and only Dad going, Dean still reads the group (T-230 r2). Such a
+ * blend only shapes picks; it is never listed.
  */
 export function soleSource(b: Blend): boolean {
-  return b.going > 1 && b.privateContributors === 1;
+  return b.readers > 1 && b.privateContributors === 1;
 }
 
-/** Group-safe JSON for the model's context (`withExtra`): lists of short phrases, no names, no ids. */
+/** Group-safe JSON for the model's context (`withExtra`): short phrases, no names, no ids. */
 export function blendForModel(b: Blend): Readonly<Record<string, unknown>> {
+  if (soleSource(b)) {
+    // One person's private answers: a lean to fit picks to, never a list to repeat.
+    const lean = [
+      ...b.likes.slice(0, 5),
+      ...b.dislikes.slice(0, 3).map((d) => `not ${d}`),
+      ...(b.pace !== undefined ? [`${b.pace} pace`] : []),
+      ...b.dietary.slice(0, 3),
+    ].join('; ');
+    return {
+      note: "one person's private tastes: let them shape your picks quietly. never list them back, quote them or hint that anyone said them, never say or guess whose they are",
+      quiet_lean: lean,
+    };
+  }
   return {
-    note: soleSource(b)
-      ? "one person's private tastes: let them shape your picks quietly. never list them back, never say or guess whose they are"
-      : 'blended from what the people going told trav. use it to shape ideas; never say or guess who likes what',
+    note: 'blended from what the people going told trav. use it to shape ideas; never say or guess who likes what',
     going: b.going,
     likes: b.likes,
     hard_nos: b.dislikes,

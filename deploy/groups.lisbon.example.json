@@ -9,14 +9,17 @@
         {
           "memberId": "mem_dean",
           "name": "Dean",
-          "address": "REPLACE_WITH_DEANS_IMESSAGE_ADDRESS",
+          "addresses": [
+            "REPLACE_WITH_DEANS_PHONE_+15551234567",
+            "REPLACE_WITH_DEANS_APPLE_ID_EMAIL"
+          ],
           "birthDate": "REPLACE_YYYY-MM-DD",
           "role": "lead"
         },
         {
           "memberId": "mem_dad",
           "name": "Dad",
-          "address": "REPLACE_WITH_DADS_IMESSAGE_ADDRESS",
+          "addresses": ["REPLACE_WITH_DADS_PHONE_+15551234567", "REPLACE_WITH_DADS_APPLE_ID_EMAIL"],
           "birthDate": "REPLACE_YYYY-MM-DD",
           "role": "member"
         }
@@ -28,7 +31,8 @@
         "countryCode": "PT",
         "timeZone": "Europe/Lisbon",
         "startDate": "2026-12-13",
-        "endDate": "REPLACE_YYYY-MM-DD"
+        "endDate": "REPLACE_YYYY-MM-DD",
+        "splitStyle": "family"
       }
     }
   ]

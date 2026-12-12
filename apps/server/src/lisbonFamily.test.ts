@@ -1,0 +1,270 @@
+/**
+ * T-226: the Lisbon trip Dean runs for real, scripted. Two adults (Dean, the
+ * lead, and Dad) on one family pot, provisioned from a groups file with
+ * `trip.splitStyle: "family"` and a budget, over two days: chat expenses, a
+ * dollar amount on a euro trip, a receipt photo, the money asks, a Morning
+ * After and the Wrapped. Offline, deterministic.
+ *
+ * The bar: not one outbound line, anywhere (group or DM), says who owes whom,
+ * "each", "N ways", a transfer arrow, a payment app or a pay link. Family style
+ * is not family mode (minors): two adults get no all-ages restrictions. And
+ * the ledger stays lossless: "@trav split evenly" brings back the friends
+ * balances from the same rows.
+ */
+import { describe, expect, it } from 'vitest';
+import type { Outbound, OutboundMessage } from '@trav/core';
+import {
+  createDeterministicIdGenerator,
+  createSimulatedClock,
+  isReaction,
+  ledger,
+  safety,
+} from '@trav/core';
+import { createSimulatorChannel } from '@trav/adapters';
+import { createTravRuntime } from '@trav/agent';
+import type { TurnResult } from '@trav/agent';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseGroupsFile, provisionGroups } from './provision.js';
+
+const DEAN = '+15555550101';
+const DAD = '+15555550102';
+const CHAT = 'iMessage;+;chat_lisbon_test';
+const GROUP = 'grp_lisbon';
+const TRIP = 'trip_lisbon';
+
+/** What must never appear in a family pot's outbound text. */
+export const DEBT_WORDING =
+  /\bowes?\b|\bowed\b|\bowing\b|→|\beach\b|\d+ ways\b|\bvenmo\b|\bzelle\b|cash ?app|paypal|revolut|bizum|pay link|tap sent|\bsettle up\b|square up|your share|\bsplit \d/i;
+
+const FILE = {
+  groups: [
+    {
+      groupId: GROUP,
+      name: 'lisbon',
+      chatId: CHAT,
+      currency: 'EUR',
+      members: [
+        {
+          memberId: 'mem_dean',
+          name: 'Dean',
+          address: DEAN,
+          birthDate: '1998-05-02',
+          role: 'lead',
+        },
+        { memberId: 'mem_dad', name: 'Dad', address: DAD, birthDate: '1966-09-14', role: 'member' },
+      ],
+      trip: {
+        tripId: TRIP,
+        name: 'lisbon',
+        city: 'Lisbon',
+        countryCode: 'PT',
+        timeZone: 'Europe/Lisbon',
+        startDate: '2026-04-15',
+        endDate: '2026-04-18',
+        splitStyle: 'family',
+        budgetMinor: 150000,
+      },
+    },
+  ],
+};
+
+function world() {
+  const clock = createSimulatedClock('2026-04-15T10:00:00+01:00');
+  const ids = createDeterministicIdGenerator('lis');
+  const channel = createSimulatorChannel({
+    clock,
+    conversations: [
+      {
+        conversationId: CHAT,
+        participants: [
+          { handle: DEAN, displayName: 'Dean' },
+          { handle: DAD, displayName: 'Dad' },
+        ],
+      },
+    ],
+  });
+  const stateDir = mkdtempSync(join(tmpdir(), 'trav-lisbon-'));
+  const runtime = createTravRuntime({
+    channel,
+    clock,
+    ids,
+    offline: true,
+    env: { TRAV_OFFLINE: '1', TRAV_STATE_DIR: stateDir },
+    seed: 'none',
+    voice: 'strict',
+  });
+  provisionGroups(runtime.stores, parseGroupsFile(FILE), clock.now());
+  runtime.scheduleTripJobs([GROUP]);
+
+  const transcript: string[] = [];
+  const out: OutboundMessage[] = [];
+  const record = (turns: readonly TurnResult[]): void => {
+    for (const t of turns) {
+      for (const o of t.outbound as readonly Outbound[]) {
+        if (isReaction(o)) continue;
+        out.push(o);
+        const to = o.to.kind === 'group' ? 'trav' : `trav → DM ${o.to.memberId}`;
+        transcript.push(`${to}: ${o.text.replaceAll('\n', '\n      ')}`);
+      }
+    }
+  };
+  const name = (from: string) => (from === DEAN ? 'Dean' : 'Dad');
+  return {
+    runtime,
+    clock,
+    out,
+    transcript,
+    async say(
+      from: string,
+      text: string,
+      attachments?: readonly { kind: 'image'; mimeType: string; uri: string }[],
+    ) {
+      transcript.push(`${name(from)}: ${text}${attachments !== undefined ? ' [photo]' : ''}`);
+      const ev = await channel.injectMessage({
+        from,
+        text,
+        ...(attachments !== undefined ? { attachments: [...attachments] } : {}),
+      });
+      const r = await runtime.agent.handleInbound(ev);
+      record([r]);
+      return r;
+    },
+    async react(from: string, target: string, reaction: string) {
+      transcript.push(`${name(from)} reacted ${reaction}`);
+      const ev = await channel.injectReaction({ from, targetMessageId: target, reaction });
+      const r = await runtime.agent.handleInbound(ev);
+      record([r]);
+      return r;
+    },
+    async at(iso: string) {
+      clock.set(iso);
+      transcript.push(`-- ${iso} --`);
+      record(await runtime.drain({ groupId: GROUP }));
+    },
+    trip: () => runtime.stores.group.trips.get(TRIP)!,
+  };
+}
+
+const textOf = (r: TurnResult): string =>
+  r.outbound
+    .filter((o): o is OutboundMessage => !isReaction(o))
+    .map((o) => o.text)
+    .join('\n');
+
+describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
+  it('two days of expenses, a receipt, the money asks, Morning After and Wrapped: never a debt', async () => {
+    const w = world();
+    const members = w.runtime.stores.group.members.listByGroup(GROUP);
+    const group = w.runtime.stores.group.groups.get(GROUP)!;
+    // family style, two adults: not family mode
+    expect(w.trip()).toMatchObject({ splitStyle: 'family', familyTab: true });
+    expect(w.trip().budget?.total).toEqual({ amountMinor: 150000, currency: 'EUR' });
+    expect(safety.isFamilyMode(group, members, w.clock.now())).toBe(false);
+
+    // ---- day 1 ----
+    const dinner = await w.say(DEAN, '@trav I paid €84 for dinner');
+    expect(textOf(dinner)).toMatch(/^logged: €84 dinner on Dean · €84 of €1,500 so far/m);
+    w.clock.set('2026-04-15T18:30:00+01:00');
+    const taxi = await w.say(DAD, '@trav I paid €12.50 for the taxi');
+    expect(textOf(taxi)).toMatch(/€96\.50 of €1,500 so far/);
+    // a dollar amount on a euro trip: converted with the rate shown, never €40
+    const museum = await w.say(DEAN, '@trav I paid $40 for the museum');
+    expect(textOf(museum)).toMatch(/\$40 museum \(≈€[\d.,]+\)/);
+    expect(textOf(museum)).not.toMatch(/€40\b/);
+
+    // ---- day 2 ----
+    await w.at('2026-04-16T10:00:00+01:00');
+    w.clock.set('2026-04-16T23:10:00+01:00');
+    const read = await w.say(DAD, '@trav dinner, i paid', [
+      { kind: 'image', mimeType: 'image/png', uri: 'fixtures/receipts/rcpt_lis_tasca.png' },
+    ]);
+    expect(read.note).toBe('receipt:read');
+    const card = read.outbound.find((o): o is OutboundMessage => !isReaction(o))!;
+    const ok = await w.react(DAD, card.id, '👍');
+    expect(ok.note).toBe('receipt:logged');
+    expect(textOf(ok)).toMatch(/^logged: €46\.50 /m);
+    // the itemized receipt collapses to its total: no per-item participants
+    const tasca = w.runtime.stores.group.expenses
+      .listByTrip(TRIP)
+      .find((e) => e.amount.amountMinor === 4650)!;
+    expect(tasca.paidBy.map((p) => p.memberId)).toEqual(['mem_dad']);
+
+    // the money asks
+    for (const ask of [
+      '@trav balances',
+      '@trav what do i owe',
+      '@trav how much have we spent',
+      '@trav settle up',
+    ]) {
+      const r = await w.say(DEAN, ask);
+      const t = textOf(r);
+      expect(t, ask).toMatch(/€[\d,.]+ (?:on the family tab )?so far/);
+      expect(t, ask).toMatch(/Dad's paid €|Dean's paid €/);
+      expect(
+        r.outbound.some((o) => !isReaction(o) && o.card?.type === 'settle_up'),
+        ask,
+      ).toBe(false);
+    }
+
+    // ---- day 3 morning: the Morning After for day 2 ----
+    await w.at('2026-04-17T10:00:00+01:00');
+    const morning = w.out.filter((o) => o.card?.type === 'recap').at(-1);
+    expect(morning?.text).toMatch(/^yesterday: /m);
+    expect(morning?.text).toMatch(/€46\.50 yesterday · €[\d,.]+ so far, about €\d+ a day/);
+    expect(morning?.text).toMatch(/of the €1,500 budget left/);
+
+    // ---- after the trip: Wrapped ----
+    await w.at('2026-04-19T18:00:00+01:00');
+    await w.at('2026-04-20T12:00:00+01:00');
+    const wrapped = w.out.find((o) => o.card?.type === 'wrapped');
+    expect(wrapped?.text).toMatch(/on the family tab · about €\d+ a day/);
+    expect(wrapped?.text).toMatch(/under the €1,500 budget/);
+
+    // ---- nowhere a debt ----
+    for (const o of w.out) {
+      expect(o.text, o.text).not.toMatch(DEBT_WORDING);
+      expect(JSON.stringify(o.actions ?? []), o.text).not.toMatch(/pay|settle|venmo/i);
+    }
+    // family style is not family mode: nothing was suppressed for all-ages
+    expect(
+      w.runtime.stores.group.audit.listByGroup(GROUP).some((e) => e.type === 'content.suppressed'),
+    ).toBe(false);
+
+    // ---- lossless: back to splitting evenly, the same rows give the friends balances ----
+    const back = await w.say(DEAN, '@trav split evenly');
+    expect(textOf(back)).toMatch(/^splitting evenly from here/);
+    const L = ledger.tripLedger({
+      trip: w.trip(),
+      members,
+      expenses: w.runtime.stores.group.expenses.listByTrip(TRIP),
+      entries: w.runtime.stores.group.expenses.listEntries(TRIP),
+      now: w.clock.now(),
+    });
+    expect(L.mode).not.toBe('family_tab');
+    expect(L.transfers).toHaveLength(1);
+    const total = w.runtime.stores.group.expenses
+      .listByTrip(TRIP)
+      .filter((e) => e.status === 'logged')
+      .reduce((s, e) => s + e.amount.amountMinor, 0);
+    const deanPaid = w.runtime.stores.group.expenses
+      .listByTrip(TRIP)
+      .filter((e) => e.status === 'logged')
+      .reduce(
+        (s, e) =>
+          s +
+          e.paidBy
+            .filter((p) => p.memberId === 'mem_dean')
+            .reduce((a, p) => a + p.amount.amountMinor, 0),
+        0,
+      );
+    const dean = L.balances.find((b) => b.memberId === 'mem_dean')!;
+    // even halves: Dean's net is what he paid minus half the total (to the cent, either way)
+    expect(Math.abs(dean.net.amountMinor - (deanPaid - total / 2))).toBeLessThanOrEqual(1);
+
+    const dump = process.env['T226_TRANSCRIPT'];
+    if (dump !== undefined && dump.length > 0) writeFileSync(dump, w.transcript.join('\n'));
+    w.runtime.close();
+  });
+});

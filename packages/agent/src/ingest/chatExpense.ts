@@ -55,7 +55,8 @@ import type {
   Stores,
   Trip,
 } from '@trav/core';
-import { isReaction, ledger, localDate, parseIso } from '@trav/core';
+import { formatMoney, isReaction, ledger, localDate, parseIso } from '@trav/core';
+import { familyPotFor } from '../balances/pot.js';
 import { buildGroupContext, sanitizeInline } from '../context/groupContext.js';
 import type { ModelClient, ResponseSource } from '../model/client.js';
 import {
@@ -300,7 +301,7 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
       senderMemberId: input.me.memberId,
       members: active.map((m) => ({ memberId: m.memberId, displayName: m.displayName })),
       tripCurrency: gc.trip?.currency ?? null,
-      familyTab: gc.trip?.familyTab === true,
+      familyTab: ledger.isFamilyPot(gc.trip),
       rosters: gc.rosters.map((r) => {
         const a = gc.activities.find((x) => x.activityId === r.activityId);
         return {
@@ -404,11 +405,30 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
         note: 'expense:already_logged',
       };
     }
-    const rendered = logged.map((expense) => renderExpenseLogged({ expense, splitContext }, rctx));
+    // T-226: a family pot's line is a running total, never a split.
+    const trip = stores.group.trips.get(input.trip.tripId) ?? input.trip;
+    const pot = ledger.isFamilyPot(trip) ? familyPotFor(stores, trip, now) : undefined;
+    const rendered = logged.map((expense) =>
+      renderExpenseLogged(
+        {
+          expense,
+          splitContext,
+          ...(pot !== undefined ? { familyPot: logged.length === 1 ? pot : {} } : {}),
+        },
+        rctx,
+      ),
+    );
     if (rendered.length === 1) return { drafts: [rendered[0]!], note: 'expense:logged' };
 
     // Several from one message: one post (VOICE §2 batching), one 👎 for all of them.
     const lines = rendered.map((m) => m.text.split('\n')[0]!);
+    if (pot !== undefined) {
+      lines.push(
+        pot.budget === undefined
+          ? `${formatMoney(pot.total)} on the family tab so far`
+          : `${formatMoney(pot.total)} of the ${formatMoney(pot.budget)} budget so far`,
+      );
+    }
     lines.push(`👎 to undo ${rendered.length === 2 ? 'both' : `all ${String(rendered.length)}`}`);
     const text = lines.join('\n');
     const head = rendered[0]!;

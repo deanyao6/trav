@@ -17,7 +17,7 @@ import type { Clock } from '../../interfaces/common.js';
 import type { InboundMediaDiagnostic } from './attachments.js';
 import { INBOUND_MEDIA_MAX_BYTES, createBlueBubblesInboundMedia } from './attachments.js';
 import type { RelayChannel, RelayChannelOptions } from './core.js';
-import { RELAY_PART_TRIES, createRelayChannel } from './core.js';
+import { RELAY_PART_TRIES, RelayTimeoutError, createRelayChannel } from './core.js';
 import { DEFAULT_RELAY_PORT } from './http.js';
 import { parseContactNames } from './mention.js';
 import type {
@@ -178,8 +178,10 @@ export interface LiveTransportOptions {
   /** The vendor API origin, e.g. `https://api.photon.codes`. Every request must stay on it. */
   readonly origin: string;
   readonly fetch: FetchLike;
-  /** Per-request timeout. Default 10 s. */
+  /** Per-request timeout for a JSON request. Default 10 s. */
   readonly timeoutMs?: number;
+  /** Per-request timeout for a multipart upload. Default: `timeoutMs`. */
+  readonly formTimeoutMs?: number;
   /**
    * Also accept an `http:` origin on 127.0.0.1 / localhost (a self-hosted
    * BlueBubbles server on the same Mac). Default false: https only.
@@ -212,6 +214,7 @@ export function createLiveRelayTransport(options: LiveTransportOptions): RelayTr
   if (!origin.startsWith('https://') && !httpOk)
     throw new Error('live relay transport requires an https origin');
   const timeoutMs = options.timeoutMs ?? 10_000;
+  const formTimeoutMs = options.formTimeoutMs ?? timeoutMs;
   return async (request) => {
     const url = new URL(request.url);
     if (url.origin !== origin) throw new Error(`refusing a relay request outside ${origin}`);
@@ -224,19 +227,29 @@ export function createLiveRelayTransport(options: LiveTransportOptions): RelayTr
         : request.body !== undefined
           ? JSON.stringify(request.body)
           : undefined;
-    const res = await options.fetch(url.toString(), {
-      method: request.method,
-      // fetch sets the multipart content-type (with its boundary) itself.
-      headers: { ...request.headers },
-      ...(payload !== undefined ? { body: payload } : {}),
-      signal: AbortSignal.timeout(timeoutMs),
-      redirect: 'manual',
-    });
+    const signal = AbortSignal.timeout(request.form !== undefined ? formTimeoutMs : timeoutMs);
+    let res: Awaited<ReturnType<FetchLike>>;
+    let text: string;
+    try {
+      res = await options.fetch(url.toString(), {
+        method: request.method,
+        // fetch sets the multipart content-type (with its boundary) itself.
+        headers: { ...request.headers },
+        ...(payload !== undefined ? { body: payload } : {}),
+        signal,
+        redirect: 'manual',
+      });
+      text = await res.text();
+    } catch (e) {
+      // A timeout is its own error: the request may have arrived, so the
+      // core never retries it where that could send twice (T-229 r2).
+      if (signal.aborted) throw new RelayTimeoutError();
+      throw e;
+    }
     const headers: Record<string, string> = {};
     res.headers.forEach((value, key) => {
       headers[key.toLowerCase()] = value;
     });
-    const text = await res.text();
     let body: unknown;
     try {
       body = text.length > 0 ? JSON.parse(text) : undefined;
@@ -247,6 +260,11 @@ export function createLiveRelayTransport(options: LiveTransportOptions): RelayTr
     return out;
   };
 }
+
+/** BlueBubbles text and tapback sends: the server answers once the row appears in Messages. */
+export const BLUEBUBBLES_TEXT_TIMEOUT_MS = 30_000;
+/** BlueBubbles attachment uploads (a QR code): the file goes in before the row appears. */
+export const BLUEBUBBLES_ATTACHMENT_TIMEOUT_MS = 60_000;
 
 // ------------------------------------------------- live downloads (T-229)
 
@@ -399,6 +417,8 @@ export interface InboundMediaFromEnvOptions {
   readonly now: () => number;
   /** Only read on a live BlueBubbles line. Default `globalThis.fetch`. */
   readonly fetch?: DownloadFetchLike;
+  /** Wait between download retries. Default: a real timer. */
+  readonly sleep?: (ms: number) => Promise<void>;
   readonly onDiagnostic?: (d: InboundMediaDiagnostic) => void;
 }
 
@@ -425,6 +445,7 @@ export function createInboundMediaFromEnv(
     dir: options.dir,
     now: options.now,
     get,
+    ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
     ...(options.onDiagnostic !== undefined ? { onDiagnostic: options.onDiagnostic } : {}),
   });
 }
@@ -510,6 +531,15 @@ export function createRelayFromEnv(options: RelayFromEnvOptions): RelayFromEnv |
       fetch: f,
       // Only a self-hosted server may sit on plain http, and only on loopback.
       allowLoopbackHttp: config.vendor === 'bluebubbles',
+      // An AppleScript send answers only once Messages shows the row, and an
+      // upload once the file is in: longer waits, so a delivered message is
+      // not reported failed (a timeout is final, never re-sent).
+      ...(config.vendor === 'bluebubbles'
+        ? {
+            timeoutMs: BLUEBUBBLES_TEXT_TIMEOUT_MS,
+            formTimeoutMs: BLUEBUBBLES_ATTACHMENT_TIMEOUT_MS,
+          }
+        : {}),
     });
     auth = {
       apiKey: env['TRAV_RELAY_API_KEY']!.trim(),

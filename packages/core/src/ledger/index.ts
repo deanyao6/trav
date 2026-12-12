@@ -9,6 +9,8 @@
  * - `settle.ts`   settle, incrementalTransfers
  * - `family.ts`   minor-share folding + family tab (T-058): minorFolding,
  *                 foldShares, foldLedgerEntries, spendByCategory, tripLedger
+ * - `style.ts`    split style (T-226): splitStyleOf, isFamilyPot, withSplitStyle
+ * - `pot.ts`      the one-pot summary (T-226): potSummary
  */
 export type { SplitContext } from './context.js';
 export { contextFor } from './context.js';
@@ -32,3 +34,6 @@ export {
   spendByCategory,
   tripLedger,
 } from './family.js';
+export type { PotBudget, PotSummary, PotSummaryInput } from './pot.js';
+export { potSummary } from './pot.js';
+export { isFamilyPot, splitStyleOf, withSplitStyle } from './style.js';

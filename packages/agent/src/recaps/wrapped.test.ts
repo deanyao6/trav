@@ -671,7 +671,12 @@ describe('Turks and Caicos Wrapped: family tab, the minor, photos of a minor', (
     expect(hers.every((a) => !a.nightlifeAdjacent)).toBe(true);
     expect(m.text).toContain("Lily's pick: Lily");
     expect(m.text).not.toMatch(/night|nightcap|bar\b|latest receipt/i);
-    expect(m.text.split('\n')[1]).toMatch(/^8 days · \$[\d,.]+ on the family tab$/);
+    // T-226: one pot: the total, the daily average, categories and the budget; no settle line.
+    expect(m.text.split('\n')[1]).toMatch(
+      /^8 days · \$[\d,.]+ on the family tab · about \$[\d,]+ a day$/,
+    );
+    expect(m.text).toMatch(/^\$[\d,]+ under the \$6,000 budget$/m);
+    expect(m.text).not.toMatch(/settle|owes?\b|→|transfer/i);
     expect(m.card.finalSettle.transfers).toEqual([]);
     const members = stores.group.members.listByGroup(TCI.group.groupId);
     expect(voiceViolations(m, members, TCI.trip)).toEqual([]);
@@ -703,7 +708,10 @@ describe('Turks and Caicos Wrapped: family tab, the minor, photos of a minor', (
       const m = r.render.message;
       expect(m.text).not.toMatch(/drinks/);
       expect(JSON.stringify(m.card.stats)).not.toMatch(/drinks/);
-      expect(m.card.stats.some((s) => s.label.endsWith('the top category'))).toBe(true);
+      // T-226: a family pot names its categories on their own line (drinks
+      // folded into "other"), so the top-category stat is only on a split trip.
+      expect(m.card.stats.some((s) => s.label.endsWith('the top category'))).toBe(!familyTab);
+      if (familyTab) expect(m.text).toMatch(/^other \$5,404 · /m);
     }
   });
 

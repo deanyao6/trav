@@ -85,7 +85,17 @@ export interface RelayAuth {
 /** Where a send goes: a group chat by the vendor's chat id, or one person by address. */
 export type RelayChatRef =
   | { readonly kind: 'group'; readonly chatId: string }
-  | { readonly kind: 'dm'; readonly address: string };
+  | {
+      readonly kind: 'dm';
+      readonly address: string;
+      /**
+       * The vendor's own id for this one-to-one thread, when one was seen
+       * (BlueBubbles: the exact chat guid of the member's last inbound DM,
+       * `iMessage;-;…` or `any;-;…`, T-229 r2). A vendor module uses it only
+       * if it names this same address; otherwise it builds its own.
+       */
+      readonly vendorChatId?: string;
+    };
 
 /** The six classic iMessage tapbacks. */
 export type TapbackName = 'love' | 'like' | 'dislike' | 'laugh' | 'emphasize' | 'question';
@@ -101,6 +111,8 @@ export interface RelayMedia {
   readonly fileName?: string;
   /** The bytes, base64, only on an outbound image for an upload vendor (BlueBubbles). */
   readonly base64?: string;
+  /** Inbound: the vendor's own id for this attachment (dedupe across a message's updates). */
+  readonly vendorId?: string;
 }
 
 export type RelaySend =
@@ -148,6 +160,12 @@ export type RelayInbound =
        * The core sets `platformMention` when Trav's line is among them.
        */
       readonly mentionedAddresses?: readonly string[];
+      /**
+       * T-229 r2: a later report of a message already seen (BlueBubbles
+       * `updated-message`). The core never delivers its text again; it only
+       * passes on attachments the first report lacked, once.
+       */
+      readonly update?: true;
     }
   | {
       readonly kind: 'reaction';

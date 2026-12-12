@@ -237,8 +237,15 @@ describe('no live relay call unless TRAV_RELAY_LIVE=1 and a key are both set', (
     };
     for (const r of roots) walk(r);
     // http.ts imports node:http for the local receiver only (it never makes requests).
+    // The fake BlueBubbles server (tests only, `@trav/adapters/testing`) listens; it never asks.
     expect(offenders.filter((p) => !p.endsWith('http.ts'))).toEqual([]);
     const httpSrc = readFileSync(join(here, 'http.ts'), 'utf8');
     expect(httpSrc).not.toMatch(/\brequest\s*\(|\bget\s*\(|fetch\s*\(/);
+    const fakeSrc = readFileSync(
+      join(here, '..', '..', 'testing', 'fakeBlueBubblesServer.ts'),
+      'utf8',
+    );
+    expect(fakeSrc).not.toMatch(/\bhttps?\.(?:request|get)\s*\(|\bfetch\s*\(|from 'node:https'/);
+    expect(fakeSrc).toMatch(/server\.listen\(0, '127\.0\.0\.1'/);
   });
 });
