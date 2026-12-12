@@ -282,7 +282,14 @@ export type LiveGetResult =
       readonly head?: Buffer;
     };
 
-export type LiveGet = (url: string) => Promise<LiveGetResult>;
+/**
+ * `timeoutMs`: this request's own limit, when shorter than the getter's
+ * (T-229 r4: what is left of a download's budget).
+ */
+export type LiveGet = (
+  url: string,
+  opts?: { readonly timeoutMs?: number },
+) => Promise<LiveGetResult>;
 
 /** The part of `fetch` a download uses (a streamed body). */
 export type DownloadFetchLike = (
@@ -332,7 +339,8 @@ export function createLiveGet(options: LiveGetOptions): LiveGet {
   const maxBytes = Math.max(1, Math.floor(options.maxBytes));
   const timeoutMs = options.timeoutMs ?? LIVE_GET_TIMEOUT_MS;
   const f = options.fetch ?? (globalThis.fetch as unknown as DownloadFetchLike);
-  return async (raw) => {
+  return async (raw, opts) => {
+    const limitMs = Math.max(1, Math.min(timeoutMs, opts?.timeoutMs ?? timeoutMs));
     let url: URL;
     try {
       url = new URL(raw);
@@ -354,7 +362,7 @@ export function createLiveGet(options: LiveGetOptions): LiveGet {
       timedOut = true;
       controller.abort();
       expire(new Error('timeout'));
-    }, timeoutMs);
+    }, limitMs);
     timer.unref?.();
     const within = <T>(p: Promise<T>): Promise<T> => Promise.race([p, expired]);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;

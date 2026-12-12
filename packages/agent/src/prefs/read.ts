@@ -141,7 +141,7 @@ const NEG_TAIL =
   /\s+(?:not so much|no thanks|nope|are a no|is a no|please no|aren't for me|isn't for me|not for me)$/u;
 
 const FILLER =
-  /^(?:the|a|an|some|any|good|great|nice|lots of|lot of|a lot of|plenty of|more|really|very|so|much|stuff like|things like|stuff|things|to|going to|go to|seeing|see|doing|do|visiting|visit|being|be|having|have|getting|get|eating|eat|trying|try|exploring|explore)\s+/u;
+  /^(?:oh|ooh|ah|hmm|um|uh|the|a|an|some|any|good|great|nice|lots of|lot of|a lot of|plenty of|more|really|very|so|much|stuff like|things like|stuff|things|to|going to|go to|seeing|see|doing|do|visiting|visit|being|be|having|have|getting|get|eating|eat|trying|try|exploring|explore)\s+/u;
 const NOISE =
   /\b(?:i think|i guess|tbh|honestly|probably|maybe|kinda|kind of|sort of|lol|haha)\b/gu;
 
@@ -174,6 +174,10 @@ export const REQUEST_START =
 /** Wanting a thing ("i want a watch") is a taste only when the thing is plainly a trip taste. */
 const WISH_LEAD = /\b(?:wanna|want|need)\s*$/u;
 
+/** Sounds and fillers said on their own ("oh", "hmm", "ok"), and their run together ("oh well"). */
+const INTERJECTION =
+  /^(?:(?:oh|ooh|ohh|ah|ahh|aah|eh|uh|um|umm|hmm|hm|mm|well|so|ok|okay|yeah|yes|yep|yup|nah|lol|haha|ha|wow|right|anyway|also|plus)\s*)+$/u;
+
 /** A short, tag-proof item, or undefined when nothing trip-shaped is left. */
 export function cleanItem(raw: string): string | undefined {
   // A link, a tag or anything the injection screen flags is never an item.
@@ -198,6 +202,8 @@ export function cleanItem(raw: string): string | undefined {
   if (detectInjection(t).length > 0) return undefined;
   if (/^(?:it|that|this|them|stuff|things|everything|anything|whatever|all|none|nothing)$/u.test(t))
     return undefined;
+  // "oh and no early starts": an interjection is never a taste (T-230 r4).
+  if (INTERJECTION.test(t)) return undefined;
   return t;
 }
 
@@ -411,6 +417,12 @@ export function readPrefsRules(
       const paceHit = PACE.find(([re]) => re.test(bare));
       if (paceHit !== undefined && !saidNo) {
         pace = paceHit[1];
+        anchored = true;
+        continue;
+      }
+      // "no early starts", "not packed": a no to a full day is a slow pace (T-230 r4).
+      if (paceHit?.[1] === 'packed' && saidNo) {
+        pace = 'slow';
         anchored = true;
         continue;
       }

@@ -13,7 +13,9 @@
  * group rosters where the vendor has no membership events. It answers as soon
  * as the delivery is accepted; the events then reach `onEvent` handlers one
  * at a time, in order within each chat (`delivered` resolves when they have).
- * A photo still downloading holds back only its own chat (T-229 r2).
+ * A photo still downloading holds back only its own chat (T-229 r2), and that
+ * for about 3 s at most: later text then goes ahead and the photo follows
+ * once its download settles (T-229 r4).
  *
  * Outbound: the group and DM lanes keep the simulator's refusals (D-009: a
  * DM-only card never goes to the group, a ticket only to its holder). There
@@ -102,6 +104,17 @@ export const RELAY_MEMORY_CAP = 10_000;
  * the queue's last try ends in a degraded success, never a "never sent".
  */
 export const RELAY_PART_TRIES = 3;
+/**
+ * How long a photo still downloading holds back its chat (T-229 r4): about
+ * the first try plus the 1 s retry. Later text never waits longer than this.
+ */
+export const RELAY_MEDIA_HOLD_MS = 3_000;
+/**
+ * `updated-message` reports (read and delivery receipts carry the attachment
+ * list too) that may retry a photo that never came through, in total; after
+ * that the photo is done (T-229 r4).
+ */
+export const RELAY_UNAVAILABLE_UPDATE_RETRIES = 2;
 /** "trav" as a word ("@trav", "trav,"), never inside one (Travis, travel). */
 const TRAV_WORD = /(?<![\p{L}\p{N}_])@?trav(?![\p{L}\p{N}_])/iu;
 /** Trav messages per conversation remembered for matching an iOS `Liked “…”` text. */
@@ -178,6 +191,7 @@ export interface RelayDiagnostic {
     | 'echo'
     | 'ignored'
     | 'attachment_dropped'
+    | 'attachment_waiting'
     | 'image_skipped'
     | 'send_retry'
     | 'send_failed'
@@ -237,6 +251,11 @@ export interface RelayChannelOptions {
   readonly retry?: RelayRetryOptions;
   /** Backoff wait. Default: a real (unref'd) timer. Tests pass an instant one. */
   readonly sleep?: (ms: number) => Promise<void>;
+  /**
+   * Longest a photo still downloading holds back the later events of its chat
+   * (T-229 r4). Default `RELAY_MEDIA_HOLD_MS`. A real timer (tests use fake timers).
+   */
+  readonly mediaHoldMs?: number;
   readonly onDiagnostic?: (d: RelayDiagnostic) => void;
 }
 
@@ -346,6 +365,16 @@ const realSleep = (ms: number): Promise<void> =>
     const t = setTimeout(resolve, Math.max(0, ms));
     t.unref?.();
   });
+
+/** A real timer that can be called off (so a settled download leaves nothing pending). */
+function holdTimer(ms: number): { readonly expired: Promise<void>; cancel(): void } {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<void>((resolve) => {
+    t = setTimeout(resolve, ms);
+    t.unref?.();
+  });
+  return { expired, cancel: () => clearTimeout(t) };
+}
 
 export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
   const { vendor, transport, auth, clock } = options;
@@ -538,26 +567,51 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
    * Each conversation is its own lane: an event reaches the handlers only
    * after the ones before it in the same chat, and handlers never run two at
    * a time (`serial`). A photo still downloading (a live line retries a file
-   * the server doesn't have ready yet, T-229 r2) holds back only its own
-   * chat; another chat's messages go ahead of it.
+   * the server doesn't have ready yet, T-229 r2) holds back its own chat for
+   * at most `mediaHoldMs` from when its download started (T-229 r4: the first
+   * try and the 1 s retry); after that the chat goes on in order without it,
+   * and the photo's message is delivered once its download settles, as it
+   * was (with its words, which have not gone out; a late photo of an
+   * `updated-message` stays an attachments-only follow-up). Another chat's
+   * messages never wait on it.
    */
   const lanes = new Map<ConversationId, Promise<void>>();
+  const mediaHoldMs = Math.max(0, options.mediaHoldMs ?? RELAY_MEDIA_HOLD_MS);
   function dispatch(events: readonly InboundEvent[]): Promise<void> {
     const done: Promise<void>[] = [];
     for (const raw of events) {
       const key = raw.conversationId;
       // Downloads start now, in parallel; delivery keeps each chat's order.
       const ready = withResolvedMedia(raw);
+      const deliver = (event: InboundEvent | undefined): Promise<void> | undefined =>
+        event === undefined ? undefined : serial(() => toHandlers(event));
+      const downloading =
+        raw.type === 'message' &&
+        raw.attachments.length > 0 &&
+        options.resolveInboundMedia !== undefined;
+      const hold = downloading ? holdTimer(mediaHoldMs) : undefined;
+      if (hold !== undefined) void ready.finally(hold.cancel).catch(() => undefined);
+      let late: Promise<void> = Promise.resolve();
       const prev = lanes.get(key) ?? Promise.resolve();
       const run = prev
-        .then(() => ready)
-        .then((event) => (event === undefined ? undefined : serial(() => toHandlers(event))))
+        .then(async () => {
+          if (hold === undefined) return deliver(await ready);
+          const first = await Promise.race([
+            ready.then((event) => ({ event })),
+            hold.expired.then(() => undefined),
+          ]);
+          if (first !== undefined) return deliver(first.event);
+          // Still downloading: the chat goes on; the photo follows when it settles.
+          diag('attachment_waiting', 'still downloading; chat released');
+          late = ready.then(deliver).catch(() => undefined);
+          return undefined;
+        })
         .catch(() => undefined);
       lanes.set(key, run);
       void run.then(() => {
         if (lanes.get(key) === run) lanes.delete(key);
       });
-      done.push(run);
+      done.push(run.then(() => late));
     }
     return Promise.all(done).then(() => undefined);
   }
@@ -654,7 +708,25 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
     }
     // New attachments, and ones whose download never came through (a photo
     // the server finished transferring after the member was told): read once.
-    const fresh = item.media.filter((m) => !mediaClaimed(mediaKey(item.vendorMessageId, m)));
+    // One that never came through is retried from updates at most
+    // `RELAY_UNAVAILABLE_UPDATE_RETRIES` times in all (read and delivery
+    // receipts repeat the attachment list), then it is done (T-229 r4). The
+    // counts live in the seen store, so a restart does not reset them.
+    const fresh = item.media.filter((m) => {
+      const key = mediaKey(item.vendorMessageId, m);
+      if (mediaClaimed(key)) return false;
+      if (!seen.has(`${vendor.id}:u:${key}`)) return true;
+      let n = 1;
+      while (n <= RELAY_UNAVAILABLE_UPDATE_RETRIES && seen.has(`${vendor.id}:r${String(n)}:${key}`))
+        n += 1;
+      if (n > RELAY_UNAVAILABLE_UPDATE_RETRIES) {
+        firstSighting(key);
+        diag('attachment_dropped', 'unavailable; retries used up');
+        return false;
+      }
+      firstSighting(`r${String(n)}:${key}`);
+      return true;
+    });
     if (fresh.length === 0) {
       diag('ignored', 'update without new attachments');
       return none;

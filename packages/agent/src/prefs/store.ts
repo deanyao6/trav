@@ -33,6 +33,13 @@ export interface StoredPrefs {
   readonly words: readonly string[];
   /** Items the member said in the group thread: public, may be credited to them there. */
   readonly groupSaid: readonly string[];
+  /**
+   * The pace and budget feel as said in the group thread, while the stored
+   * one still matches (T-230 r4). Any other stored pace or budget came by DM
+   * (or a seed) and is private, like a private item.
+   */
+  readonly saidPace?: Pace;
+  readonly saidBudget?: BudgetFeel;
   readonly source: 'dm' | 'group' | 'seed';
   readonly updatedAt: IsoDateTime;
 }
@@ -78,11 +85,15 @@ function asStored(v: unknown): StoredPrefs | undefined {
   if (isPace(rr['pace'])) read.pace = rr['pace'];
   if (isBudget(rr['budget'])) read.budget = rr['budget'];
   const source = o['source'];
+  const saidPace = o['saidPace'];
+  const saidBudget = o['saidBudget'];
   return {
     v: 1,
     read,
     words: strings(o['words']),
     groupSaid: strings(o['groupSaid']),
+    ...(isPace(saidPace) && saidPace === read.pace ? { saidPace } : {}),
+    ...(isBudget(saidBudget) && saidBudget === read.budget ? { saidBudget } : {}),
     source: source === 'group' || source === 'seed' ? source : 'dm',
     updatedAt: typeof o['updatedAt'] === 'string' ? o['updatedAt'] : '',
   };
@@ -134,6 +145,20 @@ export function savePrefs(
   const keptSaid = (base?.groupSaid ?? []).filter(
     (s) => read.likes.includes(s) || read.dislikes.includes(s) || read.dietary.includes(s),
   );
+  // Said in the group now, or said there before and not changed since (T-230 r4).
+  const inGroup = input.lane === 'group';
+  const saidPace =
+    inGroup && input.read.pace !== undefined
+      ? input.read.pace
+      : base?.saidPace !== undefined && base.saidPace === read.pace
+        ? base.saidPace
+        : undefined;
+  const saidBudget =
+    inGroup && input.read.budget !== undefined
+      ? input.read.budget
+      : base?.saidBudget !== undefined && base.saidBudget === read.budget
+        ? base.saidBudget
+        : undefined;
   const words = [...(base?.words ?? []), input.words.trim().slice(0, WORDS_MAX_CHARS)]
     .filter((w) => w.length > 0)
     .slice(-WORDS_KEPT);
@@ -141,7 +166,9 @@ export function savePrefs(
     v: 1,
     read,
     words,
-    groupSaid: input.lane === 'group' ? [...new Set([...keptSaid, ...said])] : keptSaid,
+    groupSaid: inGroup ? [...new Set([...keptSaid, ...said])] : keptSaid,
+    ...(saidPace !== undefined ? { saidPace } : {}),
+    ...(saidBudget !== undefined ? { saidBudget } : {}),
     source: input.lane,
     updatedAt: input.now,
   };

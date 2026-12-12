@@ -29,7 +29,7 @@ export interface Blend {
   readonly readers: number;
   /** Going members with any preferences stored. */
   readonly contributors: number;
-  /** Going members with at least one item they did not say in the group. */
+  /** Going members with anything stored they did not say in the group (`hasPrivatePart`). */
   readonly privateContributors: number;
   readonly likes: readonly string[];
   readonly dislikes: readonly string[];
@@ -48,6 +48,18 @@ export interface Blend {
 }
 
 export const BLEND_BUDGET_MIN_GOING = 3;
+
+/**
+ * Anything in the record that was not said in the group thread: an item, or
+ * a pace or budget feel told by DM or seeded (T-230 r4: a private answer that
+ * is only "slow mornings" is as private as "hate museums").
+ */
+export function hasPrivatePart(p: StoredPrefs): boolean {
+  const r = p.read;
+  if ([...r.likes, ...r.dislikes, ...r.dietary].some((i) => !p.groupSaid.includes(i))) return true;
+  if (r.pace !== undefined && r.pace !== p.saidPace) return true;
+  return r.budget !== undefined && r.budget !== p.saidBudget;
+}
 
 /**
  * Shared items first; then everyone's first pick before anyone's second
@@ -91,10 +103,7 @@ export function blendPrefs(
   const withPrefs = inputs.filter(
     (x): x is { memberId: MemberId; prefs: StoredPrefs } => x.prefs !== undefined,
   );
-  const privateContributors = withPrefs.filter((x) => {
-    const r = x.prefs.read;
-    return [...r.likes, ...r.dislikes, ...r.dietary].some((i) => !x.prefs.groupSaid.includes(i));
-  }).length;
+  const privateContributors = withPrefs.filter((x) => hasPrivatePart(x.prefs)).length;
   const dislikes = ranked(withPrefs.map((x) => x.prefs.read.dislikes)).slice(0, LIST_MAX);
   const likes = ranked(withPrefs.map((x) => x.prefs.read.likes))
     .filter((l) => !dislikes.includes(l))
@@ -173,23 +182,46 @@ export function publicPart(b: Blend): Blend {
   };
 }
 
+/** A private pace as what to do with the day (`mixed`: nothing to adjust). */
+const DAY_SHAPE: Readonly<Record<Pace, string | undefined>> = {
+  slow: 'fewer plans, nothing early',
+  mixed: undefined,
+  packed: 'more in a day',
+};
+
 /** Group-safe JSON for the model's context (`withExtra`): short phrases, no names, no ids. */
 export function blendForModel(b: Blend): Readonly<Record<string, unknown>> {
   if (soleSource(b)) {
-    // Private answers someone could recover: a lean to fit picks to, never a list to repeat.
+    // Private answers someone could recover: a lean to fit picks to, never a
+    // list to repeat. Only positive tastes in the lean; hard no's are a
+    // separate "just don't suggest it" (a "not museums" is the line most
+    // likely to be echoed), and the pace is a day shape, not a label (T-230 r4).
     const lean = [
       ...b.likes.filter((x) => !b.said.likes.includes(x)).slice(0, 5),
-      ...b.dislikes
-        .filter((x) => !b.said.dislikes.includes(x))
-        .slice(0, 3)
-        .map((d) => `not ${d}`),
-      ...(b.pace !== undefined ? [`${b.pace} pace`] : []),
       ...b.dietary.filter((x) => !b.said.dietary.includes(x)).slice(0, 3),
     ].join('; ');
+    const avoid = b.dislikes.filter((x) => !b.said.dislikes.includes(x)).slice(0, 3);
+    const shape = b.pace === undefined ? undefined : DAY_SHAPE[b.pace];
     const said = b.said.likes.length + b.said.dislikes.length + b.said.dietary.length > 0;
     return {
       note: 'private tastes told to trav in DMs: let them shape your picks quietly. never list them back, quote them or hint that anyone said them, never say or guess whose they are',
       quiet_lean: lean,
+      ...(avoid.length > 0
+        ? {
+            avoid_quietly: {
+              note: "simply don't suggest these. never mention avoiding or skipping them, or that anything was left out",
+              things: avoid,
+            },
+          }
+        : {}),
+      ...(shape !== undefined
+        ? {
+            day_shape: {
+              note: 'how full to make the days. never describe or name the pace',
+              shape,
+            },
+          }
+        : {}),
       ...(said
         ? {
             said_in_group: {
