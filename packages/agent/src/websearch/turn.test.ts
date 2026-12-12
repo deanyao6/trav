@@ -26,6 +26,7 @@ import { harness, offlineModel } from '../runtime.testkit.js';
 import type { WebSearchConfig, WebSearchEvent } from './index.js';
 import {
   COULDNT_CHECK_LIVE_TEXT,
+  WEB_SEARCH_HELD_BACK_LINE,
   WEB_SEARCH_OFF,
   WEB_SEARCH_TURN_FAILED_TEXT,
   webSearchesToday,
@@ -568,6 +569,24 @@ describe('web search through the agent loop (T-233)', () => {
       expect(hasWebTool(p)).toBe(false);
       expect(JSON.stringify(p)).not.toContain(WEB_SEARCH_SECTION);
     }
+  });
+
+  it('r3 flaw 1: a mixed message runs with write tools and the held-back line, no search', async () => {
+    const l = live(() => text("logged. ask me what's on by itself and i'll check live"));
+    const h = setup(l, config(l.dir));
+    await h.say('h_dean', "@trav dinner was 64, what's on tonight");
+    expect(l.chats).toHaveLength(1);
+    const chat = l.chats[0]!;
+    expect(hasWebTool(chat)).toBe(false);
+    expect(chat.system).toContain(WEB_SEARCH_HELD_BACK_LINE);
+    expect(chat.system).not.toContain(WEB_SEARCH_SECTION);
+    expect(toolNames(chat)).toContain('log_expense');
+    for (const p of l.all) expect(hasWebTool(p)).toBe(false);
+    // a turn that is neither a search nor mixed never gets the line
+    const l2 = live(() => text('got it'));
+    const h2 = setup(l2, config(l2.dir));
+    await h2.say('h_dean', '@trav remember dad hates fish');
+    for (const p of l2.all) expect(JSON.stringify(p)).not.toContain(WEB_SEARCH_HELD_BACK_LINE);
   });
 
   it('switch off: the requests are byte-for-byte the ones without the feature', async () => {

@@ -347,7 +347,9 @@ import {
   recordWebSearches,
   suggestionModelOptions,
   webSearchAskKind,
+  webSearchHeldBack,
   webSearchRequest,
+  withWebSearchHeldBackPrompt,
   WEB_SEARCH_OFF,
   WEB_SEARCH_TURN_FAILED_TEXT,
   type AfterWebSearch,
@@ -2293,6 +2295,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       bookingReader === undefined &&
       webSearchAskKind(text) !== undefined &&
       suggestionModelOptions(webCtx) !== undefined;
+    // r3: search is on, but this message also logs or changes something, so
+    // the normal turn runs with its write tools and says to ask on its own.
+    const webHeldBack =
+      !webTurn &&
+      webCfg.enabled &&
+      model.mode === 'live' &&
+      r.lane === 'group' &&
+      reason !== 'reply_window' &&
+      bookingReader === undefined &&
+      webSearchHeldBack(text);
     let webUsed = 0;
     let webDone: AfterWebSearch | undefined;
     let webFailed = false;
@@ -2339,7 +2351,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         });
     };
     const ask = async (base: CompletionRequest): Promise<CompletionResponse> => {
-      if (!webTurn) return bookingReader?.complete?.(base) ?? (await model.complete(base));
+      if (!webTurn) {
+        const req = webHeldBack
+          ? { ...base, system: withWebSearchHeldBackPrompt(base.system) }
+          : base;
+        return bookingReader?.complete?.(req) ?? (await model.complete(req));
+      }
       const ws = suggestionModelOptions({ ...webCtx, usedThisTurn: webUsed });
       // Without the web tool (searches used up, day cap reached, the retry
       // below), the live client sends earlier server blocks as plain text
