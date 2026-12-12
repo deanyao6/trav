@@ -18,6 +18,14 @@ export const TURN_FAILED_TEXT =
 export const BUDGET_OUT_TEXT =
   "i've hit my usage limit, so i'm going quiet for now. no charge went through\neverything logged so far is saved. i'll be back once the limit is raised";
 
+/**
+ * T-228 r3: the model API refused Trav's key or model id (401, 403, 404). A
+ * setup fault: retrying won't help, so no "try again". Once per chat lane per
+ * process, like `BUDGET_OUT_TEXT`; the server logs it at error level.
+ */
+export const MODEL_MISCONFIGURED_TEXT =
+  "i can't reach my model because of a setup problem on my end, so i'm going quiet for now. no charge went through\neverything logged so far is saved. i'll be back once it's fixed";
+
 /** Same shape, for a turn that failed AFTER `booking.completed` was written: money did move. */
 export const TURN_FAILED_AFTER_PURCHASE_TEXT =
   "something went wrong on my end after the purchase. the charge went through and the booking stands\n@ me in a minute and i'll sort out the receipt and tickets";

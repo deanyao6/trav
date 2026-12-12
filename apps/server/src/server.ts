@@ -231,15 +231,13 @@ export function createTravServer(options: TravServerOptions): TravServer {
   if (created.length > 0) log.info('groups.provisioned', { count: created.length });
   // T-231: every listed handle of a provisioned member is that member.
   const aliases = createAliasDirectory(stores, options.groups ?? []);
-  for (const orphan of aliases.orphanedNewcomers) {
-    // A setup that never finished, under a handle that is now someone's alias.
-    stores.private.deletePartition(orphan.memberId);
-    stores.group.members.remove(orphan.memberId);
-  }
-  if (aliases.orphanedNewcomers.length > 0 || aliases.conflicts > 0) {
-    log.warn('aliases.merged', {
-      count: aliases.orphanedNewcomers.length,
-      ignored: aliases.conflicts,
+  // (A setup that never finished, under a handle that is now someone's alias,
+  // is removed once the runtime exists, with its `member.left` audit row.)
+  if (aliases.unlistedSenderIds.length > 0) {
+    // r3 #5: ids only. Their DMs go to a listed handle; see docs/MACMINI.md.
+    log.warn('aliases.unlisted_sender', {
+      count: aliases.unlistedSenderIds.length,
+      detail: aliases.unlistedSenderIds.join(','),
     });
   }
 
@@ -248,6 +246,22 @@ export function createTravServer(options: TravServerOptions): TravServer {
     aliases.preferredAddress(memberId),
   );
   const optOuts = createOptOutList(stores);
+  // r3 #6: a STOP sent from a handle before it was listed is keyed by that
+  // handle; the member is now one address (their senderId), so it moves there.
+  let carried = 0;
+  for (const spec of options.groups ?? []) {
+    for (const pm of spec.members) {
+      const member = stores.group.members.get(pm.memberId);
+      if (member === undefined) continue;
+      for (const a of aliases.aliasesOf(member.memberId)) {
+        if (a === member.senderId || !optOuts.has(a)) continue;
+        if (!optOuts.has(member.senderId)) optOuts.add(member.senderId, clock.now());
+        optOuts.remove(a);
+        carried += 1;
+      }
+    }
+  }
+  if (carried > 0) log.info('optout.carried', { count: carried });
   const relayEnv = serverRelayEnv(options.env, demo);
   const mock =
     options.mockRelay?.(relayState.chats()) ??
@@ -355,6 +369,17 @@ export function createTravServer(options: TravServerOptions): TravServer {
       return m !== undefined && optOuts.has(m.senderId);
     },
   });
+
+  // T-231: a setup that never finished, under a handle that is now someone's
+  // listed alias, is removed (r3 #10: through the runtime, so it is audited
+  // `member.left` like any other removal and its setup DM job is cancelled).
+  let merged = 0;
+  for (const orphan of aliases.orphanedNewcomers) {
+    if (runtime.agent.removePendingNewcomer(orphan.memberId, 'alias_listed')) merged += 1;
+  }
+  if (merged > 0 || aliases.conflicts > 0) {
+    log.warn('aliases.merged', { count: merged, ignored: aliases.conflicts });
+  }
 
   const queue = createSerialQueue();
   let tail: Promise<unknown> = Promise.resolve();
@@ -512,7 +537,13 @@ export function createTravServer(options: TravServerOptions): TravServer {
         : undefined;
     });
     if (canon.event === undefined) {
-      log.info('inbound.ignored', { reason: canon.dropped ?? 'alias', type: raw.type });
+      if (canon.dropped === 'roster_unavailable') {
+        // r3 #7: the chat's roster couldn't be read, so a member with several
+        // handles is kept rather than marked left on a guess.
+        log.warn('member_left.unverified', { groupId: chat?.groupId ?? null });
+      } else {
+        log.info('inbound.ignored', { reason: canon.dropped ?? 'alias', type: raw.type });
+      }
       return;
     }
     const event = canon.event;
@@ -551,6 +582,15 @@ export function createTravServer(options: TravServerOptions): TravServer {
   function logFault(result: TurnResult): void {
     if (result.note === 'error:spend_unavailable') {
       log.error('spend.unavailable', { note: result.note });
+    }
+    // T-228 r3: a refused key or model id (401, 403, 404). Status and kind
+    // only: the key, the model id and the API's message are never logged.
+    const config = /^error:model_misconfigured(?::(\d{3}))?$/.exec(result.note);
+    if (config !== null) {
+      log.error('model.misconfigured', {
+        kind: 'config',
+        status: config[1] !== undefined ? Number(config[1]) : null,
+      });
     }
   }
 

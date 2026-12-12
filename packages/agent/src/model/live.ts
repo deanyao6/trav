@@ -152,9 +152,13 @@ function addUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
  *   won't help: Trav says it's out of budget, the same as its own guard.
  * - `transient`: 408, 409 (lock), 429 `rate_limit_error`, any 5xx including
  *   529 `overloaded_error` and 504 `timeout_error`, or no response at all.
- * - `other`: everything else (401 bad key, 400 bad request, 403, 404).
+ * - `config`: 401 `authentication_error` (bad or revoked key), 403
+ *   `permission_error` (the key can't use this model or workspace), 404
+ *   `not_found_error` (a wrong `TRAV_MODEL` id). A setup fault: retrying
+ *   won't help (T-228 r3).
+ * - `other`: everything else (a plain 400 bad request).
  */
-export type ApiFailureKind = 'billing' | 'transient' | 'other';
+export type ApiFailureKind = 'billing' | 'transient' | 'config' | 'other';
 
 const SPEND_LIMIT_MESSAGE = /\b(?:usage|spend(?:ing)?) limits?\b|\bcredit balance\b/i;
 
@@ -184,6 +188,13 @@ export function classifyApiFailure(e: unknown): ApiFailureKind {
   ) {
     return 'transient';
   }
+  if (
+    type === 'authentication_error' ||
+    type === 'permission_error' ||
+    type === 'not_found_error'
+  ) {
+    return 'config';
+  }
   if (status === undefined) {
     // No HTTP response: a network failure or a timeout (APIConnectionError).
     return o.name === 'APIConnectionError' ||
@@ -193,28 +204,36 @@ export function classifyApiFailure(e: unknown): ApiFailureKind {
       : 'other';
   }
   if (status === 408 || status === 409 || status === 429 || status >= 500) return 'transient';
+  if (status === 401 || status === 403 || status === 404) return 'config';
   return 'other';
 }
 
 /** Error text with the key scrubbed and no response body; status + class name only. */
 function sanitizeError(e: unknown, apiKey: string): TravError {
-  const status =
+  const code =
     typeof e === 'object' && e !== null && 'status' in e && typeof e.status === 'number'
-      ? ` (status ${e.status})`
-      : '';
+      ? e.status
+      : undefined;
+  const status = code !== undefined ? ` (status ${code})` : '';
   const name = e instanceof Error ? e.name : 'error';
   const kind = classifyApiFailure(e);
   const msg =
     kind === 'billing'
       ? `live model call refused for billing or the Console spend limit: ${name}${status}`
-      : `live model call failed: ${name}${status}`;
+      : kind === 'config'
+        ? `live model call refused: check TRAV_ANTHROPIC_API_KEY and TRAV_MODEL: ${name}${status}`
+        : `live model call failed: ${name}${status}`;
   return new TravError(
     kind === 'billing'
       ? 'budget_exhausted'
       : kind === 'transient'
         ? 'model_unavailable'
-        : 'invariant_violation',
+        : kind === 'config'
+          ? 'model_misconfigured'
+          : 'invariant_violation',
     apiKey.length > 0 ? msg.split(apiKey).join('[redacted]') : msg,
+    // Status and kind only: never the body, the message or the key.
+    kind === 'config' && code !== undefined ? { status: code, kind } : undefined,
   );
 }
 

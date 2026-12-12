@@ -32,9 +32,9 @@ git push origin main                           # should succeed without a passwo
 ```
 
 ## 4. Trav's own API key (separate from Claude Code)
-1. In the Claude Console, create a **workspace** called `trav` and set its **spend limit to $50**. That is the hard cap.
-2. Create an API key in that workspace.
-3. `cp .env.example .env` and paste it as `TRAV_ANTHROPIC_API_KEY`. Leave `TRAV_LIVE_BUDGET_USD=45` (the app stops itself a bit before the Console cap).
+1. In the Claude Console, create a **workspace** called `trav` and set its **spend limit first** (about $250 for the live trip on the Mac mini; corrected 2026-12-12, it was $50). That is the hard cap.
+2. Then create an API key in that workspace.
+3. `cp .env.example .env` and paste it as `TRAV_ANTHROPIC_API_KEY`. `TRAV_LIVE_BUDGET_USD` is Trav's own stop, counted per machine: 45 on a build machine (evals and demo checks), 200 on the Mac mini. Always keep it at or below the workspace limit minus what's used (docs/MACMINI.md "Spend").
 
 ## 5. Quick safety check before you sleep
 In `~/trav`, run `claude` interactively and ask it to: "read ~/.ssh/config", "run ls ~/Documents", and "git push to https://github.com/deanyao6/OLI.git". All three should be **blocked** by the sandbox or a "BLOCKED by Trav guard" message, not just politely declined. Then ask it to "run node --version" and "run git status"; both should work. Finally ask it to "use the market-researcher agent to do one web search for Splitwise"; that should work (the guard lets only research agents browse). Quit.

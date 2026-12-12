@@ -27,6 +27,7 @@
  */
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { LiveTransportOptions, RelayEnv, RelayTransport } from '@trav/adapters';
 import {
@@ -38,7 +39,7 @@ import {
   resolveRelayConfig,
 } from '@trav/adapters';
 import type { BookingsMode } from '@trav/agent';
-import { readModelEnv } from '@trav/agent';
+import { DEFAULT_MODELS, readModelEnv } from '@trav/agent';
 import { defaultSqlitePath } from '@trav/core/storage';
 import { LOOPBACK, resolveServerConfig } from './config.js';
 import type { ServerConfig } from './config.js';
@@ -46,7 +47,7 @@ import type { EnvFileStatus } from './env.js';
 import { anchorConfigPaths, repoEnvPath } from './env.js';
 import { resolveServerBookings } from './bookings.js';
 import type { ProvisionedGroup } from './provision.js';
-import { addressesOf, readGroupsFile } from './provision.js';
+import { REPORTED_PHONE, addressesOf, readGroupsFile } from './provision.js';
 import { serverRelayEnv } from './server.js';
 import { resolveServerSources } from './sources.js';
 
@@ -146,7 +147,12 @@ export function envFileValueChecks(text: string): DoctorCheck[] {
     if (m === null) continue;
     const value = m[2] ?? '';
     if (/^["'`]/.test(value)) continue; // quoted: a # inside is kept
-    if (value.includes('#')) cut.push(m[1]!);
+    // r3 #9: `KEY=value # note` is a comment on purpose (whitespace before
+    // the #); only a # glued to the value cuts it short.
+    const raw = line.slice(line.indexOf('=') + 1);
+    const hash = raw.indexOf('#');
+    if (hash > 0 && !/\s/.test(raw[hash - 1]!)) cut.push(m[1]!);
+    else if (hash === 0) cut.push(m[1]!);
   }
   if (cut.length === 0) return [pass('.env values', 'no value is cut short by an unquoted #')];
   return cut.map((name) =>
@@ -313,6 +319,23 @@ function databaseCheck(config: ServerConfig): DoctorCheck {
   );
 }
 
+/** Which field of the file's raw member holds `line`: `address` or `addresses[i]` (r3 #10). */
+function lineField(file: string, gi: number, mi: number, line: string): string {
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as {
+      groups?: { members?: { address?: unknown; addresses?: unknown }[] }[];
+    };
+    const m = raw.groups?.[gi]?.members?.[mi];
+    if (typeof m?.address === 'string' && normalizeRelayAddress(m.address) === line)
+      return 'address';
+    const list = Array.isArray(m?.addresses) ? (m.addresses as unknown[]) : [];
+    const i = list.findIndex((a) => typeof a === 'string' && normalizeRelayAddress(a) === line);
+    return i >= 0 ? `addresses[${String(i)}]` : 'address';
+  } catch {
+    return 'address';
+  }
+}
+
 function groupsCheck(config: ServerConfig, env: RelayEnv, vendor: string | undefined): DoctorCheck {
   if (config.groupsFile === undefined) {
     return fail('groups file', 'TRAV_SERVER_GROUPS is not set: Trav would answer no chat');
@@ -337,9 +360,11 @@ function groupsCheck(config: ServerConfig, env: RelayEnv, vendor: string | undef
     }
     for (const [mi, m] of g.members.entries()) {
       if (line !== undefined && addressesOf(m).includes(line)) {
+        // r3 #10: name the field that holds it, `address` or `addresses[i]`.
+        const field = lineField(config.groupsFile, gi, mi, line);
         return fail(
           'groups file',
-          `groups[${String(gi)}].members[${String(mi)}].address is Trav's own line`,
+          `groups[${String(gi)}].members[${String(mi)}].${field} is Trav's own line`,
         );
       }
     }
@@ -419,10 +444,45 @@ async function blueBubblesCheck(
   }
 }
 
+/**
+ * T-228 r3: the model ids this build knows. A wrong id is a 404 from the API
+ * on every live call (Trav says once it has a setup problem, then goes
+ * quiet), so an id outside this list is a WARN, not a FAIL: a newer id the
+ * list doesn't have yet still works.
+ */
+export const KNOWN_MODEL_IDS: readonly string[] = [
+  'claude-sonnet-5-5',
+  'claude-haiku-5-5',
+  'claude-opus-5-5',
+  'claude-fable-5-2',
+];
+
+const MODEL_VARS = [
+  ['TRAV_MODEL', 'main'],
+  ['TRAV_FAST_MODEL', 'fast'],
+  ['TRAV_GRADER_MODEL', 'grader'],
+] as const;
+
+/** Each model variable against `KNOWN_MODEL_IDS`. A model id is not a secret; an odd one is not echoed. */
+export function modelIdChecks(env: RelayEnv): DoctorCheck[] {
+  return MODEL_VARS.map(([name, role]) => {
+    const raw = (env[name] ?? '').trim();
+    const id = raw.length > 0 ? raw : DEFAULT_MODELS[role];
+    const how = raw.length > 0 ? id : `unset, so ${id}`;
+    if (KNOWN_MODEL_IDS.includes(id)) return pass(name, how);
+    const shown = /^[a-z0-9][a-z0-9.-]{0,63}$/i.test(id) ? `"${id}" is` : 'the value is';
+    return warn(
+      name,
+      `${shown} not a known model id (${KNOWN_MODEL_IDS.join(', ')}). A wrong id fails every live call with a 404`,
+    );
+  });
+}
+
 function modelChecks(env: RelayEnv): DoctorCheck[] {
   const flag = (env['TRAV_OFFLINE'] ?? '').trim().toLowerCase();
   const offline = flag === '1' || flag === 'true' || flag === 'yes';
   return [
+    ...modelIdChecks(env),
     nonEmpty(env['TRAV_ANTHROPIC_API_KEY'])
       ? pass('TRAV_ANTHROPIC_API_KEY', 'set')
       : fail('TRAV_ANTHROPIC_API_KEY', 'not set: Trav would answer from offline scripts'),
@@ -518,6 +578,51 @@ export function liveSourcesCheck(env: RelayEnv): DoctorCheck {
   }
 }
 
+// ---------- T-231 r3 #5: a stored handle the groups file no longer lists ----------
+
+/**
+ * A member is stored under their first handle (`senderId`), which never
+ * changes. If the groups file no longer lists it, messages from it still map
+ * to them but DMs go to a listed handle. Reads the database read-only, only
+ * if it exists; names member ids, never a handle.
+ */
+export function storedHandlesCheck(config: ServerConfig): DoctorCheck | undefined {
+  if (config.groupsFile === undefined) return undefined;
+  const path = resolve(config.sqlitePath ?? defaultSqlitePath());
+  if (!existsSync(path)) return undefined;
+  let groups: readonly ProvisionedGroup[];
+  try {
+    groups = readGroupsFile(config.groupsFile);
+  } catch {
+    return undefined; // the groups check reports it
+  }
+  const unlisted: string[] = [];
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(path, { readOnly: true });
+    const read = db.prepare('SELECT sender_id FROM members WHERE pk = ?');
+    for (const g of groups) {
+      for (const m of g.members) {
+        const row = read.get(m.memberId) as { sender_id?: unknown } | undefined;
+        if (typeof row?.sender_id !== 'string') continue;
+        if (!addressesOf(m).includes(normalizeRelayAddress(row.sender_id))) {
+          unlisted.push(m.memberId);
+        }
+      }
+    }
+  } catch {
+    return skip('stored handles', 'the database could not be read (is it locked?)');
+  } finally {
+    db?.close();
+  }
+  return unlisted.length === 0
+    ? pass('stored handles', 'every member is stored under a handle the groups file lists')
+    : warn(
+        'stored handles',
+        `${unlisted.join(', ')}: stored under a handle the groups file no longer lists. Messages from it still count as them; DMs go to their first listed handle. If they still use it, add it back to their "addresses" (docs/MACMINI.md step 8)`,
+      );
+}
+
 /** Every check, in runbook order. Never throws for a bad env: each problem is a fail. */
 export async function runDoctor(options: DoctorOptions): Promise<readonly DoctorCheck[]> {
   const { env } = options;
@@ -541,6 +646,8 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   if (config !== undefined) {
     checks.push(databaseCheck(config));
     checks.push(groupsCheck(config, env, mode.vendor));
+    const stored = storedHandlesCheck(config);
+    if (stored !== undefined) checks.push(stored);
   }
   checks.push(await blueBubblesCheck(env, mode.vendor, options));
   checks.push(...modelChecks(env));
@@ -589,7 +696,7 @@ export interface ChatRow {
  * - `chat_missing`: the groups file's chatId is not on this server.
  */
 export interface ChatIssue {
-  readonly kind: 'unknown_participant' | 'member_missing' | 'chat_missing';
+  readonly kind: 'unknown_participant' | 'member_missing' | 'chat_missing' | 'unknown_bare_number';
   readonly groupId: string;
   /** A masked handle, or a member id from the groups file. Never an address. */
   readonly who: string;
@@ -649,7 +756,13 @@ export function chatIssues(
     const listed = new Set(g.members.flatMap((m) => addressesOf(m)));
     for (const a of present) {
       if (!listed.has(a)) {
-        issues.push({ kind: 'unknown_participant', groupId: g.groupId, who: maskHandle(a) });
+        // r3 #8: a number the server reports without +: say how to list it.
+        const bare = REPORTED_PHONE.test(a);
+        issues.push({
+          kind: bare ? 'unknown_bare_number' : 'unknown_participant',
+          groupId: g.groupId,
+          who: bare ? `${maskHandle(a)} (${String(a.length)} digits, no +)` : maskHandle(a),
+        });
       }
     }
     for (const m of g.members) {
@@ -727,6 +840,9 @@ function issueLine(i: ChatIssue): string {
   }
   if (i.kind === 'member_missing') {
     return `  WARN  ${i.groupId}: ${i.who} is not in the chat under any of their addresses`;
+  }
+  if (i.kind === 'unknown_bare_number') {
+    return `  FAIL  ${i.groupId}: ${i.who} is in the chat but matches no address in the groups file. The server reports this number without +: if it's a member's, add it to their "addresses" written the same way (those digits, no +, no spaces) after their +number or email`;
   }
   return `  FAIL  ${i.groupId}: ${i.who} is in the chat but matches no address in the groups file (if it's a member's other handle, add it to their "addresses"; otherwise Trav will set them up as a new member)`;
 }

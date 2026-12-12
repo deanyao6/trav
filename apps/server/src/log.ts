@@ -20,6 +20,8 @@ export type LogFields = Readonly<Record<string, LogValue>>;
 
 export const LOG_FIELDS: ReadonlySet<string> = new Set([
   'accepted',
+  // T-227, T-235: the switches the startup line names (on or off, fixture or none, mock or none).
+  'bookings',
   'count',
   'db',
   'demo',
@@ -27,10 +29,12 @@ export const LOG_FIELDS: ReadonlySet<string> = new Set([
   'detail',
   'duplicates',
   'env',
+  'fx',
   'groupId',
   'groups',
   'host',
   'ignored',
+  'imports',
   'jobs',
   'kind',
   'lane',

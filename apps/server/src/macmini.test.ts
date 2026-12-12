@@ -28,6 +28,7 @@ import {
   BARCELONA,
   BARCELONA_NOW,
   BUDGET_OUT_TEXT,
+  MODEL_MISCONFIGURED_TEXT,
   createModelClient,
   readModelEnv,
 } from '@trav/agent';
@@ -53,7 +54,13 @@ import {
   repoEnvPath,
 } from './env.js';
 import { createLogger } from './log.js';
-import { barcelonaAddresses, parseGroupsFile, readGroupsFile } from './provision.js';
+import {
+  barcelonaAddresses,
+  parseGroupsFile,
+  provisionGroups,
+  readGroupsFile,
+} from './provision.js';
+import { createSqliteStores } from '@trav/core/storage';
 import type { TravServer } from './server.js';
 import { createTravServer } from './server.js';
 
@@ -380,7 +387,10 @@ describe('T-228: pnpm server:doctor', () => {
         'TRAV_RELAY_API_KEY=abc#def123',
         'TRAV_RELAY_WEBHOOK_SECRET="quoted#is-fine"',
         "TRAV_RELAY_LINE='single#quoted'",
+        // r3 #9: a comment after whitespace is meant; a # glued to the value is not.
         'TRAV_SERVER_GROUPS=deploy/groups.lisbon.json # a trailing comment',
+        'TRAV_SERVER_DB=.trav/trav#2.sqlite',
+        'TRAV_RELAY_VENDOR=#bluebubbles',
         'export TRAV_ANTHROPIC_API_KEY=sk#zz',
         '',
       ].join('\n'),
@@ -391,7 +401,9 @@ describe('T-228: pnpm server:doctor', () => {
     expect(
       checks.filter((c) => c.name === 'TRAV_ANTHROPIC_API_KEY').map((c) => c.status),
     ).toContain('fail');
-    expect(byName(checks, 'TRAV_SERVER_GROUPS').status).toBe('warn');
+    expect(checks.some((c) => c.name === 'TRAV_SERVER_GROUPS' && c.status !== 'pass')).toBe(false);
+    expect(byName(checks, 'TRAV_SERVER_DB').status).toBe('warn');
+    expect(byName(checks, 'TRAV_RELAY_VENDOR').status).toBe('warn');
     expect(checks.some((c) => c.name === 'TRAV_RELAY_LINE' && c.status !== 'pass')).toBe(false);
     expect(checks.some((c) => c.name === '.env values')).toBe(false);
     const out = formatChecks(checks);
@@ -400,15 +412,48 @@ describe('T-228: pnpm server:doctor', () => {
     }
     // What Node really does with such a line (the reason for the check).
     const probe = join(m.dir, 'probe.env');
-    writeFileSync(probe, 'TRAV_T228_HASH_PROBE=abc#def\nTRAV_T228_HASH_PROBE_Q="abc#def"\n');
+    writeFileSync(
+      probe,
+      'TRAV_T228_HASH_PROBE=abc#def\nTRAV_T228_HASH_PROBE_Q="abc#def"\nTRAV_T228_HASH_PROBE_C=abc # note\n',
+    );
     try {
       process.loadEnvFile(probe);
       expect(process.env['TRAV_T228_HASH_PROBE']).toBe('abc');
       expect(process.env['TRAV_T228_HASH_PROBE_Q']).toBe('abc#def');
+      // r3 #9: a spaced comment loads the value as written before it.
+      expect(process.env['TRAV_T228_HASH_PROBE_C']).toBe('abc');
     } finally {
       delete process.env['TRAV_T228_HASH_PROBE'];
       delete process.env['TRAV_T228_HASH_PROBE_Q'];
+      delete process.env['TRAV_T228_HASH_PROBE_C'];
     }
+  });
+
+  it('T-231 r3 #5: a member stored under a handle the file no longer lists is a WARN (ids only)', async () => {
+    const m = mini();
+    // No database yet: no line at all.
+    expect((await doctor(m)).some((c) => c.name === 'stored handles')).toBe(false);
+    const clock = createSimulatedClock(BARCELONA_NOW);
+    const ids = createDeterministicIdGenerator('d');
+    mkdirSync(join(m.dir, '.trav'), { recursive: true });
+    const stores = createSqliteStores({
+      clock,
+      ids,
+      sqlitePath: join(m.dir, '.trav', 'trav.sqlite'),
+    });
+    provisionGroups(stores, parseGroupsFile(groupsJson()), clock.now());
+    stores.close();
+    expect(byName(await doctor(m), 'stored handles').status).toBe('pass');
+    // Dean's first handle is replaced in the file by another one.
+    writeFileSync(
+      m.env['TRAV_SERVER_GROUPS']!,
+      JSON.stringify(groupsJson({}, { address: 'dean.ipad@example.com' })),
+    );
+    const out = byName(await doctor(m), 'stored handles');
+    expect(out.status).toBe('warn');
+    expect(out.note).toMatch(/^mem_dean: stored under a handle the groups file no longer lists/);
+    expect(out.note).toContain('add it back to their "addresses"');
+    expect(formatChecks(await doctor(m))).not.toContain(DEAN);
   });
 
   it('the database check creates no directory', async () => {
@@ -471,7 +516,7 @@ describe('T-228: pnpm server:doctor', () => {
     expect(byName(badAddress, 'groups file')).toEqual({
       name: 'groups file',
       status: 'fail',
-      note: 'groups[0].members[0].address must be an E.164 number or an email',
+      note: 'groups[0].members[0].address must be a +international number (+ and the country code), an email, or a number exactly as pnpm server:doctor --chats reports it',
     });
     expect(formatChecks(badAddress)).not.toContain('5551234');
 
@@ -490,6 +535,14 @@ describe('T-228: pnpm server:doctor', () => {
     });
     expect(byName(self, 'groups file').note).toBe(
       "groups[0].members[0].address is Trav's own line",
+    );
+    // r3 #10: the field that holds it, when it is one of several handles.
+    const selfAlias = await doctor(m, {
+      ...m.env,
+      TRAV_SERVER_GROUPS: write(groupsJson({}, { addresses: ['+15555550101', LINE] })),
+    });
+    expect(byName(selfAlias, 'groups file').note).toBe(
+      "groups[0].members[0].addresses[1] is Trav's own line",
     );
 
     const missing = await doctor(m, {
@@ -539,6 +592,33 @@ describe('T-228: pnpm server:doctor', () => {
     expect(out.note).toMatch(/raise TRAV_LIVE_BUDGET_USD/);
     writeFileSync(join(m.dir, 'state', 'spend.json'), '{not json');
     expect(byName(await doctor(m), 'spend').note).toMatch(/malformed/);
+  });
+
+  it('T-228 r3: each model variable against the known ids; an unknown id is a WARN, unset is the default', async () => {
+    const m = mini();
+    const base = await doctor(m);
+    for (const name of ['TRAV_MODEL', 'TRAV_FAST_MODEL', 'TRAV_GRADER_MODEL']) {
+      expect(byName(base, name).status, name).toBe('pass');
+    }
+    expect(byName(base, 'TRAV_MODEL').note).toBe('unset, so claude-sonnet-5-5');
+    const set = await doctor(m, {
+      ...m.env,
+      TRAV_MODEL: 'claude-fable-5-2',
+      TRAV_FAST_MODEL: 'claude-haiku-5-4',
+      TRAV_GRADER_MODEL: 'not a model; rm -rf',
+    });
+    expect(byName(set, 'TRAV_MODEL')).toEqual({
+      name: 'TRAV_MODEL',
+      status: 'pass',
+      note: 'claude-fable-5-2',
+    });
+    expect(byName(set, 'TRAV_FAST_MODEL').status).toBe('warn');
+    expect(byName(set, 'TRAV_FAST_MODEL').note).toMatch(
+      /^"claude-haiku-5-4" is not a known model id \(claude-sonnet-5-5, claude-haiku-5-5, claude-opus-5-5, claude-fable-5-2\)\. A wrong id fails every live call with a 404$/,
+    );
+    // An odd value is not echoed.
+    expect(byName(set, 'TRAV_GRADER_MODEL').note).toMatch(/^the value is not a known model id/);
+    expect(doctorFailed(set)).toBe(doctorFailed(base));
   });
 
   it('the port: free passes, another program fails, a running Trav is a warning', async () => {
@@ -743,7 +823,7 @@ describe('T-228: deploy files', () => {
     const path = join(REPO, 'deploy', 'groups.lisbon.example.json');
     const raw = readFileSync(path, 'utf8');
     expect(() => readGroupsFile(path)).toThrow(
-      /^groups\[0\]\.members\[0\]\.addresses\[0\] must be an E\.164 number or an email$/,
+      /^groups\[0\]\.members\[0\]\.addresses\[0\] must be a \+international number \(\+ and the country code\), an email, or a number exactly as pnpm server:doctor --chats reports it$/,
     );
     const filled = raw
       .replace('REPLACE_WITH_CHAT_GUID_FROM_pnpm_server:doctor_--chats', CHAT)
@@ -964,5 +1044,93 @@ describe('T-228: an exhausted live budget never crashes the server', () => {
     expect(
       events.filter((e) => e.event === 'spend.unavailable' && e.level === 'error'),
     ).toHaveLength(2);
+  }, 30_000);
+
+  it('r3: a revoked key or a wrong model id (401, 404) is said once, logged at error level, status and kind only', async () => {
+    for (const [status, name, type] of [
+      [401, 'AuthenticationError', 'authentication_error'],
+      [404, 'NotFoundError', 'not_found_error'],
+    ] as const) {
+      const dir = tempDir();
+      const stateDir = join(dir, 'state');
+      mkdirSync(stateDir, { recursive: true });
+      const clock = createSimulatedClock(BARCELONA_NOW);
+      let modelCalls = 0;
+      const transport: LiveTransport = {
+        createMessage: () => {
+          modelCalls += 1;
+          // The API's own message can name the key prefix or the model id: never logged.
+          return Promise.reject(
+            Object.assign(new Error(`invalid x-api-key ${MODEL_KEY} model claude-x`), {
+              name,
+              status,
+              error: { type: 'error', error: { type, message: `bad ${MODEL_KEY}` } },
+            }),
+          );
+        },
+      };
+      const env = { TRAV_ANTHROPIC_API_KEY: MODEL_KEY, TRAV_STATE_DIR: stateDir };
+      const model = createModelClient({ env: readModelEnv(env), clock, transport });
+      const logs: string[] = [];
+      let mock: MockRelay | undefined;
+      const server = createTravServer({
+        config: {
+          ...resolveServerConfig({ TRAV_RELAY_PORT: '0' }),
+          sqlitePath: join(dir, '.trav', 'trav.sqlite'),
+          demo: 'barcelona',
+        },
+        env,
+        clock,
+        ids: createDeterministicIdGenerator('c'),
+        log: createLogger({ clock, write: (l) => logs.push(l) }),
+        model,
+        mockRelay: (chats) => {
+          mock = createMockRelay({
+            vendor: 'photon',
+            clock,
+            chats,
+            media: createMemoryMediaHost(),
+          });
+          return mock;
+        },
+        timers: false,
+        sleep: async () => undefined,
+        voice: 'strict',
+      });
+      closers.push(() => server.close());
+      const dean = barcelonaAddresses().get('mem_dean')!;
+      for (let i = 0; i < 3; i += 1) {
+        const hook = await mock!.memberMessage({
+          chat: { kind: 'group', chatId: BARCELONA.conversationId },
+          from: dean,
+          text: '@trav hype us up for tonight',
+        });
+        await (
+          await server.relay.handleWebhook(hook)
+        ).delivered;
+        await server.idle();
+        await server.paced.tick();
+      }
+      const texts = mock!
+        .sends()
+        .filter((s) => s.kind === 'message')
+        .map((s) => s.text);
+      expect(texts).toEqual([MODEL_MISCONFIGURED_TEXT]);
+      expect(texts[0]).not.toMatch(/in a minute|retry|try again/);
+      expect(modelCalls).toBeGreaterThan(0);
+      const events = logs.map(
+        (l) => JSON.parse(l) as { event: string; level: string; status?: unknown; kind?: unknown },
+      );
+      const errors = events.filter((e) => e.event === 'model.misconfigured');
+      expect(errors).toHaveLength(3);
+      for (const e of errors) {
+        expect(e).toMatchObject({ level: 'error', kind: 'config', status });
+      }
+      for (const l of logs) {
+        expect(l).not.toContain(MODEL_KEY);
+        expect(l).not.toContain('claude-x');
+      }
+      expect(server.health()).toMatchObject({ ok: true, model: 'live' });
+    }
   }, 30_000);
 });

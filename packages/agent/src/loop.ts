@@ -109,6 +109,7 @@ import {
   AUTO_APPROVE_FAILED_TEXT,
   BOOKINGS_OFF_TEXT,
   BUDGET_OUT_TEXT,
+  MODEL_MISCONFIGURED_TEXT,
   OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT,
   SUGGEST_OFF_TEXT,
   TURN_FAILED_AFTER_PURCHASE_TEXT,
@@ -545,7 +546,11 @@ export interface TravAgent {
    * (row, partition, queued setup DM), as when they leave the chat. False when
    * the member isn't a pending newcomer. Idempotent.
    */
-  removePendingNewcomer(memberId: MemberId): boolean;
+  removePendingNewcomer(
+    memberId: MemberId,
+    /** Default `delete_my_data`; the server passes `alias_listed` at boot (T-231 r3). */
+    reason?: 'delete_my_data' | 'alias_listed',
+  ): boolean;
   /**
    * T-170 r3 #6: the group this event belongs to, by the agent's own rules (a
    * DM by `onboarding/route.ts`), so the server's STOP, START and "delete my
@@ -590,6 +595,7 @@ export const ONE_SETTING_AT_A_TIME_TEXT =
 export {
   AUTO_APPROVE_FAILED_TEXT,
   BUDGET_OUT_TEXT,
+  MODEL_MISCONFIGURED_TEXT,
   TURN_FAILED_AFTER_PURCHASE_TEXT,
   TURN_FAILED_TEXT,
 } from './approval/text.js';
@@ -2264,8 +2270,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         webAfter(res);
         return res;
       } catch (e) {
-        // The spend guard's stop is never papered over.
-        if (e instanceof TravError && e.code === 'budget_exhausted') throw e;
+        // The spend guard's stop and a bad key or model id are never papered over.
+        if (
+          e instanceof TravError &&
+          (e.code === 'budget_exhausted' || e.code === 'model_misconfigured')
+        ) {
+          throw e;
+        }
         // Search unavailable, rate-limited or refused: answer from what the
         // model knows, said as much, never a failed turn.
         webFailed = true;
@@ -4638,7 +4649,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // r2: a scheduled job never says it (the line is for the next ask), and a
     // DM's notice is keyed by its sender, so a guest's DM never spends the group's.
     const budgetOut = code === 'budget_exhausted' && !bought;
-    const laneKey = `${r.group.groupId}:${
+    // T-228 r3: a refused key or model id is the same shape: said once per
+    // lane (its own key), no "try again", silent on a scheduled job.
+    const misconfigured = code === 'model_misconfigured' && !bought;
+    const onceOnly = budgetOut || misconfigured;
+    const status =
+      misconfigured && e instanceof TravError && typeof e.details?.['status'] === 'number'
+        ? `:${String(e.details['status'])}`
+        : '';
+    const note = `error:${code}${status}`;
+    const laneKey = `${misconfigured ? 'config:' : ''}${r.group.groupId}:${
       r.lane !== 'dm'
         ? 'group'
         : r.identity.kind === 'member'
@@ -4648,23 +4668,29 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // A DM from someone with no DM lane (a guest, a member who left) would be
     // answered in the group (`targetFor`): never post their failure there.
     const dmWithoutLane = r.lane === 'dm' && r.me === null;
-    if ((budgetOut && (scheduled || budgetNoticeSent.has(laneKey))) || dmWithoutLane) {
-      return { ...silent(`error:${code}`), auditEventIds };
+    if ((onceOnly && (scheduled || budgetNoticeSent.has(laneKey))) || dmWithoutLane) {
+      return { ...silent(note), auditEventIds };
     }
     const sent = await send(r, [
       message(
         r,
-        bought ? TURN_FAILED_AFTER_PURCHASE_TEXT : budgetOut ? BUDGET_OUT_TEXT : TURN_FAILED_TEXT,
+        bought
+          ? TURN_FAILED_AFTER_PURCHASE_TEXT
+          : budgetOut
+            ? BUDGET_OUT_TEXT
+            : misconfigured
+              ? MODEL_MISCONFIGURED_TEXT
+              : TURN_FAILED_TEXT,
       ),
     ]).catch((): readonly Outbound[] => []);
-    if (budgetOut && sent.length > 0) budgetNoticeSent.add(laneKey);
+    if (onceOnly && sent.length > 0) budgetNoticeSent.add(laneKey);
     return {
       outbound: sent,
       toolCalls: [],
       auditEventIds,
       silent: sent.length === 0,
       modelSources: [],
-      note: `error:${code}`,
+      note,
     };
   }
 
@@ -6024,13 +6050,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         stateRegistry.evictTrip(target.tripId);
       }
     },
-    removePendingNewcomer(memberId) {
+    removePendingNewcomer(memberId, reason = 'delete_my_data') {
       const m = stores.group.members.get(memberId);
       if (m === undefined || !isOnboardingPending(m)) return false;
       const group = stores.group.groups.get(m.groupId);
       if (group === undefined) return false;
       scheduler.cancel(`onboarding_hello:${memberId}`);
-      removePending(obDeps, group, m, clock.now(), 'delete_my_data');
+      removePending(obDeps, group, m, clock.now(), reason);
       forgetMemberState(memberId);
       return true;
     },

@@ -360,7 +360,8 @@ export function removePending(
   group: Group,
   m: Member,
   now: IsoDateTime,
-  reason: 'left' | 'delete_my_data',
+  /** `alias_listed` (T-231 r3): their handle is now a listed handle of a provisioned member. */
+  reason: 'left' | 'delete_my_data' | 'alias_listed',
 ): void {
   if (!isOnboardingPending(m)) return;
   const { stores } = deps;
@@ -373,7 +374,7 @@ export function removePending(
     payload: {
       memberId: m.memberId,
       onboarding: 'removed',
-      ...(reason === 'delete_my_data' ? { reason } : {}),
+      ...(reason !== 'left' ? { reason } : {}),
     },
   });
 }

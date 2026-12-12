@@ -23,7 +23,7 @@ import type { MockRelay } from '@trav/adapters';
 import { createMockRelay } from '@trav/adapters';
 import type { FakeBlueBubblesServer } from '@trav/adapters/testing';
 import { startFakeBlueBubblesServer } from '@trav/adapters/testing';
-import { BARCELONA_NOW } from '@trav/agent';
+import { BARCELONA_NOW, BOOKINGS_OFF_TEXT } from '@trav/agent';
 import type { SimulatedClock } from '@trav/core';
 import { createDeterministicIdGenerator, createSimulatedClock, defaultConsent } from '@trav/core';
 import { createMemoryStores } from '@trav/core/storage';
@@ -274,6 +274,38 @@ describe('T-235: a live line runs with no mock data source', () => {
     const out = await say(b, DEAN, '@trav $40 for the museum');
     expect(out[0]!.text).toMatch(/^logged: \$40 museum \(≈€/);
   }, 30_000);
+});
+
+describe('docs/MACMINI.md smoke test, on a live line (family pot, bookings off, euros only)', () => {
+  it('each step says what the runbook says', async () => {
+    const b = await boot(true);
+    const texts = async (from: string, text: string, dm = false) =>
+      (await say(b, from, text, dm)).map((o) => o.text);
+    // 3. a euro expense: one pot, no shares
+    const dinner = await texts(DEAN, '@trav I paid €40 for dinner');
+    expect(dinner.join('\n')).toMatch(/^logged: €40 dinner on Dean · €40 so far/m);
+    // 4. the money ask: totals and who paid, never a debt
+    const owe = (await texts(DAD, '@trav what do I owe?')).join('\n');
+    expect(owe).toMatch(/Dean's paid €40/);
+    expect(owe).not.toMatch(/\bowes?\b|\beach\b|→/);
+    // 5. a dollar amount: asked once in euros, then logged
+    expect(await texts(DEAN, '@trav $40 for the museum')).toEqual([
+      "what was the museum in euros? the tab's in EUR and i can't convert $40 yet",
+    ]);
+    const museum = await texts(DEAN, '37');
+    expect(museum.join('\n')).toMatch(/^logged: €37 museum on Dean · €77 so far/m);
+    // 8. a booking ask: the one line; a stated price is still an expense
+    expect(await texts(DEAN, '@trav get us 2 tickets for fado tonight')).toEqual([
+      BOOKINGS_OFF_TEXT,
+    ]);
+    const fado = await texts(DEAN, '@trav €25 for the fado tickets, we booked them');
+    expect(fado.join('\n')).toMatch(/^logged: €25 /m);
+    // 7. a DM is answered in the DM
+    const dm = await say(b, DEAN, 'how much have we spent?', true);
+    expect(dm.length).toBeGreaterThan(0);
+    for (const o of dm) expect(o.chat).toBe('dm');
+    expect(dm.map((o) => o.text).join('\n')).toMatch(/€102/);
+  }, 60_000);
 });
 
 describe('T-235: resolveServerSources and the doctor', () => {
