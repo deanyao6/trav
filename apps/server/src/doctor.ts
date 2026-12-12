@@ -12,7 +12,7 @@
  * `TRAV_LIVE_BUDGET_USD`, and the port is free. Any fail ⇒ exit 1.
  *
  * `--chats` lists the BlueBubbles server's chats (group GUIDs, participant
- * counts, handles masked to their last 2 characters), so the group's chat id
+ * counts, handles masked: last 4 digits of a phone, 2+2 characters of an email name), so the group's chat id
  * can go in the groups file.
  *
  * BlueBubbles read-only REST calls (server's public API docs; password in the
@@ -27,7 +27,7 @@
  */
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import type { LiveTransportOptions, RelayEnv, RelayTransport } from '@trav/adapters';
 import {
   URL_SAFE_SECRET,
@@ -36,12 +36,14 @@ import {
   isRelayVendorId,
   resolveRelayConfig,
 } from '@trav/adapters';
+import type { BookingsMode } from '@trav/agent';
 import { readModelEnv } from '@trav/agent';
-import { defaultSqlitePath, resolveSqlitePath } from '@trav/core/storage';
+import { defaultSqlitePath } from '@trav/core/storage';
 import { LOOPBACK, resolveServerConfig } from './config.js';
 import type { ServerConfig } from './config.js';
 import type { EnvFileStatus } from './env.js';
-import { anchorConfigPaths } from './env.js';
+import { anchorConfigPaths, repoEnvPath } from './env.js';
+import { resolveServerBookings } from './bookings.js';
 import { readGroupsFile } from './provision.js';
 import { serverRelayEnv } from './server.js';
 
@@ -85,10 +87,24 @@ const warn = (name: string, note: string): DoctorCheck => ({ name, status: 'warn
 const fail = (name: string, note: string): DoctorCheck => ({ name, status: 'fail', note });
 const skip = (name: string, note: string): DoctorCheck => ({ name, status: 'skip', note });
 
-/** A handle shown as its last 2 characters only (`***67`). */
+/**
+ * A handle masked so the people in one chat can be told apart, never read
+ * off (r2 #7): a phone shows its last 4 digits (`***0142`); an email shows
+ * the first 2 and last 2 characters of its local part and no domain
+ * (`da***ad@…`), or just the first character when the local part is 5
+ * characters or shorter (so it is never shown whole). Anything else: `***`.
+ */
 export function maskHandle(handle: string): string {
   const h = handle.trim();
-  return h.length <= 2 ? '***' : `***${h.slice(-2)}`;
+  const at = h.lastIndexOf('@');
+  if (at > 0) {
+    const local = h.slice(0, at);
+    return local.length >= 6
+      ? `${local.slice(0, 2)}***${local.slice(-2)}@…`
+      : `${local.slice(0, 1)}***@…`;
+  }
+  const digits = h.replace(/\D/g, '');
+  return digits.length >= 7 ? `***${digits.slice(-4)}` : '***';
 }
 
 function nodeCheck(version: string): DoctorCheck {
@@ -108,6 +124,43 @@ function envFileCheck(status: EnvFileStatus): DoctorCheck {
     return pass('.env', 'found at the repo root and loaded (shell variables win)');
   if (status === 'skipped') return skip('.env', 'not read');
   return fail('.env', 'no .env at the repo root (cp .env.example .env, then fill it in)');
+}
+
+const ENV_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
+const SECRET_NAME = /KEY|SECRET|PASSWORD|TOKEN/;
+
+/**
+ * T-228 r2: `process.loadEnvFile` ends an unquoted value at the first `#`
+ * (`KEY=ab#cd` loads as `ab`). A password manager's `#` would silently cut a
+ * key. This reads the raw file and names each variable whose unquoted value
+ * holds a `#`; it never returns or prints a value. A key, secret, password or
+ * token is a fail (no one writes a comment after those); anything else a warning.
+ */
+export function envFileValueChecks(text: string): DoctorCheck[] {
+  const cut: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = ENV_LINE.exec(line);
+    if (m === null) continue;
+    const value = m[2] ?? '';
+    if (/^["'`]/.test(value)) continue; // quoted: a # inside is kept
+    if (value.includes('#')) cut.push(m[1]!);
+  }
+  if (cut.length === 0) return [pass('.env values', 'no value is cut short by an unquoted #')];
+  return cut.map((name) =>
+    (SECRET_NAME.test(name) ? fail : warn)(
+      name,
+      'its value has a # that is not in quotes, so everything from the # on is dropped: put the value in double quotes ("...")',
+    ),
+  );
+}
+
+function envFileValues(repoRoot: string, status: EnvFileStatus): DoctorCheck[] {
+  if (status !== 'loaded') return [];
+  try {
+    return envFileValueChecks(readFileSync(repoEnvPath(repoRoot), 'utf8'));
+  } catch {
+    return [fail('.env values', 'the .env file could not be read')];
+  }
 }
 
 /** The relay variable for a vendor's key(s), with whether it is set. */
@@ -178,13 +231,34 @@ function gateChecks(env: RelayEnv, vendor: string): DoctorCheck[] {
         : pass('TRAV_BLUEBUBBLES_PRIVATE_API', 'off: no tapbacks out, approvals are "reply yes"'),
     );
   }
-  // T-227: bookings switched off on a live line.
-  out.push(
-    (env['TRAV_BOOKINGS'] ?? '').trim().toLowerCase() === 'off'
-      ? pass('TRAV_BOOKINGS', 'off (the default for a live line)')
-      : warn('TRAV_BOOKINGS', 'not off: set TRAV_BOOKINGS=off for a live line'),
-  );
   return out;
+}
+
+// ---------- the bookings switch (T-227, D-058) ----------
+
+/**
+ * The doctor never reads `TRAV_BOOKINGS` itself: it asks the server's own
+ * reader, `resolveServerBookings` (what `createTravServer` calls at boot), for
+ * a live line, which is what the mini runs. So a PASS means this build has
+ * the switch and the server would start with bookings off. `on` is a FAIL
+ * (the server would refuse to start), and so is anything unreadable.
+ */
+export function bookingsCheck(env: RelayEnv): DoctorCheck {
+  let value: BookingsMode;
+  try {
+    value = resolveServerBookings(env['TRAV_BOOKINGS'], { live: true });
+  } catch (e) {
+    // bookings.ts's messages are fixed text naming the variable, never its value.
+    return fail(
+      'bookings',
+      e instanceof Error && e.message.startsWith('TRAV_BOOKINGS')
+        ? e.message
+        : 'the bookings switch could not be read',
+    );
+  }
+  return value === 'off'
+    ? pass('bookings', 'off on a live line: Trav plans and splits, never buys')
+    : fail('bookings', 'on for a live line: set TRAV_BOOKINGS=off (or leave it empty)');
 }
 
 function relayModeCheck(env: RelayEnv): {
@@ -219,10 +293,9 @@ function nearestExisting(path: string): string {
 
 function databaseCheck(config: ServerConfig): DoctorCheck {
   const label = config.sqlitePath === undefined ? 'TRAV_SERVER_DB (default)' : 'TRAV_SERVER_DB';
-  let path: string;
-  try {
-    path = resolveSqlitePath(config.sqlitePath ?? defaultSqlitePath());
-  } catch {
+  // The same rule as `resolveSqlitePath`, without its mkdir: the doctor creates nothing (r2 #7).
+  const path = resolve(config.sqlitePath ?? defaultSqlitePath());
+  if (!dirname(path).split(sep).includes('.trav')) {
     return fail('database', `${label} must sit under a .trav/ directory`);
   }
   try {
@@ -373,7 +446,11 @@ function spendCheck(env: RelayEnv): DoctorCheck {
       return fail('spend', '.trav/spend.json is malformed: the guard refuses every live call');
     }
   }
-  const line = `${usd(used)} of ${usd(budget)} TRAV_LIVE_BUDGET_USD used`;
+  // r2 #1: the total is this machine's only. A fresh clone starts at $0
+  // whatever the Console workspace has already spent elsewhere.
+  const line = `${usd(used)} of ${usd(budget)} TRAV_LIVE_BUDGET_USD used on this machine${
+    existsSync(file) ? '' : ' (no spend file yet)'
+  }; keep the budget at or below what the Console limit has left`;
   if (used >= budget) {
     return fail('spend', `${line}: no live model calls left (raise TRAV_LIVE_BUDGET_USD in .env)`);
   }
@@ -421,6 +498,7 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   const checks: DoctorCheck[] = [
     nodeCheck(options.nodeVersion ?? process.versions.node),
     envFileCheck(options.envFile),
+    ...envFileValues(options.repoRoot, options.envFile),
   ];
   let config: ServerConfig | undefined;
   try {
@@ -433,6 +511,7 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   const mode = relayModeCheck(env);
   checks.push(...gateChecks(env, mode.vendor ?? 'unknown'));
   checks.push(mode.check);
+  checks.push(bookingsCheck(env));
   if (config !== undefined) {
     checks.push(databaseCheck(config));
     checks.push(groupsCheck(config, env, mode.vendor));
@@ -470,7 +549,7 @@ export interface ChatRow {
   /** Group chats only (a DM's GUID carries the address). */
   readonly guid?: string;
   readonly participants: number;
-  /** Last 2 characters of each handle. */
+  /** Each handle, masked (`maskHandle`). */
   readonly handles: readonly string[];
 }
 
@@ -529,7 +608,7 @@ export function formatChats(list: ChatList): string {
   const groups = list.chats.filter((c) => c.kind === 'group');
   const dms = list.chats.length - groups.length;
   return [
-    'BlueBubbles group chats (handles masked to their last 2 characters; Trav is not listed):',
+    'BlueBubbles group chats (handles masked: last 4 digits of a phone, first and last 2 letters of an email name; Trav is not listed):',
     ...(groups.length === 0
       ? ['  none yet: add the Trav Apple ID to the group, send one message, then run this again']
       : groups.map(

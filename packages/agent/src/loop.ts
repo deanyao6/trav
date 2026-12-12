@@ -4179,6 +4179,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     messageId: string | undefined,
     /** Audit ids before the turn: "no charge went through" is said only when no `booking.completed` landed since. */
     auditBefore: ReadonlySet<string> | undefined,
+    /** A scheduler job, not someone's ask (T-228 r2). */
+    scheduled = false,
   ): Promise<TurnResult> {
     const code = e instanceof TravError ? e.code : 'failed';
     if (r === undefined) return silent(`error:${code}`);
@@ -4210,9 +4212,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
     // T-228: an exhausted live budget says so once per lane, then stays quiet
     // (retrying in a minute would not help). A purchase that landed is still reported.
+    // r2: a scheduled job never says it (the line is for the next ask), and a
+    // DM's notice is keyed by its sender, so a guest's DM never spends the group's.
     const budgetOut = code === 'budget_exhausted' && !bought;
-    const laneKey = `${r.group.groupId}:${r.lane === 'dm' && r.me !== null ? r.me.memberId : 'group'}`;
-    if (budgetOut && budgetNoticeSent.has(laneKey)) {
+    const laneKey = `${r.group.groupId}:${
+      r.lane !== 'dm'
+        ? 'group'
+        : r.identity.kind === 'member'
+          ? `dm:${r.identity.member.memberId}`
+          : `dm:${r.identity.senderId}`
+    }`;
+    // A DM from someone with no DM lane (a guest, a member who left) would be
+    // answered in the group (`targetFor`): never post their failure there.
+    const dmWithoutLane = r.lane === 'dm' && r.me === null;
+    if ((budgetOut && (scheduled || budgetNoticeSent.has(laneKey))) || dmWithoutLane) {
       return { ...silent(`error:${code}`), auditEventIds };
     }
     const sent = await send(r, [
@@ -4961,6 +4974,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         e,
         job.jobId,
         before,
+        true,
       );
     }
   }

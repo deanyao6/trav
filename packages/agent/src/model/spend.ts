@@ -3,7 +3,13 @@
  * estimated USD cost to `.trav/spend.json`; live calls are refused once the
  * estimate reaches `TRAV_LIVE_BUDGET_USD`. The file is re-read on every check
  * and write, so several processes (evals + simulator) share one running total.
- * An unreadable or malformed file fails CLOSED (throws), never open.
+ * An unreadable or malformed file fails CLOSED (throws), never open. That
+ * throw, and a lock that can't be taken, is `spend_unavailable`: a fault to
+ * log and retry, not `budget_exhausted` (T-228 r2), so Trav never tells a
+ * chat its budget is gone because of a file problem.
+ *
+ * The file is per machine: a fresh clone starts at $0 whatever the Console
+ * workspace has already spent (docs/MACMINI.md "Spend").
  *
  * Costs are USD estimates (floats, rounded to 1e-6); they are not ledger money.
  */
@@ -144,7 +150,7 @@ export function createFileSpendGuard(opts: {
       return parseRecord(readFileSync(filePath, 'utf8'));
     } catch {
       throw new TravError(
-        'budget_exhausted',
+        'spend_unavailable',
         'spend file is unreadable or malformed; refusing live calls until it is fixed',
       );
     }
@@ -162,7 +168,7 @@ export function createFileSpendGuard(opts: {
   /**
    * Exclusive lock via `O_CREAT|O_EXCL` (`'wx'`), holding our pid. A lock whose
    * pid is no longer alive is stale and is broken. If the lock cannot be taken
-   * within `lockTimeoutMs`, the call fails CLOSED (`budget_exhausted`).
+   * within `lockTimeoutMs`, the call fails CLOSED (`spend_unavailable`).
    */
   const withLock = <T>(fn: () => T): T => {
     mkdirSync(dirname(filePath), { recursive: true });
@@ -190,7 +196,7 @@ export function createFileSpendGuard(opts: {
       sleepSync(LOCK_RETRY_MS);
     }
     throw new TravError(
-      'budget_exhausted',
+      'spend_unavailable',
       'could not lock the spend file; refusing to record or spend until it is free',
     );
   };

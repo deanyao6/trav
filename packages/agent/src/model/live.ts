@@ -107,6 +107,67 @@ function usageOf(msg: Message): TokenUsage {
   };
 }
 
+/**
+ * How a refused API call is treated (T-228 r2). Read off the installed
+ * `@anthropic-ai/sdk` (1.x): every HTTP failure is an `APIError` with
+ * `status` and `type` (the body's `error.type`, `ErrorType` in
+ * `resources/shared`), and `APIError.generate` makes a 429 a
+ * `RateLimitError`, any 5xx an `InternalServerError`, a 402 a plain
+ * `APIError`; a failure with no response is an `APIConnectionError`
+ * (`status` undefined; `APIConnectionTimeoutError` extends it).
+ *
+ * - `billing`: `type: 'billing_error'` (any status) or HTTP 402. The SDK has
+ *   no type of its own for a Console spend-limit or empty-credit refusal: the
+ *   API sends those as a 400 `invalid_request_error`, which is matched here
+ *   on its message naming a usage/spend limit or the credit balance (the
+ *   message is read, never logged or kept). Either way, retrying in a minute
+ *   won't help: Trav says it's out of budget, the same as its own guard.
+ * - `transient`: 408, 409 (lock), 429 `rate_limit_error`, any 5xx including
+ *   529 `overloaded_error` and 504 `timeout_error`, or no response at all.
+ * - `other`: everything else (401 bad key, 400 bad request, 403, 404).
+ */
+export type ApiFailureKind = 'billing' | 'transient' | 'other';
+
+const SPEND_LIMIT_MESSAGE = /\b(?:usage|spend(?:ing)?) limits?\b|\bcredit balance\b/i;
+
+export function classifyApiFailure(e: unknown): ApiFailureKind {
+  if (typeof e !== 'object' || e === null) return 'other';
+  const o = e as { status?: unknown; type?: unknown; error?: unknown; name?: unknown };
+  const body =
+    typeof o.error === 'object' && o.error !== null
+      ? (o.error as { error?: { type?: unknown; message?: unknown } }).error
+      : undefined;
+  const type = typeof o.type === 'string' ? o.type : body?.type;
+  const status = typeof o.status === 'number' ? o.status : undefined;
+  if (type === 'billing_error' || status === 402) return 'billing';
+  if (
+    status === 400 &&
+    (type === 'invalid_request_error' || type === undefined) &&
+    typeof body?.message === 'string' &&
+    SPEND_LIMIT_MESSAGE.test(body.message)
+  ) {
+    return 'billing';
+  }
+  if (
+    type === 'rate_limit_error' ||
+    type === 'overloaded_error' ||
+    type === 'timeout_error' ||
+    type === 'api_error'
+  ) {
+    return 'transient';
+  }
+  if (status === undefined) {
+    // No HTTP response: a network failure or a timeout (APIConnectionError).
+    return o.name === 'APIConnectionError' ||
+      o.name === 'APIConnectionTimeoutError' ||
+      e instanceof Anthropic.APIConnectionError
+      ? 'transient'
+      : 'other';
+  }
+  if (status === 408 || status === 409 || status === 429 || status >= 500) return 'transient';
+  return 'other';
+}
+
 /** Error text with the key scrubbed and no response body; status + class name only. */
 function sanitizeError(e: unknown, apiKey: string): TravError {
   const status =
@@ -114,9 +175,17 @@ function sanitizeError(e: unknown, apiKey: string): TravError {
       ? ` (status ${e.status})`
       : '';
   const name = e instanceof Error ? e.name : 'error';
-  const msg = `live model call failed: ${name}${status}`;
+  const kind = classifyApiFailure(e);
+  const msg =
+    kind === 'billing'
+      ? `live model call refused for billing or the Console spend limit: ${name}${status}`
+      : `live model call failed: ${name}${status}`;
   return new TravError(
-    'invariant_violation',
+    kind === 'billing'
+      ? 'budget_exhausted'
+      : kind === 'transient'
+        ? 'model_unavailable'
+        : 'invariant_violation',
     apiKey.length > 0 ? msg.split(apiKey).join('[redacted]') : msg,
   );
 }

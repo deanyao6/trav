@@ -481,6 +481,18 @@ export function createTravServer(options: TravServerOptions): TravServer {
       outbound: result.outbound.length,
       ms: Math.round(monotonicMs() - started),
     });
+    logFault(result);
+  }
+
+  /**
+   * T-228 r2: a spend-file fault (lock timeout, malformed `.trav/spend.json`)
+   * is not "out of budget": the turn says "try again", and the fault is an
+   * error line here, so `grep '"level":"error"'` finds it.
+   */
+  function logFault(result: TurnResult): void {
+    if (result.note === 'error:spend_unavailable') {
+      log.error('spend.unavailable', { note: result.note });
+    }
   }
 
   relay.onEvent((event) =>
@@ -503,7 +515,10 @@ export function createTravServer(options: TravServerOptions): TravServer {
         return [];
       }
     });
-    for (const r of results) log.info('job', { note: r.note, outbound: r.outbound.length });
+    for (const r of results) {
+      log.info('job', { note: r.note, outbound: r.outbound.length });
+      logFault(r);
+    }
     await paced.tick();
     return results;
   }
