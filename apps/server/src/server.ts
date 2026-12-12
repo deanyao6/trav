@@ -46,6 +46,7 @@ import {
   createRelayFromEnv,
   createRelayWebhookHandler,
   createSerialQueue,
+  normalizeRelayAddress,
   readBody,
   resolveRelayConfig,
   systemChannelTimers,
@@ -78,6 +79,7 @@ import { errorKind } from './log.js';
 import type { ProvisionedGroup } from './provision.js';
 import { provisionGroups, seedBarcelonaOnRelay } from './provision.js';
 import type { RelayState } from './relayState.js';
+import { createAliasDirectory } from './aliases.js';
 import { createRelayState, looksLikeAddress } from './relayState.js';
 
 /** Relay dedupe keys kept (the core's own in-memory default). */
@@ -217,9 +219,24 @@ export function createTravServer(options: TravServerOptions): TravServer {
   if (config.demo === 'barcelona') seedBarcelonaOnRelay(stores);
   const created = provisionGroups(stores, options.groups ?? [], clock.now());
   if (created.length > 0) log.info('groups.provisioned', { count: created.length });
+  // T-231: every listed handle of a provisioned member is that member.
+  const aliases = createAliasDirectory(stores, options.groups ?? []);
+  for (const orphan of aliases.orphanedNewcomers) {
+    // A setup that never finished, under a handle that is now someone's alias.
+    stores.private.deletePartition(orphan.memberId);
+    stores.group.members.remove(orphan.memberId);
+  }
+  if (aliases.orphanedNewcomers.length > 0 || aliases.conflicts > 0) {
+    log.warn('aliases.merged', {
+      count: aliases.orphanedNewcomers.length,
+      ignored: aliases.conflicts,
+    });
+  }
 
   // ---- the line
-  const relayState = createRelayState(stores);
+  const relayState = createRelayState(stores, undefined, (memberId) =>
+    aliases.preferredAddress(memberId),
+  );
   const optOuts = createOptOutList(stores);
   const relayEnv = serverRelayEnv(options.env, demo);
   const mock =
@@ -420,6 +437,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
     for (const m of rows) {
       const counts = stores.private.deletePartition(m.memberId);
       runtime.agent.forgetRuntimeState({ memberId: m.memberId });
+      aliases.forget(m.memberId);
       const n = Object.values(counts).reduce((a, b) => a + b, 0);
       deleted += n;
       // r1 #3: a repeat request deletes nothing, so nothing is audited.
@@ -450,14 +468,27 @@ export function createTravServer(options: TravServerOptions): TravServer {
     }
   }
 
-  async function processInbound(event: InboundEvent): Promise<void> {
-    const group = groupFor(event);
-    if (event.lane === 'group' && group === undefined) {
+  async function processInbound(raw: InboundEvent): Promise<void> {
+    const chat = raw.lane === 'group' ? groupFor(raw) : undefined;
+    if (raw.lane === 'group' && chat === undefined) {
       // A chat nobody provisioned: no answer at all.
-      log.info('inbound.ignored', { reason: 'unknown_chat', type: event.type });
+      log.info('inbound.ignored', { reason: 'unknown_chat', type: raw.type });
       return;
     }
-    if (event.lane === 'group') await saveRoster(event.conversationId);
+    if (raw.lane === 'group') await saveRoster(raw.conversationId);
+    // T-231: an alias is its member, before any command, opt-out check or turn.
+    const canon = await aliases.canonicalize(raw, chat?.groupId, async () => {
+      const listed = await relay.listParticipants(raw.conversationId);
+      return listed.ok
+        ? listed.value.filter((p) => !p.isTrav).map((p) => normalizeRelayAddress(p.handle))
+        : undefined;
+    });
+    if (canon.event === undefined) {
+      log.info('inbound.ignored', { reason: canon.dropped ?? 'alias', type: raw.type });
+      return;
+    }
+    const event = canon.event;
+    const group = chat ?? groupFor(event);
     const sender = senderOf(event);
     const optedOut = optOuts.has(sender);
     if (event.type === 'message') {

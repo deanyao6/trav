@@ -37,6 +37,7 @@ import { resolveServerConfig } from './config.js';
 import type { DoctorCheck, FetchLike } from './doctor.js';
 import {
   BLUEBUBBLES_GROUP_GUID,
+  chatsFailed,
   doctorFailed,
   formatChats,
   formatChecks,
@@ -584,7 +585,7 @@ describe('T-228: pnpm server:doctor', () => {
     expect(byName(running, 'port').note).toMatch(/running Trav/);
   });
 
-  it('--chats: group GUIDs with participant counts, handles masked to 2 characters, DMs hidden', async () => {
+  it('--chats: group GUIDs with participant counts, masked handles, DMs hidden, checked against the groups file', async () => {
     const m = mini();
     const list = await listChats({
       env: m.env,
@@ -595,7 +596,10 @@ describe('T-228: pnpm server:doctor', () => {
     expect(list).toEqual({
       ok: true,
       chats: [{ kind: 'group', guid: CHAT, participants: 2, handles: ['***0142', 'da***28@…'] }],
+      issues: [],
     });
+    expect(chatsFailed(list)).toBe(false);
+    expect(formatChats(list)).toContain('every provisioned chat matches');
     expect(m.paths).toEqual(['/api/v1/chat/query']);
     expect(m.mock.sends()).toEqual([]);
     const out = formatChats(list);
@@ -738,11 +742,15 @@ describe('T-228: deploy files', () => {
   it('the Lisbon groups example: Dean (lead) and Dad, Lisbon PT, Europe/Lisbon, EUR, from 2026-12-13; placeholders fail by field name', () => {
     const path = join(REPO, 'deploy', 'groups.lisbon.example.json');
     const raw = readFileSync(path, 'utf8');
-    expect(() => readGroupsFile(path)).toThrow(/^groups\[0\]\.members\[0\]\.address must be/);
+    expect(() => readGroupsFile(path)).toThrow(
+      /^groups\[0\]\.members\[0\]\.addresses\[0\] must be an E\.164 number or an email$/,
+    );
     const filled = raw
       .replace('REPLACE_WITH_CHAT_GUID_FROM_pnpm_server:doctor_--chats', CHAT)
-      .replace('REPLACE_WITH_DEANS_IMESSAGE_ADDRESS', DEAN)
-      .replace('REPLACE_WITH_DADS_IMESSAGE_ADDRESS', DAD)
+      .replace('REPLACE_WITH_DEANS_PHONE_+15551234567', DEAN)
+      .replace('REPLACE_WITH_DEANS_APPLE_ID_EMAIL', 'dean.t228@example.com')
+      .replace('REPLACE_WITH_DADS_PHONE_+15551234567', '+1 555 555 0199')
+      .replace('REPLACE_WITH_DADS_APPLE_ID_EMAIL', DAD)
       .replaceAll('REPLACE_YYYY-MM-DD', '2026-12-20');
     expect(filled).not.toContain('REPLACE');
     const [g] = parseGroupsFile(JSON.parse(filled));
@@ -751,6 +759,17 @@ describe('T-228: deploy files', () => {
       ['Dean', 'lead'],
       ['Dad', 'member'],
     ]);
+    // T-231: each person's phone first (their id), then their Apple ID email.
+    expect(g!.members.map((m) => m.addresses)).toEqual([
+      [DEAN, 'dean.t228@example.com'],
+      ['+15555550199', DAD],
+    ]);
+    // Someone with no email deletes that entry; the phone alone is fine.
+    const phoneOnly = JSON.parse(filled) as {
+      groups: { members: { addresses: string[] }[] }[];
+    };
+    phoneOnly.groups[0]!.members[1]!.addresses = ['+15555550199'];
+    expect(parseGroupsFile(phoneOnly)[0]!.members[1]!.addresses).toEqual(['+15555550199']);
     expect(g!.trip).toMatchObject({
       city: 'Lisbon',
       countryCode: 'PT',

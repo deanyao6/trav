@@ -34,6 +34,7 @@ import {
   blueBubblesServerOrigin,
   createLiveRelayTransport,
   isRelayVendorId,
+  normalizeRelayAddress,
   resolveRelayConfig,
 } from '@trav/adapters';
 import type { BookingsMode } from '@trav/agent';
@@ -44,7 +45,8 @@ import type { ServerConfig } from './config.js';
 import type { EnvFileStatus } from './env.js';
 import { anchorConfigPaths, repoEnvPath } from './env.js';
 import { resolveServerBookings } from './bookings.js';
-import { readGroupsFile } from './provision.js';
+import type { ProvisionedGroup } from './provision.js';
+import { addressesOf, readGroupsFile } from './provision.js';
 import { serverRelayEnv } from './server.js';
 
 export type CheckStatus = 'pass' | 'warn' | 'fail' | 'skip';
@@ -323,7 +325,8 @@ function groupsCheck(config: ServerConfig, env: RelayEnv, vendor: string | undef
     return fail('groups file', why);
   }
   if (groups.length === 0) return fail('groups file', 'has no groups: Trav would answer no chat');
-  const line = env['TRAV_RELAY_LINE']?.trim().toLowerCase();
+  const rawLine = env['TRAV_RELAY_LINE']?.trim() ?? '';
+  const line = rawLine.length > 0 ? normalizeRelayAddress(rawLine) : undefined;
   for (const [gi, g] of groups.entries()) {
     if (vendor === 'bluebubbles' && !BLUEBUBBLES_GROUP_GUID.test(g.chatId)) {
       return fail(
@@ -332,7 +335,7 @@ function groupsCheck(config: ServerConfig, env: RelayEnv, vendor: string | undef
       );
     }
     for (const [mi, m] of g.members.entries()) {
-      if (line !== undefined && line.length > 0 && m.address.toLowerCase() === line) {
+      if (line !== undefined && addressesOf(m).includes(line)) {
         return fail(
           'groups file',
           `groups[${String(gi)}].members[${String(mi)}].address is Trav's own line`,
@@ -553,9 +556,86 @@ export interface ChatRow {
   readonly handles: readonly string[];
 }
 
+/**
+ * T-231: a mismatch between a provisioned chat and the groups file.
+ * - `unknown_participant`: someone in the chat matches no listed address. If
+ *   that's a member texting from another handle, add it to their `addresses`,
+ *   or Trav sets them up as a new member.
+ * - `member_missing`: none of a listed member's addresses is in the chat.
+ * - `chat_missing`: the groups file's chatId is not on this server.
+ */
+export interface ChatIssue {
+  readonly kind: 'unknown_participant' | 'member_missing' | 'chat_missing';
+  readonly groupId: string;
+  /** A masked handle, or a member id from the groups file. Never an address. */
+  readonly who: string;
+}
+
 export type ChatList =
-  | { readonly ok: true; readonly chats: readonly ChatRow[] }
+  | {
+      readonly ok: true;
+      readonly chats: readonly ChatRow[];
+      /** Only when the groups file can be read; `undefined` means it was not checked. */
+      readonly issues?: readonly ChatIssue[];
+      readonly groupsNote?: string;
+    }
   | { readonly ok: false; readonly note: string };
+
+/** The groups file, if TRAV_SERVER_GROUPS points at a valid one. */
+function provisionedGroups(
+  options: DoctorOptions,
+): { readonly groups: readonly ProvisionedGroup[] } | { readonly note: string } {
+  let config: ServerConfig;
+  try {
+    config = anchorConfigPaths(resolveServerConfig(options.env, []), options.repoRoot);
+  } catch {
+    return { note: 'the server config is invalid (run pnpm server:doctor)' };
+  }
+  if (config.groupsFile === undefined) {
+    return { note: 'TRAV_SERVER_GROUPS is not set yet, so nothing was checked against it' };
+  }
+  try {
+    return { groups: readGroupsFile(config.groupsFile) };
+  } catch (e) {
+    return {
+      note: `the groups file can't be read: ${
+        e instanceof Error && e.name === 'ProvisionError' ? e.message : 'could not be read'
+      }`,
+    };
+  }
+}
+
+/** Every provisioned chat against what the server reports. Addresses compared normalized, never printed. */
+export function chatIssues(
+  groups: readonly ProvisionedGroup[],
+  reported: ReadonlyMap<string, readonly string[]>,
+  line: string | undefined,
+): ChatIssue[] {
+  const self = line === undefined || line.trim() === '' ? undefined : normalizeRelayAddress(line);
+  const issues: ChatIssue[] = [];
+  for (const g of groups) {
+    const participants = reported.get(g.chatId);
+    if (participants === undefined) {
+      issues.push({ kind: 'chat_missing', groupId: g.groupId, who: g.groupId });
+      continue;
+    }
+    const present = new Set(
+      participants.map(normalizeRelayAddress).filter((a) => a.length > 0 && a !== self),
+    );
+    const listed = new Set(g.members.flatMap((m) => addressesOf(m)));
+    for (const a of present) {
+      if (!listed.has(a)) {
+        issues.push({ kind: 'unknown_participant', groupId: g.groupId, who: maskHandle(a) });
+      }
+    }
+    for (const m of g.members) {
+      if (!addressesOf(m).some((a) => present.has(a))) {
+        issues.push({ kind: 'member_missing', groupId: g.groupId, who: m.memberId });
+      }
+    }
+  }
+  return issues;
+}
 
 /** `--chats`: the server's chats, with participant counts and masked handles. */
 export async function listChats(options: DoctorOptions): Promise<ChatList> {
@@ -584,15 +664,18 @@ export async function listChats(options: DoctorOptions): Promise<ChatList> {
   const data = (res.body as { data?: unknown } | undefined)?.data;
   if (!Array.isArray(data)) return { ok: false, note: 'the server did not return a chat list' };
   const chats: ChatRow[] = [];
+  /** Group GUID → raw participant addresses (kept in memory for the comparison only). */
+  const reported = new Map<string, readonly string[]>();
   for (const row of data) {
     if (typeof row !== 'object' || row === null) continue;
     const r = row as { guid?: unknown; participants?: unknown };
     if (typeof r.guid !== 'string') continue;
-    const handles = (Array.isArray(r.participants) ? r.participants : [])
+    const addresses = (Array.isArray(r.participants) ? r.participants : [])
       .map((p) => (p as { address?: unknown } | null)?.address)
-      .filter((a): a is string => typeof a === 'string')
-      .map(maskHandle);
+      .filter((a): a is string => typeof a === 'string');
+    const handles = addresses.map(maskHandle);
     const group = BLUEBUBBLES_GROUP_GUID.test(r.guid);
+    if (group) reported.set(r.guid, addresses);
     chats.push({
       kind: group ? 'group' : 'dm',
       ...(group ? { guid: r.guid } : {}),
@@ -600,7 +683,28 @@ export async function listChats(options: DoctorOptions): Promise<ChatList> {
       handles,
     });
   }
-  return { ok: true, chats };
+  const provisioned = provisionedGroups(options);
+  if ('note' in provisioned) return { ok: true, chats, groupsNote: provisioned.note };
+  return {
+    ok: true,
+    chats,
+    issues: chatIssues(provisioned.groups, reported, env['TRAV_RELAY_LINE']),
+  };
+}
+
+/** `--chats` exit status: 1 when the server can't be read or a provisioned chat doesn't match. */
+export function chatsFailed(list: ChatList): boolean {
+  return !list.ok || (list.issues ?? []).length > 0;
+}
+
+function issueLine(i: ChatIssue): string {
+  if (i.kind === 'chat_missing') {
+    return `  FAIL  ${i.groupId}: its chatId is not a chat on this BlueBubbles server`;
+  }
+  if (i.kind === 'member_missing') {
+    return `  WARN  ${i.groupId}: ${i.who} is not in the chat under any of their addresses`;
+  }
+  return `  FAIL  ${i.groupId}: ${i.who} is in the chat but matches no address in the groups file (if it's a member's other handle, add it to their "addresses"; otherwise Trav will set them up as a new member)`;
 }
 
 export function formatChats(list: ChatList): string {
@@ -616,5 +720,11 @@ export function formatChats(list: ChatList): string {
             `  ${c.guid ?? ''}  ${String(c.participants)} participant(s)  ${c.handles.join(' ')}`,
         )),
     `${String(dms)} one-to-one chat(s) not shown. Put the group's GUID in the groups file as chatId.`,
+    '',
+    ...(list.issues === undefined
+      ? [`Groups file: ${list.groupsNote ?? 'not checked'}.`]
+      : list.issues.length === 0
+        ? ['Groups file: every provisioned chat matches (each participant is a listed address).']
+        : ['Groups file vs the chats:', ...list.issues.map(issueLine)]),
   ].join('\n');
 }

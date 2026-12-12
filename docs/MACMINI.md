@@ -122,7 +122,7 @@ If `.trav/spend.json` gets damaged or locked, Trav refuses live calls (it never 
 pnpm server:doctor --chats
 ```
 
-This prints each group chat's GUID (like `iMessage;+;chat123456789`) and how many people are in it, with each handle masked: a phone number shows its last 4 digits (`***0142`), an email the first and last 2 letters of the part before the `@` (`da***ad@…`; a short name shows only its first letter, `d***@…`). One-to-one chats aren't listed. Pick the GUID with 2 participants that match your number and your dad's address. It sends no message.
+This prints each group chat's GUID (like `iMessage;+;chat123456789`) and how many people are in it, with each handle masked: a phone number shows its last 4 digits (`***0142`), an email the first and last 2 letters of the part before the `@` (`da***ad@…`; a short name shows only its first letter, `d***@…`). One-to-one chats aren't listed. Pick the GUID with 2 participants that match your number and your dad's handle. Note how each of you shows up (phone or email): that's a handle to list in step 8. It sends no message. (Before the groups file exists it ends with a note that the groups file can't be read yet; that's expected.)
 
 ## 8. The groups file
 
@@ -134,13 +134,29 @@ open -e deploy/groups.lisbon.json
 Replace every `REPLACE_…`:
 
 - `chatId`: the GUID from step 7.
-- Each `address`: exactly what iMessage uses for that person. That's a phone number in `+` international form (`+15551234567`) or their Apple ID email. If your dad's iMessage runs on his email, use the email.
+- Each person's `addresses`: **every** handle their iMessage might send from, phone number first. iMessage reports whichever one the device used: the phone number from an iPhone, often the Apple ID email from an iPad or Mac, or from an iPhone whose Messages → Send & Receive → "Start new conversations from" is the email. Write the phone in `+` international form (`+15551234567`; spaces, dashes and parentheses are fine, Trav strips them) and the email as it appears (case doesn't matter). On your dad's iPhone, Settings → Apps → Messages → Send & Receive lists exactly the addresses he can be reached at: list all of them. Someone with no email: delete that entry, so the list has just the phone.
+- Why it matters: a handle that isn't listed is a stranger to Trav. If your dad writes from an unlisted email, Trav treats that as a **new person** and DMs that address its setup questions ("what should i call you?"). Adding the email later and restarting fixes it (a half-finished setup under that email is removed at start), but it's simpler to list everything now.
 - Each `birthDate`: `YYYY-MM-DD`. Without one Trav treats the person's age as unknown, which keeps roast mode off and suggestions family-safe.
 - `endDate`: the day you fly home.
 
 The example already has `"splitStyle": "family"`, so the trip is one pot. Trav keeps the totals, the categories and who paid what, and never asks who owes whom. Add `"budgetMinor": 150000` to the `trip` for a €1,500 budget, or set it in the chat with "@trav budget 1500". "@trav split evenly" switches to splitting, and "@trav we're one pot" switches back. Nothing is lost either way.
 
-`deploy/groups.*.json` is gitignored (only `*.example.json` is tracked), and so is `.trav/`. Don't commit the real file: it holds your addresses. Someone who isn't in the file can chat as a guest, but can never book, approve or pay, and never gets a DM.
+`deploy/groups.*.json` is gitignored (only `*.example.json` is tracked), and so is `.trav/`. Don't commit the real file: it holds your addresses. Someone who isn't in the file gets one setup DM and becomes a member once they answer (T-170); until then they can't book, approve or pay.
+
+Then check the file against the chat:
+
+```sh
+pnpm server:doctor --chats
+```
+
+With `TRAV_SERVER_GROUPS` set, it now also compares each provisioned chat with the groups file (addresses are compared, never printed), and ends with one of:
+
+- "every provisioned chat matches": good.
+- `FAIL … matches no address in the groups file`: someone in the chat (shown masked) isn't listed. If it's you or your dad on another handle, add it to that person's `addresses`. If it's someone else, they'll get the setup DM when they speak.
+- `WARN … mem_dad is not in the chat under any of their addresses`: none of that person's listed handles is in the chat. Usually the same fix: the chat has the handle you didn't list.
+- `FAIL … its chatId is not a chat on this BlueBubbles server`: the GUID is wrong; copy it again from the list above.
+
+It exits non-zero while anything is flagged.
 
 ## 9. Preflight
 
