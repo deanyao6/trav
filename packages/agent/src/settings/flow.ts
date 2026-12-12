@@ -117,6 +117,12 @@ export interface SettingsFlowDeps {
   readonly stores: Stores;
   readonly clock: Clock;
   readonly ids: IdGenerator;
+  /**
+   * T-235 (D-066): false on a live line, where no card, email or album source
+   * exists. Card import, email import and photos are then never turned on or
+   * shown in the settings view; turning one off still works.
+   */
+  readonly imports?: boolean;
 }
 
 type Pending = PendingSettingsQuestion &
@@ -167,13 +173,17 @@ export function settingsText(
   lane: 'group' | 'dm',
   consent: Pick<ConsentFlags, ConsentFlag>,
   now: IsoDateTime,
+  /** T-235 (D-066): false on a live line: card import, email import and photos are not listed. */
+  imports = true,
 ): string {
   const p = group.spendingPolicy;
   const currency = trip?.currency ?? group.currency;
   const family = safety.isFamilyMode(group, members, now);
   const roast = `roast mode ${onOff(group.settings.roastMode)}`;
   if (lane === 'dm') {
-    const mine = `yours: photos ${onOff(consent.photos)} · roasts ${onOff(consent.roast)} · card import ${onOff(consent.cardImport)} · email import ${onOff(consent.emailImport)} · memory across trips ${onOff(consent.memoryAcrossTrips)}`;
+    const mine = imports
+      ? `yours: photos ${onOff(consent.photos)} · roasts ${onOff(consent.roast)} · card import ${onOff(consent.cardImport)} · email import ${onOff(consent.emailImport)} · memory across trips ${onOff(consent.memoryAcrossTrips)}`
+      : `yours: roasts ${onOff(consent.roast)} · memory across trips ${onOff(consent.memoryAcrossTrips)}`;
     const groupLine = `group: ${roast} · per-person cap ${capText(p, p.perPersonAutoCapMinor)} · trip currency ${currency}`;
     return `${mine}\n${groupLine}`;
   }
@@ -342,6 +352,7 @@ export async function announceFamilyMode(
 
 export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
   const { stores, clock, ids } = deps;
+  const importsOn = deps.imports !== false;
   const pending = new Map<string, Pending>();
   const key = (groupId: string, memberId: MemberId): string => `${groupId}:${memberId}`;
 
@@ -545,6 +556,14 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
           : say(ctx, T.ownerOnlyText(owner.displayName), 'consent:owner_only');
       }
       return say(ctx, T.ownerOnlyText(owner.displayName), 'consent:owner_only');
+    }
+
+    // T-235 (D-066): no card, email or album source on this line: never on, nothing changes.
+    if (!importsOn && cmd.on && (cmd.flag === 'cardImport' || cmd.flag === 'emailImport')) {
+      return say(ctx, T.IMPORTS_UNAVAILABLE_TEXT, `consent:${cmd.flag}:unavailable`);
+    }
+    if (!importsOn && cmd.on && cmd.flag === 'photos') {
+      return say(ctx, T.PHOTOS_UNAVAILABLE_TEXT, 'consent:photos:unavailable');
     }
 
     // The member's own flag. A minor may always turn something off, never these on.
@@ -1123,7 +1142,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
         const flags = readConsent(stores, ctx.me.memberId, ctx.group.groupId, ctx.now);
         return say(
           ctx,
-          settingsText(groupNow(ctx), ctx.members, ctx.trip, ctx.lane, flags, ctx.now),
+          settingsText(groupNow(ctx), ctx.members, ctx.trip, ctx.lane, flags, ctx.now, importsOn),
           'settings:show',
         );
       }

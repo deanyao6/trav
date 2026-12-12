@@ -60,6 +60,20 @@ Every booking provider behind Trav (tickets, flights, lodging, payments) is stil
 
 With bookings off: a booking ask ("@trav get us tickets", "book a table", "find flights") gets one honest line (can't book from this chat yet; ideas, the tab, and logging what the group books itself). A 👍, "yes", Approve or "not me" on a card from before the switch closes that card with one line, nothing bought. "Where should we eat / what should we do" goes to the live model's own knowledge as ideas (offline: one honest line). The model is offered no booking or search tool, the mock places catalog is never shown, no ticket or QR DM goes out, and the runtime's executor, proposal service, approval handler and providers are refusing ones (`packages/agent/src/booking/disabled.ts`): even a path the loop missed writes `booking.refused_disabled` and buys nothing. Expenses (chat and receipt photo), balances, settle-up, recaps, memory and onboarding are unchanged. `/healthz` and the `server.started` log line both show `bookings: on|off`.
 
+## Nothing mock on a live line (T-235, D-066)
+
+The runtime wires other mock data sources by default too. On a live line the server turns each one off, so nothing a member sees is made up:
+
+| Source (`createTravRuntime` default) | Live line | Fake relay, `--demo` |
+|---|---|---|
+| Tickets, flights, lodging, payments (fixture inventory) | refused (bookings off, T-227) | on |
+| Places catalog (fixture venues) | not wired (bookings off) | on |
+| FX rates (`createMockFxRates`, a fixture table) | **none**: "$40 for the museum" is not logged; Trav asks once "what was the museum in euros?" and logs the answer. `TRAV_FX=fixture` is refused at startup | fixture (`TRAV_FX=none` turns it off) |
+| Card transactions (`createMockTransactions`, Plaid-shaped) | **none**: no provider, no `card_import` job ever scheduled | on |
+| Shared album, email receipts | **none** (neither is wired by the server; the runtime also refuses them) | album none, email caller-driven |
+
+With imports off, "card import on", "email import on" and "photos on" get one honest line and change nothing, and the settings view doesn't list them. `/healthz` and the `server.started` log show `fx: fixture|none` and `imports: mock|none`; `pnpm server:doctor` reports them as the `live sources` check.
+
 ## Who it answers
 
 - A chat that isn't provisioned gets no answer at all.
@@ -102,6 +116,7 @@ Everything in the SQLite file: groups, members, trips, the ledger, bookings, aud
 | `TRAV_SERVER_PUBLIC_HOSTS` | Extra accepted `Host` names (the tunnel's or platform's hostname), comma-separated |
 | `TRAV_SERVER_DEPLOY` + `TRAV_SERVER_HOST` | Containers only: `TRAV_SERVER_DEPLOY=1 TRAV_SERVER_HOST=0.0.0.0`. Without both, the server binds 127.0.0.1 and refuses any other host |
 | `TRAV_BOOKINGS` | `on` or `off` (T-227). Unset: off on a live line, on otherwise. `on` on a live line is refused (see "Bookings" above) |
+| `TRAV_FX` | `fixture` or `none` (T-235). Unset: none on a live line, fixture otherwise. `fixture` on a live line is refused |
 | `TRAV_WEB_SEARCH` | `on` or `off` (T-233, D-062; default off, always off offline). With `on`, group suggestion and current-info asks may use the server web search tool with read-only tools only. Tunables: `TRAV_WEB_SEARCH_MAX_PER_TURN` (3), `TRAV_WEB_SEARCH_MAX_PER_DAY` per group (40), `TRAV_WEB_SEARCH_BLOCKED_DOMAINS`, `TRAV_WEB_SEARCH_USD_PER_SEARCH` (0.01), `TRAV_WEB_SEARCH_TOOL`. Logs `websearch.*` events (hosts, pattern names, counts); injection hits also go to `.trav/injection-log.jsonl` |
 
 Plus the relay's own variables (docs/RELAY.md) and the model's (`.env.example`). The startup log names which are set, never their values.

@@ -307,8 +307,8 @@ const VAGUE_GROUP =
   /\b(?:the |my |those |these )?(girls|guys|boys|lads|ladies|dudes|bros|others|crew|gang|squad|roommates|couple of us|some of us|a few of us|few of us|rest of them|them|those two|these two)\b/;
 
 const STRONG_CUE =
-  /\b(paid|pay for|covered|got|grabbed|bought|picked up|spent|fronted|treated|put|add|log|split|venmo me|zelle me|owes?|on me|on my card|my card|tab)\b/;
-const WEAK_CUE = /\b(was|were|is|came to|comes to|cost|costs|totall?ed)\b/;
+  /\b(paid|pay for|covered|got|grabbed|bought|booked|picked up|spent|fronted|treated|put|add|log|split|venmo me|zelle me|owes?|on me|on my card|my card|tab)\b/;
+const WEAK_CUE = /\b(was|were|is|came to|comes to|cost|costs|totall?ed|total)\b/;
 const NO_LOG =
   /\b(leave it off|keep it off|don'?t (?:log|add|put|count)|do not (?:log|add|put)|not on the tab|off the tab|i'?ll expense it|expensing it)\b/;
 const QUESTION_START =
@@ -1662,11 +1662,14 @@ function parseExpenseTextInner(text: string, ctx: ExpenseTextContext): ExpenseTe
   const strong = STRONG_CUE.test(noParens);
   const weak = WEAK_CUE.test(noParens) && amounts.length > 0;
   // "€18.50 ice cream for me and arjun": the message leads with an amount and says who it's for.
+  // T-227 r2 #2: "120 for the rental car", "45 for the taxi": it leads with the amount and says what for.
   const forWhom =
     amounts.length > 0 &&
     amounts[0]!.start <= 30 &&
     (names.length > 0 ||
-      /\b(?:me and|for me|for us|everyone|everybody|all of us|of us|ways)\b/.test(noParens));
+      /\b(?:me and|for me|for us|everyone|everybody|all of us|of us|ways)\b/.test(noParens) ||
+      (amounts[0]!.start <= 2 &&
+        /^\S+\s+(?:for|on)\s+(?:the |a |an |our |my )?[a-z]/.test(low.slice(amounts[0]!.start))));
   if (!strong && !weak && !forWhom) return { kind: 'none' };
   if (QUESTION_START.test(low) || REQUEST_START.test(low) || SUGGESTION_START.test(low)) {
     return { kind: 'none' };

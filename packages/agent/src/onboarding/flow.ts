@@ -79,6 +79,8 @@ export interface SetupState {
 export interface OnboardingDeps {
   readonly stores: Stores;
   readonly ids: IdGenerator;
+  /** T-227 r2 #3: false on a line with bookings off (the hello never says "bookings"). */
+  readonly bookings?: boolean;
 }
 
 function isSetupState(v: unknown): v is SetupState {
@@ -210,7 +212,11 @@ export function setupDm(
   if (!isOnboardingPending(member)) return undefined;
   const state = readSetup(deps.stores, member) ?? { step: 'waiting' as const, createdAt: now };
   if (state.step !== 'waiting') return undefined;
-  const message = dmTo(deps.ids, member, T.helloLines(group.name, state.hint).join('\n'));
+  const message = dmTo(
+    deps.ids,
+    member,
+    T.helloLines(group.name, state.hint, deps.bookings !== false).join('\n'),
+  );
   return {
     message,
     commit() {
@@ -354,7 +360,8 @@ export function removePending(
   group: Group,
   m: Member,
   now: IsoDateTime,
-  reason: 'left' | 'delete_my_data',
+  /** `alias_listed` (T-231 r3): their handle is now a listed handle of a provisioned member. */
+  reason: 'left' | 'delete_my_data' | 'alias_listed',
 ): void {
   if (!isOnboardingPending(m)) return;
   const { stores } = deps;
@@ -367,7 +374,7 @@ export function removePending(
     payload: {
       memberId: m.memberId,
       onboarding: 'removed',
-      ...(reason === 'delete_my_data' ? { reason } : {}),
+      ...(reason !== 'left' ? { reason } : {}),
     },
   });
 }

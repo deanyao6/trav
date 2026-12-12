@@ -26,6 +26,7 @@ import { chatIssues, formatChats } from './doctor.js';
 import { createLogger } from './log.js';
 import type { ProvisionedGroup } from './provision.js';
 import { parseGroupsFile } from './provision.js';
+import { ROSTER_NAMESPACE } from './relayState.js';
 import type { TravServer } from './server.js';
 import { createTravServer } from './server.js';
 
@@ -327,7 +328,13 @@ describe('T-231: the groups file', () => {
     const [both] = groupsFile({ address: DAD_PHONE, addresses: [DAD_PHONE, DAD_EMAIL] });
     expect(both!.members[1]!.addresses).toEqual([DAD_PHONE, DAD_EMAIL]);
     expect(() => groupsFile({ addresses: [DAD_PHONE, 'not an address'] })).toThrow(
-      /^groups\[0\]\.members\[1\]\.addresses\[1\] must be an E\.164 number or an email$/,
+      /^groups\[0\]\.members\[1\]\.addresses\[1\] must be a \+international number \(\+ and the country code\), an email, or a number exactly as pnpm server:doctor --chats reports it$/,
+    );
+    // r3 #8: a number as the server reports it (no +) is a further handle, never the first.
+    const [bare] = groupsFile({ addresses: [DAD_PHONE, '213 555 0122', '00351912345678'] });
+    expect(bare!.members[1]!.addresses).toEqual([DAD_PHONE, '2135550122', '00351912345678']);
+    expect(() => groupsFile({ addresses: ['2135550122', DAD_PHONE] })).toThrow(
+      /^groups\[0\]\.members\[1\]\.addresses\[0\] is a number without \+: put the person's \+international number or email first, then this one$/,
     );
     expect(() => groupsFile({ addresses: [] })).toThrow(/members\[1\]\.addresses must be/);
     expect(() => groupsFile({ addresses: [DAD_PHONE, '+1 213 555 0121'] })).toThrow(
@@ -335,4 +342,158 @@ describe('T-231: the groups file', () => {
     );
     expect(() => groupsFile({})).toThrow(/members\[1\]\.address must be a non-empty string/);
   });
+});
+
+describe('T-231 r3: review fixes', () => {
+  it('#4: before Dad has spoken, his DM goes to the listed handle that is in the chat', async () => {
+    const w = world('photon');
+    // The phone is listed first, but the chat has him under his email.
+    const server = boot(w, 'a', groupsFile(WITH_ALIASES));
+    const mock = w.mock!;
+    server.stores.group.runtime.put({
+      namespace: ROSTER_NAMESPACE,
+      groupId: null,
+      key: CHAT,
+      value: { participants: [DEAN, DAD_EMAIL] },
+    });
+    const n = mock.sends().length;
+    const r = await server.relay.sendDirect(DAD_PHONE, {
+      id: 'msg_r3_roster',
+      groupId: 'grp_lisbon',
+      to: { kind: 'member', memberId: 'mem_dad' },
+      text: 'probe',
+    });
+    expect(r.ok).toBe(true);
+    expect(
+      mock
+        .sends()
+        .slice(n)
+        .map((s) => s.chat),
+    ).toEqual([{ kind: 'dm', address: DAD_EMAIL }]);
+  }, 30_000);
+
+  it('#5: a stored handle no longer listed is warned at boot, and DMs go to a listed one', async () => {
+    const w = world('photon');
+    const first = boot(w, 'a', groupsFile(WITH_ALIASES));
+    await first.close();
+    // The phone (his stored id) is taken out of the file.
+    const second = boot(w, 'b', groupsFile({ addresses: [DAD_EMAIL, DAD_EMAIL_2] }));
+    const mock = w.mock!;
+    const warned = w.logs
+      .map(
+        (l) => JSON.parse(l) as { event: string; level: string; count?: number; detail?: string },
+      )
+      .filter((e) => e.event === 'aliases.unlisted_sender');
+    expect(warned).toEqual([
+      expect.objectContaining({ level: 'warn', count: 1, detail: 'mem_dad' }),
+    ]);
+    for (const l of w.logs) expect(l).not.toContain(DAD_PHONE);
+    expect(second.stores.group.members.get('mem_dad')!.senderId).toBe(DAD_PHONE);
+    const n = mock.sends().length;
+    await second.relay.sendDirect(DAD_PHONE, {
+      id: 'msg_r3_unlisted',
+      groupId: 'grp_lisbon',
+      to: { kind: 'member', memberId: 'mem_dad' },
+      text: 'probe',
+    });
+    expect(
+      mock
+        .sends()
+        .slice(n)
+        .map((s) => s.chat),
+    ).toEqual([{ kind: 'dm', address: DAD_EMAIL }]);
+    // A message from the old phone still counts as Dad.
+    await deliver(second, inGroup(mock, DAD_PHONE, 'still me'));
+    expect(second.stores.group.members.listByGroup('grp_lisbon')).toHaveLength(2);
+  }, 30_000);
+
+  it('#6: STOP from a handle before it was listed carries over to Dad once it is', async () => {
+    const w = world('photon');
+    const first = boot(w, 'a', groupsFile(PHONE_ONLY));
+    const mock = w.mock!;
+    await deliver(first, inDm(mock, DAD_EMAIL, 'STOP'));
+    expect(first.optOuts.has(DAD_EMAIL)).toBe(true);
+    expect(first.optOuts.has(DAD_PHONE)).toBe(false);
+    await first.close();
+    const second = boot(w, 'b', groupsFile(WITH_ALIASES));
+    expect(second.optOuts.has(DAD_PHONE)).toBe(true);
+    expect(second.optOuts.has(DAD_EMAIL)).toBe(false);
+    // No DM reaches any of his handles.
+    const before = mock.sends().length;
+    await deliver(second, inGroup(mock, DEAN, '@trav hi'));
+    const dms = mock
+      .sends()
+      .slice(before)
+      .filter((s) => s.chat.kind === 'dm' && s.chat.address !== DEAN);
+    expect(dms).toEqual([]);
+    // START from the email (now his) undoes it for him.
+    await deliver(second, inDm(mock, DAD_EMAIL, 'START'));
+    expect(second.optOuts.has(DAD_PHONE)).toBe(false);
+  }, 30_000);
+
+  it('#7: a leave the roster cannot verify keeps a member with several handles, and logs it', async () => {
+    const w = world('photon');
+    const server = boot(w, 'a', groupsFile(WITH_ALIASES));
+    const mock = w.mock!;
+    const relay = server.relay as unknown as {
+      listParticipants: (id: string) => Promise<unknown>;
+    };
+    relay.listParticipants = () =>
+      Promise.resolve({ ok: false, error: { code: 'provider_unavailable', message: 'down' } });
+    await deliver(server, mock.memberLeft({ chatId: CHAT, address: DAD_PHONE }));
+    const dad = server.stores.group.members.get('mem_dad')!;
+    expect(dad.active).toBe(true);
+    expect(dad.leftAt).toBeUndefined();
+    expect(
+      w.logs.some(
+        (l) => l.includes('"event":"member_left.unverified"') && l.includes('"level":"warn"'),
+      ),
+    ).toBe(true);
+    // One handle only: the leave is the leave.
+    await deliver(server, mock.memberLeft({ chatId: CHAT, address: DEAN }));
+    expect(server.stores.group.members.get('mem_dean')!.active).toBe(false);
+  }, 30_000);
+
+  it('#8: a number the server reports without + can be listed and maps to the member', async () => {
+    const w = world('photon');
+    const server = boot(w, 'a', groupsFile({ addresses: [DAD_PHONE, '2135550122'] }));
+    const mock = w.mock!;
+    await deliver(server, inGroup(mock, '2135550122', '@trav hi'));
+    expect(server.stores.group.members.listByGroup('grp_lisbon')).toHaveLength(2);
+    expect(setupDms(mock)).toBe(0);
+    // --chats says how to list one that isn't yet.
+    const issues = chatIssues(
+      groupsFile(PHONE_ONLY),
+      new Map([[CHAT, [DEAN, DAD_PHONE, '2135550199']]]),
+      undefined,
+    );
+    expect(issues).toEqual([
+      { kind: 'unknown_bare_number', groupId: 'grp_lisbon', who: '***0199 (10 digits, no +)' },
+    ]);
+    const out = formatChats({ ok: true, chats: [], issues });
+    expect(out).toContain('written the same way (those digits, no +, no spaces)');
+    expect(out).not.toContain('2135550199');
+  }, 30_000);
+
+  it('#10: a half-set-up row merged at boot is audited member.left, like any removal', async () => {
+    const w = world('photon');
+    const first = boot(w, 'a', groupsFile(PHONE_ONLY));
+    const mock = w.mock!;
+    await deliver(first, inGroup(mock, DAD_EMAIL, 'hi all'));
+    const pending = first.stores.group.members.getBySenderId('grp_lisbon', DAD_EMAIL)!;
+    await first.close();
+    const second = boot(w, 'b', groupsFile(WITH_ALIASES));
+    const left = second.stores.group.audit
+      .listByGroup('grp_lisbon')
+      .filter((e) => e.type === 'member.left');
+    expect(left).toHaveLength(1);
+    expect(left[0]!.payload).toEqual({
+      memberId: pending.memberId,
+      onboarding: 'removed',
+      reason: 'alias_listed',
+    });
+    expect(second.runtime.scheduler.list().some((j) => j.jobId.includes(pending.memberId))).toBe(
+      false,
+    );
+  }, 30_000);
 });

@@ -305,25 +305,75 @@ export function refuseProviderBookings(providers: ProviderRegistry): ProviderReg
 const MONEY = /[€$£]\s?\d|\d\s?(?:[€$£]|euros?\b|eur\b|usd\b|dollars?\b|bucks\b|quid\b|pounds?\b)/i;
 /** A payment already made: the expense path's, never a booking ask. */
 const PAID = /\b(?:paid|spent|covered|fronted|split|cost|came to|was|were)\b/i;
+/**
+ * T-227 r2 #2: a bare number said as a price, not a headcount: "dinner was
+ * 84", "120 for the rental car", "23 each", "50 total". "the 5 of us", "6
+ * tickets" and "a table for 6" are headcounts and never match.
+ */
+const BARE_AMOUNTS: readonly RegExp[] = [
+  /\b(?:was|were|paid|cost|costs|came to|spent|total(?: was| is)?|it's|its)\s+\d+(?:[.,]\d{1,2})?\b(?!\s*(?:of us|people|ppl|tickets?|tix|seats?|nights?|am|pm|:))/i,
+  /\b\d+(?:[.,]\d{1,2})?\s+(?:each|total|in total|all in|apiece|a head|per person|pp|for (?:the|a|an|our|my|his|her|their|dinner|lunch|breakfast|brunch|drinks|coffee|groceries|gas|petrol|parking|tickets|taxi|uber|cab|train|bus|car|museum|tour)\b)/i,
+];
+/** "put it on the tab", "add that", "log it": the ask is the tab's, never a booking. */
+const TAB_CUE =
+  /\b(?:on|to) the tab\b|\b(?:log|add|put|stick|throw)\s+(?:it|that|this|them)\b|\bsplit (?:it|that|this)\b/i;
+/** An ask to buy that opens the message ("get us 5 tickets, €20 each"): a price in it is the asker's guess. */
+const ASK_OPENS =
+  /^(?:(?:hey|ok|okay|yo|pls|please|can you|could you|can u|would you|will you)[\s,]+)*(?:get|grab|snag|buy|purchase|order|score|secure|sort|find|hold)\b/i;
 /** Verbs that ask Trav to act on inventory. Present tense only: "booked" / "got" are reports. */
 const ACT =
-  /\b(?:book|reserve|buy|purchase|order|get|grab|snag|score|secure|hold|find|search|look up|look for|check|price|compare)\b/i;
+  /\b(?:book|reserve|buy|purchase|order|get|grab|snag|score|secure|sort|hold|find|search|look up|look for|check|price|compare)\b/i;
 const THING =
   /\b(?:tickets?|tix|seats?|tables?|reservations?|rezzy|flights?|planes?|fares?|rooms?|hotels?|hostels?|airbnbs?|stays?|place to stay|somewhere to stay|apartments?|villas?|cabanas?|tours?|passes|guest ?list|bottle service|cars?|rental car|transfers?)\b/i;
 /** "book it", "reserve that", "book option 2", "@trav book": book and reserve need no object. */
 const BOOK_ALONE = /\b(?:book|reserve)\b/i;
+/** T-227 r2 #5: "snag us 5", "grab me one", "get the 6 of us in": a buy for people, no noun needed. */
+const BUY_FOR_US =
+  /\b(?:get|grab|snag|buy|score|secure|sort)\s+(?:us|me|the \d+ of us|all of us|everyone)\s+(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|some)\b/i;
+
+/** What else recognises a booking ask (the deterministic readers the loop already has). */
+export interface BookingAskReaders {
+  /** `parseBookingRequest` over the venue index ("razzmatazz for the 5 of us"). */
+  readonly venueAsk?: (text: string) => boolean;
+  /** `parseTicketForMe` ("can i get one too"). */
+  readonly ticketForMe?: (text: string) => boolean;
+}
+
+/**
+ * The message states a price ("€120 for the rental car", "dinner was 84",
+ * "got the train tickets, 23 each"), and no present-tense "book" / "reserve"
+ * asks Trav to act on it. Such a message is the expense reader's, bookings
+ * on or off (T-227 r2 #2).
+ */
+export function statesPrice(text: string): boolean {
+  const t = text.replace(/@trav\b/gi, ' ').trim();
+  if (t.length === 0) return false;
+  if (MONEY.test(t) && PAID.test(t)) return true;
+  if (BOOK_ALONE.test(t)) return false;
+  if (TAB_CUE.test(t)) return true;
+  const amount = MONEY.test(t) || BARE_AMOUNTS.some((re) => re.test(t));
+  return amount && !ASK_OPENS.test(t);
+}
 
 /**
  * A message asking Trav to book, hold, buy or look up bookable inventory
  * ("get us tickets to X", "book a table", "find flights from NYC", "book
- * option 2"). Never a report of a booking already made ("we booked a table
- * for €80", "i paid €40 for the tickets"): that is an expense.
+ * option 2", "can i get one too", "razzmatazz for the 5 of us"). Never a
+ * report of a booking already made or a price to log ("we booked a table
+ * for €80", "i paid €40 for the tickets", "€120 for the rental car, get it
+ * on the tab"): that is an expense.
  */
-export function isBookingAsk(text: string): boolean {
+export function isBookingAsk(text: string, readers: BookingAskReaders = {}): boolean {
   const t = text.replace(/@trav\b/gi, ' ').trim();
   if (t.length === 0) return false;
-  if (MONEY.test(t) && PAID.test(t)) return false;
-  return BOOK_ALONE.test(t) || (ACT.test(t) && THING.test(t));
+  if (statesPrice(t)) return false;
+  return (
+    BOOK_ALONE.test(t) ||
+    (ACT.test(t) && THING.test(t)) ||
+    BUY_FOR_US.test(t) ||
+    readers.ticketForMe?.(text) === true ||
+    readers.venueAsk?.(text) === true
+  );
 }
 
 /**

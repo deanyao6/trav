@@ -8,7 +8,9 @@
  *   behaviour as Trav's own guard;
  * - transient (429, 5xx, 529 overloaded, no response) → `model_unavailable`,
  *   which the turn boundary answers with "try again";
- * - anything else (401, a plain 400) → `invariant_violation`.
+ * - a refused key or model id (401, 403, 404) → `model_misconfigured`
+ *   (T-228 r3), with status and kind only in `details`;
+ * - anything else (a plain 400) → `invariant_violation`.
  * No message, body or key ends up in the error.
  */
 import { mkdtempSync } from 'node:fs';
@@ -106,23 +108,37 @@ describe('T-228 r2: API refusals through the real SDK', () => {
     expect((await failureOf(down)).code).toBe('model_unavailable');
   });
 
-  it('a bad key or a plain bad request stays a generic failure, never budget-out', async () => {
-    expect(
-      (await failureOf(errorFetch(401, 'authentication_error', 'invalid x-api-key'))).code,
-    ).toBe('invariant_violation');
-    expect(
-      (await failureOf(errorFetch(400, 'invalid_request_error', 'max_tokens: too large'))).code,
-    ).toBe('invariant_violation');
-    expect(
-      (await failureOf(errorFetch(403, 'permission_error', 'not allowed for this key'))).code,
-    ).toBe('invariant_violation');
+  it('T-228 r3: a bad or revoked key, a key without access, or a wrong model id is model_misconfigured', async () => {
+    const cases: [number, string, string][] = [
+      [401, 'authentication_error', 'invalid x-api-key'],
+      [403, 'permission_error', 'not allowed for this key'],
+      [404, 'not_found_error', 'model: claude-sonnet-9-9'],
+    ];
+    for (const [status, type, message] of cases) {
+      const err = await failureOf(errorFetch(status, type, message));
+      expect(err.code, String(status)).toBe('model_misconfigured');
+      // Status and kind only: never the API's text (it can name the model id).
+      expect(err.details).toEqual({ status, kind: 'config' });
+      expect(err.message).not.toContain(message);
+      expect(err.message).toContain(String(status));
+    }
+  });
+
+  it('a plain bad request stays a generic failure, never budget-out or misconfigured', async () => {
+    const err = await failureOf(errorFetch(400, 'invalid_request_error', 'max_tokens: too large'));
+    expect(err.code).toBe('invariant_violation');
+    expect(err.details).toBeUndefined();
   });
 
   it('classifyApiFailure on plain shapes (a transport that is not the SDK)', () => {
     expect(classifyApiFailure({ status: 402 })).toBe('billing');
     expect(classifyApiFailure({ status: 429 })).toBe('transient');
     expect(classifyApiFailure({ status: 529 })).toBe('transient');
-    expect(classifyApiFailure({ status: 401 })).toBe('other');
+    expect(classifyApiFailure({ status: 401 })).toBe('config');
+    expect(classifyApiFailure({ status: 403 })).toBe('config');
+    expect(classifyApiFailure({ status: 404 })).toBe('config');
+    expect(classifyApiFailure({ type: 'authentication_error' })).toBe('config');
+    expect(classifyApiFailure({ status: 400 })).toBe('other');
     expect(classifyApiFailure(new Error('boom'))).toBe('other');
     expect(classifyApiFailure(undefined)).toBe('other');
     // A 400 that only mentions a limit in passing about tokens is not billing.

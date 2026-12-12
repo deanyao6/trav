@@ -635,6 +635,8 @@ export function renderRollCall(
   keptOff?: ReadonlySet<MemberId>,
   /** The plan's name on the line (`rosterLabel`); default the activity name. */
   planLabel?: string,
+  /** T-227 r2 #4: false with bookings off (the maybe line never says "when i book"). */
+  bookings = true,
 ): string {
   const label = planLabel ?? sanitizeInline(activity.name, 40).toLowerCase();
   const lines: string[] = [];
@@ -648,7 +650,9 @@ export function renderRollCall(
   }
   if (roster.outMemberIds.length > 0) lines.push(`out: ${names(roster.outMemberIds, members)}`);
   if (roster.maybeMemberIds.length > 0) {
-    lines.push(`maybe: ${names(roster.maybeMemberIds, members)} (counts as out when i book)`);
+    lines.push(
+      `maybe: ${names(roster.maybeMemberIds, members)} (${bookings ? 'counts as out when i book' : 'counted as out for now'})`,
+    );
   }
   const open = unanswered(roster, members).filter((id) => keptOff?.has(id) !== true);
   if (open.length > 0) lines.push(`haven't said: ${names(open, members)}`);
@@ -664,11 +668,20 @@ export function renderAttendanceLine(
   status: AttendanceStatus,
   /** The plan's name on the line (`rosterLabel`); default the activity name. */
   planLabel?: string,
+  /** T-227 r2 #4: false with bookings off. */
+  bookings = true,
 ): string {
   const who = names([memberId], members);
   const label = planLabel ?? sanitizeInline(activity.name, 40).toLowerCase();
   const n = String(roster.inMemberIds.length);
   if (status === 'in') return `${who} is in for ${label}. that's ${n} now`;
   if (status === 'out') return `${who} is out for ${label}. that leaves ${n}`;
-  return `${who} is a maybe for ${label}. maybes count as out when i book`;
+  return bookings
+    ? `${who} is a maybe for ${label}. maybes count as out when i book`
+    : maybeOffText(who, label);
+}
+
+/** T-227 r2 #4: a maybe with bookings off (nothing is booked, so nothing says "when i book"). */
+export function maybeOffText(who: string, label: string): string {
+  return `${who} is a maybe for ${label}. i'll count them as out until they say`;
 }

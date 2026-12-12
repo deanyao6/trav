@@ -23,11 +23,12 @@ export function plainGroupName(groupName: string): string {
     .trim();
 }
 
-export function helloLines(groupName: string, hint: string | undefined): string[] {
+/** `bookings: false` (T-227 r2 #3, a line with bookings off): "plans, ideas and the tab". */
+export function helloLines(groupName: string, hint: string | undefined, bookings = true): string[] {
   const plain = plainGroupName(groupName);
   const name = plain.length > 0 ? `"${plain}"` : 'your group chat';
   return [
-    `hey, i'm Trav. i handle plans, bookings and the tab in ${name}.`,
+    `hey, i'm Trav. i handle plans, ${bookings ? 'bookings' : 'ideas'} and the tab in ${name}.`,
     READS_GROUP_LINE,
     hint === undefined
       ? 'what should i call you?'
@@ -94,6 +95,9 @@ export function leaveConfirmText(unsettled: boolean): string {
 }
 
 export const LEAVE_CANCELLED_TEXT = "ok, i'm staying. nothing deleted";
+
+/** T-227 r2 #1: a merged burst ("delete" + "it") or a forwarded line never confirms the delete. */
+export const LEAVE_MERGED_TEXT = 'nothing deleted yet. send "delete it" on its own to go ahead';
 
 /** The goodbye, sent before the delete runs (the group row is gone after it). */
 export function leaveGoodbyeText(canLeave: boolean): string {

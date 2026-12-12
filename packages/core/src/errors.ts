@@ -28,6 +28,12 @@ export type TravErrorCode =
   | 'spend_unavailable'
   /** The model API is busy or unreachable (429, 5xx, overloaded, network): try again later (T-228 r2). */
   | 'model_unavailable'
+  /**
+   * The model API refused the key or the model id (401, 403, 404): a setup
+   * fault on this machine. Retrying won't help; the operator must fix the key
+   * or `TRAV_MODEL` (T-228 r3).
+   */
+  | 'model_misconfigured'
   | 'untrusted_with_tools'
   | 'offline_script_missing'
   | 'not_implemented';

@@ -157,6 +157,14 @@ function optLongStr(o: Record<string, unknown>, key: string, path: string): stri
 /** Handles one member may list (a phone and a few Apple ID emails). */
 export const MAX_ADDRESSES = 5;
 
+/**
+ * T-231 r3 #8: a phone number in the form a server can report it in when it
+ * isn't `+` international (`5551234567`, `00351912345678`; separators
+ * stripped). Accepted as a further handle so a message from it maps to the
+ * member, but never as a member's first handle: a DM can't go to it.
+ */
+export const REPORTED_PHONE = /^(?:00)?[1-9]\d{6,14}$/;
+
 /** T-231: every handle of a provisioned member, normalized, `address` first. */
 export function addressesOf(pm: ProvisionedMember): readonly string[] {
   return [...new Set([pm.address, ...(pm.addresses ?? [])].map(normalizeRelayAddress))];
@@ -200,8 +208,18 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
       const own: string[] = [];
       const take = (raw: string, at: string): void => {
         const a = normalizeRelayAddress(raw);
+        const first = own.length === 0;
         if (!looksLikeAddress(a)) {
-          throw new ProvisionError(`${at} must be an E.164 number or an email`);
+          if (!REPORTED_PHONE.test(a)) {
+            throw new ProvisionError(
+              `${at} must be a +international number (+ and the country code), an email, or a number exactly as pnpm server:doctor --chats reports it`,
+            );
+          }
+          if (first) {
+            throw new ProvisionError(
+              `${at} is a number without +: put the person's +international number or email first, then this one`,
+            );
+          }
         }
         if (addresses.has(a)) throw new ProvisionError(`${at} is a duplicate`);
         addresses.add(a);

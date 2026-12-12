@@ -18,6 +18,14 @@ export const TURN_FAILED_TEXT =
 export const BUDGET_OUT_TEXT =
   "i've hit my usage limit, so i'm going quiet for now. no charge went through\neverything logged so far is saved. i'll be back once the limit is raised";
 
+/**
+ * T-228 r3: the model API refused Trav's key or model id (401, 403, 404). A
+ * setup fault: retrying won't help, so no "try again". Once per chat lane per
+ * process, like `BUDGET_OUT_TEXT`; the server logs it at error level.
+ */
+export const MODEL_MISCONFIGURED_TEXT =
+  "i can't reach my model because of a setup problem on my end, so i'm going quiet for now. no charge went through\neverything logged so far is saved. i'll be back once it's fixed";
+
 /** Same shape, for a turn that failed AFTER `booking.completed` was written: money did move. */
 export const TURN_FAILED_AFTER_PURCHASE_TEXT =
   "something went wrong on my end after the purchase. the charge went through and the booking stands\n@ me in a minute and i'll sort out the receipt and tickets";
@@ -41,6 +49,13 @@ export const BOOKINGS_OFF_CARD_TEXT =
  */
 export const SUGGEST_OFF_TEXT =
   "i can't look up places, hours or prices from this chat yet, so no list from me. tell me what you pick and what it cost after, i'll split it";
+
+/**
+ * T-227 r2 #5: the offline "not sure" line with bookings off. It never asks
+ * for "the thing you want booked".
+ */
+export const OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT =
+  "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab";
 
 /** The auto-approve path could not hand the proposal to the approval handler; nothing was bought. */
 export const AUTO_APPROVE_FAILED_TEXT =
