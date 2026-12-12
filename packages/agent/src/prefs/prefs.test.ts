@@ -275,7 +275,7 @@ describe('T-230 @trav prefs, edits, forget', () => {
 });
 
 describe('T-230 the blend', () => {
-  it('"what does everyone like" blends, naming nobody; one private contributor is withheld', async () => {
+  it('"what does everyone like" blends, naming nobody; one or two private contributors are withheld', async () => {
     const h = prefsHarness();
     const nobody = await h.say(H['mem_dean']!, '@trav what does everyone like?');
     expect(groupLines(nobody)).toEqual([PT.NOBODY_YET_TEXT]);
@@ -283,8 +283,12 @@ describe('T-230 the blend', () => {
     const one = await h.say(H['mem_dean']!, '@trav what does everyone like?');
     expect(groupLines(one)).toEqual([PT.ONLY_ONE_TEXT]);
     await h.dm(H['mem_dean']!, 'prefs: cities, unique things, history');
+    // Two (T-230 r3): either one could subtract their own and read the other's.
     const two = await h.say(H['mem_dean']!, '@trav what does everyone like?');
-    const line = groupLines(two)[0]!;
+    expect(groupLines(two)).toEqual([PT.ONLY_ONE_TEXT]);
+    await h.dm(H['mem_piotr']!, 'prefs: beaches, history');
+    const three = await h.say(H['mem_dean']!, '@trav what does everyone like?');
+    const line = groupLines(three)[0]!;
     expect(line).toContain('history');
     expect(line).toContain('scenic views');
     expect(line).toContain('cities');
@@ -296,6 +300,9 @@ describe('T-230 the blend', () => {
     const h = prefsHarness();
     await h.dm(H['mem_chase']!, 'prefs: scenic views, history, no clubs');
     await h.dm(H['mem_dean']!, 'prefs: cities, unique things');
+    // Three going still listed after Chase is out (two would be withheld, T-230 r3).
+    await h.dm(H['mem_piotr']!, 'prefs: beaches');
+    await h.dm(H['mem_arjun']!, 'prefs: football');
     const before = h.model.completions.length;
     await h.say(H['mem_dean']!, '@trav plan our afternoon');
     const reqs = h.model.completions
@@ -353,7 +360,7 @@ describe('T-230 the blend', () => {
       .slice(before)
       .map((r) => r.system)
       .join('\n');
-    expect(sys).toContain("one person's private tastes");
+    expect(sys).toContain('private tastes told to trav in DMs');
     expect(sys).toContain('never list them back');
   });
 });

@@ -133,7 +133,7 @@ const POS_LEAD =
   /^(?:i |we |he |she |i'm |im |i am |we're |we are )?(?:really |also |definitely |totally |mostly |just )?(?:want to see|want to do|always up for|a fan of|must see|must do|must-do|must-see|big on|fan of|keen on|up for|down for|yes to|love|loves|like|likes|enjoy|enjoys|adore|into|wanna|want|prefer|must|need|dig)\b\s*/u;
 /** Openers that make what follows a dislike ("no", "hate", "not into"). */
 const NEG_LEAD =
-  /^(?:i |we |he |she |i'm |im |i am |we're |we are )?(?:really |also |definitely |totally |just )?(?:not (?:really |much |that |so |too |very |super |all that |a big |a huge |the biggest )?(?:a fan of|fan of|big on|keen on|into|crazy about|bothered about|fussed on)|(?:don't|dont|do not) (?:really |much |particularly |always )?(?:like|love|enjoy|do|care for)|hard no(?: on| to)?|no more|can't stand|cant stand|can't do|cant do|none of|tired of|pass on|nothing|never|no|not|hate|hates|dislike|dislikes|avoid|skip|anti|without|zero)\b\s*/u;
+  /^(?:i |we |he |she |i'm |im |i am |we're |we are )?(?:really |also |definitely |totally |just )?(?:not (?:really |much |that |so |too |very |super |all that |a big |a huge |the biggest )?(?:a fan of|fan of|big on|keen on|into|crazy about|bothered about|fussed on)|not (?:too |so |that )?much|not a lot of|too much|too many|(?:don't|dont|do not) (?:really |much |particularly |always )?(?:like|love|enjoy|do|care for)|hard no(?: on| to)?|no more|can't stand|cant stand|can't do|cant do|none of|tired of|pass on|nothing|never|no|not|hate|hates|dislike|dislikes|avoid|skip|anti|without|zero)\b\s*/u;
 /** Trailers that make a phrase a like ("chill bars ok", "history is a must"). */
 const POS_TAIL =
   /\s+(?:ok|okay|fine|are fine|is fine|are ok|is ok|are good|is good|is great|are great|please|for sure|is a must|are a must|a must|welcome)$/u;
@@ -145,15 +145,34 @@ const FILLER =
 const NOISE =
   /\b(?:i think|i guess|tbh|honestly|probably|maybe|kinda|kind of|sort of|lol|haha)\b/gu;
 
+/** "Fwd:" / "Re:" headers at the start of a pasted line (T-230 r3). */
+const FWD_HEADER = /^(?:\s*(?:fwd?|fw|re)\s*:\s*)+/u;
+
+/**
+ * Lowercased, one line. A line break ends a sentence ("slow mornings\nseafood\n
+ * no clubs" is three, so "no" never carries onto the line before, T-230 r3).
+ */
 function clean(text: string): string {
   return stripInvisible(text.normalize('NFKC'))
     .toLowerCase()
     .replace(/[’‘]/gu, "'")
+    .replace(FWD_HEADER, '')
     .replace(/@trav\b/gu, ' ')
     .replace(NOISE, ' ')
+    .replace(/[ \t]*[\r\n\u2028\u2029]+[ \t]*/gu, '. ')
     .replace(/\s+/gu, ' ')
     .trim();
 }
+
+/**
+ * Ask-for-something openers ("book us a table", "buy me a watch"): never a
+ * taste, in an answer or a list (shared with the flow's not-an-answer check).
+ */
+export const REQUEST_START =
+  /^(?:please |pls |hey |ok |okay )?(?:book|get|find|add|log|split|remind|show|tell|send|cancel|check|grab|reserve|buy|pay|paid|order|look up|search|help|settle|undo|remove|delete|call|text|move|change|plan|make|set up|sort)\b/u;
+
+/** Wanting a thing ("i want a watch") is a taste only when the thing is plainly a trip taste. */
+const WISH_LEAD = /\b(?:wanna|want|need)\s*$/u;
 
 /** A short, tag-proof item, or undefined when nothing trip-shaped is left. */
 export function cleanItem(raw: string): string | undefined {
@@ -356,9 +375,12 @@ export function readPrefsRules(
       // "hate museums, crowds and queues": a verb's list carries on.
       if (i > 0 && parts[i - 1] === ',' && pol === 'neg' && negByDeterminer) pol = undefined;
       if (p.length === 0) continue;
+      // "seafood, buy me a watch": an ask, never a taste (T-230 r3).
+      if (REQUEST_START.test(p) && !/^check out\b/u.test(p)) continue;
       let explicit = false;
       const neg = NEG_LEAD.exec(p);
       const pos = neg === null ? POS_LEAD.exec(p) : null;
+      const wish = pos !== null && WISH_LEAD.test(pos[0].trim());
       if (neg !== null) {
         pol = 'neg';
         negByDeterminer = /^(?:no|not|never|nothing|zero|without|none of|no more)$/u.test(
@@ -401,6 +423,8 @@ export function readPrefsRules(
       if (DIETARY.some(([re]) => re.test(bare))) continue;
       const item = cleanItem(p);
       if (item === undefined || isNoTasteItem(item, names)) continue;
+      // "i want a watch": a wish for a thing, not a trip taste.
+      if (wish && !hasTasteWord(item)) continue;
       const polarity = pol ?? 'pos';
       if (explicit || hasTasteWord(item)) {
         anchored = true;

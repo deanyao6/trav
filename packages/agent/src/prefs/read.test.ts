@@ -261,7 +261,8 @@ describe('T-230 copy follows VOICE', () => {
     const group = [
       T.NOBODY_YET_TEXT,
       T.ONLY_ONE_TEXT,
-      T.ONE_GOING_TEXT,
+      T.saidHereThenPrivateText(b),
+      T.addedText(r),
       T.DM_UNREACHABLE_TEXT,
       T.groupBlendText(b),
       T.offlineSuggestText(b),

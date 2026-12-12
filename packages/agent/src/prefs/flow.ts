@@ -29,7 +29,7 @@ import type {
   Stores,
   Trip,
 } from '@trav/core';
-import { parseIso, safety } from '@trav/core';
+import { addMinutes, parseIso, safety } from '@trav/core';
 import type { ModelClient, ResponseSource } from '../model/client.js';
 import {
   detectInjection,
@@ -38,7 +38,7 @@ import {
   wrapUntrusted,
 } from '../untrusted.js';
 import { rosterMembers } from '../roster/index.js';
-import { blendIsEmpty, blendPrefs, soleSource } from './blend.js';
+import { blendIsEmpty, blendPrefs, publicPart, soleSource } from './blend.js';
 import type { Blend } from './blend.js';
 import {
   isEmptyRead,
@@ -50,15 +50,20 @@ import {
   prefsFromModelJson,
   prefsSystemPrompt,
   readPrefsRules,
+  REQUEST_START,
 } from './read.js';
 import type { PrefsRead } from './read.js';
 import {
   askEntry,
   clearPrefs,
   closeAsk,
+  closeContinuation,
+  continuationUntil,
+  CONTINUE_MS,
   getOpenAsk,
   getPrefs,
   markUnreachableNotice,
+  openContinuation,
   putOpenAsk,
   recordAskFailure,
   savePrefs,
@@ -152,8 +157,14 @@ export function isNotAnAnswer(text: string): boolean {
   return PAYMENT_WORDS.test(t);
 }
 
-const REQUEST_START =
-  /^(?:please |pls |hey |ok |okay )?(?:book|get|find|add|log|split|remind|show|tell|send|cancel|check|grab|reserve|buy|pay|paid|order|look up|search|help|settle|undo|remove|delete|call|text|move|change|plan|make|set up|sort)\b/u;
+/** "Hi Trav": neither an answer nor a non-answer, so it never uses up the follow-up (T-230 r3). */
+const GREETING =
+  /^(?:hi|hey|hello|hiya|heya|yo|howdy|sup|what's up|whats up|good (?:morning|afternoon|evening)|morning|evening|👋)(?:\s+(?:trav|there|again|all|everyone|dean|dad))?[\s!.,👋]*$/u;
+
+export function isGreeting(text: string): boolean {
+  return GREETING.test(plain(text));
+}
+
 const MONEY =
   /[€$£]\s?\d|\d\s?(?:[€$£]|euros?\b|eur\b|dollars?\b|bucks\b|usd\b)|\b(?:paid|spent|owe|owes)\b/u;
 
@@ -331,6 +342,8 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       return undefined;
     }
     const thenApps = open.thenApps === true;
+    // "Hi Trav" before the answer: the turn's, and the follow-up stays unspent.
+    if (how === 'reply' && isGreeting(input.text)) return undefined;
     // "skip", "ok thanks", an emoji, or "i'm easy, whatever you guys want": a skip.
     const none = isSkip(input.text) ? 'skip' : noPreference(input.text, namesOf(input));
     if (none !== undefined) {
@@ -369,6 +382,8 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     });
     closeAsk(stores, me);
     savedAudit(input, 'answered');
+    // An answer sent as several texts: the next few minutes' taste lines add to it.
+    openContinuation(stores, me, addMinutes(input.now, CONTINUE_MS / 60_000));
     return thenApps
       ? {
           drafts: [dm(me, T.savedThenAppsText())],
@@ -377,6 +392,43 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
           modelSources: sources,
         }
       : reply(input, T.savedText(saved.read, true), 'prefs:answered', sources);
+  }
+
+  /**
+   * A DM line in the minutes after an answer ("and seafood", "no museums"):
+   * added to what was saved, with a few-word ack. Anything that is not
+   * plainly a taste (a greeting, a question, a request, a payment, nothing
+   * read) is the turn's. Undefined: not a continuation.
+   */
+  async function more(
+    input: PrefsTurnInput,
+    cmd: PrefsCommand | undefined,
+  ): Promise<PrefsTurnOutcome | undefined> {
+    const { me } = input;
+    const until = continuationUntil(stores, me);
+    if (until === undefined) return undefined;
+    if (parseIso(input.now) > parseIso(until)) {
+      closeContinuation(stores, me);
+      return undefined;
+    }
+    if (cmd !== undefined && !(cmd.kind === 'edit' && !cmd.explicit)) return undefined;
+    if (getPrefs(stores, me.memberId, me.groupId) === undefined) return undefined;
+    const text = cmd?.kind === 'edit' ? cmd.body : input.text;
+    if (isGreeting(text) || isSkip(text) || noPreference(text, namesOf(input)) !== undefined)
+      return undefined;
+    if (isNotAnAnswer(text) || ASKS_FOR_SOMETHING.test(text)) return undefined;
+    const { read: r, sources } = await read(input, plain(text));
+    if (isEmptyRead(r)) return undefined;
+    savePrefs(stores, me, {
+      read: r,
+      words: norm(input.text),
+      lane: 'dm',
+      replace: false,
+      now: input.now,
+    });
+    openContinuation(stores, me, addMinutes(input.now, CONTINUE_MS / 60_000));
+    savedAudit(input, 'edited');
+    return reply(input, T.addedText(r), 'prefs:added', sources);
   }
 
   /** Trav asked and is waiting, or could not reach them by DM: a taste said now is the answer. */
@@ -443,6 +495,7 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       case 'forget': {
         const had = clearPrefs(stores, me.memberId, group.groupId);
         closeAsk(stores, me);
+        closeContinuation(stores, me);
         if (had) savedAudit(input, 'cleared');
         return toDm(
           had ? T.FORGOT_TEXT : T.NOTHING_TO_FORGET_TEXT,
@@ -452,15 +505,16 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       case 'group_blend': {
         if (!inGroup) return undefined;
         const b = blendOf(group, input.going(), input.now, 'group');
-        // One person's private answers would be theirs (alone or by subtraction): withheld.
+        // Private answers from one or two people would be recoverable: withheld;
+        // what was said in the group may still be listed (T-230 r3).
+        const pub = publicPart(b);
         const text =
           b.contributors === 0 || blendIsEmpty(b)
             ? T.NOBODY_YET_TEXT
             : soleSource(b)
-              ? blendOf(group, rosterMembers(input.members), input.now, 'group')
-                  .privateContributors > 1
-                ? T.ONE_GOING_TEXT
-                : T.ONLY_ONE_TEXT
+              ? blendIsEmpty(pub)
+                ? T.ONLY_ONE_TEXT
+                : T.saidHereThenPrivateText(pub)
               : T.groupBlendText(b);
         return {
           drafts: [{ id: ids.next('msg'), groupId: group.groupId, to: { kind: 'group' }, text }],
@@ -535,7 +589,10 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     /** Cheap pre-check: this message could be a prefs command or the open question's answer. */
     mayHandle(me: Member, lane: 'group' | 'dm', text: string): boolean {
       if (parsePrefsCommand(text) !== undefined) return true;
-      return lane === 'dm' && getOpenAsk(stores, me) !== undefined;
+      return (
+        lane === 'dm' &&
+        (getOpenAsk(stores, me) !== undefined || continuationUntil(stores, me) !== undefined)
+      );
     },
 
     /** The command or answer in this message, or undefined (the turn goes on as before). */
@@ -552,6 +609,11 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
         !safety.isMinor(input.me, input.now)
       ) {
         const out = await answer(input, cmd.kind);
+        if (out !== undefined) return out;
+      }
+      // The minutes after an answer: "and seafood", "no museums" add to it (T-230 r3).
+      if (input.lane === 'dm' && getOpenAsk(stores, input.me) === undefined) {
+        const out = await more(input, cmd);
         if (out !== undefined) return out;
       }
       if (cmd !== undefined) {

@@ -289,7 +289,7 @@ import {
 } from './onboarding/parse.js';
 import * as OB from './onboarding/text.js';
 import { createPrefsFlow, type PrefsTurnOutcome } from './prefs/flow.js';
-import { blendForModel, blendIsEmpty, soleSource } from './prefs/blend.js';
+import { blendForModel, blendIsEmpty, publicPart, soleSource } from './prefs/blend.js';
 import { appsAskPointless, goingNow } from './prefs/going.js';
 import { getPrefs } from './prefs/store.js';
 import {
@@ -3745,14 +3745,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         if (out !== undefined) return withResumed(await suggestTurn(r, sin, out));
         // T-230: no catalog for this city. Offline there is no model to read
         // the blend, so the line is the blend itself (live: the model's turn).
-        // Never one person's private answers listed back to a group (`soleSource`).
+        // Recoverable private answers are never listed back (`soleSource`, T-230 r3):
+        // only what was said in the group thread.
         if (model.mode === 'offline') {
-          const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now, r.lane);
-          if (
-            !soleSource(tastes) &&
-            !blendIsEmpty(tastes) &&
-            tastes.likes.length + tastes.dislikes.length > 0
-          )
+          const all = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now, r.lane);
+          const tastes = soleSource(all) ? publicPart(all) : all;
+          if (!blendIsEmpty(tastes) && tastes.likes.length + tastes.dislikes.length > 0)
             return withResumed(
               await suggestTurn(r, sin, {
                 text: offlineSuggestText(tastes),

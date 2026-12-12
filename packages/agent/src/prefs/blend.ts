@@ -34,6 +34,15 @@ export interface Blend {
   readonly likes: readonly string[];
   readonly dislikes: readonly string[];
   readonly dietary: readonly string[];
+  /**
+   * The items above that someone going said in the group thread: public,
+   * listable even when the private part is withheld (T-230 r3).
+   */
+  readonly said: {
+    readonly likes: readonly string[];
+    readonly dislikes: readonly string[];
+    readonly dietary: readonly string[];
+  };
   readonly pace?: Pace;
   readonly budget?: BudgetFeel;
 }
@@ -105,6 +114,7 @@ export function blendPrefs(
     inputs.length >= BLEND_BUDGET_MIN_GOING && budgets.length > 0
       ? order.find((b) => budgets.includes(b))
       : undefined;
+  const inGroup = new Set(withPrefs.flatMap((x) => x.prefs.groupSaid));
   return {
     going: inputs.length,
     readers: Math.max(opts.readers ?? inputs.length, inputs.length),
@@ -113,10 +123,18 @@ export function blendPrefs(
     likes,
     dislikes,
     dietary,
+    said: {
+      likes: likes.filter((x) => inGroup.has(x)),
+      dislikes: dislikes.filter((x) => inGroup.has(x)),
+      dietary: dietary.filter((x) => inGroup.has(x)),
+    },
     ...(pace !== undefined ? { pace } : {}),
     ...(budget !== undefined ? { budget } : {}),
   };
 }
+
+/** Most private contributors for which a listed blend is withheld from other readers. */
+export const WITHHELD_MAX_PRIVATE = 2;
 
 export function blendIsEmpty(b: Blend): boolean {
   return (
@@ -129,29 +147,59 @@ export function blendIsEmpty(b: Blend): boolean {
 }
 
 /**
- * The blend holds one member's private answers and someone else reads the
- * reply: listing it would quote them (alone, or by subtracting what was said
- * in the group). Based on readers, not on who is going: with Dean out
- * tonight and only Dad going, Dean still reads the group (T-230 r2). Such a
- * blend only shapes picks; it is never listed.
+ * Listing the blend would let a reader recover someone's private answers:
+ * someone else reads the reply and the private part comes from one or two
+ * members. With one, it is theirs; with two, either one subtracts their own
+ * and reads the other's (Dean and his dad, T-230 r3). Based on readers, not
+ * on who is going: someone out tonight still reads the group. Such a blend
+ * only shapes picks; its private part is never listed (items said in the
+ * group still may be, `said`).
  */
 export function soleSource(b: Blend): boolean {
-  return b.readers > 1 && b.privateContributors === 1;
+  return (
+    b.readers > 1 && b.privateContributors >= 1 && b.privateContributors <= WITHHELD_MAX_PRIVATE
+  );
+}
+
+/** Only what was said in the group thread: listable to anyone. */
+export function publicPart(b: Blend): Blend {
+  const { pace: _pace, budget: _budget, ...rest } = b;
+  return {
+    ...rest,
+    privateContributors: 0,
+    likes: b.said.likes,
+    dislikes: b.said.dislikes,
+    dietary: b.said.dietary,
+  };
 }
 
 /** Group-safe JSON for the model's context (`withExtra`): short phrases, no names, no ids. */
 export function blendForModel(b: Blend): Readonly<Record<string, unknown>> {
   if (soleSource(b)) {
-    // One person's private answers: a lean to fit picks to, never a list to repeat.
+    // Private answers someone could recover: a lean to fit picks to, never a list to repeat.
     const lean = [
-      ...b.likes.slice(0, 5),
-      ...b.dislikes.slice(0, 3).map((d) => `not ${d}`),
+      ...b.likes.filter((x) => !b.said.likes.includes(x)).slice(0, 5),
+      ...b.dislikes
+        .filter((x) => !b.said.dislikes.includes(x))
+        .slice(0, 3)
+        .map((d) => `not ${d}`),
       ...(b.pace !== undefined ? [`${b.pace} pace`] : []),
-      ...b.dietary.slice(0, 3),
+      ...b.dietary.filter((x) => !b.said.dietary.includes(x)).slice(0, 3),
     ].join('; ');
+    const said = b.said.likes.length + b.said.dislikes.length + b.said.dietary.length > 0;
     return {
-      note: "one person's private tastes: let them shape your picks quietly. never list them back, quote them or hint that anyone said them, never say or guess whose they are",
+      note: 'private tastes told to trav in DMs: let them shape your picks quietly. never list them back, quote them or hint that anyone said them, never say or guess whose they are',
       quiet_lean: lean,
+      ...(said
+        ? {
+            said_in_group: {
+              note: 'said in the group chat by the people going; fine to mention',
+              likes: b.said.likes,
+              hard_nos: b.said.dislikes,
+              ...(b.said.dietary.length > 0 ? { dietary: b.said.dietary } : {}),
+            },
+          }
+        : {}),
     };
   }
   return {

@@ -206,7 +206,7 @@ describe('r2 #2: privacy is about who reads the reply, not who is going', () => 
     const own = blendPrefs([{ memberId: 'dad', prefs: chase }], { minorGoing: false, readers: 1 });
     expect(soleSource(own)).toBe(false);
     expect(blendForModel(own)).toHaveProperty('likes');
-    // Two private contributors: the accepted D-059 residual, listed.
+    // Two private contributors: withheld too (T-230 r3), three are blended and listed.
     const two = blendPrefs(
       [
         { memberId: 'dad', prefs: chase },
@@ -214,7 +214,16 @@ describe('r2 #2: privacy is about who reads the reply, not who is going', () => 
       ],
       { minorGoing: false, readers: 2 },
     );
-    expect(soleSource(two)).toBe(false);
+    expect(soleSource(two)).toBe(true);
+    const three = blendPrefs(
+      [
+        { memberId: 'dad', prefs: chase },
+        { memberId: 'dean', prefs: dean },
+        { memberId: 'mom', prefs: stored(readPrefsRules('beaches')) },
+      ],
+      { minorGoing: false, readers: 3 },
+    );
+    expect(soleSource(three)).toBe(false);
     // One private plus one public: the private one is recoverable, withheld.
     const mixed = blendPrefs(
       [
@@ -232,7 +241,7 @@ describe('r2 #2: privacy is about who reads the reply, not who is going', () => 
     await h.dm(H['mem_dean']!, 'prefs: cities, unique things');
     onlyGoing(h, ['mem_chase']);
     const ask = await h.say(H['mem_dean']!, '@trav what does everyone like?');
-    expect(groupLines(ask)).toEqual([PT.ONE_GOING_TEXT]);
+    expect(groupLines(ask)).toEqual([PT.ONLY_ONE_TEXT]);
     const before = h.model.completions.length;
     await h.say(H['mem_chase']!, '@trav plan our afternoon');
     const sys = h.model.completions

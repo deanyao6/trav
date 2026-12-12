@@ -884,7 +884,7 @@ describe('T-230: preferences on a provisioned line (Lisbon, Dean and Dad)', () =
     await s.idle();
   };
 
-  it('both say "@trav hi": one prefs DM each, never again (also after a restart); answers shape a later suggestion for both, naming nobody', async () => {
+  it('both say "@trav hi": one prefs DM each, never again (also after a restart); two private answers are never listed back to the group', async () => {
     const w = world();
     const first = boot(w, 'a', { demo: false, groups: [LISBON] });
     const mock = w.mock!;
@@ -925,16 +925,27 @@ describe('T-230: preferences on a provisioned line (Lisbon, Dean and Dad)', () =
       .slice(n)
       .filter((s) => s.chat.kind === 'group');
     expect(reply).toHaveLength(1);
+    // T-230 r3: both told Trav in DMs, and with two of them either could
+    // subtract their own answer from a listed blend: nothing is listed.
     const text = reply[0]!.text;
-    expect(text).toContain('the two of you');
-    expect(['scenic views', 'history', 'remote spots'].some((x) => text.includes(x))).toBe(true);
-    expect(['cities', 'unique things', 'food'].some((x) => text.includes(x))).toBe(true);
-    expect(text).toContain('skip clubs');
-    expect(text.includes('Dad') || text.includes('Dean')).toBe(false);
-    // Stored in each one's own partition.
+    for (const item of ['scenic views', 'history', 'remote spots', 'cities', 'unique things'])
+      expect(text).not.toContain(item);
+    expect(text).not.toContain('skip clubs');
+    const m = mock.sends().length;
+    await deliver(second, inGroup(mock, DEAN_L, '@trav what does everyone like?'));
     expect(
-      second.stores.private.listRuntimeState('mem_l_dad', 'trip_prefs').map((e) => e.key),
-    ).toEqual(['prefs']);
+      mock
+        .sends()
+        .slice(m)
+        .filter((s) => s.chat.kind === 'group')
+        .map((s) => s.text),
+    ).toEqual([prefs.ONLY_ONE_TEXT]);
+    // Stored in each one's own partition (the open question is closed).
+    const keys = second.stores.private
+      .listRuntimeState('mem_l_dad', 'trip_prefs')
+      .map((e) => e.key);
+    expect(keys).toContain('prefs');
+    expect(keys).not.toContain('ask');
     await second.close();
   }, 45_000);
 
@@ -996,7 +1007,7 @@ describe('T-230: preferences on a provisioned line (Lisbon, Dean and Dad)', () =
       .join('\n');
     for (const item of ['remote spots', 'scenic views', 'history', 'chill bars', 'clubs'])
       expect(said).not.toContain(item);
-    expect(said).toContain(prefs.ONE_GOING_TEXT);
+    expect(said).toContain(prefs.ONLY_ONE_TEXT);
     await server.close();
   }, 45_000);
 
