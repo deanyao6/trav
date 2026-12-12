@@ -207,7 +207,8 @@ export function renderReceiptRead(
       occurredAt: expense.occurredAt,
       amount: expense.amount,
       paidBy: payer,
-      split: {
+      // T-226: a family pot shows no per-person shares (the split collapses to the total).
+      split: familyTab ? { method: expense.split.method, participants: [] } : {
         method: expense.split.method,
         participants,
         ...(excluded.length > 0
@@ -217,7 +218,7 @@ export function renderReceiptRead(
       lineItems: lineItems.map((l) => ({
         label: l.label,
         amount: l.amount,
-        participants: l.claimedBy.length > 0 ? l.claimedBy : ids,
+        participants: familyTab ? [] : l.claimedBy.length > 0 ? l.claimedBy : ids,
       })),
       ...(input.lowConfidence ? { lowConfidence: true } : {}),
     },

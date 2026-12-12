@@ -70,6 +70,7 @@ import {
   TravError,
 } from '@trav/core';
 import type { InboundEvent } from '@trav/adapters';
+import { familyPotFor } from '../balances/pot.js';
 import { renderSharedToTab } from '../render/expenseConfirm.js';
 import type { RenderContext } from '../render/common.js';
 import { plansAt, type ActivityWindow } from './looksShared.js';
@@ -887,7 +888,17 @@ export function answerShare(
     now,
     ids,
   };
-  const dm = renderSharedToTab({ expense, splitContext, ownerMemberId: owner.memberId }, rctx);
+  // T-226: a family pot's line is a running total, never a split.
+  const familyPot = ledger.isFamilyPot(trip) ? familyPotFor(stores, trip, now) : undefined;
+  const dm = renderSharedToTab(
+    {
+      expense,
+      splitContext,
+      ownerMemberId: owner.memberId,
+      ...(familyPot !== undefined ? { familyPot } : {}),
+    },
+    rctx,
+  );
   return { drafts: [dm], note: 'looks_shared:shared', expenseId: expense.expenseId };
 }
 

@@ -6,7 +6,7 @@
  *
  * - a minor is never a debtor or creditor: their shares and payments fold into
  *   their guardian (`Member.guardianMemberId`);
- * - a family-tab trip (`Trip.familyTab`) has zero balances and no transfers.
+ * - a family-tab trip (`ledger.isFamilyPot`: `splitStyle` family, T-226) has zero balances and no transfers.
  *
  * The persisted ledger rows are the source of truth (they carry the split as it
  * was at log time, e.g. an attendance-scoped "everyone"), so they are passed to
@@ -32,7 +32,7 @@ import { isSettlementCleared, ledger } from '@trav/core';
 export type TripLedgerView = ReturnType<typeof ledger.tripLedger>;
 
 export interface TripMoneyInput {
-  readonly trip: Pick<Trip, 'familyTab' | 'currency'>;
+  readonly trip: Pick<Trip, 'familyTab' | 'currency'> & { readonly splitStyle?: Trip['splitStyle'] };
   /** Every group member, minors and people who left included (an inactive guardian still carries a minor). */
   readonly members: readonly Member[];
   readonly expenses: readonly Expense[];
@@ -78,7 +78,7 @@ export function tripMoney(input: TripMoneyInput): TripMoney {
     // guardian-less minor and no question is needed: their rows leave the
     // pot's split, the trip total still counts them (T-065 review #1). Core
     // keeps refusing; this is the agent's explicit choice for a family tab.
-    if (input.trip.familyTab) {
+    if (ledger.isFamilyPot(input.trip)) {
       return {
         kind: 'ok',
         ledger: ledger.tripLedger({

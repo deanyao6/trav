@@ -41,6 +41,21 @@ export interface ExpenseLoggedRenderInput {
   readonly splitContext?: ledger.SplitContext;
   /** Low-confidence parse (injection detected or below threshold): ask them to check the total. */
   readonly lowConfidence?: boolean;
+  /**
+   * T-226 (D-063): the trip is one family pot. The line reads as a running
+   * total ("logged: €84 dinner on Dean · €312 so far"), with no shares, no
+   * "N ways" and no split chips on the card. `total` is the trip total after
+   * this expense; `budget` the whole-trip budget, if any. `{}` = no total.
+   */
+  readonly familyPot?: { readonly total?: Money; readonly budget?: Money };
+}
+
+/** " · €312 so far" / " · €312 of €1,500 so far" (T-226), or '' without a total. */
+export function potSoFar(pot: { readonly total?: Money; readonly budget?: Money }): string {
+  if (pot.total === undefined) return '';
+  return pot.budget === undefined
+    ? ` · ${formatMoney(pot.total)} so far`
+    : ` · ${formatMoney(pot.total)} of ${formatMoney(pot.budget)} so far`;
 }
 
 function defaultSplitContext(ctx: RenderContext): ledger.SplitContext {
@@ -181,8 +196,15 @@ export function renderExpenseLogged(
     : `logged: ${said} ${expense.description}${approx} on ${payerText}`;
 
   const lines: string[] = [];
+  const pot = input.familyPot;
   if (expense.status === 'undone') {
     lines.push(`undone: ${said} ${expense.description}${approx} on ${payerText}, it's off the tab`);
+  } else if (pot !== undefined) {
+    // T-226: one pot. Amount, what, who paid, the trip so far; never a share.
+    lines.push(`logged: ${said} ${expense.description}${approx} on ${payerText}${potSoFar(pot)}`);
+    if (input.lowConfidence === true)
+      lines.push('double-check the total, i had a hard time reading it');
+    lines.push('👎 to undo');
   } else {
     const isEqual = expense.split.method === 'equal' || expense.split.method === 'exclude';
     const nonPayer = participants.filter((p) => p.memberId !== payer);
@@ -218,7 +240,7 @@ export function renderExpenseLogged(
 
   const allowed = [...new Set([payer, expense.createdBy])];
   const lineItems =
-    expense.split.method === 'itemized'
+    expense.split.method === 'itemized' && pot === undefined
       ? expense.split.lineItems.map((li) => ({
           label: li.label,
           amount: li.amount,
@@ -242,11 +264,15 @@ export function renderExpenseLogged(
       amount: expense.amount,
       ...(original !== undefined ? { original } : {}),
       paidBy: payer,
-      split: {
-        method: expense.split.method,
-        participants,
-        ...(excluded.length > 0 ? { excluded } : {}),
-      },
+      // A family pot's card carries no split chips (no per-person shares, T-226).
+      split:
+        pot !== undefined
+          ? { method: expense.split.method, participants: [] }
+          : {
+              method: expense.split.method,
+              participants,
+              ...(excluded.length > 0 ? { excluded } : {}),
+            },
       ...(lineItems !== undefined ? { lineItems } : {}),
       ...(input.lowConfidence === true ? { lowConfidence: true } : {}),
     },

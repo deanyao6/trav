@@ -34,6 +34,7 @@ import type {
   MessageId,
   Outbound,
   OutboundMessage,
+  SplitStyle,
   Stores,
   Trip,
   Clock,
@@ -42,12 +43,14 @@ import {
   currencyExponent,
   formatMoney,
   isOnboardingPending,
+  ledger,
   localDate,
   money,
   parseDecimal,
   parseIso,
   safety,
 } from '@trav/core';
+import { potBudgetLine, potFor } from '../balances/pot.js';
 import { answerRoast, parseRoastRequest } from '../personality/roast.js';
 import {
   minorNightlifeRefusal,
@@ -168,15 +171,35 @@ export function settingsText(
     const groupLine = `group: ${roast} · per-person cap ${capText(p, p.perPersonAutoCapMinor)} · trip currency ${currency}`;
     return `${mine}\n${groupLine}`;
   }
-  const line1 = `${roast} · replies ${group.settings.quietMode ? 'quiet' : 'normal'}${family ? ' · family mode on' : ''}`;
+  // T-226: how the trip splits, and its budget, when there is a trip.
+  const style =
+    trip === null ? '' : ledger.isFamilyPot(trip) ? ' · one family pot' : ' · splitting evenly';
+  const line1 = `${roast} · replies ${group.settings.quietMode ? 'quiet' : 'normal'}${style}${family ? ' · family mode on' : ''}`;
   const line2 = `per-person cap ${capText(p, p.perPersonAutoCapMinor)} · daily cap ${capText(p, p.dailyGroupCapMinor)} · trip cap ${capText(p, p.tripGroupCapMinor)}`;
   const auto =
     p.autoApproveCapMinor > 0 ? ` · auto-approve under ${capText(p, p.autoApproveCapMinor)}` : '';
-  const line3 = `per-booking max ${capText(p, p.hardMaxPerBookingMinor)} · trip currency ${currency}${auto}`;
+  const budget = trip === null ? undefined : budgetText(trip);
+  const line3 = `per-booking max ${capText(p, p.hardMaxPerBookingMinor)} · trip currency ${currency}${auto}${budget !== undefined ? ` · ${budget}` : ''}`;
   const step = 20 * 10 ** currencyExponent(p.currency);
   const example = formatMoney(money(p.perPersonAutoCapMinor + step, p.currency));
   const line4 = `to change one: '@trav set the per-person cap to ${example}'`;
   return [line1, line2, line3, line4].join('\n');
+}
+
+/** A trip budget as audit payload (integer minor units), or null. */
+function budgetPayload(b: Trip['budget']): Record<string, number | string> | null {
+  if (b === undefined) return null;
+  const m = b.total ?? b.perDay;
+  if (m === undefined) return null;
+  return { kind: b.total !== undefined ? 'total' : 'perDay', amountMinor: m.amountMinor, currency: m.currency };
+}
+
+/** "budget €1,500" / "budget €100 a day" (T-226), or undefined with none set. */
+function budgetText(trip: Trip): string | undefined {
+  const b = trip.budget;
+  if (b?.total !== undefined) return `budget ${formatMoney(b.total)}`;
+  if (b?.perDay !== undefined) return `budget ${formatMoney(b.perDay)} a day`;
+  return undefined;
 }
 
 // ---------- family mode notice (VOICE §8) ----------
@@ -741,6 +764,111 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     );
   }
 
+  // ---------- T-226: split style and the trip budget (D-063) ----------
+
+  /** The stored trip (a command earlier in the turn may have changed it). */
+  const tripNow = (ctx: SettingsTurnContext): Trip | undefined =>
+    ctx.trip === null ? undefined : stores.group.trips.get(ctx.trip.tripId);
+
+  /**
+   * "@trav we're one pot" / "@trav split evenly": a lead call, applied at once
+   * and confirmed in one line, audited. Lossless both ways: every expense
+   * keeps who paid and its split, so going back to splitting gives the same
+   * balances as if the trip had never been one pot.
+   */
+  function splitStyle(ctx: SettingsTurnContext, style: SplitStyle): SettingsOutcome | undefined {
+    const trip = tripNow(ctx);
+    if (trip === undefined) return say(ctx, T.NO_TRIP_TEXT, 'settings:split_style:no_trip');
+    const before = ledger.splitStyleOf(trip);
+    if (before === style) {
+      // "split evenly" can also answer Trav's open expense question: not ours to take.
+      return style === 'family'
+        ? say(ctx, T.ALREADY_ONE_POT_TEXT, 'settings:split_style:already')
+        : undefined;
+    }
+    if (safety.isMinor(ctx.me, ctx.now))
+      return say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:split_style:minor');
+    if (!isLead(ctx.me)) return say(ctx, T.LEAD_ONLY_TEXT, 'settings:split_style:not_lead');
+    stores.group.trips.update(ledger.withSplitStyle(trip, style));
+    audit(ctx, {
+      type: 'settings.changed',
+      actor: { kind: 'member', id: ctx.me.memberId },
+      visibility: 'group',
+      payload: {
+        memberId: ctx.me.memberId,
+        setting: 'splitStyle',
+        before,
+        after: style,
+        messageId: ctx.messageId,
+      },
+    });
+    const spent = potFor(stores, trip, ctx.now).total;
+    return say(
+      ctx,
+      style === 'family'
+        ? T.onePotText(spent.amountMinor > 0 ? formatMoney(spent) : undefined)
+        : T.splitEvenlyText(spent.amountMinor > 0),
+      `settings:split_style:${style}`,
+    );
+  }
+
+  /** "@trav budget 1500" (any adult on the trip; it never blocks a purchase, VOICE §4.9). */
+  function tripBudget(
+    ctx: SettingsTurnContext,
+    cmd: Extract<SettingsCommand, { kind: 'budget' }>,
+  ): SettingsOutcome {
+    const trip = tripNow(ctx);
+    if (trip === undefined) return say(ctx, T.NO_TRIP_TEXT, 'settings:budget:no_trip');
+    if (cmd.amount === undefined) {
+      const line = potBudgetLine(potFor(stores, trip, ctx.now));
+      return line === undefined
+        ? say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none')
+        : say(ctx, line, 'settings:budget:show');
+    }
+    if (safety.isMinor(ctx.me, ctx.now))
+      return say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:budget:minor');
+    const record = (after: Trip['budget'] | null): void =>
+      audit(ctx, {
+        type: 'settings.changed',
+        actor: { kind: 'member', id: ctx.me.memberId },
+        visibility: 'group',
+        payload: {
+          memberId: ctx.me.memberId,
+          setting: 'tripBudget',
+          before: budgetPayload(trip.budget),
+          after: budgetPayload(after ?? undefined),
+          messageId: ctx.messageId,
+        },
+      });
+    if (cmd.amount === null) {
+      if (trip.budget === undefined) return say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none');
+      const { budget: _dropped, ...rest } = trip;
+      stores.group.trips.update(rest);
+      record(null);
+      return say(ctx, T.BUDGET_OFF_TEXT, 'settings:budget:off');
+    }
+    if (cmd.currency !== undefined && cmd.currency !== trip.currency) {
+      return say(ctx, T.budgetCurrencyText(trip.currency), 'settings:budget:currency');
+    }
+    let amount: ReturnType<typeof money>;
+    try {
+      amount = parseDecimal(cmd.amount, trip.currency);
+    } catch {
+      return say(ctx, T.UNREADABLE_BUDGET_TEXT, 'settings:budget:unreadable');
+    }
+    if (amount.amountMinor <= 0) return say(ctx, T.UNREADABLE_BUDGET_TEXT, 'settings:budget:unreadable');
+    const budget = cmd.perDay === true ? { perDay: amount } : { total: amount };
+    const updated: Trip = { ...trip, budget };
+    stores.group.trips.update(updated);
+    record(budget);
+    const head =
+      cmd.perDay === true
+        ? `daily budget is ${formatMoney(amount)}`
+        : `trip budget is ${formatMoney(amount)}`;
+    const pace = potBudgetLine(potFor(stores, updated, ctx.now));
+    return say(ctx, pace === undefined ? head : `${head}\n${pace}`, 'settings:budget:set');
+  }
+
   // ---------- roast requests and refusals ----------
 
   function roastsToday(ctx: SettingsTurnContext): number {
@@ -904,6 +1032,12 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
         return consent(ctx, cmd);
       case 'adults_confirmed':
         return adultsConfirmed(ctx);
+      case 'split_style':
+        return splitStyle(ctx, cmd.style);
+      case 'budget':
+        return tripBudget(ctx, cmd);
+      case 'budget_unreadable':
+        return say(ctx, T.UNREADABLE_BUDGET_TEXT, 'settings:budget:unreadable');
       case 'set':
         return setRequest(ctx, cmd.change);
       case 'set_unreadable':
@@ -929,8 +1063,11 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
   function run(ctx: SettingsTurnContext, cmd: SettingsCommand): SettingsOutcome {
     return (
       dispatch(ctx, cmd, '') ??
-      // Only "trav chill" with nothing to turn off is undefined; '' never is.
-      say(ctx, T.ROAST_ALREADY_OFF_TEXT, 'settings:roast_off:already')
+      // Only "trav chill" with nothing to turn off, or a split style that is
+      // already set, is undefined; '' never is "chill".
+      (cmd.kind === 'split_style'
+        ? say(ctx, T.ALREADY_SET_TEXT, 'settings:split_style:already')
+        : say(ctx, T.ROAST_ALREADY_OFF_TEXT, 'settings:roast_off:already'))
     );
   }
 

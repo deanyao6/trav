@@ -38,6 +38,7 @@ import type {
 import {
   formatMoney,
   formatTime,
+  ledger,
   safety,
   isOnboardingPending,
   STRIPPED_FIELDS,
@@ -388,10 +389,13 @@ export function renderGroupPrompt(
     }
   }
 
-  if (ctx.trip?.familyTab === true) {
+  if (ledger.isFamilyPot(ctx.trip)) {
+    // T-226 (D-063): Trav keeps the budget; who paid is information, never a debt.
+    const b = ctx.trip?.budget?.total;
     lines.push(
       '',
       'money: family tab, one pot, nobody owes anybody and there is nothing to settle',
+      `you keep the budget: talk totals, categories and who paid (information only), never shares, "each" or who owes whom${b !== undefined ? ` · trip budget ${formatMoney(b)}` : ''}`,
     );
   } else if ((ctx.balancesWaitingOn?.length ?? 0) > 0) {
     // T-065 review #3: never let the model say nobody owes anything
