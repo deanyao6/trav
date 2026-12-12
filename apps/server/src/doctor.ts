@@ -44,6 +44,7 @@ import type { EnvFileStatus } from './env.js';
 import { anchorConfigPaths } from './env.js';
 import { readGroupsFile } from './provision.js';
 import { serverRelayEnv } from './server.js';
+import { resolveServerSources } from './sources.js';
 
 export type CheckStatus = 'pass' | 'warn' | 'fail' | 'skip';
 
@@ -415,6 +416,28 @@ async function portCheck(config: ServerConfig): Promise<DoctorCheck> {
   return fail('port', `${label} is in use by another program`);
 }
 
+// ---------- T-235 (D-066): data sources on a live line ----------
+
+/**
+ * The FX and import sources a live line runs with (`resolveServerSources`):
+ * no fixture rates, no mock card, email or album source. `TRAV_FX=fixture`
+ * would be refused at startup, so it is a fail here.
+ */
+export function liveSourcesCheck(env: RelayEnv): DoctorCheck {
+  try {
+    const s = resolveServerSources(env, { live: true });
+    return pass(
+      'live sources',
+      `fx ${s.fx} (other currencies are asked in the trip currency) · card, email and album imports ${s.imports}`,
+    );
+  } catch (e) {
+    return fail(
+      'live sources',
+      e instanceof Error && e.message.startsWith('TRAV_FX') ? e.message : 'invalid',
+    );
+  }
+}
+
 /** Every check, in runbook order. Never throws for a bad env: each problem is a fail. */
 export async function runDoctor(options: DoctorOptions): Promise<readonly DoctorCheck[]> {
   const { env } = options;
@@ -440,6 +463,7 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   checks.push(await blueBubblesCheck(env, mode.vendor, options));
   checks.push(...modelChecks(env));
   checks.push(spendCheck(env));
+  checks.push(liveSourcesCheck(env));
   if (config !== undefined) checks.push(await portCheck(config));
   return checks;
 }

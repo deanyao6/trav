@@ -72,6 +72,7 @@ import {
 import type { ServerConfig } from './config.js';
 import { LOOPBACK } from './config.js';
 import { resolveServerBookings } from './bookings.js';
+import { resolveServerSources, type ServerSources } from './sources.js';
 import { monotonicMs } from './clock.js';
 import type { Logger } from './log.js';
 import { errorKind } from './log.js';
@@ -126,6 +127,10 @@ export interface ServerHealth {
   readonly model: 'live' | 'offline';
   /** T-227: whether Trav books on this line (off by default when live). */
   readonly bookings: 'on' | 'off';
+  /** T-235: reference FX rates (`none` on a live line: Trav asks for the trip-currency amount). */
+  readonly fx: ServerSources['fx'];
+  /** T-235: mock card, email and album sources (`none` on a live line). */
+  readonly imports: ServerSources['imports'];
   readonly groups: number;
   readonly jobs: number;
   readonly queued: number;
@@ -137,6 +142,8 @@ export interface TravServer {
   readonly relayConfig: RelayEnvConfig;
   /** T-227 (D-058): `off` on a live line unless the env says otherwise (and `on` there is refused). */
   readonly bookings: 'on' | 'off';
+  /** T-235 (D-066): the FX and import sources (no mock on a live line). */
+  readonly sources: ServerSources;
   readonly runtime: TravRuntime;
   readonly stores: Stores;
   readonly relay: RelayChannel;
@@ -204,6 +211,8 @@ export function createTravServer(options: TravServerOptions): TravServer {
   // providers are mocks), before anything is opened or provisioned.
   const liveLine = resolveRelayConfig(serverRelayEnv(options.env, demo)).live;
   const bookings = resolveServerBookings(options.env['TRAV_BOOKINGS'], { live: liveLine });
+  // T-235 (D-066): no fixture FX and no mock card, email or album source on a live line.
+  const sources = resolveServerSources(options.env, { live: liveLine });
   const ids = options.ids ?? createUlidIdGenerator(clock);
   const stores =
     options.stores ??
@@ -296,6 +305,8 @@ export function createTravServer(options: TravServerOptions): TravServer {
     // DM at its own address (`resolveContact` admits a pending row), then is a member.
     onboarding: true,
     bookings,
+    ...(sources.fx === 'none' ? { fx: false as const } : {}),
+    ...(sources.imports === 'none' ? { imports: 'off' as const } : {}),
     env: options.env,
     ...(options.model !== undefined ? { model: options.model } : {}),
     ...(options.providers !== undefined ? { providers: options.providers } : {}),
@@ -531,6 +542,8 @@ export function createTravServer(options: TravServerOptions): TravServer {
       vendor: relayConfig.vendor,
       model: runtime.model.mode,
       bookings: runtime.bookings,
+      fx: runtime.fx,
+      imports: runtime.imports === 'off' ? 'none' : 'mock',
       groups: Math.max(0, groups),
       jobs: groups >= 0 ? runtime.scheduler.list().length : 0,
       queued: paced.queue().length,
@@ -625,6 +638,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
     config,
     relayConfig,
     bookings,
+    sources,
     runtime,
     stores,
     relay,

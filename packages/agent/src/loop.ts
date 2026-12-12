@@ -357,6 +357,12 @@ export interface AgentDeps {
    * catalog). Read-only. Absent ⇒ suggestion asks go to the model.
    */
   readonly places?: VenuesAdapter;
+  /**
+   * T-235 (D-066): `off` on a live line. No card, email or album source
+   * exists there (they are mocks), so card import, email import and photos
+   * are never offered or turned on, and no import runs.
+   */
+  readonly imports?: 'off';
   /** Structured flights and stays per group for the spending tier (T-167); default none. */
   readonly travelFacts?: (groupId: GroupId) => readonly TravelFact[];
   /**
@@ -1056,7 +1062,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     ...(deps.readReceiptImage !== undefined ? { readImage: deps.readReceiptImage } : {}),
   });
   /** Settings, consent, roast mode and roast requests (T-017): rules only, never the model. */
-  const settings = createSettingsFlow({ stores, clock, ids });
+  const settings = createSettingsFlow({
+    stores,
+    clock,
+    ids,
+    ...(deps.imports === 'off' ? { imports: false } : {}),
+  });
   /** Settle-up (T-166): final card + payer DMs, Sent → Got it, payment profiles. Rules only. */
   const settleFlow = createSettleFlow({
     stores,
@@ -5347,6 +5358,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
 
   async function importCardTransactions(input: CardImportRequest): Promise<CardImportResult> {
+    // T-235 (D-066): no card source on this line; nothing is ever imported.
+    if (deps.imports === 'off')
+      throw new TravError('not_implemented', 'card import is off on this line');
     const group = stores.group.groups.get(input.groupId);
     if (group === undefined) throw new TravError('not_found', `group ${input.groupId} not found`);
     const now = clock.now();
@@ -5426,6 +5440,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
 
   async function importEmailReceipts(input: EmailImportRequest): Promise<EmailImportResult> {
+    // T-235 (D-066): no email source on this line; nothing is ever imported.
+    if (deps.imports === 'off')
+      throw new TravError('not_implemented', 'email import is off on this line');
     const group = stores.group.groups.get(input.groupId);
     if (group === undefined) throw new TravError('not_found', `group ${input.groupId} not found`);
     const now = clock.now();

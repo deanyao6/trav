@@ -144,6 +144,12 @@ export const EMAIL_IMPORT_OFF_TEXT = 'email import off';
 export const MEMORY_ON_TEXT = "i'll keep what you told me after this trip too";
 export const MEMORY_OFF_TEXT = 'what you told me goes when the trip ends';
 export const IMPORT_MINOR_TEXT = 'card and email import stay off for anyone under 18';
+/** T-235 (D-066): a live line has no card or email source. Nothing is imported or turned on. */
+export const IMPORTS_UNAVAILABLE_TEXT =
+  "i can't connect cards or email on this line, so nothing gets imported. tell me what you paid and i'll put it on the tab";
+/** T-235 (D-066): a live line has no shared album. Nothing is turned on. */
+export const PHOTOS_UNAVAILABLE_TEXT =
+  "there's no shared album on this line yet, so recaps go out without photos. nothing changed";
 export const ALREADY_ON_TEXT = 'already on';
 export const ALREADY_OFF_TEXT = 'already off';
 
