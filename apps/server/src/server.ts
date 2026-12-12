@@ -267,9 +267,9 @@ export function createTravServer(options: TravServerOptions): TravServer {
     ids,
     stores,
     seed: 'none',
-    // Unknown numbers stay guests (D-056 §5) until the setup DM can reach a
-    // pending row through `resolveContact` (T-170 r2 wires that).
-    onboarding: false,
+    // T-170 (D-055): an unknown number in a provisioned chat gets one setup
+    // DM at its own address (`resolveContact` admits a pending row), then is a member.
+    onboarding: true,
     env: options.env,
     ...(options.model !== undefined ? { model: options.model } : {}),
     ...(options.providers !== undefined ? { providers: options.providers } : {}),

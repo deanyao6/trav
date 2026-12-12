@@ -137,11 +137,12 @@ export function createSettleFlow(deps: SettleFlowDeps): SettleFlow {
   return {
     async finalSettle({ ctx, rctx, trip, lead }) {
       const { dms, rails } = await openDetails(ctx, trip, rctx.members);
-      const card = renderSettleUpFor(ctx, 'final', rctx, {
+      // The card (or the guardian question) first, then a lead's guardian DM if any.
+      const [card, ...guardianDm] = renderSettleUpFor(ctx, 'final', rctx, {
         ...(lead !== undefined ? { lead } : {}),
         rails,
       });
-      return [card, ...dms];
+      return [card, ...guardianDm, ...dms];
     },
 
     act: settleAction,

@@ -396,7 +396,13 @@ export type ScheduledJobKind =
    * digest share still waiting on the rest of its digest, or a booking still
    * waiting on its receipt card. Payload `{ expenseIds }` (comma-separated).
    */
-  | 'expense_notice';
+  | 'expense_notice'
+  /**
+   * T-170 r2 (D-055 §3): a newcomer added to the chat who hasn't spoken yet
+   * gets their one setup DM this long after the join (a member's "welcome
+   * Sam" in between pre-fills it). Payload `{ memberId }`. Never twice.
+   */
+  | 'onboarding_hello';
 
 export interface ScheduledJob {
   readonly jobId: JobId;

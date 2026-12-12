@@ -223,17 +223,25 @@ import {
   type SettingsOutcome,
   type SettingsTurnContext,
 } from './settings/flow.js';
-import { balancesFor, renderSettleUpFor } from './tools/ledger.js';
+import { balancesFor, guardianDmMessages, renderSettleUpFor } from './tools/ledger.js';
 import { createSettleFlow } from './settle/flow.js';
 import {
   answerSetup,
   ensureNewcomer,
   memberLeft,
   memberRejoined,
+  joinHelloJob,
   noteNameHint,
+  ONBOARDING_HELLO_JOB,
+  readSetup,
   setupDm,
 } from './onboarding/flow.js';
-import { createLeaveAsks, groupHasOpenBalances, mayDeleteGroup } from './onboarding/leave.js';
+import {
+  createLeaveAsks,
+  groupHasOpenBalances,
+  isAboutLeave,
+  mayDeleteGroup,
+} from './onboarding/leave.js';
 import { isLeaveCancel, isLeaveCommand, isLeaveConfirm, parseRename } from './onboarding/parse.js';
 import * as OB from './onboarding/text.js';
 import { settleReplyAction, type SettleAction } from './settle/actions.js';
@@ -1122,6 +1130,26 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     readonly now: IsoDateTime;
   }
 
+  /**
+   * T-170 r2 #1: a DM from someone who is a member of one group and is being
+   * set up in another answers the open setup question, so it goes to the
+   * group whose name/age question is open. Several open ⇒ the latest setup DM
+   * (then the group id), so the choice is deterministic.
+   */
+  function openSetupGroup(candidates: readonly Group[], sender: string): Group | undefined {
+    let best: { readonly g: Group; readonly at: number } | undefined;
+    for (const g of candidates) {
+      const m = stores.group.members.getBySenderId(g.groupId, sender);
+      if (m === undefined || !isOnboardingPending(m)) continue;
+      const s = readSetup(stores, m);
+      if (s === undefined || (s.step !== 'name' && s.step !== 'age')) continue;
+      const at = s.dmAt !== undefined ? parseIso(s.dmAt) : 0;
+      if (best === undefined || at > best.at || (at === best.at && g.groupId > best.g.groupId))
+        best = { g, at };
+    }
+    return best?.g;
+  }
+
   function resolve(event: InboundEvent): Resolved | undefined {
     const now = clock.now();
     const sender = 'sender' in event ? event.sender : event.participant.handle;
@@ -1134,6 +1162,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         .list()
         .filter((g) => stores.group.members.getBySenderId(g.groupId, sender) !== undefined);
       group =
+        (onboardingOn ? openSetupGroup(candidates, sender) : undefined) ??
         candidates.find((g) => stores.group.trips.current(g.groupId, now) !== undefined) ??
         candidates[0];
     }
@@ -1996,7 +2025,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           note = 'tool:get_balances:settle_up';
         } else {
           // Where things stand: the running tab with the total (read-only, no DMs).
-          drafts.push(renderSettleUpFor(toolCtx, 'running', rctx, { showTotal: true }));
+          drafts.push(...renderSettleUpFor(toolCtx, 'running', rctx, { showTotal: true }));
           note = 'tool:get_balances:tab';
         }
         text = '';
@@ -3286,7 +3315,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       note = 'balances:settle_up';
     } else if (r.lane === 'group' && ask === 'tab') {
       // "who's paid for what so far" (T-085): the running tab with the total.
-      draft = renderSettleUpFor(ctx, 'running', rctx, { showTotal: true });
+      const [card, ...guardianDm] = renderSettleUpFor(ctx, 'running', rctx, { showTotal: true });
+      draft = card;
+      payerDms = guardianDm;
       note = 'balances:tab';
     } else {
       // "what do i owe" anywhere, and every balance ask in a DM: the asker's
@@ -3294,8 +3325,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // group, one "@trav settle now" away.
       const meIsMinor = safety.isMinor(me, r.now);
       const members = stores.group.members.listByGroup(r.group.groupId);
+      const balances = balancesFor(ctx);
       const text = myPositionText({
-        balances: balancesFor(ctx),
+        balances,
         me,
         members,
         meIsMinor,
@@ -3303,6 +3335,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         lane: r.lane,
       });
       draft = message(r, text);
+      // T-170 r2: in the group the line says a lead got the guardian question; send it.
+      const guardianDm = balances.needsGuardian?.dm;
+      if (r.lane === 'group' && !meIsMinor && guardianDm !== undefined)
+        payerDms = guardianDmMessages(rctx, { group: text, dm: guardianDm });
       note = 'balances:mine';
     }
     const sent = await send(r, [draft, ...payerDms]);
@@ -4101,9 +4137,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (event.participant.isTrav) return r;
       const handle = event.participant.handle;
       const known = stores.group.members.getBySenderId(r.group.groupId, handle);
-      if (known === undefined)
-        ensureNewcomer(obDeps, r.group, handle, event.participant.displayName, r.now);
-      else if (known.leftAt !== undefined && known.onboarding === undefined)
+      if (known === undefined) {
+        const { member: newcomer, created } = ensureNewcomer(
+          obDeps,
+          r.group,
+          handle,
+          event.participant.displayName,
+          r.now,
+        );
+        // T-170 r2 #5: a newcomer who never speaks still gets the one setup DM.
+        if (created) scheduler.schedule(joinHelloJob(newcomer, r.trip?.tripId ?? null, r.now));
+      } else if (known.leftAt !== undefined && known.onboarding === undefined)
         memberRejoined(obDeps, r.group, known, r.now);
       return reresolve(r, event);
     }
@@ -4111,7 +4155,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (event.participant.isTrav) return r;
       const out = memberLeft(obDeps, r.group, event.participant.handle, r.now);
       if (out.kind === 'pending_removed') forgetMemberState(out.memberId);
-      if (out.kind !== 'none' && leaveAsks.openFor(r.group.groupId, r.now) === out.memberId)
+      if (out.kind !== 'none' && leaveAsks.openFor(r.group.groupId, r.now)?.memberId === out.memberId)
         leaveAsks.clear(r.group.groupId);
       return reresolve(r, event);
     }
@@ -4221,12 +4265,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * within 10 minutes deletes the group's data and Trav leaves; "no" /
    * "cancel" calls it off. Undefined: not a leave message.
    */
-  async function leaveTurn(r: Resolved, me: Member, text: string): Promise<TurnResult | undefined> {
+  async function leaveTurn(
+    r: Resolved,
+    me: Member,
+    text: string,
+    replyToMessageId: MessageId | undefined,
+  ): Promise<TurnResult | undefined> {
     if (r.lane !== 'group') return undefined;
     const groupId = r.group.groupId;
-    const asker = leaveAsks.openFor(groupId, r.now);
+    const open = leaveAsks.openFor(groupId, r.now);
     const isAsk = isLeaveCommand(text);
-    if (!isAsk && asker !== me.memberId) return undefined;
+    if (!isAsk && open?.memberId !== me.memberId) return undefined;
     const before = snapshotAudit(groupId);
     if (isAsk) {
       if (!mayDeleteGroup(me, r.members, r.now))
@@ -4243,15 +4292,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         visibility: 'group',
         payload: { scope: 'group', step: 'asked' },
       });
-      const open = groupHasOpenBalances(stores, groupId, r.members, r.now);
-      return turnOf(
-        r,
-        await send(r, [message(r, OB.leaveConfirmText(open))]),
-        'leave:asked',
-        before,
-      );
+      const unsettled = groupHasOpenBalances(stores, groupId, r.members, r.now);
+      const question = message(r, OB.leaveConfirmText(unsettled));
+      const sent = await send(r, [question]);
+      if (wentOut(sent, question.id)) leaveAsks.noteQuestion(groupId, question.id);
+      return turnOf(r, sent, 'leave:asked', before);
     }
-    if (isLeaveCancel(text)) {
+    // From here on `open` is the asker's own open question.
+    if (open === undefined) return undefined;
+    // T-170 r2 #4: a "no" calls it off only as a reply to the question or as their next line.
+    if (isLeaveCancel(text) && isAboutLeave(open, replyToMessageId)) {
       leaveAsks.clear(groupId);
       return turnOf(
         r,
@@ -4260,7 +4310,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         before,
       );
     }
-    if (!isLeaveConfirm(text)) return undefined;
+    if (!isLeaveConfirm(text)) {
+      leaveAsks.noteSpoke(groupId);
+      return undefined;
+    }
     leaveAsks.clear(groupId);
     audit(r, {
       type: 'data.deletion_requested',
@@ -4316,7 +4369,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
     if (event.type !== 'message' || r.me === null) return { r };
     const text = stripInvisible(event.text);
-    const turn = (await leaveTurn(r, r.me, text)) ?? (await renameTurn(r, r.me, text));
+    const turn =
+      (await leaveTurn(r, r.me, text, event.replyToMessageId)) ??
+      (await renameTurn(r, r.me, text));
     return turn === undefined ? { r } : { r, turn };
   }
 
@@ -4632,7 +4687,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
     const draft = composed.kind === 'ok' ? composed.render.message : composed.message;
     const roastLines = composed.kind === 'ok' ? composed.render.roastLines : [];
-    const sent = await send(r, [draft], (o) => (o.id === draft.id ? { roastLines } : undefined));
+    const extra = composed.kind === 'needs_guardian' ? composed.dms : [];
+    const sent = await send(r, [draft, ...extra], (o) =>
+      o.id === draft.id ? { roastLines } : undefined,
+    );
     return {
       outbound: sent,
       toolCalls: [],
@@ -4687,6 +4745,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
     const draft = composed.message;
     const roastLines = composed.kind === 'ok' ? composed.roastLines : [];
+    const extra = composed.kind === 'needs_guardian' ? composed.dms : [];
     // SAFETY §2.8: a candidate roast line the gates dropped is audited (cause only, never the line).
     for (const s of composed.kind === 'ok' ? composed.suppressedRoast : []) {
       audit(r, {
@@ -4700,7 +4759,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         },
       });
     }
-    const sent = await send(r, [draft], (o) => (o.id === draft.id ? { roastLines } : undefined));
+    const sent = await send(r, [draft, ...extra], (o) =>
+      o.id === draft.id ? { roastLines } : undefined,
+    );
     return {
       outbound: sent,
       toolCalls: [],
@@ -4714,10 +4775,42 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
   }
 
+  /**
+   * T-170 r2 #5: the one setup DM for a newcomer who was added and stayed
+   * quiet. Nothing when they already got it (they spoke first), finished, or
+   * left, or when onboarding is off. "Once" is recorded only on delivery
+   * (`setupDm.commit`), like the spoken path.
+   */
+  async function runJoinHelloJob(job: ScheduledJob): Promise<TurnResult> {
+    if (!onboardingOn) return silent('scheduled:onboarding_hello:off');
+    const group = stores.group.groups.get(job.groupId);
+    const memberId = typeof job.payload['memberId'] === 'string' ? job.payload['memberId'] : '';
+    const newcomer = stores.group.members.get(memberId);
+    if (group === undefined || newcomer === undefined || newcomer.groupId !== group.groupId)
+      return silent('scheduled:onboarding_hello:gone');
+    const now = clock.now();
+    const hello = setupDm(obDeps, group, newcomer, now);
+    if (hello === undefined) return silent('scheduled:onboarding_hello:already');
+    const before = snapshotAudit(group.groupId);
+    const r: Resolved = {
+      group,
+      members: stores.group.members.listByGroup(group.groupId),
+      trip: stores.group.trips.current(group.groupId, now) ?? null,
+      identity: { kind: 'guest', senderId: 'scheduler' },
+      me: null,
+      lane: 'dm',
+      now,
+    };
+    const sent = await send(r, [hello.message]);
+    if (wentOut(sent, hello.message.id)) hello.commit();
+    return turnOf(r, sent, 'scheduled:onboarding_hello', before);
+  }
+
   async function runScheduledJob(job: ScheduledJob): Promise<TurnResult> {
     if (job.kind === 'wrapped') return runWrappedJob(job);
     if (job.kind === 'morning_after') return runMorningAfterJob(job);
     if (job.kind === 'card_import') return runCardImportJob(job);
+    if (job.kind === ONBOARDING_HELLO_JOB) return runJoinHelloJob(job);
     if (job.kind === 'expense_notice') {
       // T-165 r2: a held ledger notice's window ended; it goes out when this operation ends.
       notices.release(job);

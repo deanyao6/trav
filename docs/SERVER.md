@@ -45,8 +45,8 @@ The `Host` header must be loopback or one of `TRAV_SERVER_PUBLIC_HOSTS`. Anythin
 ## Who it answers
 
 - A chat that isn't provisioned gets no answer at all.
-- In a provisioned chat, an unknown number is a **guest**: it can chat, but never book, approve or pay, and never gets a DM (SAFETY §2.5).
-- A DM goes only to an address that is that member's own `senderId` (`resolveContact`). Never the line itself, and never an address bound to another member.
+- In a provisioned chat, an unknown number is a **newcomer** (T-170, D-055; docs/DEPLOY_IMESSAGE.md §6a): it's on no split, plan or approval, and it can't book, approve or pay. The first time it speaks, or 10 minutes after it's added if it stays quiet, Trav sends it exactly one setup DM at its own address. The DM says Trav reads the group, then asks what to call them and whether they're 18 or over. Once they answer, the newcomer is a member. Nothing from that DM is posted in the group.
+- A DM goes only to an address that is that member's own `senderId` (`resolveContact`), for an active member or a newcomer still in setup. Never the line itself, never an address bound to another member, and never someone who left.
 
 **Groups file** (`TRAV_SERVER_GROUPS`, JSON, strictly validated; an error names the field, never its value):
 
@@ -91,4 +91,4 @@ Not done in v0, and nothing here is wired to a platform. What it takes:
 2. A persistent volume mounted at a path that contains `.trav/` (for example `/data/.trav/trav.sqlite` via `TRAV_SERVER_DB`). One instance only: the runtime is single-writer over its file (D-054 §7).
 3. Secrets in the platform's secret store, never in the image.
 4. `GET /healthz` as the platform's health check.
-5. Still open before real members: a real `https:` media host for QR images and inbound attachment downloads into `.trav/attachments/` (docs/RELAY.md), first-DM consent onboarding (T-070), and a legal read of docs/PRIVACY_TEXTING.md.
+5. Still open before real members: a real `https:` media host for QR images and inbound attachment downloads into `.trav/attachments/` (docs/RELAY.md), and a legal read of docs/PRIVACY_TEXTING.md.

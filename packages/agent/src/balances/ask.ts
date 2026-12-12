@@ -132,6 +132,8 @@ export function myPositionText(input: MyPositionInput): string {
   if (meIsMinor) {
     const guardian = me.guardianMemberId;
     if (b.mode === 'family_tab') return "you don't owe anything. it's all on the family tab";
+    // T-170 r2: an age told to Trav in a setup DM is never said in the group.
+    if (me.ageSelfAttested === true && input.lane !== 'dm') return "you don't owe anyone";
     return guardian !== undefined && members.some((m) => m.memberId === guardian)
       ? `you don't owe anyone, under-18s never do. your share's on ${name(guardian)}'s tab`
       : "you don't owe anyone, under-18s never do";
@@ -140,6 +142,14 @@ export function myPositionText(input: MyPositionInput): string {
   // In a DM that is a personal line; the question itself stays in the group.
   if (b.needsGuardian !== undefined) {
     if (input.lane !== 'dm') return b.text;
+    // T-170 r2: a self-attested minor's age stays private, so no name here either.
+    const dm = b.needsGuardian.dm;
+    if (dm !== undefined)
+      return dm.to === me.memberId
+        ? dm.text
+        : `can't split yet, ${name(dm.to)} has one question to answer first`;
+    if (b.needsGuardian.minors.some((id) => members.find((m) => m.memberId === id)?.ageSelfAttested))
+      return "can't split yet, one share still needs sorting";
     const minors = joinNames(b.needsGuardian.minors.map(name), 'and');
     const leads = joinNames(b.needsGuardian.askMemberIds.map(name), 'or');
     return leads.length === 0

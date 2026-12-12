@@ -25,11 +25,12 @@ import type {
   Member,
   MemberId,
   OutboundMessage,
+  ScheduledJob,
   SenderId,
   Stores,
   TripId,
 } from '@trav/core';
-import { isOnboardingPending, parseIso, safety } from '@trav/core';
+import { addMinutes, isOnboardingPending, parseIso, safety } from '@trav/core';
 import { cleanName, parseAgeAnswer, parseNameAnswer, parseNameHint, yesNo } from './parse.js';
 import * as T from './text.js';
 
@@ -37,6 +38,28 @@ export const ONBOARDING_NS = 'onboarding';
 const STATE_KEY = 'setup';
 /** A member's "welcome Sam" counts as a pre-fill for a newcomer who arrived this recently. */
 export const HINT_WINDOW_MS = 60 * 60_000;
+/**
+ * T-170 r2 #5: a newcomer added to the chat who stays quiet gets their one
+ * setup DM this long after the join (time for a member's "welcome Sam").
+ */
+export const JOIN_HELLO_DELAY_MS = 10 * 60_000;
+export const ONBOARDING_HELLO_JOB = 'onboarding_hello' as const;
+
+/** The scheduled setup DM for a newcomer who joined (same id ⇒ scheduled once). */
+export function joinHelloJob(
+  member: Member,
+  tripId: TripId | null,
+  now: IsoDateTime,
+): ScheduledJob {
+  return {
+    jobId: `onboarding_hello:${member.memberId}`,
+    groupId: member.groupId,
+    tripId,
+    kind: ONBOARDING_HELLO_JOB,
+    runAt: addMinutes(now, JOIN_HELLO_DELAY_MS / 60_000),
+    payload: { memberId: member.memberId },
+  };
+}
 
 export type SetupStep = 'waiting' | 'name' | 'age';
 

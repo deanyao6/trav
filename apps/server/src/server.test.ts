@@ -32,6 +32,7 @@ import {
   GUEST_REFUSAL_TEXT,
   HELD_TICKET_NAMESPACE,
   heldTicketsFor,
+  onboarding,
 } from '@trav/agent';
 import type { SimulatedClock } from '@trav/core';
 import { createDeterministicIdGenerator, createSimulatedClock, ledger } from '@trav/core';
@@ -688,7 +689,13 @@ describe('T-188: who the server answers', () => {
     ],
   };
 
-  it('an unprovisioned chat gets no answer; an unknown number in a provisioned chat is a guest who cannot book', async () => {
+  const NEWCOMER = '+13125550150';
+  const groupLine = (mock: MockRelay, from: string, text: string) =>
+    mock.memberMessage({ chat: { kind: 'group', chatId: 'chat_test' }, from, text });
+  const dmLine = (mock: MockRelay, from: string, text: string) =>
+    mock.memberMessage({ chat: { kind: 'dm', address: from }, from, text });
+
+  it('an unprovisioned chat gets no answer; an unknown number in a provisioned chat cannot book while in setup', async () => {
     const w = world();
     const server = boot(w, 'a', { demo: false, groups: [PROVISIONED] });
     const mock = w.mock!;
@@ -697,7 +704,7 @@ describe('T-188: who the server answers', () => {
       await server.relay.handleWebhook(
         await mock.memberMessage({
           chat: { kind: 'group', chatId: 'chat_nobody' },
-          from: '+13125550150',
+          from: NEWCOMER,
           text: '@trav hi',
         }),
       )
@@ -705,20 +712,85 @@ describe('T-188: who the server answers', () => {
     await server.idle();
     expect(mock.sends()).toHaveLength(0);
     expect(w.logs.some((l) => l.includes('"reason":"unknown_chat"'))).toBe(true);
+    // Nothing stored for a chat nobody provisioned.
+    expect(server.stores.group.groups.list().map((g) => g.groupId)).toEqual(['grp_test']);
 
     await (
       await server.relay.handleWebhook(
-        await mock.memberMessage({
-          chat: { kind: 'group', chatId: 'chat_test' },
-          from: '+13125550150',
-          text: '@trav book us 2 tickets to something tonight',
-        }),
+        await groupLine(mock, NEWCOMER, '@trav book us 2 tickets to something tonight'),
       )
     ).delivered;
     await server.idle();
     expect(server.stores.group.bookings.listPendingProposals('grp_test')).toHaveLength(0);
-    const texts = mock.sends().map((s) => s.text);
-    expect(texts).toEqual([GUEST_REFUSAL_TEXT]);
+    // No group reply; only the one setup DM, to the newcomer's own address.
+    const sends = mock.sends();
+    expect(sends.every((x) => x.chat.kind === 'dm')).toBe(true);
+    expect(sends.map((x) => x.chat)).toEqual([{ kind: 'dm', address: NEWCOMER }]);
+    expect(sends.map((x) => x.text)).not.toContain(GUEST_REFUSAL_TEXT);
+  }, 30_000);
+
+  it('T-170 r2: an unknown number speaks in a provisioned chat, gets exactly one setup DM, answers it, and is a member', async () => {
+    const w = world();
+    const server = boot(w, 'a', { demo: false, groups: [PROVISIONED] });
+    const mock = w.mock!;
+    const deliver = async (hook: Promise<SignedWebhook>): Promise<void> => {
+      await (await server.relay.handleWebhook(await hook)).delivered;
+      await server.idle();
+    };
+
+    await deliver(groupLine(mock, NEWCOMER, 'hey all, so in for this'));
+    const pending = server.stores.group.members.getBySenderId('grp_test', NEWCOMER);
+    expect(pending).toMatchObject({ onboarding: 'pending', active: false });
+    const hello = mock.sends();
+    expect(hello).toHaveLength(1);
+    expect(hello[0]!.chat).toEqual({ kind: 'dm', address: NEWCOMER });
+    expect(hello[0]!.text).toContain(onboarding.READS_GROUP_LINE);
+    expect(hello[0]!.text).toContain('what should i call you?');
+
+    // More group lines from them (even @trav): still exactly one DM, nothing in the group.
+    await deliver(groupLine(mock, NEWCOMER, '@trav what are we doing tonight'));
+    await deliver(groupLine(mock, NEWCOMER, 'anyone?'));
+    expect(mock.sends()).toHaveLength(1);
+
+    await deliver(dmLine(mock, NEWCOMER, "i'm Cal"));
+    await deliver(dmLine(mock, NEWCOMER, 'yes'));
+    const done = server.stores.group.members.getBySenderId('grp_test', NEWCOMER);
+    expect(done).toMatchObject({
+      memberId: pending!.memberId,
+      displayName: 'Cal',
+      role: 'member',
+      active: true,
+      ageBand: 'adult',
+    });
+    expect(done!.onboarding).toBeUndefined();
+    // Every send went to the newcomer's own address; none to the group or another member.
+    const after = mock.sends();
+    expect(after.length).toBeGreaterThan(1);
+    for (const x of after) expect(x.chat).toEqual({ kind: 'dm', address: NEWCOMER });
+    expect(after.at(-1)!.text).toContain("you're set, Cal");
+
+    // Now a member: an @trav in the group gets an answer in the group.
+    const before = mock.sends().length;
+    await deliver(groupLine(mock, NEWCOMER, '@trav what do i owe'));
+    expect(mock.sends().slice(before).some((x) => x.chat.kind === 'group')).toBe(true);
+  }, 30_000);
+
+  it("a pending newcomer's address resolves only for their own row; another member's address never does", async () => {
+    const w = world();
+    const server = boot(w, 'a', { demo: false, groups: [PROVISIONED] });
+    const mock = w.mock!;
+    await (await server.relay.handleWebhook(await groupLine(mock, NEWCOMER, 'hi all'))).delivered;
+    await server.idle();
+    const pending = server.stores.group.members.getBySenderId('grp_test', NEWCOMER)!;
+    const msg = (memberId: string) => ({
+      id: 'msg_y' + memberId,
+      groupId: 'grp_test',
+      to: { kind: 'member' as const, memberId },
+      text: 'hi',
+    });
+    expect((await server.relay.sendDirect(NEWCOMER, msg(pending.memberId))).ok).toBe(true);
+    expect((await server.relay.sendDirect('+12135550111', msg(pending.memberId))).ok).toBe(false);
+    expect((await server.relay.sendDirect(NEWCOMER, msg('mem_t_ana'))).ok).toBe(false);
   }, 30_000);
 
   it('a provisioned member can be DMed by their own address only', async () => {

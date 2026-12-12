@@ -42,8 +42,17 @@ export function nameTakenText(name: string): string {
   return `there's already a ${name} in the group. what should i call you so nobody gets mixed up? a last initial works`;
 }
 
+/**
+ * T-170 r2: honest about what the answer does. The answer itself is never
+ * posted, but an under-18 turns on family mode (the group sees "family mode is
+ * on", naming nobody) and a lead may get a DM about who covers their share
+ * (`guardianAsk`), so the group can work it out.
+ */
 export function ageAskText(name: string): string {
-  return `nice to meet you, ${name}. are you 18 or over? yes or no. it stays between us, it only changes what i suggest`;
+  return [
+    `nice to meet you, ${name}. are you 18 or over? yes or no`,
+    "i won't post your answer. if you're under 18 the group goes all-ages and a lead sorts who covers your share, so people may work it out",
+  ].join('\n');
 }
 
 export const AGE_AGAIN_TEXT = 'just a yes or no: are you 18 or over?';

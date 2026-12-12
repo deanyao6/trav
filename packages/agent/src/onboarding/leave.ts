@@ -5,7 +5,7 @@
  * (`Stores.deleteGroup`, one transaction; audit rows stay, tombstoned) and
  * leaves the conversation where the channel can. Rules only, never the model.
  */
-import type { GroupId, IsoDateTime, Member, MemberId, Stores } from '@trav/core';
+import type { GroupId, IsoDateTime, Member, MemberId, MessageId, Stores } from '@trav/core';
 import { parseIso, safety } from '@trav/core';
 import { tripMoney } from '../context/tripMoney.js';
 
@@ -47,19 +47,54 @@ export function groupHasOpenBalances(
   });
 }
 
+/** One open "@trav leave" question. */
+export interface LeaveAsk {
+  readonly memberId: MemberId;
+  readonly at: IsoDateTime;
+  /** The confirm question as it went out (a quote-reply to it is an answer to it). */
+  readonly questionId?: MessageId;
+  /** The asker has said something else in the group since: a bare "no" now answers something else. */
+  readonly spokeSince: boolean;
+}
+
 /** The open "@trav leave" questions, one per group (in memory: a restart just means asking again). */
 export interface LeaveAsks {
   ask(groupId: GroupId, memberId: MemberId, now: IsoDateTime): void;
-  /** The asker, while their question is open. */
-  openFor(groupId: GroupId, now: IsoDateTime): MemberId | undefined;
+  /** The confirm question went out as this message. */
+  noteQuestion(groupId: GroupId, messageId: MessageId): void;
+  /** The asker's group line that was neither a confirm nor a cancel. */
+  noteSpoke(groupId: GroupId): void;
+  /** The open question, while it is open. */
+  openFor(groupId: GroupId, now: IsoDateTime): LeaveAsk | undefined;
   clear(groupId: GroupId): void;
 }
 
+/**
+ * T-170 r2 #4: a "no" / "cancel" calls the leave off only when it is clearly
+ * about it: a quote-reply to the confirm question, or the asker's very next
+ * group line. Later, a bare "no" answers whatever else was asked.
+ */
+export function isAboutLeave(ask: LeaveAsk, replyToMessageId: MessageId | undefined): boolean {
+  if (replyToMessageId !== undefined)
+    return ask.questionId !== undefined && replyToMessageId === ask.questionId;
+  return !ask.spokeSince;
+}
+
 export function createLeaveAsks(): LeaveAsks {
-  const open = new Map<GroupId, { readonly memberId: MemberId; readonly at: IsoDateTime }>();
+  const open = new Map<GroupId, LeaveAsk>();
+  const patch = (groupId: GroupId, p: Partial<LeaveAsk>): void => {
+    const a = open.get(groupId);
+    if (a !== undefined) open.set(groupId, { ...a, ...p });
+  };
   return {
     ask(groupId, memberId, now) {
-      open.set(groupId, { memberId, at: now });
+      open.set(groupId, { memberId, at: now, spokeSince: false });
+    },
+    noteQuestion(groupId, messageId) {
+      patch(groupId, { questionId: messageId });
+    },
+    noteSpoke(groupId) {
+      patch(groupId, { spokeSince: true });
     },
     openFor(groupId, now) {
       const a = open.get(groupId);
@@ -68,7 +103,7 @@ export function createLeaveAsks(): LeaveAsks {
         open.delete(groupId);
         return undefined;
       }
-      return a.memberId;
+      return a;
     },
     clear(groupId) {
       open.delete(groupId);

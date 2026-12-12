@@ -13,10 +13,13 @@
  *
  * Plus the DM directory (`resolveContact`): a handle is a member's
  * `senderId`, and a DM goes only to an address that is that member's
- * `senderId` in the stores.
+ * `senderId` in the stores. That member is active, or a newcomer still in
+ * setup (T-170 r2: their one setup DM goes to their own address, never
+ * anyone else's).
  */
 import type { InboundEvent, RelayChatSeed, RelayContact } from '@trav/adapters';
 import type { Stores } from '@trav/core';
+import { isOnboardingPending } from '@trav/core';
 
 export const VENDOR_ID_NAMESPACE = 'relay_vendor_id';
 export const ROSTER_NAMESPACE = 'relay_roster';
@@ -126,7 +129,8 @@ export function createRelayState(stores: Stores, cap = VENDOR_ID_CAP): RelayStat
       if (!looksLikeAddress(handle)) return undefined;
       const member = stores.group.members.get(memberId);
       if (member === undefined || member.senderId !== handle) return undefined;
-      if (!member.active || member.leftAt !== undefined) return undefined;
+      if (member.leftAt !== undefined) return undefined;
+      if (!member.active && !isOnboardingPending(member)) return undefined;
       return { handle, address: handle, memberId, displayName: member.displayName };
     },
   };

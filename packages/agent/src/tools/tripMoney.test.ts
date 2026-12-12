@@ -13,6 +13,7 @@ import { voiceViolations } from '../render/lint.js';
 import { renderRecap } from '../render/recap.js';
 import { consentFor } from '../render/testkit.js';
 import { renderWrapped } from '../render/wrapped.js';
+import { myPositionText } from '../balances/ask.js';
 import { balancesFor, renderSettleUpFor, settleUpFor } from './ledger.js';
 import type { TurnToolContext } from './shared.js';
 
@@ -218,7 +219,7 @@ describe('T-065 trip money in the agent: Barcelona unchanged', () => {
       renderCtx(h, G),
     );
     // The store-backed path (settleUpFor → tripLedger) renders the identical card.
-    const viaStore = renderSettleUpFor(ctx, 'final', renderCtx(h, G));
+    const [viaStore] = renderSettleUpFor(ctx, 'final', renderCtx(h, G));
     expect({ text: viaStore.text, card: { ...viaStore.card, cardId: 'x' } }).toEqual({
       text: msg.text,
       card: { ...msg.card, cardId: 'x' },
@@ -481,7 +482,7 @@ describe('T-065: TCI family tab through the agent', () => {
     expect(voiceViolations(msg, TCI_GROUP.members, TCI_GROUP.trip)).toEqual([]);
 
     // Running mode through the one-call composer.
-    const running = renderSettleUpFor(ctx, 'running', tciRender(h));
+    const [running] = renderSettleUpFor(ctx, 'running', tciRender(h));
     expect(running.card?.type).toBe('settle_up');
     expect(running.text).toBe("everything's on the family tab, nothing to split");
   });
@@ -555,7 +556,7 @@ describe('T-065: TCI family tab through the agent', () => {
       expect(b.balances.map((x) => x.memberId)).not.toContain(LILY);
       expect(settleUpFor(ctx, 'final').kind).toBe('ok');
       const members = h.runtime.stores.group.members.listByGroup(TG);
-      const msg = renderSettleUpFor(ctx, 'final', tciRender(h, members));
+      const [msg] = renderSettleUpFor(ctx, 'final', tciRender(h, members));
       expect(msg.text).toBe("everything's on the family tab, nothing to split");
     }
     for (const familyTab of [false]) {
@@ -571,7 +572,9 @@ describe('T-065: TCI family tab through the agent', () => {
       });
       expect(settleUpFor(ctx, 'final').kind).toBe('needs_guardian');
       const members = h.runtime.stores.group.members.listByGroup(TG);
-      const msg = renderSettleUpFor(ctx, 'final', tciRender(h, members));
+      const all = renderSettleUpFor(ctx, 'final', tciRender(h, members));
+      expect(all).toHaveLength(1);
+      const [msg] = all;
       expect(msg.card).toBeUndefined();
       expect(msg.to).toEqual({ kind: 'group' });
       expect(msg.text).toBe(question);
@@ -583,6 +586,51 @@ describe('T-065: TCI family tab through the agent', () => {
       const { context: prompt } = renderGroupPrompt(gc, VOICE_CFG);
       expect(prompt).toContain('money: settle-up is waiting on who covers Lily');
     }
+  });
+
+  it('T-170 r2: a self-attested minor: the question goes to one lead in DM, without the reason; the group line names no minor', async () => {
+    const h = await tciHarness({ noGuardian: true, familyTab: false });
+    const store = h.runtime.stores.group.members;
+    // Lily told Trav her age herself in a setup DM (D-055 §3).
+    store.upsert({ ...store.get(LILY)!, ageSelfAttested: true });
+    const ctx = tciCtx(h, 'mem_tci_mom', 'msg_x');
+    const b = balancesFor(ctx);
+    expect(b.text).toBe("can't settle up yet, i sent Mom one question first");
+    expect(b.needsGuardian?.dm).toEqual({
+      to: 'mem_tci_mom',
+      text: "quick one before i settle up: who's covering Lily's share?",
+    });
+    const members = store.listByGroup(TG);
+    const [group, ...rest] = renderSettleUpFor(ctx, 'final', tciRender(h, members));
+    expect(group.to).toEqual({ kind: 'group' });
+    expect(group.text).toBe("can't settle up yet, i sent Mom one question first");
+    expect(group.text).not.toMatch(/Lily|under-18|18/);
+    expect(rest).toHaveLength(1);
+    expect(rest[0]!.to).toEqual({ kind: 'member', memberId: 'mem_tci_mom' });
+    expect(rest[0]!.text).toBe("quick one before i settle up: who's covering Lily's share?");
+    expect(rest[0]!.text).not.toMatch(/under-18|owe/);
+    for (const m of [group, rest[0]!])
+      expect(voiceViolations(m, members, TCI_GROUP.trip)).toEqual([]);
+    // Another member asking in DM hears only that a lead has a question, never the minor's name.
+    const dad = myPositionText({
+      balances: b,
+      me: store.get('mem_tci_dad')!,
+      members,
+      meIsMinor: false,
+      groupListHint: false,
+      lane: 'dm',
+    });
+    expect(dad).toBe("can't split yet, Mom has one question to answer first");
+    // Lily asking in the group hears no reason either.
+    const lily = myPositionText({
+      balances: b,
+      me: store.get(LILY)!,
+      members,
+      meIsMinor: true,
+      groupListHint: false,
+      lane: 'group',
+    });
+    expect(lily).toBe("you don't owe anyone");
   });
 
   it('recap and Wrapped built from settleUpFor show the family tab, no Lily, no transfers (VOICE §4.7 C / §4.8 C)', async () => {

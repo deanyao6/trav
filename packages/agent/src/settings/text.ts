@@ -122,9 +122,14 @@ export function familyModeOnText(
 }
 
 export function keepMinorOffText(minorNames: readonly string[]): string {
+  // T-170 r2: no names (an age told to Trav in a setup DM is never said in the group).
+  if (minorNames.length === 0) return KEEP_ADULT_PLAN_APART_TEXT;
   const who = minorNames.length === 1 ? minorNames[0]! : 'the kids';
   return `if the adults want something later, @ me separately and i'll keep ${who} off that plan`;
 }
+
+export const KEEP_ADULT_PLAN_APART_TEXT =
+  "if the adults want something later, @ me separately and i'll keep that plan to just them";
 
 // ---------- consent flags (SAFETY §2.6) ----------
 

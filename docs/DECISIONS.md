@@ -529,6 +529,13 @@ One entry per significant decision. Format: context, decision, alternatives, con
     - The guest path's `injection.detected` audit row still records the sender id, as before (§2.5).
     - The relay core normalizes only by trimming and lowercasing emails, so a vendor that reports one number in two formats would create two rows.
     - Creating a brand-new group over iMessage (who becomes its lead) is T-188's server.
+  - **Round 2 (T-170 r2):**
+    - **DM routing.** A DM from a handle that has rows in several groups goes to the group whose setup question (name or age) is open for that handle. If more than one is open, the latest setup DM wins, then the group id. Otherwise the old rule applies: the group with a current trip, then the first. So someone already in one Trav group can finish setup in a second.
+    - **Honest age question.** "it stays between us" is gone. The DM says the answer is never posted, and that under 18 means all-ages and a lead sorting who covers their share, so people may work it out. For a self-attested minor, Trav names nobody in the group: the guardian question goes to one lead's DM (`guardianAsk`), and the group gets "can't settle up yet, i sent <lead> one question first". "what do i owe" stays name-free in the group too. The all-ages refusal says "i'll keep that plan to just them". This closes the first residual above for self-attested ages. A minor whose age a lead set keeps the VOICE §8 wording.
+    - **A quiet newcomer.** Someone added who never speaks gets their one setup DM 10 minutes after the join (`onboarding_hello` job; payload is a member id only). It's still once: whichever of the spoken path or the job comes first sends it. This stops a silent joiner from blocking roast mode for good.
+    - **"no" after "@trav leave".** It cancels the leave only as the asker's next group line or as a quote-reply to the question.
+    - **Renames.** Time words, filler and "what's wrong" words after "call me" or "my name is" ("tomorrow", "maybe", "wrong") are never a name.
+    - **Server.** `apps/server` turns onboarding on. `relayState.resolveContact` now also resolves a pending onboarding row, still only at that row's own `senderId`, never someone who left. This supersedes D-056 §5's "an unknown number in a provisioned chat is a guest": it's now a newcomer that gets one setup DM.
 
 ## D-056: `apps/server` is one long-running process over one SQLite file: the relay channel, the runtime and a real-clock scheduler in one serial queue; STOP and "delete my data" are answered before the agent; logs are allowlisted (2026-11-05, builder T-188)
 

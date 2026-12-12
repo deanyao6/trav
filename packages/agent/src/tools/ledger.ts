@@ -29,6 +29,7 @@ import {
   localDate,
   money,
   parseIso,
+  safety,
   TravError,
   zonedWallTimeToMs,
   zoneOffsetMinutes,
@@ -652,6 +653,8 @@ export interface BalancesResult {
   readonly needsGuardian?: {
     readonly minors: readonly MemberId[];
     readonly askMemberIds: readonly MemberId[];
+    /** T-170 r2: a self-attested minor's question goes to this lead's DM; `text` is the group line. */
+    readonly dm?: GuardianAsk['dm'];
   };
   readonly balances: readonly {
     readonly memberId: MemberId;
@@ -681,6 +684,70 @@ export function guardianQuestion(
     askMemberIds.length > 0 ? `, ${andList(askMemberIds.map((id) => nameOf(members, id)))}` : '';
   const share = kids.length === 1 ? `${kids[0] ?? ''}'s share goes` : 'their shares go';
   return `quick one before i settle up${who}: who's covering ${andList(kids)}? under-18s never owe anyone here, so ${share} on an adult's tab`;
+}
+
+/** Where the guardian question goes: the group line, plus a lead's DM when the age is private. */
+export interface GuardianAsk {
+  /** What the group sees (the whole question, or a neutral line naming only the lead). */
+  readonly group: string;
+  /** T-170 r2: the question itself, in one lead's DM, for a self-attested minor. */
+  readonly dm?: { readonly to: MemberId; readonly text: string };
+}
+
+/**
+ * T-170 r2 (D-055 §4): a minor who told Trav their age in a setup DM was told
+ * it isn't posted. So when any minor in the question self-attested, the group
+ * gets a line that names only the lead, and the question goes to that lead's
+ * DM without the reason ("under-18s never owe"). The lead is the first one
+ * Trav would have asked, else the first active adult member. A minor whose
+ * age a lead set keeps the group question (VOICE §8), as before.
+ */
+export function guardianAsk(
+  members: readonly Member[],
+  minors: readonly MemberId[],
+  askMemberIds: readonly MemberId[],
+  now: IsoDateTime,
+): GuardianAsk {
+  const privateAge = minors.some(
+    (id) => members.find((m) => m.memberId === id)?.ageSelfAttested === true,
+  );
+  if (!privateAge) return { group: guardianQuestion(members, minors, askMemberIds) };
+  const lead =
+    askMemberIds[0] ??
+    members.find(
+      (m) =>
+        m.active &&
+        m.leftAt === undefined &&
+        m.role !== 'guest' &&
+        m.onboarding === undefined &&
+        !minors.includes(m.memberId) &&
+        !safety.isMinor(m, now) &&
+        !safety.isAgeUnknown(m),
+    )?.memberId;
+  if (lead === undefined) return { group: GUARDIAN_PRIVATE_NO_LEAD_TEXT };
+  const kids = andList(minors.map((id) => nameOf(members, id)));
+  return {
+    group: guardianDmSentText(nameOf(members, lead)),
+    dm: {
+      to: lead,
+      text: `quick one before i settle up: who's covering ${kids}'s ${minors.length === 1 ? 'share' : 'shares'}?`,
+    },
+  };
+}
+
+/** The group's line while a lead answers the guardian question in their DM (names no minor). */
+export function guardianDmSentText(leadName: string): string {
+  return `can't settle up yet, i sent ${leadName} one question first`;
+}
+
+/** No adult to ask: the group hears only that it waits (no name, no reason). */
+export const GUARDIAN_PRIVATE_NO_LEAD_TEXT = "can't settle up yet, one share still needs sorting";
+
+/** The guardian DM as an outbound message (none when the question stays in the group). */
+export function guardianDmMessages(rctx: RenderContext, ask: GuardianAsk): OutboundMessage[] {
+  return ask.dm === undefined
+    ? []
+    : [textMessage(rctx, { kind: 'member', memberId: ask.dm.to }, [ask.dm.text])];
 }
 
 function andList(names: readonly string[]): string {
@@ -745,6 +812,7 @@ function foldedRows(view: TripLedgerView, members: readonly Member[]): BalancesR
 export function balancesFor(ctx: ToolContext): BalancesResult {
   const { trip, members, money: tm } = tripMoneyFor(ctx);
   if (tm.kind === 'needs_guardian') {
+    const ask = guardianAsk(members, tm.minors, tm.askMemberIds, ctx.now);
     return {
       currency: trip.currency,
       mode: trip.familyTab ? 'family_tab' : 'split',
@@ -752,8 +820,12 @@ export function balancesFor(ctx: ToolContext): BalancesResult {
       balances: [],
       transfers: [],
       folded: [],
-      needsGuardian: { minors: tm.minors, askMemberIds: tm.askMemberIds },
-      text: guardianQuestion(members, tm.minors, tm.askMemberIds),
+      needsGuardian: {
+        minors: tm.minors,
+        askMemberIds: tm.askMemberIds,
+        ...(ask.dm !== undefined ? { dm: ask.dm } : {}),
+      },
+      text: ask.group,
     };
   }
   const view = tm.ledger;
@@ -800,7 +872,10 @@ export type SettleUpForResult =
       readonly kind: 'needs_guardian';
       readonly minors: readonly MemberId[];
       readonly askMemberIds: readonly MemberId[];
+      /** What the group sees. */
       readonly question: string;
+      /** Where the question goes (T-170 r2): `ask.dm` is sent alongside, to one lead. */
+      readonly ask: GuardianAsk;
     };
 
 /**
@@ -812,11 +887,13 @@ export type SettleUpForResult =
 export function settleUpFor(ctx: ToolContext, mode: 'running' | 'final'): SettleUpForResult {
   const { trip, members, money: tm } = tripMoneyFor(ctx);
   if (tm.kind === 'needs_guardian') {
+    const ask = guardianAsk(members, tm.minors, tm.askMemberIds, ctx.now);
     return {
       kind: 'needs_guardian',
       minors: tm.minors,
       askMemberIds: tm.askMemberIds,
-      question: guardianQuestion(members, tm.minors, tm.askMemberIds),
+      question: ask.group,
+      ask,
     };
   }
   const view = tm.ledger;
@@ -847,6 +924,8 @@ export function settleUpFor(ctx: ToolContext, mode: 'running' | 'final'): Settle
 /**
  * The settle-up message for the group: the `settle_up` card, or (guardian-less
  * minor) the plain-text question to the leads. Never throws over a minor.
+ * The group message is always first; a self-attested minor's question follows
+ * as one lead's DM (T-170 r2, `guardianAsk`).
  */
 export function renderSettleUpFor(
   ctx: ToolContext,
@@ -858,18 +937,21 @@ export function renderSettleUpFor(
     /** T-166: the rail per open transfer (`settle/flow.ts`). */
     readonly rails?: ReadonlyMap<string, PaymentRail>;
   } = {},
-): OutboundMessage {
+): readonly [OutboundMessage, ...OutboundMessage[]] {
   const r = settleUpFor(ctx, mode);
-  if (r.kind === 'needs_guardian') return textMessage(rctx, GROUP, [r.question]);
-  return renderSettleUp(
-    {
-      ...r.input,
-      ...(opts.showTotal === true ? { showTotal: true } : {}),
-      ...(opts.lead !== undefined ? { lead: opts.lead } : {}),
-      ...(opts.rails !== undefined && opts.rails.size > 0 ? { rails: opts.rails } : {}),
-    },
-    rctx,
-  );
+  if (r.kind === 'needs_guardian')
+    return [textMessage(rctx, GROUP, [r.question]), ...guardianDmMessages(rctx, r.ask)];
+  return [
+    renderSettleUp(
+      {
+        ...r.input,
+        ...(opts.showTotal === true ? { showTotal: true } : {}),
+        ...(opts.lead !== undefined ? { lead: opts.lead } : {}),
+        ...(opts.rails !== undefined && opts.rails.size > 0 ? { rails: opts.rails } : {}),
+      },
+      rctx,
+    ),
+  ];
 }
 
 export interface GetBalancesInput {

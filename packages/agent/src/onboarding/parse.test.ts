@@ -84,6 +84,33 @@ describe('T-170 setup readers', () => {
     expect(parseRename('@trav my name is Sam K')).toBe('Sam K');
     expect(parseRename('call me an uber')).toBeUndefined();
     expect(parseRename('call me when you land')).toBeUndefined();
+    // T-170 r2 #3: time words, filler and "what's wrong with it" are never a name.
+    for (const plain of [
+      'call me tomorrow',
+      'call me later',
+      'call me tonight',
+      'call me maybe',
+      'call me asap',
+      'call me monday',
+      'call me back',
+      'call me please',
+      'call me later tonight',
+      'my name is wrong',
+      'my name is spelled wrong',
+      'my name is misspelled',
+      "my name's wrong",
+      'my name is still wrong',
+      'call me, maybe?',
+    ]) {
+      expect(parseRename(plain), plain).toBeUndefined();
+    }
+    // Real renames still work.
+    expect(parseRename('call me Sammy')).toBe('Sammy');
+    expect(parseRename('i go by Mo')).toBe('Mo');
+    expect(parseRename('change my name to Sam K')).toBe('Sam K');
+    // The setup answer uses the same reader.
+    expect(parseNameAnswer('call me maybe')).toBeUndefined();
+    expect(parseNameAnswer('tomorrow')).toBeUndefined();
   });
 
   it('"@trav leave" is anchored; "delete it" confirms; "no" / "cancel" call it off', () => {
@@ -149,6 +176,15 @@ describe('T-170 copy follows VOICE', () => {
         expect(safety.lintVoice(text, { kind, properNouns }).violations, text).toEqual([]);
       }
     }
+  });
+
+  it('the age question is honest: no "stays between us", says what an under-18 changes', () => {
+    const t = T.ageAskText('Sam');
+    expect(t).not.toMatch(/between us|only changes what i suggest/);
+    expect(t).toContain("i won't post your answer");
+    expect(t).toContain('all-ages');
+    expect(t).toContain('a lead sorts who covers your share');
+    expect(t).toContain('people may work it out');
   });
 
   it('the consent line says Trav reads the group, in the first DM', () => {

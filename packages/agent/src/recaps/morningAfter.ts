@@ -73,7 +73,7 @@ import { GROUP, textMessage } from '../render/common.js';
 import type { RecapPhoto, RecapRenderInput, SafetyContext } from '../render/recap.js';
 import { renderRecap } from '../render/recap.js';
 import { renderSettleUp } from '../render/settleUp.js';
-import { settleUpFor } from '../tools/ledger.js';
+import { guardianDmMessages, settleUpFor } from '../tools/ledger.js';
 import type { ToolContext } from '../tools/registry.js';
 import { neutralDescription } from './wrapped.js';
 
@@ -155,6 +155,8 @@ export type MorningAfterCompose =
   | {
       readonly kind: 'needs_guardian';
       readonly message: OutboundMessage;
+      /** T-170 r2: a self-attested minor's question, in one lead's DM. */
+      readonly dms: readonly OutboundMessage[];
       readonly facts: MorningAfterFacts;
     }
   | { readonly kind: 'no_trip' };
@@ -591,7 +593,12 @@ export async function composeMorningAfter(
   };
   const settle = settleUpFor(toolCtx, 'running');
   if (settle.kind === 'needs_guardian') {
-    return { kind: 'needs_guardian', message: textMessage(ctx, GROUP, [settle.question]), facts };
+    return {
+      kind: 'needs_guardian',
+      message: textMessage(ctx, GROUP, [settle.question]),
+      dms: guardianDmMessages(ctx, settle.ask),
+      facts,
+    };
   }
 
   // Non-family quiet: the running tab on its own (VOICE §4.6 A).

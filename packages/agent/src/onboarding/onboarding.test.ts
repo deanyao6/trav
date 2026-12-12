@@ -5,8 +5,8 @@
  * that nothing personal (age answers, payment apps, handles) reached the group.
  */
 import { describe, expect, it } from 'vitest';
-import type { Member, OutboundMessage } from '@trav/core';
-import { safety } from '@trav/core';
+import type { Group, Member, OutboundMessage } from '@trav/core';
+import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, safety } from '@trav/core';
 import type { TranscriptEntry } from '@trav/adapters';
 import { createSimulatorChannel } from '@trav/adapters';
 import { BARCELONA, createTravRuntime } from '../compose.js';
@@ -14,7 +14,14 @@ import type { TurnResult } from '../loop.js';
 import { harness, offlineModel, tempStateDir, type Harness } from '../runtime.testkit.js';
 import { createSimulatedClock, createDeterministicIdGenerator } from '@trav/core';
 import { BARCELONA_NOW } from '../compose.js';
-import { ONBOARDING_NS, PENDING_LABEL } from './flow.js';
+import {
+  ensureNewcomer,
+  JOIN_HELLO_DELAY_MS,
+  ONBOARDING_HELLO_JOB,
+  ONBOARDING_NS,
+  PENDING_LABEL,
+  readSetup,
+} from './flow.js';
 import * as T from './text.js';
 import * as SETTINGS_T from '../settings/text.js';
 
@@ -477,6 +484,213 @@ describe('T-170 someone added mid-trip', () => {
   });
 });
 
+describe('T-170 r2 #5: a newcomer added who never speaks', () => {
+  it('gets the one setup DM 10 minutes after the join, pre-filled by "welcome Priya"; speaking later changes nothing', async () => {
+    const h = onboardingHarness();
+    const joined = await joins(h, PHONE, PHONE);
+    expect(joined.outbound).toEqual([]);
+    const pending = member(h, PHONE)!;
+    const job = h.runtime.scheduler.list().find((j) => j.kind === ONBOARDING_HELLO_JOB);
+    expect(job).toMatchObject({ groupId: G, payload: { memberId: pending.memberId } });
+    // The job's payload is an id only, never the handle.
+    expect(JSON.stringify(job)).not.toContain(PHONE);
+    await h.say('h_dean', 'welcome Priya');
+    expect(travDms(h, PHONE)).toEqual([]);
+
+    h.clock.advanceMs(JOIN_HELLO_DELAY_MS);
+    const turns = await h.runtime.drain({ groupId: G });
+    const hello = turns.find((t) => t.note === 'scheduled:onboarding_hello');
+    expect(hello).toBeDefined();
+    expect(msgs(hello!)).toHaveLength(1);
+    expect(msgs(hello!)[0]!.to).toEqual({ kind: 'member', memberId: pending.memberId });
+    expect(msgs(hello!)[0]!.text).toContain(T.READS_GROUP_LINE);
+    expect(msgs(hello!)[0]!.text).toContain('are you Priya?');
+    expect(travDms(h, PHONE)).toHaveLength(1);
+
+    // Still once: their first group line and a later drain send nothing more.
+    expect((await h.say(PHONE, 'hi everyone')).note).toBe('onboarding:waiting');
+    h.clock.advanceMs(JOIN_HELLO_DELAY_MS);
+    await h.runtime.drain({ groupId: G });
+    expect(travDms(h, PHONE)).toHaveLength(1);
+    // And setup carries on from that DM.
+    expect((await h.dm(PHONE, 'yes')).note).toBe('onboarding:name_saved');
+    expect((await h.dm(PHONE, 'yes')).note).toBe('onboarding:done:adult');
+    expect(member(h, PHONE)?.displayName).toBe('Priya');
+    expectNothingPersonalInGroup(h, ['Priya']);
+  });
+
+  it('no second DM when they spoke first, and nothing when they left before it was due', async () => {
+    const h = onboardingHarness();
+    await joins(h, PHONE, PHONE);
+    expect((await h.say(PHONE, 'hey all')).note).toBe('onboarding:dm_sent');
+    await joins(h, EMAIL, EMAIL);
+    await leaves(h, EMAIL);
+    h.clock.advanceMs(JOIN_HELLO_DELAY_MS);
+    const notes = (await h.runtime.drain({ groupId: G })).map((t) => t.note);
+    expect(notes).toContain('scheduled:onboarding_hello:already');
+    expect(notes).toContain('scheduled:onboarding_hello:gone');
+    expect(travDms(h, PHONE)).toHaveLength(1);
+    expect(travDms(h, EMAIL)).toEqual([]);
+  });
+});
+
+describe('T-170 r2 #1: a member of one Trav group being set up in another', () => {
+  it("their DM answers the open setup question, not the other group's", async () => {
+    const h = onboardingHarness();
+    const s = h.runtime.stores.group;
+    // PHONE is already Pat, a lead of another Trav group with a current trip,
+    // whose group id sorts first (the old resolver picked it).
+    const other: Group = {
+      groupId: 'grp_a_other',
+      name: 'lisbon crew',
+      conversationId: 'conv_other',
+      channelKind: 'simulator',
+      currency: 'EUR',
+      settings: { ...DEFAULT_GROUP_SETTINGS, allAdultsConfirmed: true },
+      spendingPolicy: defaultSpendingPolicy('grp_a_other', 'EUR'),
+      createdAt: '2026-02-01T10:00:00Z',
+    };
+    s.groups.create(other);
+    s.members.upsert({
+      memberId: 'mem_pat',
+      groupId: other.groupId,
+      displayName: 'Pat',
+      role: 'lead',
+      active: true,
+      senderId: PHONE,
+      birthDate: '1995-01-01',
+      ageBand: 'adult',
+      joinedAt: '2026-02-01T10:00:00Z',
+    });
+    s.trips.create({
+      tripId: 'trip_other',
+      groupId: other.groupId,
+      name: 'Lisbon weekend',
+      city: 'Lisbon',
+      countryCode: 'PT',
+      timeZone: 'Europe/Lisbon',
+      startDate: '2026-03-12',
+      endDate: '2026-03-17',
+      currency: 'EUR',
+      status: 'active',
+      familyTab: false,
+      createdBy: 'mem_pat',
+      createdAt: '2026-02-01T10:00:00Z',
+    });
+    // Barcelona's trip is over (Pat is added afterwards, for the photos and the tab).
+    s.trips.update({ ...s.trips.get(TRIP)!, status: 'ended' });
+    // Precondition: the old rule (first group with a current trip) picks the other group.
+    const oldPick = s.groups
+      .list()
+      .filter((g) => g.groupId === other.groupId || g.groupId === G)
+      .find((g) => s.trips.current(g.groupId, h.clock.now()) !== undefined);
+    expect(oldPick?.groupId).toBe(other.groupId);
+
+    // Pat is added to the Barcelona chat and speaks: a newcomer there.
+    await alreadyInChat(h, PHONE);
+    expect((await h.say(PHONE, 'hey all')).note).toBe('onboarding:dm_sent');
+    const pending = member(h, PHONE)!;
+    expect(pending.onboarding).toBe('pending');
+
+    const name = await h.dm(PHONE, 'Pat');
+    expect(name.note).toBe('onboarding:name_saved');
+    expect(msgs(name)[0]!.to).toEqual({ kind: 'member', memberId: pending.memberId });
+    const age = await h.dm(PHONE, 'yes');
+    expect(age.note).toBe('onboarding:done:adult');
+    expect(member(h, PHONE)).toMatchObject({
+      memberId: pending.memberId,
+      displayName: 'Pat',
+      active: true,
+    });
+    // The other group's row is untouched.
+    expect(s.members.get('mem_pat')).toMatchObject({ groupId: other.groupId, displayName: 'Pat' });
+
+    // Setup done: their DMs go back to the usual rule (the current trip, first group).
+    const after = await h.dm(PHONE, 'call me Patty');
+    expect(after.note.startsWith('onboarding')).toBe(false);
+  });
+
+  it('two open setups: the latest setup DM wins', async () => {
+    const h = onboardingHarness();
+    const s = h.runtime.stores.group;
+    const other: Group = {
+      groupId: 'grp_z_other',
+      name: 'lisbon crew',
+      conversationId: 'conv_other',
+      channelKind: 'simulator',
+      currency: 'EUR',
+      settings: { ...DEFAULT_GROUP_SETTINGS },
+      spendingPolicy: defaultSpendingPolicy('grp_z_other', 'EUR'),
+      createdAt: '2026-02-01T10:00:00Z',
+    };
+    s.groups.create(other);
+    // An older open setup in the other group.
+    const older = ensureNewcomer(
+      { stores: h.runtime.stores, ids: h.runtime.ids },
+      other,
+      PHONE,
+      undefined,
+      '2026-03-14T20:00:00+01:00',
+    ).member;
+    const st = h.runtime.stores.private;
+    st.putRuntimeState(older.memberId, {
+      namespace: ONBOARDING_NS,
+      groupId: other.groupId,
+      key: 'setup',
+      value: { step: 'name', createdAt: '2026-03-14T20:00:00+01:00', dmAt: '2026-03-14T20:00:00+01:00' },
+    });
+    // The newer one, in Barcelona.
+    await alreadyInChat(h, PHONE);
+    await h.say(PHONE, 'hey all');
+    const here = member(h, PHONE)!;
+    const t = await h.dm(PHONE, 'Sam');
+    expect(t.note).toBe('onboarding:name_saved');
+    expect(msgs(t)[0]!.to).toEqual({ kind: 'member', memberId: here.memberId });
+    expect(readSetup(h.runtime.stores, older)?.step).toBe('name');
+  });
+});
+
+describe('T-170 r2 #2: a self-attested minor and settle-up', () => {
+  it('the guardian question goes to a lead in DM, without the reason; the group line names nobody', async () => {
+    const h = onboardingHarness();
+    await alreadyInChat(h, PHONE);
+    await setUp(h, PHONE, 'Sam', '16');
+    const sam = member(h, PHONE)!;
+    expect(sam.ageSelfAttested).toBe(true);
+    expect((await h.say('h_dean', '@trav i paid €60 for tapas, split with everyone')).note).toBe(
+      'expense:logged',
+    );
+    const shared = h.runtime.stores.group.expenses
+      .listEntries(TRIP)
+      .some((e) => e.memberId === sam.memberId);
+    expect(shared).toBe(true);
+
+    const settle = await h.say('h_dean', '@trav settle now');
+    const out = msgs(settle);
+    const group = out.filter((m) => m.to.kind === 'group');
+    const dms = out.filter((m) => m.to.kind === 'member');
+    expect(group.map((m) => m.text)).toEqual(["can't settle up yet, i sent Dean one question first"]);
+    expect(dms.map((m) => [m.to, m.text])).toEqual([
+      [
+        { kind: 'member', memberId: 'mem_dean' },
+        "quick one before i settle up: who's covering Sam's share?",
+      ],
+    ]);
+    expect(travGroupLines(h).join('\n')).not.toMatch(/under-18|who's covering|Sam/);
+    expectNothingPersonalInGroup(h, ['16', 'Sam', 'under-18']);
+  });
+
+  it('the all-ages refusal to a nightlife ask names nobody', async () => {
+    const h = onboardingHarness();
+    await alreadyInChat(h, PHONE);
+    await setUp(h, PHONE, 'Sam', 'no');
+    const ask = await h.say('h_dean', '@trav find us a club tonight?');
+    const lines = msgs(ask).filter((m) => m.to.kind === 'group').map((m) => m.text);
+    expect(lines.join('\n')).toContain(SETTINGS_T.KEEP_ADULT_PLAN_APART_TEXT);
+    expect(travGroupLines(h).join('\n')).not.toMatch(/Sam/);
+  });
+});
+
 describe('T-170 "@trav leave"', () => {
   it('lead asks, confirms with "delete it": goodbye, the group is deleted in both stores, Trav leaves, later messages are ignored', async () => {
     const h = onboardingHarness();
@@ -546,6 +760,29 @@ describe('T-170 "@trav leave"', () => {
     const late = await h.say('h_dean', 'delete it');
     expect(late.note.startsWith('leave')).toBe(false);
     expect(h.runtime.stores.group.groups.get(G)).toBeDefined();
+  });
+
+  it('r2 #4: a later bare "no" answering something else does not call it off; a quote-reply to the question does', async () => {
+    const h = harness();
+    const ask = await h.say('h_dean', '@trav leave');
+    const question = msgs(ask)[0]!;
+    // Dean talks about something else first, then a bare "no" (to a friend, not to Trav).
+    expect((await h.say('h_dean', 'are we still on for 9?')).note.startsWith('leave')).toBe(false);
+    const no = await h.say('h_dean', 'no');
+    expect(no.note).not.toBe('leave:cancelled');
+    expect(msgs(no).map((m) => m.text)).not.toContain(T.LEAVE_CANCELLED_TEXT);
+    // A "no" quoting some other message is not about the leave either.
+    const elsewhere = await h.say('h_dean', 'nah', { replyToMessageId: 'msg_other' });
+    expect(elsewhere.note).not.toBe('leave:cancelled');
+    // A quote-reply to the leave question is.
+    const quoted = await h.say('h_dean', 'no', { replyToMessageId: question.id });
+    expect(quoted.note).toBe('leave:cancelled');
+    expect(h.runtime.stores.group.groups.get(G)).toBeDefined();
+
+    // Still open after the asker's other lines: "delete it" within the window confirms.
+    await h.say('h_dean', '@trav leave');
+    await h.say('h_dean', 'one sec');
+    expect((await h.say('h_dean', 'delete it')).note).toMatch(/^leave:done/);
   });
 
   it('on a channel with no leave call (relay lines), the goodbye asks the group to remove Trav', async () => {

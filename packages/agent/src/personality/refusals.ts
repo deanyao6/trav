@@ -331,10 +331,15 @@ export function minorNightlifeRefusal(input: {
     options.length > 0
       ? `for ${who}: ${options.join(', or ')}`
       : `nothing on the plan for ${who} that fits yet`;
-  const names = minors.map((m) => m.displayName);
+  // T-170 r2 (D-055): a minor who told Trav their age in a setup DM is never named here.
+  const names = minors.some((m) => m.ageSelfAttested === true)
+    ? []
+    : minors.map((m) => m.displayName);
   const alcoholOnly = tags.includes('alcohol') && !tags.some((x) => x !== 'alcohol');
   return {
-    text: `${first}\n${keepMinorOffText(names.length > 0 ? names : ['the kids'])}`,
+    text: `${first}\n${keepMinorOffText(
+      names.length > 0 || minors.some((m) => m.ageSelfAttested === true) ? names : ['the kids'],
+    )}`,
     cause: alcoholOnly ? 'minor_alcohol' : 'minor_nightlife',
     tags,
   };

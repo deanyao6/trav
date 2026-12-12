@@ -53,7 +53,8 @@ import { GROUP, textMessage } from '../render/common.js';
 import type { RecapPhoto, SafetyContext } from '../render/recap.js';
 import type { WrappedRender, WrappedRenderInput } from '../render/wrapped.js';
 import { renderWrappedForSend } from '../render/wrapped.js';
-import { settleUpFor } from '../tools/ledger.js';
+import type { GuardianAsk } from '../tools/ledger.js';
+import { guardianDmMessages, settleUpFor } from '../tools/ledger.js';
 import { detectInjection } from '../untrusted.js';
 import type { ToolContext } from '../tools/registry.js';
 
@@ -107,12 +108,22 @@ export type WrappedBuild =
       readonly ctx: RenderContext;
       readonly safety: SafetyContext;
     }
-  | { readonly kind: 'needs_guardian'; readonly question: string; readonly ctx: RenderContext }
+  | {
+      readonly kind: 'needs_guardian';
+      readonly question: string;
+      readonly ask: GuardianAsk;
+      readonly ctx: RenderContext;
+    }
   | { readonly kind: 'no_trip' };
 
 export type WrappedCompose =
   | { readonly kind: 'ok'; readonly render: WrappedRender; readonly facts: WrappedFacts }
-  | { readonly kind: 'needs_guardian'; readonly message: OutboundMessage }
+  | {
+      readonly kind: 'needs_guardian';
+      readonly message: OutboundMessage;
+      /** T-170 r2: a self-attested minor's question, in one lead's DM. */
+      readonly dms: readonly OutboundMessage[];
+    }
   | { readonly kind: 'no_trip' };
 
 function present(m: Member): boolean {
@@ -298,7 +309,7 @@ export async function buildWrappedInput(
   };
   const settle = settleUpFor(toolCtx, 'final');
   if (settle.kind === 'needs_guardian')
-    return { kind: 'needs_guardian', question: settle.question, ctx };
+    return { kind: 'needs_guardian', question: settle.question, ask: settle.ask, ctx };
 
   const familyMode = safety.isFamilyMode(group, members, now);
   const minorIds = members.filter((m) => safety.isMinor(m, now)).map((m) => m.memberId);
@@ -431,7 +442,11 @@ export async function composeWrapped(
   const built = await buildWrappedInput(deps, groupId, tripId);
   if (built.kind === 'no_trip') return built;
   if (built.kind === 'needs_guardian') {
-    return { kind: 'needs_guardian', message: textMessage(built.ctx, GROUP, [built.question]) };
+    return {
+      kind: 'needs_guardian',
+      message: textMessage(built.ctx, GROUP, [built.question]),
+      dms: guardianDmMessages(built.ctx, built.ask),
+    };
   }
   return {
     kind: 'ok',
