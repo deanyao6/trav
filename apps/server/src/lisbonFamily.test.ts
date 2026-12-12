@@ -337,6 +337,19 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     w.runtime.close();
   });
 
+  it('r3 #3: a bare amount replying to the "logged:" line edits that expense', async () => {
+    const w = world();
+    const taxi = await w.say(DEAN, '@trav I paid €45 for the taxi');
+    const card = taxi.outbound.find((o): o is OutboundMessage => !isReaction(o))!;
+    w.clock.set('2026-04-15T16:00:00+01:00');
+    const r = await w.say(DEAN, '€40', undefined, card.id);
+    expect(textOf(r)).toBe('fixed: taxi €45 → €40 · €40 of €1,500 so far');
+    expect(
+      w.runtime.stores.group.expenses.listByTrip(TRIP).filter((e) => e.status === 'logged'),
+    ).toHaveLength(1);
+    w.runtime.close();
+  });
+
   it('r3 #4: a one-day trip asked before it starts says "for the day"', async () => {
     const w = world();
     w.runtime.stores.group.trips.update({
