@@ -163,7 +163,7 @@ describe('T-231: Dad provisioned by phone speaks from his Apple ID email (listed
       // Answered as a member, in the group.
       expect(mock.sends().some((s) => s.chat.kind === 'group')).toBe(true);
       // T-230's prefs question went to the handle Dad just used, not the phone.
-      expect(dmsTo(mock, DAD_EMAIL)).toContain(prefs.PREFS_ASK_TEXT);
+      expect(dmsTo(mock, DAD_EMAIL)).toContain(prefs.prefsAskText('lisbon'));
       expect(dmsTo(mock, DAD_PHONE)).toEqual([]);
 
       // His DM from the email is answered at the email.
