@@ -116,7 +116,7 @@ import {
   type ApprovalHandler,
   type RosterChangeNotice,
 } from './events.js';
-import { TURN_FAILED_AFTER_PURCHASE_TEXT } from './text.js';
+import { BOOKINGS_OFF_CARD_TEXT, TURN_FAILED_AFTER_PURCHASE_TEXT } from './text.js';
 
 export interface ApprovalHandlerDeps {
   readonly stores: Stores;
@@ -733,6 +733,11 @@ export function createApprovalHandler(deps: ApprovalHandlerDeps): ApprovalHandle
         }
         setStatus(proposal.proposalId, 'failed');
         scheduler.cancel(expiryJobId(proposal.proposalId));
+        // T-227: bookings are off on this line; the card is done, nothing was bought.
+        if (result.reason === 'bookings_disabled') {
+          await proposals.releaseHold(proposal);
+          return [terminalLine(proposal, BOOKINGS_OFF_CARD_TEXT)];
+        }
         return [terminalLine(proposal, EXECUTOR_REFUSED_TEXT)];
       }
       case 'failed': {

@@ -156,6 +156,15 @@ function isProposalButton(actionId: string): actionId is ActionId {
  * one proposalId"). Anything else is `none`. The display name and any names
  * in the text are ignored; identity is the channel sender only.
  */
+/**
+ * T-217 (D-048 §4): the relay's burst debounce joined 2+ messages into this
+ * one (`mergedMessageIds`). Joined text can read as an exact approval that
+ * nobody typed ("do" + "it" ⇒ "do it"), so it never approves by text.
+ */
+export function isMergedBurst(inbound: InboundEvent): boolean {
+  return inbound.type === 'message' && (inbound.mergedMessageIds?.length ?? 0) > 1;
+}
+
 export function normalizeApprovalEvent(
   inbound: InboundEvent,
   index: PendingCardIndex,
@@ -211,6 +220,9 @@ export function normalizeApprovalEvent(
       if (intent === undefined) return none;
       // A forwarded "yes" is old words from somewhere else (T-182).
       if (inbound.forwarded === true) return none;
+      // T-217 (D-048 §4): a debounce-merged burst ("do" + "it") is never an
+      // exact text approval; a decline still drops a card (it never spends).
+      if (isMergedBurst(inbound) && intent === 'approve') return none;
       const base = {
         kind: intent,
         senderId: inbound.sender,
