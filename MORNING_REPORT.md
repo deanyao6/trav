@@ -1,5 +1,52 @@
 # Morning report
 
+## Lisbon dogfood (2026-12-12, session 17): read this first
+
+Dean leaves for Lisbon on 2026-12-13 and runs Trav for real in an iMessage chat with his dad, on a Mac mini with BlueBubbles. Everything below was built and checked on the laptop, offline. **No live model call, real message or real BlueBubbles traffic was part of this build.** The sections after this one are from the November run and are older.
+
+**State of main:** f7e50c4, pushed. `pnpm check` green (252 files, 7,706 tests), `TRAV_OFFLINE=1 pnpm demo:barcelona` 58 of 58. `pnpm eval` offline at b5f0249: 99.9% overall, held-out 95.5%, regression 59 of 64, 0 safety failures. T-236 (QA fixes) is still in flight at the time of writing.
+
+**Setup:** `docs/MACMINI.md` is the runbook, start to finish (Console workspace and key, BlueBubbles, groups file, `pnpm server:doctor`, smoke test, launchd).
+
+### What was built for the trip
+
+| Task | What Dean gets | Review |
+|---|---|---|
+| T-228, T-231 | Mac mini runbook, doctor, launchd, honest lines when the budget or the key fails; phone and email handles count as one person | r3, runbook fixes by the Orchestrator |
+| T-227, T-217(1), T-235 | Bookings off on a live line (one honest line, nothing bought); nothing mock on a live line; a dollar amount is asked about in euros | r2, no path to a purchase found |
+| T-226 | One family pot: total so far and who paid what, never who owes whom; trip budget; corrections, refunds, deletes and undo | r4, over the cap, not re-reviewed |
+| T-230 | Preferences asked once by DM; private answers shape picks but are never listed back | r4, over the cap, not re-reviewed |
+| T-232 | One morning message a day: yesterday's recap plus ideas for today | r2 **APPROVE** |
+| T-233 | Live web search for suggestions (`TRAV_WEB_SEARCH=on`), read-only on search turns | r3 at the cap |
+| T-234 | Trip journal: Trav knows where you went and ate, and doesn't suggest it again | r3 at the cap |
+| T-229 | Receipt photos over BlueBubbles; text never waits behind a slow photo; capture tools | r4, not re-reviewed |
+| T-170 | Real-member setup over iMessage | r3 at the cap |
+
+Per-task records with open items: `tasks/done/T-170.md`, `T-226.md` to `T-235.md`.
+
+### Verified offline
+
+- **End-to-end QA** (`tasks/qa/lisbon-dogfood-2026-12-12.md`): a whole Lisbon trip through the real `apps/server` against a fake BlueBubbles server, process on Pacific time, 69 outbound messages checked. No blockers. The smoke test and its cleanup matched the runbook. No owes wording. Nothing private reached the group. Unaddressed chatter got no reply. One morning a day at the right Lisbon time, none duplicated by restarts, a missed morning logged and not sent late. The tab and the journal survived restarts. A wrong key gave one honest line per chat and the key is in no log line.
+- **Pot arithmetic** checked by hand by the T-226 r3 reviewer (day totals across the 06:00 boundary, per-day budget, Wrapped).
+
+### Not verifiable until the mini is running
+
+- Real BlueBubbles webhook and REST shapes, HEIC photos, attachment timing, DMs, AppleScript send timing. `pnpm relay:record` and `pnpm relay:check-capture` exist to check these on day zero.
+- Everything the live model does: tone, whether it keeps private tastes quiet, how it answers "what can you do?". Offline these lines get the not-sure reply.
+- Web search: no real search call has been made. Whether the main model accepts the tool, the continue-after-pause path and the per-search price (0.01 USD is a guess) are all unconfirmed. If search misbehaves, set `TRAV_WEB_SEARCH=off`.
+
+### Known open items (none blocks the trip)
+
+1. Final rounds not re-reviewed: T-226 r4, T-229 r4, T-230 r4, T-233 r3, T-234 r3. All pass the suite; QA covered some (docs/QUESTIONS.md).
+2. An open "which one?" question is forgotten on a restart (asked again).
+3. If every live morning idea is rejected and there is nothing to recap, there is no message that morning.
+4. The fast-model classifier swallows a wrong-model error with no log line (`packages/agent/src/mention.ts`).
+5. A slow photo's caption is answered after later messages.
+
+### Live API spend
+
+`.trav/spend.json` on the laptop: about $16.86 estimated across 665 calls, all from the November live evals. Nothing was spent today. The mini starts its own file; the runbook sets `TRAV_LIVE_BUDGET_USD=200` under a new Console workspace capped near $250.
+
 Last updated: 2026-11-05 ~04:30 PST (Nov 6 night run), session 17. **Every number in this report comes from `scripts/verify-clean-clone.sh` (T-181 rule).** Its last line, at a7a0014:
 
 ```
