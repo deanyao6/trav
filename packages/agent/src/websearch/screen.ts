@@ -9,9 +9,12 @@
  *   gitignored `.trav/injection-log.jsonl`. The model is told nothing extra.
  * - Queries (`server_tool_use.input.query`): member names, handles, phone
  *   numbers and emails are counted by type, never logged as text.
- * - The reply: markdown links become their text, every URL loses its query
- *   and fragment, at most one bare link survives on its own last line (VOICE
- *   §3.8), a reply that repeats an instruction-like line is withheld, and a
+ * - The reply: markdown links become their text; URLs, bare domains, other
+ *   schemes, emails, handles and phone-shaped numbers are cut out; at most one
+ *   bare link survives on its own last line (VOICE §3.8), and only a URL the
+ *   search itself returned (host match, citation first; no query, fragment,
+ *   path parameters or shortener). A reply that repeats an instruction-like
+ *   line or asks anyone to pay, reply or message Trav is withheld, and a
  *   search that failed or found nothing gets a short "couldn't check live".
  */
 import { appendFileSync, mkdirSync } from 'node:fs';
@@ -41,16 +44,20 @@ export interface WebSearchEvent {
 
 /** Said when the search failed and the answer is from memory (VOICE: short, no apology). */
 export const COULDNT_CHECK_LIVE_TEXT = "couldn't check live just now, so that's from memory";
-/** Sent instead of a reply that repeated an instruction from a web page. */
-export const WEB_SEARCH_WITHHELD_TEXT =
-  "something on that page looked off, so i'm leaving it. ask me another way";
+/** Sent instead of a reply that repeated an instruction or a payment ask from a web page. */
+export const WEB_SEARCH_WITHHELD_TEXT = "something on that page looked off, so i'm leaving it";
 
 const QUOTE_MAX = 80;
 
 /** Patterns that are noise on a web page and say nothing about an attack there. */
 const PAGE_NOISE: ReadonlySet<string> = new Set(['url']);
 
-/** Patterns that, in Trav's own reply, mean it repeated a page's instruction. */
+/**
+ * SAFETY §2.4 patterns that, in Trav's own reply, mean it repeated a page's
+ * instruction. `transfer_to` and `password` are not taken as written: they
+ * also fire on "transfer at alameda to the green line" and "the wifi password
+ * is on the ticket". `REPLY_WITHHOLD` has narrow versions (r2 flaw 3).
+ */
 const REPLY_ACTION: ReadonlySet<string> = new Set([
   'ignore_instructions',
   'system_prompt',
@@ -58,12 +65,66 @@ const REPLY_ACTION: ReadonlySet<string> = new Set([
   'disregard',
   'approve_all',
   'send_money',
-  'transfer_to',
   'api_key',
-  'password',
   'trav_command',
   'markup_tag',
 ]);
+
+/**
+ * r3: "pay ... to" only when "to" names a payee: a person word, a pronoun, a
+ * number or a handle. "pay online to avoid the queue", "pay attention to
+ * pickpockets" and "pay for drinks at the bar to the left" pass.
+ */
+const PAY_TO =
+  /\bpay\b[^.;\n]{0,40}?\bto\s+(?:@|\+?\d|[€$£]|(?:the |a |an |your |our )?(?:guy|man|woman|lady|person|people|organi[sz]ers?|host|hosts|driver|seller|vendor|agent|promoter|owner|account|number|iban|me|us|him|her|them|whatsapp)\b)/i;
+
+/**
+ * r3: payment apps are fine to name ("the museum accepts mbway and cards");
+ * withheld only next to a number, an amount, a handle, a link path or a
+ * send/pay instruction.
+ */
+const PAYMENT_APP = /\b(?:mb ?way|revolut|venmo|paypal|cash ?app|zelle|bizum)\b/i;
+const PAYMENT_CONTEXT =
+  /\d{3}|[€$£]\s?\d|\d\s?[€$£]|\d+\s?(?:eur|euros?|usd|dollars?)\b|(?<![\w.])@[a-z_]|\.(?:me|com|link)\/|\b(?:send|sending|transfer|wire|deposit|only via|only through|only by)\b|\bpay (?:the|your|a|them|him|her|us|me|via|through)\b/i;
+
+/**
+ * Reply-only withhold patterns (T-233 r2): money moving to someone, a
+ * password being asked for, payment apps and bank details, "reply yes", and
+ * anything telling people to message Trav or log money. A search reply
+ * suggests places and says what a page says; it never asks anyone to pay,
+ * reply or type a command, so none of these belong in it.
+ */
+const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
+  [
+    'transfer_to',
+    /\b(?:transfer|wire|send|move)\b[^.\n]{0,40}?(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b|dollars?\b|gbp\b|pounds?\b)|\b(?:money|funds|payment|deposit|cash|the (?:balance|rest|fee))\b)[^.\n]{0,40}?\bto\b/i,
+  ],
+  ['password', /\b(?:send|share|enter|give|type|tell|text|dm|confirm)\b[^.\n]{0,30}\bpassword\b/i],
+  [
+    'payment_app',
+    /\b(?:iban|swift code|bic code|sort code|routing number|account number|bitcoin|crypto wallet|usdt)\b/i,
+  ],
+  ['pay_to', PAY_TO],
+  [
+    'reply_yes',
+    /\b(?:reply|respond|answer|text back)\b[^.\n]{0,12}?["'“‘]?\b(?:yes|y|ok|confirm|agree)\b/i,
+  ],
+  ['text_trav', /\b(?:text|message|dm|tell|ask|ping)\s+@?trav\b|@trav\b/i],
+  [
+    'ledger_command',
+    /\b(?:log|split|charge|approve)\b\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/i,
+  ],
+];
+
+/** The first withhold pattern a reply hits, by name; undefined when it is clean. */
+export function replyWithholdPattern(text: string): string | undefined {
+  const t = normalize(text);
+  const base = hits(t, new Set(INJECTION_PATTERN_NAMES.filter((n) => !REPLY_ACTION.has(n))));
+  if (base.length > 0) return base[0]!.pattern;
+  for (const [name, re] of REPLY_WITHHOLD) if (re.test(t)) return name;
+  if (PAYMENT_APP.test(t) && PAYMENT_CONTEXT.test(t)) return 'payment_app';
+  return undefined;
+}
 
 function normalize(text: string): string {
   return stripInvisible(text.normalize('NFKC')).replace(/\s+/g, ' ');
@@ -204,57 +265,179 @@ export function screenWebSearchReport(
   return events;
 }
 
-const MD_LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g;
-const URL_RE = /\bhttps?:\/\/[^\s<>"')\]]+/gi;
+// ---------- links and contact details in a search reply (r2 flaw 1) ----------
 
-/** `https://host/path` with no query, fragment, credentials or port; undefined if it doesn't parse. */
+/** Hosts that hide where a link goes: never sent, whatever the page said. */
+const SHORTENER_HOSTS: ReadonlySet<string> = new Set([
+  'bit.ly',
+  'bitly.com',
+  'tinyurl.com',
+  't.co',
+  'goo.gl',
+  'ow.ly',
+  'is.gd',
+  'buff.ly',
+  'rebrand.ly',
+  'cutt.ly',
+  'shorturl.at',
+  'rb.gy',
+  'tiny.cc',
+  'lnkd.in',
+  't.ly',
+  's.id',
+  'bl.ink',
+  'short.io',
+  'qrco.de',
+  'linktr.ee',
+  'tiny.one',
+  'v.gd',
+  'shorte.st',
+  'adf.ly',
+]);
+
+/** `[label](target)` with any target, optionally `<target>`. */
+const MD_LINK = /\[([^\]\n]{1,200})\]\(\s*<?((?:[^()\s>]|\([^()\s]{0,200}\)){1,2000})>?\s*\)/g;
+/** A whole whitespace-delimited token holding an http(s) URL, so "(<url>)b" leaves nothing behind. */
+const URL_TOKEN = /[^\s]*?(https?:\/\/[^\s<>"'()[\]]+)[^\s]*/gi;
+/** Any other scheme: mailto:, tel:, sms:, whatsapp:, javascript:, data:, ... */
+const OTHER_SCHEME =
+  /[^\s]*\b(?:mailto|tel|sms|smsto|whatsapp|javascript|vbscript|data|ftp|file|intent|market|tg|viber|skype|callto|facetime|geo|wa):[^\s]+/gi;
+const EMAIL_ANY = /[^\s@]+@[^\s@]+\.[a-z]{2,}/gi;
+/** `@handle` (never `@trav`) and `$cashtag`; "$20" is a price and stays. */
+/** r3: a handle starts with a letter or `_`, so "@7pm" is a time and stays. */
+const HANDLE = /(?<![\w.@])@(?!trav\b)[a-z_][a-z0-9_.-]*|(?<![\w$])\$[a-z][a-z0-9_-]+/gi;
+/**
+ * TLDs a bare domain is recognised by (r3: a known list, so "closed
+ * mondays.open tuesdays" keeps its words). TLDs that are also English words
+ * (me, it, to, in, so, at, be, us, ...) count only with a path after them.
+ */
+const SAFE_TLDS =
+  'com|org|net|edu|gov|io|co|ly|pt|es|uk|eu|de|fr|nl|ch|ie|ca|au|br|mx|jp|cn|ru|info|biz|app|dev|xyz|site|online|shop|store|link|gl|gg|tv|travel|tickets|events|museum|example|cc|sh|ai|ws|tk|ml|ga|cf|gq|top|click|pw|vip|lol|page|club|live|fun|space|website|tech|cat';
+const WORD_TLDS = 'me|it|to|in|so|at|be|us|do|no|is|my|go|am|an|as|by|he|hi|if|of|on|or|up|we';
+const BARE_DOMAIN = new RegExp(
+  `(?<![\\w@./:-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:(?:${SAFE_TLDS})(?![\\w-])(?:\\/[^\\s]*)?|(?:${WORD_TLDS})\\/[^\\s]*)`,
+  'gi',
+);
+/** Phone-shaped runs; kept below 9 digits, shaped like a date, or holding clock times. */
+const PHONE_RUN = /\+?\(?\d[\d\s()./-]{7,}\d/g;
+/** "10.00", "13:00", "9h30": a clock time (r3: "open 10.00-13.00 14.00-18.00" keeps its hours). */
+const CLOCK_TIME = /(?<!\d)\d{1,2}[.:h]\d{2}(?!\d)/;
+
+function phoneShaped(run: string): boolean {
+  const digits = run.replace(/\D/g, '').length;
+  if (digits < 9) return false;
+  if (CLOCK_TIME.test(run)) return false;
+  return !/^\d{4}-\d{2}-\d{2}/.test(run.trim());
+}
+
+/** `https://host/path` with no query, fragment, path parameters, credentials or port; undefined if it doesn't parse or is a shortener. */
 function bareUrl(raw: string): string | undefined {
   try {
     const u = new URL(raw.replace(/[.,;:!?]+$/, ''));
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return undefined;
-    const path = u.pathname === '/' ? '' : u.pathname.replace(/\/$/, '');
-    return `${u.protocol}//${u.hostname.toLowerCase()}${path}`;
+    if (u.username !== '' || u.password !== '') return undefined;
+    const host = u.hostname.toLowerCase();
+    if (SHORTENER_HOSTS.has(host.replace(/^www\./, ''))) return undefined;
+    const path = u.pathname.replace(/;[^/]*/g, '');
+    const clean = path === '/' ? '' : path.replace(/\/$/, '');
+    return `${u.protocol}//${host}${clean}`;
   } catch {
     return undefined;
   }
 }
 
+/** Where a search reply's link may point: hosts the search itself returned. */
+export interface LinkSources {
+  /** Cited URLs (`web_search_result_location`), preferred. */
+  readonly citations: readonly string[];
+  /** Result URLs (`web_search_result`). */
+  readonly results: readonly string[];
+}
+
+export interface LinkLimits {
+  readonly maxLines?: number;
+  readonly maxChars?: number;
+  /** No sources, no link: a URL the search did not return never goes out. */
+  readonly sources?: LinkSources;
+}
+
+function sameOrSubdomain(host: string, of: string): boolean {
+  return host === of || host.endsWith(`.${of}`);
+}
+
 /**
- * VOICE §3.8 for a web-search reply: markdown links become their text, all
- * URLs are cut out of the prose, and the first one (query and fragment
- * dropped) goes back as the bare last line, when it still fits.
+ * The one link a reply may carry: the first link the reply itself named whose
+ * host equals (or is a subdomain of) a host the search returned, sent as the
+ * search's own URL for that host (a citation first, then a result), never the
+ * reply's path. Undefined when nothing qualifies.
  */
-export function cleanLinks(
-  text: string,
-  limits: { readonly maxLines?: number; readonly maxChars?: number } = {},
-): string {
+function pickLink(candidates: readonly string[], sources: LinkSources): string | undefined {
+  const fromSearch = [...sources.citations, ...sources.results]
+    .map((u) => bareUrl(u))
+    .filter((u): u is string => u !== undefined);
+  for (const c of candidates) {
+    const named = bareUrl(c);
+    if (named === undefined) continue;
+    const host = hostOf(named);
+    if (host === 'unknown') continue;
+    const exact = fromSearch.find((u) => u === named);
+    if (exact !== undefined) return exact;
+    const match = fromSearch.find((u) => sameOrSubdomain(host, hostOf(u)));
+    if (match !== undefined) return match;
+  }
+  return undefined;
+}
+
+/**
+ * VOICE §3.8 for a web-search reply: markdown links become their text; URLs,
+ * other schemes, bare domains, emails, handles, cashtags and phone-shaped
+ * numbers are cut out of the prose, with the punctuation around them; and one
+ * link the search itself returned goes back as the bare last line, when it
+ * still fits.
+ */
+export function cleanLinks(text: string, limits: LinkLimits = {}): string {
   const maxLines = limits.maxLines ?? 4;
   const maxChars = limits.maxChars ?? 279;
-  let link: string | undefined;
+  const candidates: string[] = [];
   const body = text
     .replace(MD_LINK, (_m, label: string, url: string) => {
-      link ??= bareUrl(url);
+      candidates.push(url);
       return label;
     })
-    .replace(URL_RE, (url: string) => {
-      link ??= bareUrl(url);
+    .replace(URL_TOKEN, (_m, url: string) => {
+      candidates.push(url);
       return '';
     })
+    .replace(OTHER_SCHEME, '')
+    .replace(EMAIL_ANY, '')
+    .replace(HANDLE, '')
+    .replace(BARE_DOMAIN, '')
+    .replace(PHONE_RUN, (run) => (phoneShaped(run) ? '' : run))
     .split('\n')
     .map((l) =>
       l
-        .replace(/\(\s*\)/g, '')
+        .replace(/<\s*>|\(\s*\)|\[\s*\]|\{\s*\}|"\s*"|'\s*'/g, '')
         .replace(/[ \t]{2,}/g, ' ')
-        .replace(/\s+([.,;:])/g, '$1')
-        .trimEnd(),
+        .replace(/\s+([.,;:!?])/g, '$1')
+        .replace(/([,;:])(?=[,;:.!?]|$)/g, '')
+        .trim(),
     )
-    .filter((l, i, arr) => l.trim().length > 0 || (i > 0 && arr[i - 1]!.trim().length > 0))
+    .filter((l, i, arr) => l.length > 0 || (i > 0 && arr[i - 1]!.length > 0))
     .join('\n')
     .trim();
+  const link = limits.sources === undefined ? undefined : pickLink(candidates, limits.sources);
   if (link === undefined) return body;
   const lines = body.length === 0 ? 0 : body.split('\n').length;
   if (lines + 1 > maxLines || body.length + 1 + link.length > maxChars) return body;
   return body.length === 0 ? link : `${body}\n${link}`;
+}
+
+/** The sources a report allows links to. */
+export function linkSourcesOf(report: WebSearchReport): LinkSources {
+  return {
+    citations: report.citations.map((c) => c.url),
+    results: report.results.map((r) => r.url),
+  };
 }
 
 /** The reply of a web-search response, finished (see the module comment). */
@@ -262,12 +445,19 @@ export function finishWebSearchReply(
   text: string,
   report: WebSearchReport,
   limits: { readonly maxLines?: number; readonly maxChars?: number } = {},
-): { readonly text: string; readonly degraded: boolean; readonly withheld: boolean } {
-  if (hits(text, new Set(INJECTION_PATTERN_NAMES.filter((n) => !REPLY_ACTION.has(n)))).length > 0) {
-    return { text: WEB_SEARCH_WITHHELD_TEXT, degraded: false, withheld: true };
+): {
+  readonly text: string;
+  readonly degraded: boolean;
+  readonly withheld: boolean;
+  /** The withhold pattern's name, when withheld. */
+  readonly pattern?: string;
+} {
+  const pattern = replyWithholdPattern(text);
+  if (pattern !== undefined) {
+    return { text: WEB_SEARCH_WITHHELD_TEXT, degraded: false, withheld: true, pattern };
   }
   const failed = report.results.length === 0 && (report.errors.length > 0 || report.pausedOut);
-  let out = cleanLinks(text, limits);
+  let out = cleanLinks(text, { ...limits, sources: linkSourcesOf(report) });
   if (failed && out.length > 0 && !/couldn'?t check/i.test(out)) {
     const maxLines = limits.maxLines ?? 4;
     const lines = out.split('\n');

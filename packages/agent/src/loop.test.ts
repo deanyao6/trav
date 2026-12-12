@@ -7,6 +7,7 @@ import { BARCELONA } from './compose.js';
 import type { BookingExecutor, ExecuteResult } from './booking/executor.js';
 import {
   BUDGET_OUT_TEXT,
+  MODEL_MISCONFIGURED_TEXT,
   clampReply,
   GUEST_REFUSAL_TEXT,
   GUEST_TEXT_MARKER,
@@ -962,6 +963,50 @@ describe('turn boundary (flaw 3, ARCHITECTURE §6)', () => {
       const again = await h.say('h_dean', '@trav hype us up');
       expect(firstMessage(again).text).toBe(TURN_FAILED_TEXT);
     }
+  });
+
+  it('T-228 r3: a refused key or model id says so once per lane, never "try again"; a job stays silent', async () => {
+    const refused = (): Promise<never> =>
+      Promise.reject(
+        new TravError('model_misconfigured', 'live model call refused (status 401)', {
+          status: 401,
+          kind: 'config',
+        }),
+      );
+    const h = harness({ model: { mode: 'offline', complete: refused, classify: refused } });
+    // A scheduled job first: silent, and it doesn't use up the group's notice.
+    h.runtime.stores.group.bookings.getProposal = () => {
+      throw new TravError('model_misconfigured', 'refused', { status: 404, kind: 'config' });
+    };
+    const job = await h.runtime.agent.runScheduled({
+      jobId: 'job_cfg',
+      groupId: G,
+      tripId: T,
+      kind: 'proposal_expiry',
+      runAt: h.clock.now(),
+      payload: { proposalId: 'prop_x' },
+    });
+    expect(job.note).toBe('error:model_misconfigured:404');
+    expect(job.silent).toBe(true);
+    expect(outboundCount(h)).toBe(0);
+
+    const first = await h.say('h_dean', '@trav hype us up');
+    expect(first.note).toBe('error:model_misconfigured:401');
+    expect(messages(first)).toHaveLength(1);
+    expect(firstMessage(first).text).toBe(MODEL_MISCONFIGURED_TEXT);
+    expect(firstMessage(first).text).toContain('no charge went through');
+    expect(firstMessage(first).text).not.toMatch(/in a minute|retry|try again/);
+    expect(voiceViolations(firstMessage(first), [], null)).toEqual([]);
+    const again = await h.say('h_arjun', '@trav hype us up');
+    expect(again.silent).toBe(true);
+    expect(again.auditEventIds).toHaveLength(1);
+    // Its own notice: an exhausted budget later is still said once.
+    const dm = await h.dm('h_dean', 'hype me up');
+    expect(firstMessage(dm).text).toBe(MODEL_MISCONFIGURED_TEXT);
+    expect(firstMessage(dm).to).toEqual({ kind: 'member', memberId: 'mem_dean' });
+    expect((await h.dm('h_dean', 'hype me up again')).silent).toBe(true);
+    expect(outboundCount(h)).toBe(1); // the group transcript: one line
+    expect(h.tickets.purchaseCount()).toBe(0);
   });
 
   it('a strict-voice throw from the send path is caught the same way', async () => {

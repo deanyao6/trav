@@ -39,7 +39,8 @@ import {
   DEFAULT_MODEL_PRICING,
   readModelEnv,
 } from '../model/client.js';
-import { queuePrefsAsk } from '../prefs/store.js';
+import { readPrefsRules } from '../prefs/read.js';
+import { queuePrefsAsk, savePrefs } from '../prefs/store.js';
 import type { WebSearchConfig, WebSearchEvent } from '../websearch/index.js';
 import { recordWebSearches, WEB_SEARCH_OFF, webSearchesToday } from '../websearch/index.js';
 import { offlineModel, tempStateDir } from '../runtime.testkit.js';
@@ -71,6 +72,8 @@ interface LisbonOptions {
   readonly minor?: boolean;
   /** Free-text preferences per member id (T-230 seed). */
   readonly prefs?: Readonly<Record<string, string>>;
+  /** T-230 r3: the `prefs` above were said in the group thread (public), not in DMs. */
+  readonly prefsSaidInGroup?: boolean;
   readonly model?: (clock: SimulatedClock) => ModelClient;
   readonly stores?: Stores;
   readonly clock?: SimulatedClock;
@@ -150,7 +153,15 @@ function seedLisbon(stores: Stores, opts: LisbonOptions): void {
   };
   stores.group.trips.create(trip);
   for (const [memberId, seed] of Object.entries(opts.prefs ?? {}))
-    queuePrefsAsk(stores, { groupId: G, memberId, now: '2026-12-01T10:00:00+00:00', seed });
+    if (opts.prefsSaidInGroup === true)
+      savePrefs(stores, stores.group.members.get(memberId)!, {
+        read: readPrefsRules(seed),
+        words: seed,
+        lane: 'group',
+        replace: true,
+        now: '2026-12-01T10:00:00+00:00',
+      });
+    else queuePrefsAsk(stores, { groupId: G, memberId, now: '2026-12-01T10:00:00+00:00', seed });
 }
 
 function lisbon(opts: LisbonOptions = {}): Lisbon {
@@ -326,6 +337,7 @@ describe('first trip day: an ideas-only good morning, once', () => {
   it('posts at 10:00 trip time on the start date with no recap', async () => {
     const l = lisbon({
       prefs: { mem_dean: 'history, seafood', mem_dad: 'history and scenic views' },
+      prefsSaidInGroup: true,
     });
     expect(morningJobs(l).map((j) => j.jobId)).toContain(`morning_after:${T}:${DAY1}`);
     expect((await l.morning(at(DAY1, '09:59'))).texts).toEqual([]);
@@ -339,6 +351,16 @@ describe('first trip day: an ideas-only good morning, once', () => {
         'evening · scenic views',
       ].join('\n'),
     ]);
+  });
+
+  it('T-230 r3: Dean and Dad both told Trav in DMs: neither is listed (each could subtract their own)', async () => {
+    const l = lisbon({
+      prefs: { mem_dean: 'history, seafood', mem_dad: 'fado, port wine, no museums' },
+    });
+    const { texts } = await l.morning(at(DAY1, '10:00'));
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toContain('ideas for today:');
+    expect(texts[0]).not.toMatch(/history|seafood|fado|port wine|museums/u);
   });
 
   it("never lists one member's private answers back to the group (T-230 r2 soleSource)", async () => {

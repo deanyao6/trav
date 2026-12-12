@@ -11,8 +11,11 @@
  *   on one address);
  * - a roster change never makes a provisioned member "left" while another of
  *   their aliases is still in the chat, and an alias joining is not a newcomer;
- * - a DM to the member goes to the alias they last spoke from, else the
- *   first address (`preferredAddress`, used by the relay's `resolveContact`).
+ * - a DM to the member goes to the alias they last spoke from, else (r3)
+ *   the first listed handle that is in the chat's saved roster, else the
+ *   first listed handle (`preferredAddress`, used by the relay's
+ *   `resolveContact`). Only a handle a DM can go to (an E.164 number or an
+ *   email) is ever picked; the stored `senderId` only when nothing listed is.
  *
  * Built from the groups file at every boot, so adding an alias to the file
  * takes effect on restart (provisioning itself never rewrites stored rows).
@@ -27,6 +30,7 @@ import type { Member, Stores } from '@trav/core';
 import { isOnboardingPending } from '@trav/core';
 import type { ProvisionedGroup } from './provision.js';
 import { addressesOf } from './provision.js';
+import { ROSTER_NAMESPACE, looksLikeAddress } from './relayState.js';
 
 export const LAST_ALIAS_NAMESPACE = 'member_last_alias';
 
@@ -53,11 +57,20 @@ export interface AliasDirectory {
     event: InboundEvent,
     groupId: string | undefined,
     roster: () => Promise<readonly string[] | undefined>,
-  ): Promise<{ readonly event?: InboundEvent; readonly dropped?: 'alias_join' | 'alias_still_in' }>;
+  ): Promise<{
+    readonly event?: InboundEvent;
+    readonly dropped?: 'alias_join' | 'alias_still_in' | 'roster_unavailable';
+  }>;
   /** Pending newcomer rows whose handle is now a listed alias of someone (removed at boot). */
   readonly orphanedNewcomers: readonly Member[];
   /** Completed member rows whose handle is a listed alias of someone else (left alone, logged). */
   readonly conflicts: number;
+  /**
+   * r3: members whose stored `senderId` is no longer listed in the groups
+   * file (ids only). Messages from it still map to them; DMs go to a listed
+   * handle. Warned at boot and by the doctor.
+   */
+  readonly unlistedSenderIds: readonly string[];
 }
 
 export function createAliasDirectory(
@@ -72,14 +85,22 @@ export function createAliasDirectory(
     `${groupId}\n${normalizeRelayAddress(address)}`;
   const orphanedNewcomers: Member[] = [];
   let conflicts = 0;
+  const unlistedSenderIds: string[] = [];
+  /** memberId → the file's own handles, in file order (no stored senderId unless listed). */
+  const listedOf = new Map<string, readonly string[]>();
 
   for (const spec of groups) {
     for (const pm of spec.members) {
       const member = stores.group.members.get(pm.memberId);
       if (member === undefined || member.groupId !== spec.groupId) continue;
       // The stored senderId first (a reordered file never moves who they are).
-      const all = [...new Set([member.senderId, ...addressesOf(pm)])];
+      const listed = addressesOf(pm);
+      const all = [...new Set([member.senderId, ...listed])];
       aliases.set(member.memberId, all);
+      listedOf.set(member.memberId, listed);
+      if (!listed.includes(normalizeRelayAddress(member.senderId))) {
+        unlistedSenderIds.push(member.memberId);
+      }
       for (const a of all) {
         byAddress.set(key(spec.groupId, a), member.memberId);
         if (a === member.senderId) continue;
@@ -93,6 +114,19 @@ export function createAliasDirectory(
       }
     }
   }
+
+  /** The member's group chat's saved roster (normalized), or empty when none is saved. */
+  const savedRosterOf = (memberId: string): ReadonlySet<string> => {
+    const m = stores.group.members.get(memberId);
+    const chatId = m === undefined ? undefined : stores.group.groups.get(m.groupId)?.conversationId;
+    if (chatId === undefined) return new Set();
+    const v = runtime.get(ROSTER_NAMESPACE, null, chatId)?.value as
+      { readonly participants?: unknown } | undefined;
+    const list = Array.isArray(v?.participants) ? (v.participants as unknown[]) : [];
+    return new Set(
+      list.filter((a): a is string => typeof a === 'string').map(normalizeRelayAddress),
+    );
+  };
 
   const memberOf = (groupId: string, address: string): Member | undefined => {
     const id = byAddress.get(key(groupId, address));
@@ -132,8 +166,21 @@ export function createAliasDirectory(
       if (own === undefined) return undefined;
       const v = runtime.get(LAST_ALIAS_NAMESPACE, null, memberId)?.value as
         { readonly address?: unknown } | undefined;
-      // Only ever one of the member's own listed handles.
-      return typeof v?.address === 'string' && own.includes(v.address) ? v.address : own[0];
+      // Only ever one of the member's own handles, and one a DM can go to.
+      if (
+        typeof v?.address === 'string' &&
+        own.includes(v.address) &&
+        looksLikeAddress(v.address)
+      ) {
+        return v.address;
+      }
+      const listed = (listedOf.get(memberId) ?? []).filter(looksLikeAddress);
+      // r3 #4: before they've spoken, the listed handle that is in the chat.
+      const inChat = savedRosterOf(memberId);
+      const present = listed.find((a) => inChat.has(a));
+      if (present !== undefined) return present;
+      // r3 #5: a stored senderId no longer listed is not where a DM goes.
+      return listed[0] ?? own[0];
     },
     rememberUsed,
     forget(memberId) {
@@ -151,8 +198,12 @@ export function createAliasDirectory(
             event: { ...event, participant: { ...event.participant, handle: member.senderId } },
           };
         }
-        const present = new Set((await roster()) ?? []);
+        const listed = await roster();
         const own = aliases.get(member.memberId) ?? [];
+        // r3 #7: with several handles and no roster to check, a leave can't
+        // be told from "one of their handles left": keep them, log it.
+        if (listed === undefined && own.length > 1) return { dropped: 'roster_unavailable' };
+        const present = new Set(listed ?? []);
         if (own.some((a) => present.has(a))) return { dropped: 'alias_still_in' };
         return {
           event: { ...event, participant: { ...event.participant, handle: member.senderId } },
@@ -182,5 +233,6 @@ export function createAliasDirectory(
     },
     orphanedNewcomers,
     conflicts,
+    unlistedSenderIds,
   };
 }

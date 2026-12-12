@@ -13,13 +13,21 @@
  * so a field nobody anticipated (a newer server's link preview, an edit
  * history, a Find My address) can't leak:
  *
- * - kept as is: the event `type`, `mimeType`, `uti`, `service`,
- *   `balloonBundleId`, `expressiveSendStyleId`, `associatedMessageType` and
- *   version strings, each only when it is a plain token; booleans and null;
- *   numbers, except coordinates and phone-like integers (those become 0);
- * - guids (`guid`, `chatGuid`, `associatedMessageGuid`, …): kept when they are
- *   plain tokens, with the address inside a one-to-one chat guid
- *   (`iMessage;-;+1617…`, `any;-;dad@…`) replaced like any address;
+ * - kept as is (T-229 r3: only in the strict shape expected for the key, and
+ *   never when it looks like a phone number or an email): the event `type`
+ *   (a known BlueBubbles event), `service` (iMessage, SMS, RCS, …), `uti`,
+ *   `balloonBundleId` and `expressiveSendStyleId` (reverse-DNS identifiers),
+ *   `mimeType`, `associatedMessageType` (a tapback name or code); version
+ *   strings keep only their digits and dots; booleans and null; numbers,
+ *   except coordinates and any with a run of 7+ digits (a phone number fits
+ *   in a `handleId`) unless the key is a time or a size: those become 0;
+ * - guids (`guid`, `chatGuid`, `associatedMessageGuid`, …): kept in the shapes
+ *   a server issues (a UUID, `at_<n>_<UUID>`, `p:<n>/<UUID>`, `bp:<UUID>`,
+ *   `temp-<hex>`, `chat<digits>`) or as hex and dashes with no 7-digit run,
+ *   else masked; the address inside a one-to-one chat guid
+ *   (`iMessage;-;+1617…`, `any;-;dad@…`) is replaced like any address;
+ * - key names: those a BlueBubbles server is known to send are kept; any
+ *   other key is its shape (`Robert Smith` → `Xxxxxx Xxxxx`);
  * - addresses (`address`, `handle`, the mention attribute, …): phone numbers,
  *   formatted or not ("+1 (617) 555-0123"), → `+1555…`, emails →
  *   `userN@example.com`, both mapped consistently across a session (the same
@@ -66,21 +74,58 @@ const READ_EVENTS = new Set([
 /** Events never recorded at all: a location, or who is calling. */
 const NEVER_RECORDED = /findmy|facetime|^ft-/i;
 
-/** Structural tokens, kept when the value is a plain token. */
-const KEEP_KEYS = new Set([
-  'type',
-  'mimeType',
-  'uti',
-  'service',
-  'balloonBundleId',
-  'expressiveSendStyleId',
-  'associatedMessageType',
+/**
+ * T-229 r3: structural values, each kept only when it has the strict shape
+ * expected for its key (and is neither a phone number nor an email); anything
+ * else under these keys is masked.
+ */
+const KNOWN_EVENT_TYPES = new Set([
+  ...READ_EVENTS,
+  'message-send-error',
+  'group-name-change',
+  'group-icon-changed',
+  'group-icon-removed',
+  'chat-read-status-changed',
+  'typing-indicator',
+  'hello-world',
+  'new-server',
+  'server-update',
 ]);
-const TOKEN = /^[A-Za-z0-9._:/+-]{0,120}$/;
-/** Version strings (`server_version`, `os_version`), kept when plain. */
+const SERVICES = new Set(['iMessage', 'SMS', 'RCS', 'iMessageLite', 'any']);
+/** Reverse-DNS identifiers: `public.jpeg`, `com.apple.messages.URLBalloonProvider`, `dyn.ah62d4rv4gu8y`. */
+const DOTTED_ID = /^(?:public|com|dyn|org|net|io)(?:[.:][A-Za-z0-9][A-Za-z0-9_-]{0,63}){1,8}$/;
+const MIME_TYPE =
+  /^(?:image|video|audio|text|application|font|model|message|multipart)\/[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$/;
+const TAPBACK_NAME = /^-?(?:love|like|dislike|laugh|emphasize|question|emoji|sticker)$/;
+const TAPBACK_CODE = /^\d{1,4}$/;
+const KEEP_SHAPES: Readonly<Record<string, (s: string) => boolean>> = {
+  type: (s) => KNOWN_EVENT_TYPES.has(s) || DOTTED_ID.test(s),
+  service: (s) => SERVICES.has(s),
+  uti: (s) => DOTTED_ID.test(s),
+  mimeType: (s) => MIME_TYPE.test(s),
+  balloonBundleId: (s) => DOTTED_ID.test(s),
+  expressiveSendStyleId: (s) => DOTTED_ID.test(s),
+  associatedMessageType: (s) => TAPBACK_NAME.test(s) || TAPBACK_CODE.test(s),
+};
+/** Version strings (`server_version`, `os_version`): digits and dots only. */
 const VERSION_KEY = /version$/i;
-const VERSION = /^[A-Za-z0-9._ ()-]{0,40}$/;
-/** Ids: kept when plain tokens, with any address inside replaced. */
+/** A run of 7 or more digits: what a phone number needs. */
+const LONG_DIGIT_RUN = /\d{7,}/;
+/** Numbers kept whatever their size (a time or a size is never a phone number). */
+const DATE_OR_SIZE_KEY = /date|time|bytes|size|width|height|duration/i;
+const UUID = '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}';
+/**
+ * The guid shapes a BlueBubbles server issues (generated, never typed by a
+ * person, so kept even with a long digit run): a message UUID, an attachment
+ * `at_<n>_<UUID>`, a tapback target `p:<n>/<UUID>` or `bp:<UUID>`, a
+ * client's `temp-<hex>`, a group chat's `chat<digits>`.
+ */
+const BLUEBUBBLES_GUID = new RegExp(
+  `^(?:(?:at_\\d{1,3}_|p:\\d{1,3}/|bp:)?${UUID}|temp-[0-9A-Fa-f-]{4,64}|chat\\d{1,30})$`,
+);
+/** Any other id is kept only as hex and dashes with no run of 7+ digits. */
+const HEX_AND_DASH = /^[0-9A-Fa-f]{1,64}(?:-[0-9A-Fa-f]{1,64}){0,8}$/;
+/** Ids: kept in a known shape, with any address inside a chat guid replaced. */
 const GUID_KEYS = new Set([
   'guid',
   'originalGuid',
@@ -108,16 +153,171 @@ const SHAPE_ONLY_KEYS = new Set(['payloadData', 'messageSummaryInfo', 'metadata'
 /** Numbers that are never kept (a place). */
 const COORDINATE_KEY =
   /^(?:lat|latitude|lon|lng|long|longitude|altitude|horizontalAccuracy|verticalAccuracy|coordinates?)$/i;
-/** Numbers that are known not to be a phone number, even when long (times, row ids, sizes). */
-const NUMERIC_KEY =
-  /date|time|rowid|^id$|Id$|bytes|size|width|height|count|index|part|state|type|style|error|status|version|duration/i;
+
+/**
+ * Key names kept as the server sent them (T-229 r3): the fields of a
+ * BlueBubbles message, handle, chat and attachment row, the attributed-body
+ * runs, the shape-only blobs' archiver keys, the server-info reply, and the
+ * keys this module itself reads. Any other key is a shape placeholder
+ * (letters `x`, digits `0`), so a dictionary keyed by a name or number
+ * never records it.
+ */
+const KNOWN_KEYS = new Set([
+  // webhook envelope
+  'type',
+  'data',
+  // message row
+  'originalROWID',
+  'guid',
+  'tempGuid',
+  'text',
+  'attributedBody',
+  'handle',
+  'handleId',
+  'otherHandle',
+  'attachments',
+  'subject',
+  'country',
+  'error',
+  'dateCreated',
+  'dateRead',
+  'dateDelivered',
+  'dateEdited',
+  'dateRetracted',
+  'datePlayed',
+  'isDelivered',
+  'isFromMe',
+  'hasDdResults',
+  'isArchived',
+  'itemType',
+  'groupTitle',
+  'groupActionType',
+  'balloonBundleId',
+  'associatedMessageGuid',
+  'associatedMessageType',
+  'associatedMessageEmoji',
+  'associatedMessagePart',
+  'expressiveSendStyleId',
+  'threadOriginatorGuid',
+  'threadOriginatorPart',
+  'replyToGuid',
+  'partCount',
+  'payloadData',
+  'hasPayloadData',
+  'wasDeliveredQuietly',
+  'didNotifyRecipient',
+  'shareStatus',
+  'shareDirection',
+  'isExpired',
+  'isCorrupt',
+  'isSpam',
+  'isAudioMessage',
+  'isAutoReply',
+  'isServiceMessage',
+  'isForward',
+  'isSystemMessage',
+  'isEmote',
+  'isDelayed',
+  'messageSummaryInfo',
+  'chats',
+  // handle
+  'address',
+  'service',
+  'uncanonicalizedId',
+  'formattedAddress',
+  // chat
+  'style',
+  'chatIdentifier',
+  'isFiltered',
+  'displayName',
+  'participants',
+  'groupId',
+  'lastAddressedHandle',
+  'properties',
+  'lastMessage',
+  'display',
+  'newName',
+  // attachment
+  'uti',
+  'mimeType',
+  'transferState',
+  'totalBytes',
+  'isOutgoing',
+  'transferName',
+  'isSticker',
+  'hideAttachment',
+  'originalGuid',
+  'height',
+  'width',
+  'blurhash',
+  'metadata',
+  'hasLivePhoto',
+  'filePath',
+  'originalFileName',
+  // attributed body
+  'string',
+  'runs',
+  'range',
+  'attributes',
+  // shape-only blobs (NSKeyedArchiver, edit history)
+  '$archiver',
+  '$objects',
+  '$top',
+  '$version',
+  '$class',
+  '$classname',
+  '$classes',
+  'NS.keys',
+  'NS.objects',
+  'NS.string',
+  'NS.bytes',
+  'NS.time',
+  'NS.base',
+  'NS.relative',
+  'CF$UID',
+  'root',
+  'ec',
+  'editedParts',
+  'otr',
+  'rp',
+  'd',
+  't',
+  'le',
+  'lo',
+  'size',
+  // server info
+  'status',
+  'message',
+  'computer_id',
+  'os_version',
+  'server_version',
+  'private_api',
+  'proxy_service',
+  'helper_connected',
+  'detected_icloud',
+  'detected_imessage',
+  'macos_time_sync',
+  'local_ipv4s',
+  'local_ipv6s',
+  // places (their numbers are zeroed)
+  'lat',
+  'latitude',
+  'lon',
+  'lng',
+  'long',
+  'longitude',
+  'altitude',
+  'horizontalAccuracy',
+  'verticalAccuracy',
+  'coordinates',
+]);
+/** `__kIM…AttributeName` keys of an attributed body's runs, and small array-like indices. */
+const KNOWN_KEY_SHAPE = /^(?:__kIM[A-Za-z]{1,60}|\d{1,3})$/;
 
 const EMAIL_ONLY = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const EMAIL_IN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
-/** A phone number inside a token (not the hex tail of a UUID). */
-const PHONE_IN = /(?<![0-9A-Fa-f-])\+?\d{7,15}(?![0-9A-Fa-f])/;
 const CHAT_GUID = /^((?:iMessage|SMS|RCS|any);[-+];)(.*)$/s;
-const GROUP_CHAT_ID = /^chat[0-9A-Za-z]{1,64}$/;
+const GROUP_CHAT_ID = /^chat\d{1,30}$/;
 /** "trav" as a whole word (never inside Travis or travel); split keeps it at odd indices. */
 const KEEP_WORD = /(?<![\p{L}\p{N}_])(trav)(?![\p{L}\p{N}_])/iu;
 
@@ -199,11 +399,28 @@ export function createCaptureRedactor(): CaptureRedactor {
       return `${chat[1]!}${GROUP_CHAT_ID.test(rest) ? rest : address(rest)}`;
     }
     if (EMAIL_ONLY.test(s.trim()) || isPhoneLike(s)) return address(s);
-    // A group chat's own id, or a message or attachment guid: a plain token
-    // with no address in it (a UUID's last group is hex, never a phone).
-    if (GROUP_CHAT_ID.test(s)) return s;
-    if (TOKEN.test(s) && !EMAIL_IN.test(s) && !PHONE_IN.test(s)) return s;
+    // A guid the server issues, or a plain hex id with no phone-length digit run.
+    if (BLUEBUBBLES_GUID.test(s)) return s;
+    if (HEX_AND_DASH.test(s) && !LONG_DIGIT_RUN.test(s)) return s;
     return mask(s);
+  };
+
+  /** A structural value under `key` in its expected shape, never a phone number or an email. */
+  const keptToken = (s: string, key: string): boolean => {
+    const shape = KEEP_SHAPES[key];
+    return (
+      shape !== undefined &&
+      shape(s) &&
+      !EMAIL_IN.test(s) &&
+      !isPhoneLike(s) &&
+      !LONG_DIGIT_RUN.test(s)
+    );
+  };
+
+  /** Digits and dots only (`1.9.9`, `15.4`); a phone-length run is masked. */
+  const versionValue = (s: string): string => {
+    const kept = s.replace(/[^0-9.]/g, '');
+    return LONG_DIGIT_RUN.test(kept) ? mask(kept) : kept;
   };
 
   const fileName = (s: string): string => {
@@ -212,8 +429,18 @@ export function createCaptureRedactor(): CaptureRedactor {
     return ext !== undefined ? `attachment.${ext}` : 'attachment';
   };
 
-  /** Key names stay (they are the server's), unless one looks like a person. */
-  const keyName = (k: string): string => (EMAIL_ONLY.test(k) || isPhoneLike(k) ? address(k) : k);
+  /**
+   * A key the server is known to send stays; any other becomes its shape
+   * (`Robert Smith` → `Xxxxxx Xxxxx`, `+16175550123` → `+00000000000`), made
+   * unique within its object so no value is lost to a collision.
+   */
+  const keyName = (k: string, taken: Record<string, unknown>): string => {
+    if ((KNOWN_KEYS.has(k) || KNOWN_KEY_SHAPE.test(k)) && !Object.hasOwn(taken, k)) return k;
+    const base = maskPlain(k);
+    let name = base;
+    for (let n = 2; Object.hasOwn(taken, name); n += 1) name = `${base}~${String(n)}`;
+    return name;
+  };
 
   /** Shape only: same keys and types, no values. */
   const shapeOf = (value: unknown): unknown => {
@@ -224,7 +451,7 @@ export function createCaptureRedactor(): CaptureRedactor {
     if (Array.isArray(value)) return value.map(shapeOf);
     if (isObject(value)) {
       const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value)) out[keyName(k)] = shapeOf(v);
+      for (const [k, v] of Object.entries(value)) out[keyName(k, out)] = shapeOf(v);
       return out;
     }
     return null;
@@ -233,18 +460,22 @@ export function createCaptureRedactor(): CaptureRedactor {
   const numberValue = (n: number, key: string | undefined): number => {
     if (!Number.isFinite(n)) return 0;
     if (key !== undefined && COORDINATE_KEY.test(key)) return 0;
-    if (key !== undefined && NUMERIC_KEY.test(key)) return n;
-    // A long integer in an unknown field could be a phone number; a precise
-    // fraction could be a coordinate.
-    if (Number.isInteger(n) && Math.abs(n) >= 1_000_000) return 0;
-    if (!Number.isInteger(n) && String(n).replace(/^-?\d+\.?/, '').length >= 4) return 0;
+    const timeOrSize = key !== undefined && DATE_OR_SIZE_KEY.test(key);
+    // Any id or number with a run of 7+ digits could be a phone number
+    // (`handleId: 6175550123`), unless it is a time or a size.
+    if (!timeOrSize && LONG_DIGIT_RUN.test(String(Math.abs(n)).replace(/e.*$/i, ''))) return 0;
+    if (!timeOrSize && Math.abs(n) >= 1_000_000) return 0;
+    // A precise fraction could be a coordinate.
+    if (!timeOrSize && !Number.isInteger(n) && String(n).replace(/^-?\d+\.?/, '').length >= 4) {
+      return 0;
+    }
     return n;
   };
 
   const stringValue = (s: string, key: string | undefined): string => {
     if (key === undefined) return mask(s);
-    if (KEEP_KEYS.has(key)) return TOKEN.test(s) ? s : mask(s);
-    if (VERSION_KEY.test(key)) return VERSION.test(s) ? s : mask(s);
+    if (Object.hasOwn(KEEP_SHAPES, key)) return keptToken(s, key) ? s : mask(s);
+    if (VERSION_KEY.test(key)) return versionValue(s);
     if (GUID_KEYS.has(key)) return guidValue(s);
     if (ADDRESS_KEYS.has(key)) return address(s);
     if (FILE_NAME_KEYS.has(key)) return fileName(s);
@@ -259,7 +490,7 @@ export function createCaptureRedactor(): CaptureRedactor {
     if (Array.isArray(value)) return value.map((v) => walk(v, key));
     if (isObject(value)) {
       const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value)) out[keyName(k)] = walk(v, k);
+      for (const [k, v] of Object.entries(value)) out[keyName(k, out)] = walk(v, k);
       return out;
     }
     return null;

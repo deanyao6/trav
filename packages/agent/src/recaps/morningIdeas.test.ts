@@ -56,6 +56,7 @@ const EMPTY_BLEND: Blend = {
   likes: [],
   dislikes: [],
   dietary: [],
+  said: { likes: [], dislikes: [], dietary: [] },
 };
 
 function input(over: Partial<MorningIdeasInput> = {}): MorningIdeasInput {
@@ -374,5 +375,33 @@ describe('chat commands and the morning time', () => {
     expect(parseMorningTime('5:59')).toBeUndefined();
     expect(sayMorningTime({ hour: 8, minute: 30 })).toBe('8:30am');
     expect(sayMorningTime({ hour: 12, minute: 0 })).toBe('12pm');
+  });
+});
+
+describe('T-230 r3: two private contributors, two readers (Dean and Dad)', () => {
+  const both: Blend = {
+    ...EMPTY_BLEND,
+    contributors: 2,
+    privateContributors: 2,
+    likes: ['food', 'fado', 'port wine'],
+    dislikes: ['museums'],
+  };
+
+  it('the live call gets only the quiet lean, never a list', () => {
+    const p = ideasPrompt(input({ blend: both }));
+    expect(p).toContain('quiet lean');
+    expect(p).not.toContain('they like:');
+    expect(p).not.toContain('hard nos:');
+  });
+
+  it('offline ideas never list them; tastes said in the group still may be', () => {
+    const offline = JSON.stringify(offlineIdeas(input({ blend: both })));
+    expect(offline).not.toMatch(/fado|port wine/u);
+    const said: Blend = { ...both, said: { likes: ['fado'], dislikes: [], dietary: [] } };
+    expect(JSON.stringify(offlineIdeas(input({ blend: said })))).toContain('fado');
+    expect(JSON.stringify(offlineIdeas(input({ blend: said })))).not.toContain('port wine');
+    const p = ideasPrompt(input({ blend: said }));
+    expect(p).toContain('said in the group, they like: fado');
+    expect(p).not.toContain('they like: food');
   });
 });

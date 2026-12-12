@@ -544,11 +544,78 @@ describe('capture redaction: an allowlist, same structure, field names and types
       totalBytes: 2481152,
       latitude: 0,
       lng: 0,
-      callerNumber: 0,
-      someRatio: 0,
+      // Unknown keys are their shape (T-229 r3); their numbers are still zeroed.
+      xxxxxxXxxxxx: 0,
+      xxxxXxxxx: 0,
       partCount: 1,
       error: 0,
     });
+  });
+
+  it("T-229 r3: the allowlist's kept values must have their key's shape; phone-length digit runs, names and unknown keys are masked", () => {
+    const r = createCaptureRedactor();
+    const out = r.redact({
+      kind: { type: '+16175550123' },
+      service: '+16175550123',
+      uti: 'Robert',
+      mimeType: 'dad@example.com',
+      balloonBundleId: 'Robert Smith',
+      associatedMessageType: 'Robert',
+      tempGuid: 'dad.smith-uuid',
+      groupId: 'Robert-Smith',
+      guid: 'A16175550123',
+      originalGuid: 'at_0_6175550123',
+      handleId: 6175550123,
+      otherHandle: 16175550123,
+      'Robert Smith': 'x',
+      '+16175550123': 1,
+      server_version: 'Roberts Mac 1.2',
+      os_version: '6175550123',
+    }) as Record<string, unknown>;
+    const raw = JSON.stringify(out);
+    for (const leak of ['617', '555', 'Robert', 'Smith', 'dad', 'Mac']) {
+      expect(raw, leak).not.toContain(leak);
+    }
+    expect(out).toEqual({
+      xxxx: { type: '+00000000000' },
+      service: '+00000000000',
+      uti: 'Xxxxxx',
+      mimeType: 'xxx@xxxxxxx.xxx',
+      balloonBundleId: 'Xxxxxx Xxxxx',
+      associatedMessageType: 'Xxxxxx',
+      tempGuid: 'xxx.xxxxx-xxxx',
+      groupId: 'Xxxxxx-Xxxxx',
+      guid: 'X00000000000',
+      originalGuid: 'xx_0_0000000000',
+      handleId: 0,
+      otherHandle: 0,
+      'Xxxxxx Xxxxx': 'x',
+      '+00000000000': 1,
+      server_version: '1.2',
+      os_version: '0000000000',
+    });
+    // Two unknown keys with the same shape both survive.
+    expect(r.redact({ Ann: 'a', Bob: 'b' })).toEqual({ Xxx: 'x', 'Xxx~2': 'x' });
+    // The expected shapes are still kept as the server sent them.
+    const kept = {
+      type: 'new-message',
+      service: 'SMS',
+      uti: 'com.apple.coreaudio-format',
+      mimeType: 'image/heic',
+      balloonBundleId: 'com.apple.messages.URLBalloonProvider',
+      expressiveSendStyleId: 'com.apple.MobileSMS.expressivesend.impact',
+      associatedMessageType: '-love',
+      tempGuid: 'temp-1a2b3c4d',
+      groupId: '5B7A0F3C-1D2E-4F60-9A1B-2C3D4E5F6A7B',
+      guid: 'B10EB0B5-6F1A-4A00-8000-000000000001',
+      originalGuid: 'at_0_5B7A0F3C-1D2E-4F60-9A1B-2C3D4E5F6A7B',
+      associatedMessageGuid: 'p:0/B10EB0B5-6F1A-4A00-8000-0000000000A2',
+      chatIdentifier: 'chat640219872311',
+      dateCreated: 1773520801880,
+      totalBytes: 24811520,
+      server_version: '1.9.9',
+    };
+    expect(r.redact(kept)).toEqual(kept);
   });
 
   it('Find My and FaceTime events are never recorded; any other event keeps its shape only', () => {

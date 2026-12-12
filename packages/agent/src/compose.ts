@@ -171,6 +171,15 @@ export interface TravRuntimeOptions {
    */
   readonly bookings?: BookingsMode;
   /**
+   * T-235 (D-066): `off` = no mock data source behind the expense intake: no
+   * Plaid-shaped card transactions (no provider, no scheduled imports,
+   * whatever `transactions` says), no album (whatever `album` says), and card
+   * import, email import and photos are never offered or turned on. Default
+   * `on` (simulator, demo, tests, evals). `apps/server` sets `off` on a live
+   * relay line.
+   */
+  readonly imports?: 'on' | 'off';
+  /**
    * T-233 (D-062): live web search on suggestion and current-info asks.
    * Default: `TRAV_WEB_SEARCH` and friends from `env` (`readWebSearchConfig`;
    * enabled only with the switch `on` and a live key), and always off under
@@ -208,6 +217,10 @@ export interface TravRuntime {
   readonly proposals: ProposalService;
   /** T-227: whether this runtime books at all. */
   readonly bookings: BookingsMode;
+  /** T-235: whether any mock card, email or album source is wired. */
+  readonly imports: 'on' | 'off';
+  /** T-235: where reference FX rates come from (`fixture`: the mock table; `none`: Trav asks). */
+  readonly fx: 'fixture' | 'none';
   /** The linked-card provider scheduled imports sync from (undefined when turned off). */
   readonly transactions?: TransactionsAdapter;
   /** Turns produced by the channel subscription and `drain()`, in order. */
@@ -279,10 +292,13 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
   // T-185 (D-054): the queue is in the stores (`GroupStore.runtime`), so a
   // pending proposal's expiry and a held notice still run after a restart.
   const scheduler = options.scheduler ?? createStoredScheduler(stores.group.runtime);
+  // T-235 (D-066): with imports off no card provider (and so no scheduled import) and no album.
+  const importsOff = options.imports === 'off';
   const transactions =
-    options.transactions === false
+    importsOff || options.transactions === false
       ? undefined
       : (options.transactions ?? createMockTransactions({ clock }));
+  const album = importsOff ? undefined : options.album;
   const fx = options.fx === false ? undefined : (options.fx ?? createMockFxRates({ clock }));
   // T-227: the places catalog is fixture data; with bookings off it is never shown as real options.
   const places =
@@ -381,7 +397,8 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
           prompts: { group: GROUP_CHAT_PROMPT_BOOKINGS_OFF, dm: DM_CHAT_PROMPT_BOOKINGS_OFF },
         }
       : {}),
-    ...(options.album !== undefined ? { album: options.album } : {}),
+    ...(album !== undefined ? { album } : {}),
+    ...(importsOff ? { imports: 'off' as const } : {}),
     ...(options.maxToolRounds !== undefined ? { maxToolRounds: options.maxToolRounds } : {}),
     ...(transactions !== undefined ? { transactions } : {}),
     ...(fx !== undefined ? { fx } : {}),
@@ -425,6 +442,8 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     memberMemory,
     proposals,
     bookings,
+    imports: importsOff ? 'off' : 'on',
+    fx: fx === undefined ? 'none' : 'fixture',
     ...(transactions !== undefined ? { transactions } : {}),
     turns,
     async drain(drainOptions) {

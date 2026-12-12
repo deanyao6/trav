@@ -46,6 +46,9 @@ async function main(): Promise<void> {
     mode: server.relayConfig.live ? 'live' : 'mock',
     vendor: server.relayConfig.vendor,
     bookings: server.bookings,
+    // T-235: no fixture FX and no mock import source on a live line.
+    fx: server.sources.fx,
+    imports: server.sources.imports,
     // Which relay variables are set (names only).
     detail: describeRelayConfig(server.relayConfig, serverRelayEnv(env, demo)).replaceAll(
       ' · ',

@@ -177,6 +177,36 @@ export function closeAsk(stores: Stores, member: Member): void {
   stores.private.deleteRuntimeState(member.memberId, PREFS_NS, member.groupId, ASK_KEY);
 }
 
+// ---------- the few minutes after an answer (private) ----------
+
+const MORE_KEY = 'more';
+
+/**
+ * After a saved answer, more DM lines of tastes are added for this long
+ * (an answer sent as several texts, T-230 r3). Each addition extends it.
+ */
+export const CONTINUE_MS = 10 * 60_000;
+
+/** Until when a taste line in the DM is added to the answer, or undefined. */
+export function continuationUntil(stores: Stores, member: Member): IsoDateTime | undefined {
+  const e = stores.private.getRuntimeState(member.memberId, PREFS_NS, member.groupId, MORE_KEY);
+  const until = (e?.value as { until?: unknown } | undefined)?.until;
+  return typeof until === 'string' ? until : undefined;
+}
+
+export function openContinuation(stores: Stores, member: Member, until: IsoDateTime): void {
+  stores.private.putRuntimeState(member.memberId, {
+    namespace: PREFS_NS,
+    groupId: member.groupId,
+    key: MORE_KEY,
+    value: { until },
+  });
+}
+
+export function closeContinuation(stores: Stores, member: Member): void {
+  stores.private.deleteRuntimeState(member.memberId, PREFS_NS, member.groupId, MORE_KEY);
+}
+
 // ---------- whether the one unprompted question may still go out (group) ----------
 
 export function askEntry(

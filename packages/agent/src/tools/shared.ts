@@ -34,6 +34,8 @@ export interface TurnToolContext extends ToolContext {
    * only, whoever the model named, and leaves everyone else's roster alone.
    */
   readonly forSenderOnly?: true;
+  /** T-227 r2 #4: this runtime has bookings off; tool lines never say "when i book". */
+  readonly bookingsOff?: true;
 }
 
 export interface SettingsGateway {

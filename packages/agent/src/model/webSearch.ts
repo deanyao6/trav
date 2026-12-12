@@ -97,6 +97,51 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
 
+/** `server_tool_use` blocks named `web_search` (r2 flaw 5: a floor under the usage count). */
+export function webSearchCallsIn(content: readonly unknown[]): number {
+  return content.filter(
+    (b) => isRecord(b) && b['type'] === 'server_tool_use' && b['name'] === 'web_search',
+  ).length;
+}
+
+/**
+ * An assistant turn's API blocks for a request that does NOT offer web
+ * search (r2 flaw 4): its text, joined, without citations, then its client
+ * `tool_use` blocks, so the `tool_result`s that follow still pair up. Server
+ * blocks are dropped: sent without the tool definition they are a 400.
+ */
+export function flattenProviderContent(blocks: readonly unknown[]): unknown[] {
+  const text = blocks
+    .flatMap((b) =>
+      isRecord(b) && b['type'] === 'text' && typeof b['text'] === 'string' ? [b['text']] : [],
+    )
+    .join('')
+    .trim();
+  const uses = blocks.flatMap((b) =>
+    isRecord(b) && b['type'] === 'tool_use'
+      ? [{ type: 'tool_use', id: b['id'], name: b['name'], input: b['input'] ?? {} }]
+      : [],
+  );
+  return [...(text.length > 0 ? [{ type: 'text', text }] : []), ...uses];
+}
+
+const PARTIAL_SEARCHES = new WeakMap<object, number>();
+
+/**
+ * Marks an error thrown after `count` searches were already billed in the
+ * same `complete` call (r2 flaw 6), so the caller can still count them
+ * against the group's day. Returns the error for `throw`.
+ */
+export function notePartialWebSearches(e: unknown, count: number): unknown {
+  if (count > 0 && typeof e === 'object' && e !== null) PARTIAL_SEARCHES.set(e, count);
+  return e;
+}
+
+/** Searches billed before `e` was thrown; 0 when none or unknown. */
+export function partialWebSearchesOf(e: unknown): number {
+  return typeof e === 'object' && e !== null ? (PARTIAL_SEARCHES.get(e) ?? 0) : 0;
+}
+
 /** True for the blocks only the server writes (search calls and their results). */
 export function isServerBlock(b: SdkContentBlock): boolean {
   return b.type === 'server_tool_use' || b.type === 'web_search_tool_result';

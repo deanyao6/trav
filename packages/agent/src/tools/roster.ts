@@ -7,7 +7,7 @@ import type { Activity, AttendanceStatus, MemberId } from '@trav/core';
 import { TravError } from '@trav/core';
 import { sanitizeInline } from '../context/groupContext.js';
 import { keptOffLine } from '../roster/combined.js';
-import { keptOffFor, setAttendance } from '../roster/index.js';
+import { keptOffFor, maybeOffText, setAttendance } from '../roster/index.js';
 import type { ToolContext, ToolDefinition } from './registry.js';
 import {
   activeMembers,
@@ -20,6 +20,7 @@ import {
   requireMember,
   requireTrip,
   resolveMemberRef,
+  type TurnToolContext,
 } from './shared.js';
 
 export interface RosterView {
@@ -169,7 +170,9 @@ export const setAttendanceTool: ToolDefinition<
         ? `${who} is in for ${label}. that's ${roster.in.length} now`
         : input.status === 'out'
           ? `${who} is out for ${label}. that leaves ${roster.in.length}`
-          : `${who} is a maybe for ${label}. maybes count as out when i book`;
+          : (ctx as Partial<TurnToolContext>).bookingsOff === true
+            ? maybeOffText(who, label)
+            : `${who} is a maybe for ${label}. maybes count as out when i book`;
     return { kind: 'attendance_set', roster, text };
   },
 };

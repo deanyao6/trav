@@ -27,13 +27,16 @@
  *   base64 payload (4/3 of the bytes). A file still over it (a server that
  *   ignored the width) comes back `unreadable: 'too_large'`. A server that
  *   refuses the parameter itself (400) is asked once for the original;
- * - a 404 or 5xx (or a dropped connection) is retried after about 1 s, 2 s
- *   and 4 s, inside a per-file time budget: on a real server the webhook for
- *   an incoming photo can arrive before Messages has finished the transfer or
- *   the HEIC conversion. The core holds back only that photo's own chat
- *   meanwhile. An image that still can't be fetched comes back
+ * - a 404 or 5xx (or a dropped connection) is retried after about 1, 2, 4, 8
+ *   and 12 s (27 s of waits), inside a 30 s per-file budget: on a real server
+ *   the webhook for an incoming photo can arrive before Messages has finished
+ *   the transfer or the HEIC conversion, which for an iPhone photo can take
+ *   10 s or more. The core holds back only that photo's own chat meanwhile.
+ *   An image that still can't be fetched comes back
  *   `unreadable: 'unavailable'`, so Trav tells the poster in one line rather
- *   than silently reading the message as text only;
+ *   than silently reading the message as text only; the core leaves it
+ *   unread, so a later `updated-message` carrying it is still read once
+ *   (T-229 r3);
  * - saved as `bb-<time>-<random>.<ext>` (never the sender's file name), mode
  *   0600, written to a `.part` file and renamed so the reader never sees half
  *   a file; then old downloads are pruned (age and count caps). Only files
@@ -54,8 +57,13 @@ import { BLUEBUBBLES_ATTACHMENT_GUID, blueBubblesServerOrigin } from './vendors/
 export const INBOUND_MEDIA_MAX_BYTES = (5 * 1024 * 1024 * 3) / 4;
 /** Width asked for on every download (plenty for a receipt). */
 export const INBOUND_MEDIA_RESIZE_WIDTH = 1600;
-/** Waits before each retry of a file the server doesn't have ready (404, 5xx). */
-export const INBOUND_MEDIA_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000];
+/**
+ * Waits before each retry of a file the server doesn't have ready (404, 5xx):
+ * 27 s in all, so the 30 s budget below is what really bounds a slow transfer.
+ */
+export const INBOUND_MEDIA_RETRY_DELAYS_MS: readonly number[] = [
+  1_000, 2_000, 4_000, 8_000, 12_000,
+];
 /**
  * The whole download of one file, every try and wait included. Only that
  * photo's own chat waits on it; a retry that would end past it is not made.
@@ -333,8 +341,16 @@ export function createBlueBubblesInboundMedia(
     if (!got.ok) {
       const label = failureLabel(got.reason, got.status);
       if (got.reason === 'too_large') {
-        diag('attachment_unreadable', label);
-        return unreadable(a, 'too_large');
+        // Too big for a photo only if it is one: a file the server sent
+        // without a type (a video, say) whose first bytes aren't an image is
+        // dropped, as an unavailable one is (T-229 r3).
+        const head = got.head !== undefined ? sniffInboundImage(got.head) : undefined;
+        if (a.kind === 'image' || head !== undefined) {
+          diag('attachment_unreadable', label);
+          return unreadable(a, 'too_large');
+        }
+        diag('attachment_refused', `not_an_image ${label}`);
+        return undefined;
       }
       // A photo the member sent that never came through: they hear about it.
       // A file the server reported without a type might not be a photo at all.

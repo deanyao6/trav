@@ -21,6 +21,18 @@ import {
 import { createShiftedClock } from './clock.js';
 import { describeServerConfig, resolveServerConfig } from './config.js';
 import { REDACTED, createLogger, logRecord } from './log.js';
+
+describe('T-235 r3: the startup line keeps its switches', () => {
+  it('bookings, fx and imports survive the field allowlist', () => {
+    const r = logRecord('2026-12-12T10:00:00+00:00', 'info', 'server.started', {
+      bookings: 'off',
+      fx: 'none',
+      imports: 'none',
+    });
+    expect(r).toMatchObject({ bookings: 'off', fx: 'none', imports: 'none' });
+    expect(r).not.toHaveProperty('droppedFields');
+  });
+});
 import { parseGroupsFile, provisionGroups, seedBarcelonaOnRelay } from './provision.js';
 import { createRelayState } from './relayState.js';
 import { hostName, isJsonContentType, serverRelayEnv } from './server.js';
@@ -323,7 +335,11 @@ describe('provisioning', () => {
     expect(bad({ groupId: 'Bad Id' })).toThrow(/groups\[0\]\.groupId is malformed/);
     expect(bad({ currency: 'usd' })).toThrow(/currency/);
     expect(bad({ members: [] })).toThrow(/members/);
-    expect(bad({}, { address: '6175550101' })).toThrow(/address must be/);
+    // T-231 r3 #8: a number without + can be a further handle, never the first.
+    expect(bad({}, { address: '6175550101' })).toThrow(
+      /address is a number without \+: put the person's \+international number or email first/,
+    );
+    expect(bad({}, { address: 'not a handle' })).toThrow(/address must be a \+international/);
     expect(bad({}, { address: '6175550101' })).not.toThrow(/6175550101/);
     expect(bad({}, { role: 'admin' })).toThrow(/role/);
     expect(bad({ perPersonAutoCapMinor: 1.5 })).toThrow(/perPersonAutoCapMinor/);

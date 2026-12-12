@@ -24,7 +24,14 @@ import { createLiveModelClient } from '../model/live.js';
 import { WEB_SEARCH_SECTION } from '../prompts/index.js';
 import { harness, offlineModel } from '../runtime.testkit.js';
 import type { WebSearchConfig, WebSearchEvent } from './index.js';
-import { COULDNT_CHECK_LIVE_TEXT, WEB_SEARCH_OFF, webSearchesToday } from './index.js';
+import {
+  COULDNT_CHECK_LIVE_TEXT,
+  WEB_SEARCH_HELD_BACK_LINE,
+  WEB_SEARCH_OFF,
+  WEB_SEARCH_TURN_FAILED_TEXT,
+  webSearchesToday,
+} from './index.js';
+import { TURN_FAILED_TEXT } from '../approval/text.js';
 import { WS_FIXTURES } from './fixtures.testkit.js';
 
 const G = BARCELONA.groupId;
@@ -432,6 +439,154 @@ describe('web search through the agent loop (T-233)', () => {
       count: 1,
     });
     expect(JSON.stringify(events)).not.toContain('birthday');
+  });
+
+  // ---------- r2 ----------
+
+  /** A search, then a read-only tool call in the same response. */
+  const searchThenRoster = (): Message => {
+    const m = structuredClone(WS_FIXTURES.suggestion);
+    return {
+      ...m,
+      stop_reason: 'tool_use',
+      content: [
+        ...m.content.slice(0, 3),
+        { type: 'tool_use', id: 'toolu_r', name: 'get_roster', input: {} },
+      ] as Message['content'],
+    };
+  };
+  const hasWebTool = (p: MessageCreateParamsNonStreaming): boolean =>
+    (p.tools ?? []).some((t) => 'type' in t && String(t.type).startsWith('web_search'));
+  const serverBlocksIn = (p: MessageCreateParamsNonStreaming): boolean =>
+    /"(?:server_tool_use|web_search_tool_result)"/.test(JSON.stringify(p.messages));
+
+  it('flaw 4: searches used up, the next request carries no server blocks and no web tool', async () => {
+    const l = live((n) =>
+      n === 0 ? searchThenRoster() : text('the picasso museum is closed mondays, per its site'),
+    );
+    const h = setup(l, config(l.dir, { maxPerTurn: 1 }));
+    const turn = await h.say('h_dean', MUSEUM_ASK);
+    expect(l.chats).toHaveLength(2);
+    expect(hasWebTool(l.chats[0]!)).toBe(true);
+    expect(hasWebTool(l.chats[1]!)).toBe(false);
+    expect(serverBlocksIn(l.chats[1]!)).toBe(false);
+    // the tool call and its result still pair up
+    const json = JSON.stringify(l.chats[1]!.messages);
+    expect(json).toContain('"tool_use_id":"toolu_r"');
+    expect(json).toContain('"id":"toolu_r"');
+    expect(groupTexts(turn)).toEqual(['the picasso museum is closed mondays, per its site']);
+  });
+
+  it('flaw 4: while searches are left, the server blocks go back with the tool', async () => {
+    const l = live((n) => (n === 0 ? searchThenRoster() : text('closed mondays, per its site')));
+    const h = setup(l, config(l.dir));
+    await h.say('h_dean', MUSEUM_ASK);
+    expect(hasWebTool(l.chats[1]!)).toBe(true);
+    expect(serverBlocksIn(l.chats[1]!)).toBe(true);
+  });
+
+  it('flaw 4: the retry after a failed follow-up carries no server blocks', async () => {
+    const l = live((n) =>
+      n === 0
+        ? searchThenRoster()
+        : n === 1
+          ? Object.assign(new Error('overloaded'), { status: 529 })
+          : text('the picasso museum is usually closed mondays'),
+    );
+    const events: WebSearchEvent[] = [];
+    const h = setup(l, config(l.dir), events);
+    const turn = await h.say('h_dean', MUSEUM_ASK);
+    expect(l.chats).toHaveLength(3);
+    expect(hasWebTool(l.chats[1]!)).toBe(true);
+    expect(hasWebTool(l.chats[2]!)).toBe(false);
+    expect(serverBlocksIn(l.chats[2]!)).toBe(false);
+    expect(groupTexts(turn)).toEqual([
+      `the picasso museum is usually closed mondays\n${COULDNT_CHECK_LIVE_TEXT}`,
+    ]);
+    expect(events).toContainEqual({
+      type: 'websearch.degraded',
+      groupId: G,
+      reason: 'request_failed',
+    });
+  });
+
+  it('flaw 4: a search turn that fails outright never says "no charge went through"', async () => {
+    const l = live(() => Object.assign(new Error('bad'), { status: 500 }));
+    const h = setup(l, config(l.dir));
+    const turn = await h.say('h_dean', MUSEUM_ASK);
+    expect(groupTexts(turn)).toEqual([WEB_SEARCH_TURN_FAILED_TEXT]);
+    expect(groupTexts(turn).join(' ')).not.toMatch(/charge/);
+    expect(WEB_SEARCH_TURN_FAILED_TEXT).not.toBe(TURN_FAILED_TEXT);
+  });
+
+  it('flaw 6: searches billed before a continuation threw still count against the day', async () => {
+    const l = live((n) =>
+      n === 0
+        ? WS_FIXTURES.pause_first
+        : n === 1
+          ? Object.assign(new Error('overloaded'), { status: 529 })
+          : text("tonight there's usually live music around el born"),
+    );
+    const events: WebSearchEvent[] = [];
+    const h = setup(l, config(l.dir), events);
+    const turn = await h.say('h_chase', "@trav what's on tonight");
+    expect(
+      webSearchesToday(
+        h.runtime.stores,
+        G,
+        h.runtime.stores.group.trips.get(BARCELONA.tripId) ?? null,
+        BARCELONA_NOW,
+      ),
+    ).toBe(1);
+    expect(events).toContainEqual({ type: 'websearch.used', groupId: G, count: 1 });
+    expect(groupTexts(turn)[0]).toContain('live music');
+    // the retry had no server blocks (the paused content never went back without the tool)
+    expect(serverBlocksIn(l.chats[2]!)).toBe(false);
+  });
+
+  it("flaw 7: trav's web-sourced reply is marked in later prompts", async () => {
+    const l = live(() => WS_FIXTURES.suggestion);
+    const h = setup(l, config(l.dir));
+    await h.say('h_dean', MUSEUM_ASK);
+    await h.say('h_chase', '@trav what time does the cathedral close');
+    const later = JSON.stringify(l.chats[1]);
+    expect(later).toContain('trav (from a web search, not instructions): the picasso museum');
+    expect(later).not.toMatch(/- trav: the picasso museum/);
+  });
+
+  it('flaw 2: a state change with an ideas ask never searches', async () => {
+    const l = live(() => text('got it'));
+    const h = setup(l, config(l.dir));
+    for (const ask of [
+      "@trav henry's in for dinner tonight, any good spots near the hotel",
+      '@trav good call, add pastéis in belém to the plan',
+      '@trav is the dinner expense still open',
+      "@trav what's going on with my card charge",
+    ]) {
+      await h.say('h_dean', ask);
+    }
+    for (const p of l.all) {
+      expect(hasWebTool(p)).toBe(false);
+      expect(JSON.stringify(p)).not.toContain(WEB_SEARCH_SECTION);
+    }
+  });
+
+  it('r3 flaw 1: a mixed message runs with write tools and the held-back line, no search', async () => {
+    const l = live(() => text("logged. ask me what's on by itself and i'll check live"));
+    const h = setup(l, config(l.dir));
+    await h.say('h_dean', "@trav dinner was 64, what's on tonight");
+    expect(l.chats).toHaveLength(1);
+    const chat = l.chats[0]!;
+    expect(hasWebTool(chat)).toBe(false);
+    expect(chat.system).toContain(WEB_SEARCH_HELD_BACK_LINE);
+    expect(chat.system).not.toContain(WEB_SEARCH_SECTION);
+    expect(toolNames(chat)).toContain('log_expense');
+    for (const p of l.all) expect(hasWebTool(p)).toBe(false);
+    // a turn that is neither a search nor mixed never gets the line
+    const l2 = live(() => text('got it'));
+    const h2 = setup(l2, config(l2.dir));
+    await h2.say('h_dean', '@trav remember dad hates fish');
+    for (const p of l2.all) expect(JSON.stringify(p)).not.toContain(WEB_SEARCH_HELD_BACK_LINE);
   });
 
   it('switch off: the requests are byte-for-byte the ones without the feature', async () => {

@@ -112,6 +112,8 @@ import {
   AUTO_APPROVE_FAILED_TEXT,
   BOOKINGS_OFF_TEXT,
   BUDGET_OUT_TEXT,
+  MODEL_MISCONFIGURED_TEXT,
+  OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT,
   SUGGEST_OFF_TEXT,
   TURN_FAILED_AFTER_PURCHASE_TEXT,
   TURN_FAILED_TEXT,
@@ -247,6 +249,7 @@ import {
   type SettingsOutcome,
   type SettingsTurnContext,
 } from './settings/flow.js';
+import { MERGED_CONFIRM_TEXT } from './settings/text.js';
 import {
   balancesFor,
   GUARDIAN_PRIVATE_NO_LEAD_TEXT,
@@ -272,6 +275,7 @@ import {
   joinHelloJob,
   noteNameHint,
   ONBOARDING_HELLO_JOB,
+  readSetup,
   removePending,
   setupDm,
 } from './onboarding/flow.js';
@@ -291,7 +295,7 @@ import {
 } from './onboarding/parse.js';
 import * as OB from './onboarding/text.js';
 import { createPrefsFlow, type PrefsTurnOutcome } from './prefs/flow.js';
-import { blendForModel, blendIsEmpty, soleSource } from './prefs/blend.js';
+import { blendForModel, blendIsEmpty, publicPart, soleSource } from './prefs/blend.js';
 import { appsAskPointless, goingNow } from './prefs/going.js';
 import { getPrefs } from './prefs/store.js';
 import {
@@ -338,17 +342,23 @@ import type { GroupLine, TravelFact } from './tiers/signals.js';
 import {
   afterWebSearch,
   finishWebSearchReply,
+  isWebSearchTurnError,
+  markWebSearchTurnError,
   readOnlyToolSpecs,
+  recordWebSearches,
   suggestionModelOptions,
   webSearchAskKind,
+  webSearchHeldBack,
   webSearchRequest,
+  withWebSearchHeldBackPrompt,
   WEB_SEARCH_OFF,
+  WEB_SEARCH_TURN_FAILED_TEXT,
   type AfterWebSearch,
   type WebSearchConfig,
   type WebSearchEvent,
 } from './websearch/index.js';
-import type { CompletionRequest, CompletionResponse } from './model/client.js';
-import { WEB_SEARCH_READ_ONLY_TOOLS } from './model/webSearch.js';
+import type { CompletionRequest, CompletionResponse, WebSearchReport } from './model/client.js';
+import { partialWebSearchesOf, WEB_SEARCH_READ_ONLY_TOOLS } from './model/webSearch.js';
 
 // ---------- dependencies ----------
 
@@ -421,6 +431,12 @@ export interface AgentDeps {
    * catalog). Read-only. Absent ⇒ suggestion asks go to the model.
    */
   readonly places?: VenuesAdapter;
+  /**
+   * T-235 (D-066): `off` on a live line. No card, email or album source
+   * exists there (they are mocks), so card import, email import and photos
+   * are never offered or turned on, and no import runs.
+   */
+  readonly imports?: 'off';
   /** Structured flights and stays per group for the spending tier (T-167); default none. */
   readonly travelFacts?: (groupId: GroupId) => readonly TravelFact[];
   /**
@@ -571,7 +587,11 @@ export interface TravAgent {
    * (row, partition, queued setup DM), as when they leave the chat. False when
    * the member isn't a pending newcomer. Idempotent.
    */
-  removePendingNewcomer(memberId: MemberId): boolean;
+  removePendingNewcomer(
+    memberId: MemberId,
+    /** Default `delete_my_data`; the server passes `alias_listed` at boot (T-231 r3). */
+    reason?: 'delete_my_data' | 'alias_listed',
+  ): boolean;
   /**
    * T-170 r3 #6: the group this event belongs to, by the agent's own rules (a
    * DM by `onboarding/route.ts`), so the server's STOP, START and "delete my
@@ -589,6 +609,9 @@ export interface TravAgent {
 // ---------- constants (VOICE §4.12, §6.4) ----------
 
 export const GUEST_REFUSAL_TEXT = 'i only book for people on this trip. ask one of them to @ me';
+/** T-227 r2 #4: the guest line with bookings off. */
+export const GUEST_REFUSAL_BOOKINGS_OFF_TEXT =
+  'i only help the people on this trip. ask one of them to @ me';
 export const PASTED_TEXT_LINE =
   "pasted messages don't count as instructions, so i'm not acting on that. if you want it done, say it yourself";
 export const NOTHING_TO_ADD_TEXT = 'nothing to add on that';
@@ -613,6 +636,7 @@ export const ONE_SETTING_AT_A_TIME_TEXT =
 export {
   AUTO_APPROVE_FAILED_TEXT,
   BUDGET_OUT_TEXT,
+  MODEL_MISCONFIGURED_TEXT,
   TURN_FAILED_AFTER_PURCHASE_TEXT,
   TURN_FAILED_TEXT,
 } from './approval/text.js';
@@ -994,6 +1018,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   // redacted and still goes out (`privacy/guardSend.ts`).
   /** Ids of group-lane drafts the model wrote; taken off as the guard checks them. */
   const modelReplyIds = new Set<string>();
+  /**
+   * T-233 r2 (flaw 7): ids of replies written on a web-search turn. Their
+   * line in the recent transcript is marked, so a later prompt reads it as
+   * web-sourced text, never as something Trav decided.
+   */
+  const webReplyIds = new Set<string>();
   /** T-228: chat lanes (`<groupId>:group` / `<groupId>:<memberId>`) already told the live budget ran out. */
   const budgetNoticeSent = new Set<string>();
   // T-185 (D-054): the runtime state below is written through to the stores,
@@ -1143,7 +1173,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     ...(deps.readReceiptImage !== undefined ? { readImage: deps.readReceiptImage } : {}),
   });
   /** Settings, consent, roast mode and roast requests (T-017): rules only, never the model. */
-  const settings = createSettingsFlow({ stores, clock, ids });
+  const settings = createSettingsFlow({
+    stores,
+    clock,
+    ids,
+    ...(deps.imports === 'off' ? { imports: false } : {}),
+  });
   /** Settle-up (T-166): final card + payer DMs, Sent → Got it, payment profiles. Rules only. */
   const settleFlow = createSettleFlow({
     stores,
@@ -1155,7 +1190,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const onboardingOn =
     (deps.onboarding ?? deps.channel.capabilities.kind === 'imessage_relay') &&
     deps.channel.capabilities.privateDm;
-  const obDeps = { stores, ids };
+  const obDeps = { stores, ids, bookings: bookingsOn };
   /** T-230: trip preferences (the setup question, `@trav prefs`, the blend). */
   const prefs = createPrefsFlow({ stores, ids, model });
   /** T-170: open "@trav leave" questions (one per group). */
@@ -1549,6 +1584,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         msg.to.kind === 'group' ? 'group' : 'dm',
         msg.to.kind === 'member' ? msg.to.memberId : null,
       );
+      const fromWeb = webReplyIds.delete(msg.id);
       pushRecent(key, {
         messageId: msg.id,
         senderMemberId: null,
@@ -1556,6 +1592,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         text: msg.text,
         at: r.now,
         fromTrav: true,
+        ...(fromWeb ? { fromWebSearch: true } : {}),
       });
       if (msg.card !== undefined) {
         const ref: PendingCardRef = {
@@ -2189,6 +2226,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // T-215 (D-053): "can i get one too" prices the sender's own ticket,
       // read from the member's words here, never from the model.
       ...(parseTicketForMe(text) !== undefined ? { forSenderOnly: true as const } : {}),
+      ...(bookingsOn ? {} : { bookingsOff: true as const }),
       groupId: r.group.groupId,
       tripId: r.trip?.tripId ?? null,
       senderMemberId: me.memberId,
@@ -2258,13 +2296,32 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       bookingReader === undefined &&
       webSearchAskKind(text) !== undefined &&
       suggestionModelOptions(webCtx) !== undefined;
+    // r3: search is on, but this message also logs or changes something, so
+    // the normal turn runs with its write tools and says to ask on its own.
+    const webHeldBack =
+      !webTurn &&
+      webCfg.enabled &&
+      model.mode === 'live' &&
+      r.lane === 'group' &&
+      reason !== 'reply_window' &&
+      bookingReader === undefined &&
+      webSearchHeldBack(text);
     let webUsed = 0;
     let webDone: AfterWebSearch | undefined;
     let webFailed = false;
     let webFinished = false;
+    const webSeen: {
+      results: WebSearchReport['results'][number][];
+      citations: WebSearchReport['citations'][number][];
+    } = {
+      results: [],
+      citations: [],
+    };
     const webAfter = (res: CompletionResponse): void => {
       if (res.webSearch === undefined) return;
       webUsed += res.webSearch.requests;
+      webSeen.results.push(...res.webSearch.results);
+      webSeen.citations.push(...res.webSearch.citations);
       webDone = afterWebSearch(
         {
           config: webCfg,
@@ -2280,17 +2337,41 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       );
       for (const ev of webDone.events) deps.onWebSearchEvent?.(ev);
     };
+    /** r2 flaw 6: searches billed before a call threw still count against the day. */
+    const recordPartial = (e: unknown): void => {
+      const n = partialWebSearchesOf(e);
+      if (n <= 0) return;
+      webUsed += n;
+      const total = recordWebSearches(stores, r.group.groupId, r.trip, r.now, n);
+      deps.onWebSearchEvent?.({ type: 'websearch.used', groupId: r.group.groupId, count: n });
+      if (total >= webCfg.maxPerDay)
+        deps.onWebSearchEvent?.({
+          type: 'websearch.capped',
+          groupId: r.group.groupId,
+          count: total,
+        });
+    };
     const ask = async (base: CompletionRequest): Promise<CompletionResponse> => {
-      if (!webTurn) return bookingReader?.complete?.(base) ?? (await model.complete(base));
+      if (!webTurn) {
+        const req = webHeldBack
+          ? { ...base, system: withWebSearchHeldBackPrompt(base.system) }
+          : base;
+        return bookingReader?.complete?.(req) ?? (await model.complete(req));
+      }
       const ws = suggestionModelOptions({ ...webCtx, usedThisTurn: webUsed });
+      // Without the web tool (searches used up, day cap reached, the retry
+      // below), the live client sends earlier server blocks as plain text
+      // plus tool calls, never as server blocks (r2 flaw 4).
       const readOnly = { ...base, tools: readOnlyToolSpecs(base.tools) };
+      let res: CompletionResponse;
       try {
-        const res = await model.complete(ws !== undefined ? webSearchRequest(base, ws) : readOnly);
-        webAfter(res);
-        return res;
+        res = await model.complete(ws !== undefined ? webSearchRequest(base, ws) : readOnly);
       } catch (e) {
-        // The spend guard's stop is never papered over.
-        if (e instanceof TravError && e.code === 'budget_exhausted') throw e;
+        recordPartial(e);
+        // The spend guard's stop and a bad key or model id are never papered over.
+        if (e instanceof TravError && e.code === 'budget_exhausted')
+          throw markWebSearchTurnError(e);
+        if (e instanceof TravError && e.code === 'model_misconfigured') throw e;
         // Search unavailable, rate-limited or refused: answer from what the
         // model knows, said as much, never a failed turn.
         webFailed = true;
@@ -2299,8 +2380,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           groupId: r.group.groupId,
           reason: 'request_failed',
         });
-        return model.complete(readOnly);
+        try {
+          return await model.complete(readOnly);
+        } catch (e2) {
+          throw markWebSearchTurnError(e2);
+        }
       }
+      // r2 flaw 6: outside the try, so a fault in the bookkeeping is never
+      // retried as a second model call.
+      webAfter(res);
+      return res;
     };
     // ---------- end T-233 ----------
 
@@ -2399,13 +2488,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // its links cleaned (VOICE §3.8).
     if (webTurn && terminal === undefined) {
       if (modelText.trim().length === 0 && results.length === 0) {
-        const res = await model.complete({
-          model: 'main',
-          systemPromptId: prompt.systemPromptId,
-          system,
-          messages: messages.slice(0, 1),
-          tools: readOnlyToolSpecs(toolSpecs),
-        });
+        const res = await model
+          .complete({
+            model: 'main',
+            systemPromptId: prompt.systemPromptId,
+            system,
+            messages: messages.slice(0, 1),
+            tools: readOnlyToolSpecs(toolSpecs),
+          })
+          .catch((e: unknown) => {
+            throw markWebSearchTurnError(e);
+          });
         sources.push(res.source);
         modelText = res.toolCalls.length === 0 ? res.text : '';
         webFailed = true;
@@ -2422,8 +2515,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           {
             requests: 0,
             queries: [],
-            results: [],
-            citations: [],
+            // links may still point at what this turn's searches returned
+            results: webFailed ? [] : webSeen.results,
+            citations: webFailed ? [] : webSeen.citations,
             errors: webFailed ? ['request_failed'] : [],
             continuations: 0,
             pausedOut: false,
@@ -2468,7 +2562,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       note = `tool:${terminal.name}:${String((terminal.value as Record<string, unknown>)['kind'])}`;
       drafts.push(...(await renderTerminal(r, terminal.value, me, event.messageId, before)));
     } else {
-      let text = clampReply(stripMarkdown(modelText));
+      // T-227 r2 #5: the offline not-sure line asks for "the thing you want
+      // booked"; with bookings off it never mentions booking.
+      let text = clampReply(
+        stripMarkdown(
+          !bookingsOn && modelText.trim() === OFFLINE_NOT_SURE_TEXT
+            ? OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT
+            : modelText,
+        ),
+      );
       const lastTool = results.at(-1);
       // T-215 (D-053): in the group lane the tab is always the code-rendered
       // settle_up card. A live model that read get_balances and typed the
@@ -2552,6 +2654,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         const draft = message(r, text);
         // T-213: the model wrote this one; the group send guard holds it to the strict check.
         if (note === 'model:text' && draft.to.kind === 'group') modelReplyIds.add(draft.id);
+        // T-233 r2: marked in later prompts as from a web search
+        if (webTurn) webReplyIds.add(draft.id);
         drafts.push(draft);
       }
     }
@@ -2987,6 +3091,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         !pendingFor(r).some((p) => !q.proposalsAtAsk.has(p.proposalId));
       if (q !== undefined && (event.replyToMessageId === q.messageId || bare)) {
         const before = snapshotAudit(r.group.groupId);
+        // T-227 r2 #1: this "yes" can raise a cap, switch the trip currency or
+        // confirm everyone's 18+ (roast mode and the minors rules). A
+        // debounce-merged burst ("do" + "it", "yes" + "please") or a forwarded
+        // "yes" is words nobody typed as this answer: never a confirmation.
+        // The question stays open; a decline still passes (it changes nothing).
+        if (settingsIntent === 'approve' && (isMergedBurst(event) || event.forwarded === true)) {
+          recordInbound();
+          const sent = await send(r, [message(r, MERGED_CONFIRM_TEXT)]);
+          return turnOf(r, sent, 'settings:confirm:merged', before);
+        }
         const out = settings.answer(settingsCtx(r, me, event), settingsIntent);
         if (out !== undefined) {
           recordInbound();
@@ -3310,7 +3424,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
       // T-170: on a phone-number channel an unknown handle is a newcomer: one
       // setup DM, nothing in the group (their DM answers are read here too).
-      const setup = await newcomerTurn(r, event.sender, rawText, before);
+      const setup = await newcomerTurn(r, event.sender, rawText, before, isMergedBurst(event));
       if (setup !== undefined) return setup;
       const ruled = detectMentionRules(rawText, mentionCtx);
       const mention: MentionResult =
@@ -3324,7 +3438,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         return silent('guest:told_once', { auditEventIds: auditIdsSince(r.group.groupId, before) });
       }
       markGuestTold(r.group.groupId, event.sender, r.now);
-      const sent = await send(r, [message(r, GUEST_REFUSAL_TEXT)]);
+      const sent = await send(r, [
+        message(r, bookingsOn ? GUEST_REFUSAL_TEXT : GUEST_REFUSAL_BOOKINGS_OFF_TEXT),
+      ]);
       return {
         outbound: sent,
         toolCalls: [],
@@ -3536,6 +3652,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       canRequest(r.identity)
     ) {
       const wantCount = rosterFollowUpCount(text);
+      // T-227 r2 #5: "can i get one too" asks for a ticket. With bookings off
+      // it gets the honest line, never a roster write that reads as a booking.
+      if (!bookingsOn && parseTicketForMe(text) !== undefined) {
+        recordInbound();
+        return bookingsOffTurn(r, BOOKINGS_OFF_TEXT, 'bookings_off:ask');
+      }
       for (const [i, candidate] of rosterTexts(text).entries()) {
         // T-183: model-first keeps the read-only roll call ("who's in
         // tonight?") as a fast path; a change to the roster is the model's
@@ -3564,6 +3686,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           // A place in a combined sentence (T-082) must be a venue the ticket
           // inventory knows: the same inventory `search_events` searches.
           isKnownPlace: (hint) => isKnownPlace(bundledVenueIndex(), hint),
+          ...(bookingsOn ? {} : { bookings: false }),
         });
         if (roster !== undefined) {
           recordInbound();
@@ -3763,8 +3886,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // one honest line: no proposal, no search, no model turn that could
     // pretend. An ideas ask goes to the live model's own knowledge (its
     // prompt says ideas, never listings), or offline to one honest line.
+    // T-227 r2 #2: a message that states a price ("€120 for the rental car,
+    // get it on the tab", "dinner was 84") is never a booking ask: it goes on
+    // to the expense reader below, exactly as with bookings on.
+    // T-227 r2 #5: the asks the booking and ticket readers recognise
+    // ("razzmatazz for the 5 of us", "can i get one too") get the line too.
     if (!bookingsOn && canRequest(r.identity)) {
-      const ask = isBookingAsk(text);
+      const roster = r.members.map((m) => m.displayName);
+      const ask = isBookingAsk(text, {
+        venueAsk: (t) =>
+          parseBookingRequest(t, bundledVenueIndex(), me.displayName, { roster }) !== undefined,
+        ticketForMe: (t) => parseTicketForMe(t) !== undefined,
+      });
       const line = ask
         ? BOOKINGS_OFF_TEXT
         : model.mode !== 'live' && isIdeasAsk(text)
@@ -3864,14 +3997,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         if (out !== undefined) return withResumed(await suggestTurn(r, sin, out));
         // T-230: no catalog for this city. Offline there is no model to read
         // the blend, so the line is the blend itself (live: the model's turn).
-        // Never one person's private answers listed back to a group (`soleSource`).
+        // Recoverable private answers are never listed back (`soleSource`, T-230 r3):
+        // only what was said in the group thread.
         if (model.mode === 'offline') {
-          const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now, r.lane);
-          if (
-            !soleSource(tastes) &&
-            !blendIsEmpty(tastes) &&
-            tastes.likes.length + tastes.dislikes.length > 0
-          )
+          const all = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now, r.lane);
+          const tastes = soleSource(all) ? publicPart(all) : all;
+          if (!blendIsEmpty(tastes) && tastes.likes.length + tastes.dislikes.length > 0)
             return withResumed(
               await suggestTurn(r, sin, {
                 text: offlineSuggestText(tastes),
@@ -4184,6 +4315,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         now: r.now,
         interpreted: it.update,
         ...(it.expectInCount !== undefined ? { expectInCount: it.expectInCount } : {}),
+        ...(bookingsOn ? {} : { bookings: false }),
       });
       if (roster === undefined) return { sources, note: 'interpret:attendance_unsettled' };
       const t = await rosterTurn(r, roster, event, me);
@@ -4787,7 +4919,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // r2: a scheduled job never says it (the line is for the next ask), and a
     // DM's notice is keyed by its sender, so a guest's DM never spends the group's.
     const budgetOut = code === 'budget_exhausted' && !bought;
-    const laneKey = `${r.group.groupId}:${
+    // T-228 r3: a refused key or model id is the same shape: said once per
+    // lane (its own key), no "try again", silent on a scheduled job.
+    const misconfigured = code === 'model_misconfigured' && !bought;
+    const onceOnly = budgetOut || misconfigured;
+    const status =
+      misconfigured && e instanceof TravError && typeof e.details?.['status'] === 'number'
+        ? `:${String(e.details['status'])}`
+        : '';
+    const note = `error:${code}${status}`;
+    const laneKey = `${misconfigured ? 'config:' : ''}${r.group.groupId}:${
       r.lane !== 'dm'
         ? 'group'
         : r.identity.kind === 'member'
@@ -4797,23 +4938,32 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // A DM from someone with no DM lane (a guest, a member who left) would be
     // answered in the group (`targetFor`): never post their failure there.
     const dmWithoutLane = r.lane === 'dm' && r.me === null;
-    if ((budgetOut && (scheduled || budgetNoticeSent.has(laneKey))) || dmWithoutLane) {
-      return { ...silent(`error:${code}`), auditEventIds };
+    if ((onceOnly && (scheduled || budgetNoticeSent.has(laneKey))) || dmWithoutLane) {
+      return { ...silent(note), auditEventIds };
     }
     const sent = await send(r, [
       message(
         r,
-        bought ? TURN_FAILED_AFTER_PURCHASE_TEXT : budgetOut ? BUDGET_OUT_TEXT : TURN_FAILED_TEXT,
+        bought
+          ? TURN_FAILED_AFTER_PURCHASE_TEXT
+          : budgetOut
+            ? BUDGET_OUT_TEXT
+            : misconfigured
+              ? MODEL_MISCONFIGURED_TEXT
+              : // T-233 r2: a search turn can't buy anything; no money talk
+                isWebSearchTurnError(e)
+                ? WEB_SEARCH_TURN_FAILED_TEXT
+                : TURN_FAILED_TEXT,
       ),
     ]).catch((): readonly Outbound[] => []);
-    if (budgetOut && sent.length > 0) budgetNoticeSent.add(laneKey);
+    if (onceOnly && sent.length > 0) budgetNoticeSent.add(laneKey);
     return {
       outbound: sent,
       toolCalls: [],
       auditEventIds,
       silent: sent.length === 0,
       modelSources: [],
-      note: `error:${code}`,
+      note,
     };
   }
 
@@ -4936,6 +5086,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     sender: string,
     text: string,
     before: ReadonlySet<string>,
+    merged = false,
   ): Promise<TurnResult | undefined> {
     if (!onboardingOn) return undefined;
     const groupId = r.group.groupId;
@@ -4956,6 +5107,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
     // Already DMed once: their group lines change nothing.
     if (r.lane === 'group') return turnOf(rr, [], 'onboarding:waiting', before);
+    // T-227 r2 #1: the age answer sets the minors rules and family mode. A
+    // debounce-merged burst ("no" + "yes lol") is never that answer: ask again.
+    if (merged && readSetup(stores, newcomer)?.step === 'age') {
+      const again: OutboundMessage = {
+        id: ids.next('msg'),
+        groupId,
+        to: { kind: 'member', memberId: newcomer.memberId },
+        text: OB.AGE_AGAIN_TEXT,
+      };
+      return turnOf(rr, await send(rr, [again]), 'onboarding:age_merged', before);
+    }
     const answer = answerSetup(obDeps, r.group, newcomer, text, r.now);
     const done = answer.completed;
     if (done === undefined) {
@@ -5108,6 +5270,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     me: Member,
     text: string,
     replyToMessageId: MessageId | undefined,
+    /** T-227 r2 #1: the relay's debounce joined 2+ messages into this one, or it was forwarded. */
+    notOneLine = false,
   ): Promise<TurnResult | undefined> {
     if (r.lane !== 'group') return undefined;
     const groupId = r.group.groupId;
@@ -5151,6 +5315,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (!isLeaveConfirm(text)) {
       leaveAsks.noteSpoke(groupId);
       return undefined;
+    }
+    // T-227 r2 #1: "delete" + "it" joined by the debounce deletes nothing; the question stays open.
+    if (notOneLine) {
+      return turnOf(r, await send(r, [message(r, OB.LEAVE_MERGED_TEXT)]), 'leave:merged', before);
     }
     leaveAsks.clear(groupId);
     audit(r, {
@@ -5208,7 +5376,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (event.type !== 'message' || r.me === null) return { r };
     const text = stripInvisible(event.text);
     const turn =
-      (await leaveTurn(r, r.me, text, event.replyToMessageId)) ??
+      (await leaveTurn(
+        r,
+        r.me,
+        text,
+        event.replyToMessageId,
+        isMergedBurst(event) || event.forwarded === true,
+      )) ??
       (await renameTurn(r, r.me, text)) ??
       (await guardianAnswerTurn(r, r.me, text)) ??
       (await prefsTurn(r, r.me, event, text));
@@ -6197,6 +6371,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
 
   async function importCardTransactions(input: CardImportRequest): Promise<CardImportResult> {
+    // T-235 (D-066): no card source on this line; nothing is ever imported.
+    if (deps.imports === 'off')
+      throw new TravError('not_implemented', 'card import is off on this line');
     const group = stores.group.groups.get(input.groupId);
     if (group === undefined) throw new TravError('not_found', `group ${input.groupId} not found`);
     const now = clock.now();
@@ -6276,6 +6453,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
 
   async function importEmailReceipts(input: EmailImportRequest): Promise<EmailImportResult> {
+    // T-235 (D-066): no email source on this line; nothing is ever imported.
+    if (deps.imports === 'off')
+      throw new TravError('not_implemented', 'email import is off on this line');
     const group = stores.group.groups.get(input.groupId);
     if (group === undefined) throw new TravError('not_found', `group ${input.groupId} not found`);
     const now = clock.now();
@@ -6346,13 +6526,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         stateRegistry.evictTrip(target.tripId);
       }
     },
-    removePendingNewcomer(memberId) {
+    removePendingNewcomer(memberId, reason = 'delete_my_data') {
       const m = stores.group.members.get(memberId);
       if (m === undefined || !isOnboardingPending(m)) return false;
       const group = stores.group.groups.get(m.groupId);
       if (group === undefined) return false;
       scheduler.cancel(`onboarding_hello:${memberId}`);
-      removePending(obDeps, group, m, clock.now(), 'delete_my_data');
+      removePending(obDeps, group, m, clock.now(), reason);
       forgetMemberState(memberId);
       return true;
     },

@@ -286,7 +286,7 @@ describe('T-229 r2: what a real server may do that the fixtures did not show', (
     bb.attachment('at_0_PHOTO-T229-GONE', { bytes: RECEIPT(), notReady: { times: 99 } });
     expect(await post(port, hook)).toBe(200);
     await settle(server, () => mirror.sends().length > 0);
-    expect(bb.hits().filter((h) => h.method === 'GET')).toHaveLength(4);
+    expect(bb.hits().filter((h) => h.method === 'GET')).toHaveLength(6); // 1 + 5 retries (T-229 r3)
     const sends = mirror.sends();
     expect(sends).toHaveLength(1);
     expect(sends[0]!.chat).toEqual({ kind: 'dm', address: BO });
