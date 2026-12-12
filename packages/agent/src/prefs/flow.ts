@@ -159,7 +159,7 @@ export function isNotAnAnswer(text: string): boolean {
 
 /** "Hi Trav": neither an answer nor a non-answer, so it never uses up the follow-up (T-230 r3). */
 const GREETING =
-  /^(?:hi|hey|hello|hiya|heya|yo|howdy|sup|what's up|whats up|good (?:morning|afternoon|evening)|morning|evening|👋)(?:\s+(?:trav|there|again|all|everyone|dean|dad))?[\s!.,👋]*$/u;
+  /^(?:hi|hey|hello|hiya|heya|yo|howdy|sup|what's up|whats up|good (?:morning|afternoon|evening)|morning|evening|👋)(?:\s+(?:trav|there|again|all|everyone|dean|dad))?(?:[\s!.,:;()]|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u{FE0F}|\u{200D})*$/u;
 
 export function isGreeting(text: string): boolean {
   return GREETING.test(plain(text));
@@ -171,6 +171,13 @@ const MONEY =
 /** A request or a number anywhere in a line (a taste said in the group must be only that). */
 const ASKS_FOR_SOMETHING =
   /\d|\?|\b(?:book|find|get|grab|plan|reserve|split|log|paid|pay|remind|suggest|recommend|cancel|order|can you|could you|would you|please|pls)\b/iu;
+
+/**
+ * A want for something now ("need coffee", "want a beer", "could use a nap"),
+ * not "want to see the castle" (a trip taste said as a wish).
+ */
+const WANT_NOW =
+  /^(?:and |also |oh |so )*(?:i |we )?(?:really |just |so |kinda |badly )?(?:need|needs|want|wants|wanna|could use|could do with|craving|dying for|gotta have|gonna get)\b(?!\s+to\b)(?!\s+(?:see|do|go|try|visit|check out|explore|hike|walk)\b)/u;
 
 // ---------- the flow ----------
 
@@ -417,8 +424,11 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     if (isGreeting(text) || isSkip(text) || noPreference(text, namesOf(input)) !== undefined)
       return undefined;
     if (isNotAnAnswer(text) || ASKS_FOR_SOMETHING.test(text)) return undefined;
+    // "need coffee", "want a beer": a want right now, not a trip taste (T-230 r4).
+    if (WANT_NOW.test(plain(text))) return undefined;
     const { read: r, sources } = await read(input, plain(text));
-    if (isEmptyRead(r)) return undefined;
+    // "I like the hotel": only plain trip tastes join an answer this way.
+    if (!plainlyTaste(r)) return undefined;
     savePrefs(stores, me, {
       read: r,
       words: norm(input.text),
