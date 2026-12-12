@@ -35,7 +35,12 @@ import { morningAfterJobFor } from '../recaps/morningAfter.js';
 import { composeWrapped } from '../recaps/wrapped.js';
 import { offlineModel, tempStateDir } from '../runtime.testkit.js';
 import { journalView, visitedPlaces, journalForDay } from './index.js';
-import { JOURNAL_NOTE } from './service.js';
+import {
+  createJournalService,
+  JOURNAL_EMPTY,
+  JOURNAL_NOTE,
+  type JournalErrorEvent,
+} from './service.js';
 import { WEB_SEARCH_SECTION } from '../prompts/index.js';
 import { WEB_SEARCH_OFF, type WebSearchConfig } from '../websearch/index.js';
 
@@ -82,6 +87,7 @@ function world(
     readonly members?: Member[];
     readonly webSearch?: WebSearchConfig;
     readonly dmHold?: (memberId: string) => boolean;
+    readonly onJournalError?: (e: JournalErrorEvent) => void;
   } = {},
 ): World {
   let n = 0;
@@ -120,6 +126,7 @@ function world(
     ...(opts.bookings !== undefined ? { bookings: opts.bookings } : {}),
     ...(opts.webSearch !== undefined ? { webSearch: opts.webSearch } : {}),
     ...(opts.dmHold !== undefined ? { dmHold: opts.dmHold } : {}),
+    ...(opts.onJournalError !== undefined ? { onJournalError: opts.onJournalError } : {}),
   });
   const at = (iso?: string): void => {
     if (iso !== undefined) clock.set(iso);
@@ -293,8 +300,10 @@ describe('Lisbon, two days (offline)', () => {
       expect(system).toContain('trip_journal');
       expect(system).toContain('ramiro');
       expect(system).toContain('unreal');
-      expect(system).toContain("don't repeat a place they already went to");
-      expect(JOURNAL_NOTE).toContain("don't repeat a place");
+      expect(system).toContain("don't repeat anything in already_visited");
+      expect(system).toContain('already_visited');
+      expect(system).toContain('a place you suggested is not a place they went');
+      expect(JOURNAL_NOTE).toContain("if it isn't here, say you don't have it down");
       // Live, the journal question is the model's too (no rule-made line).
       const q = await w.say('h_dad', '@trav where did we eat last night', t(17, '18:05'));
       expect(q.note).not.toMatch(/^journal:/);
@@ -382,7 +391,7 @@ describe('journal controls and privacy', () => {
     expect(w2.stores.group.journal.listByGroup(LIS.group.groupId)).toEqual([]);
   });
 
-  it('a plan said off is dropped; a plan whose day passes counts as visited', async () => {
+  it('a plan said off is dropped; a plan whose day passes is never a visit', async () => {
     const w = world();
     await w.say('h_dean', "we're doing Sintra tomorrow", t(16, '20:00'));
     await w.say('h_dad', "let's go to Cascais on saturday", t(16, '20:01'));
@@ -393,9 +402,211 @@ describe('journal controls and privacy', () => {
       ['Sintra', 'planned'],
       ['Cascais', 'off'],
     ]);
+    // Two days on, Sintra is still only a plan.
+    expect(visitedPlaces(w.stores.group, TRIP, { now: t(18, '10:00') })).toEqual([]);
+  });
+
+  it('a later "we went" or an expense naming the place confirms a plan; nothing else does', async () => {
+    const w = world();
+    await w.say('h_dean', "we're doing Sintra tomorrow", t(16, '20:00'));
+    await w.say('h_dean', 'we went to Sintra, so good', t(17, '19:00'));
     expect(
       visitedPlaces(w.stores.group, TRIP, { now: t(18, '10:00') }).map((v) => v.place),
     ).toEqual(['Sintra']);
+    const w2 = world();
+    await w2.say('h_dean', "we're going to Ramiro tomorrow", t(16, '20:00'));
+    // A placeless "dinner" next to the plan proves nothing.
+    await w2.say('h_dean', '@trav I paid €84 for dinner, split with everyone', t(17, '22:00'));
+    expect(visitedPlaces(w2.stores.group, TRIP, { now: t(18, '10:00') })).toEqual([]);
+    await w2.say(
+      'h_dean',
+      '@trav I paid €30 for lunch at Ramiro, split with everyone',
+      t(17, '14:00'),
+    );
+    expect(
+      visitedPlaces(w2.stores.group, TRIP, { now: t(18, '10:00') }).map((v) => v.place),
+    ).toEqual(['Ramiro']);
+  });
+});
+
+describe('the Sintra scenario (T-234 r2): a plan that did not happen is never a memory', () => {
+  it('planned on day 1, rained out on day 2: day 3 says "you\'d planned Sintra, not sure you went" and nothing else lists it', async () => {
+    const w = world();
+    await w.say('h_dad', 'we are doing Sintra tomorrow', t(16, '20:00'));
+    await w.say('h_dean', 'rain, staying in Lisbon today', t(17, '09:30'));
+    // Day 3.
+    const what = await w.say('h_dean', '@trav what did we do yesterday', t(18, '10:00'));
+    expect(texts(what)).toEqual([
+      "i don't have anything confirmed for yesterday. you'd planned Sintra, not sure you went",
+    ]);
+    const been = await w.say('h_dad', '@trav have we been to Sintra', t(18, '10:01'));
+    expect(texts(been)).toEqual(["you'd planned Sintra, not sure you went"]);
+    const sofar = await w.say('h_dad', '@trav where have we been so far', t(18, '10:02'));
+    expect(texts(sofar)[0]).not.toContain('Sintra');
+    const now = t(18, '10:03');
+    expect(visitedPlaces(w.stores.group, TRIP, { now })).toEqual([]);
+    expect(journalForDay(w.stores.group, TRIP, '2026-04-17', { now }).map((i) => i.status)).toEqual(
+      ['planned'],
+    );
+    // Not in the Morning After, not in Wrapped.
+    w.clock.set(t(18, '10:00'));
+    const morning = await w.runtime.agent.runScheduled(morningAfterJobFor(LIS.trip, '2026-04-18'));
+    expect(texts(morning).join('\n')).not.toContain('Sintra');
+    w.clock.set(t(21, '10:00'));
+    const wrapped = await composeWrapped(
+      { stores: w.stores, clock: w.clock, ids: createDeterministicIdGenerator('wr') },
+      LIS.group.groupId,
+      TRIP,
+    );
+    expect(JSON.stringify(wrapped)).not.toContain('Sintra');
+    // The model's block calls it what it is, and keeps it out of already_visited.
+    const extra = createJournalService({
+      stores: w.stores,
+      model: offlineModel(w.clock),
+      clock: w.clock,
+    }).promptExtra(LIS.trip, LIS.members, false);
+    expect(JSON.stringify(extra.trip_journal_days)).toContain('Sintra (planned, not confirmed)');
+    expect(extra.trip_journal.already_visited).toBe('none yet');
+  });
+
+  it('a later "we went to Sintra" turns the same plan into a visit everywhere', async () => {
+    const w = world();
+    await w.say('h_dad', 'we are doing Sintra tomorrow', t(16, '20:00'));
+    await w.say('h_dean', 'rain, staying in Lisbon today', t(17, '09:30'));
+    await w.say('h_dad', 'we went to Sintra after all, so good', t(17, '18:00'));
+    const what = await w.say('h_dean', '@trav what did we do yesterday', t(18, '10:00'));
+    expect(texts(what)[0]).toMatch(/^yesterday: Sintra/);
+    expect(texts(what)[0]).not.toContain('not sure');
+    expect(
+      visitedPlaces(w.stores.group, TRIP, { now: t(18, '10:01') }).map((v) => v.place),
+    ).toEqual(['Sintra']);
+  });
+});
+
+describe('T-234 r2: no guessing, no wrong places, no noise', () => {
+  /** A live model that records every main-chat request and says nothing journal-ish. */
+  function liveRecorder(clock: SimulatedClock): {
+    model: ModelClient;
+    chats: CompletionRequest[];
+  } {
+    const chats: CompletionRequest[] = [];
+    const inner = offlineModel(clock);
+    const reply = (text: string): CompletionResponse => ({
+      text,
+      toolCalls: [],
+      usage: { inputTokens: 1, outputTokens: 1 },
+      source: 'live',
+      scriptKey: 'live',
+    });
+    const model: ModelClient = {
+      mode: 'live',
+      async complete(req) {
+        if (req.systemPromptId === INTERPRET_PROMPT_ID)
+          return {
+            ...reply(''),
+            toolCalls: [{ id: 'toolu_0', name: 'pass_to_chat', input: { about: 'other' } }],
+          };
+        if (req.systemPromptId === 'group_chat_v1') {
+          chats.push(structuredClone(req));
+          return reply("i don't have that down");
+        }
+        if (req.systemPromptId === 'journal_extract_v1')
+          return { ...reply('{}'), json: { entries: [] } };
+        return inner.complete(req);
+      },
+      classify: (req) => inner.classify(req),
+    };
+    return { model, chats };
+  }
+
+  it('#3 live, empty journal: the note still goes, saying the journal has nothing yet', async () => {
+    const clock = createSimulatedClock(t(16, '10:00'));
+    const { model, chats } = liveRecorder(clock);
+    const w = world({ clock, model, bookings: 'off' });
+    await w.say('h_dean', '@trav where did we eat last night', t(17, '10:00'));
+    expect(chats).toHaveLength(1);
+    const system = chats[0]!.system;
+    expect(system).toContain('trip_journal');
+    expect(system).toContain(JOURNAL_EMPTY);
+    expect(system).toContain("if it isn't here, say you don't have it down");
+    expect(system).toContain('never guess from the chat or from your own earlier suggestions');
+    expect(system).toContain('a place you suggested is not a place they went');
+    expect(system).not.toContain('trip_journal_days');
+  });
+
+  it('#4 the trip city and country, airports, stations and medical places are never journaled', async () => {
+    const w = world();
+    await w.say('h_dean', "we're in Lisbon!", t(16, '10:00'));
+    await w.say('h_dad', 'Portugal finally', t(16, '10:01'));
+    await w.say('h_dean', 'just left the airport', t(16, '10:02'));
+    await w.say('h_dad', 'just left the hospital, all fine', t(16, '10:03'));
+    await w.say('h_dean', 'we went to the pharmacy', t(16, '10:04'));
+    await w.say('h_dean', 'just left Santa Apolónia station', t(16, '10:05'));
+    expect(w.stores.group.journal.listByTrip(TRIP)).toEqual([]);
+    expect(visitedPlaces(w.stores.group, TRIP, { now: t(17, '10:00') })).toEqual([]);
+  });
+
+  it('#5 a description that matches nothing says so; one that matches names the place', async () => {
+    const w = world();
+    await dayOne(w);
+    const octopus = await w.say(
+      'h_dean',
+      '@trav what was that place with the octopus',
+      t(17, '10:00'),
+    );
+    expect(texts(octopus)).toEqual(["i don't have a place like that down"]);
+    const unreal = await w.say('h_dad', '@trav what was the place that was unreal', t(17, '10:01'));
+    expect(texts(unreal)[0]).toMatch(/^dinner at ramiro/);
+  });
+
+  it('#6 a journal store failure on an unaddressed line is logged and the group hears nothing', async () => {
+    const errors: JournalErrorEvent[] = [];
+    const w = world({ onJournalError: (e) => errors.push(e) });
+    const journalRepo = w.stores.group.journal;
+    journalRepo.upsert = () => {
+      throw new Error('disk full');
+    };
+    const turn = await w.say('h_dean', 'just left the tile museum, so good', t(16, '12:40'));
+    expect(turn.outbound).toEqual([]);
+    expect(errors).toEqual([
+      { type: 'journal.failed', stage: 'observe', groupId: LIS.group.groupId, code: 'failed' },
+    ]);
+    // An addressed ask still works with the journal broken.
+    const ask = await w.say('h_dean', '@trav what did we do today', t(16, '13:00'));
+    expect(texts(ask)).toHaveLength(1);
+    expect(texts(ask)[0]).not.toMatch(/went wrong/);
+  });
+
+  it('#7 the already_visited list keeps day-1 places after the day lines are trimmed', async () => {
+    const w = world();
+    // Ten days, six places a day with long names: well past what the day lines hold.
+    const places = [
+      'Belém Tower',
+      'Jerónimos Monastery',
+      ...Array.from({ length: 58 }, (_, n) => `Tasca Tradicional do Bairro ${String(n + 3)}`),
+    ];
+    for (const [n, place] of places.entries()) {
+      const day = 1 + Math.floor(n / 6);
+      await w.say(
+        n % 2 === 0 ? 'h_dean' : 'h_dad',
+        `just left ${place}`,
+        `2026-05-${String(day).padStart(2, '0')}T1${String(n % 6)}:00:00+01:00`,
+      );
+    }
+    w.clock.set('2026-05-11T10:00:00+01:00');
+    const extra = createJournalService({
+      stores: w.stores,
+      model: offlineModel(w.clock),
+      clock: w.clock,
+    }).promptExtra(LIS.trip, LIS.members, false);
+    const days = extra.trip_journal_days?.days ?? [];
+    expect(days.length).toBeGreaterThan(0);
+    expect(days.join('\n')).not.toContain('Belém Tower');
+    expect(extra.trip_journal.already_visited).toMatch(/^Belém Tower · Jerónimos Monastery · /);
+    expect(extra.trip_journal.already_visited).toMatch(/\+\d+ more$/);
+    // Each extra fits the 2000-char extras line, JSON escaping included.
+    expect(JSON.stringify(extra.trip_journal).length).toBeLessThan(2000);
+    expect(JSON.stringify(extra.trip_journal_days).length).toBeLessThan(2000);
   });
 });
 

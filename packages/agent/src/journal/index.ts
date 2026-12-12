@@ -109,6 +109,17 @@ export interface JournalReadOptions {
 }
 
 /** Every item of the trip, merged (see module doc). Empty for an unknown trip. */
+/** The trip's city and country: "we're in Lisbon!" is never a place they went. */
+export function destinationOf(trip: {
+  readonly city?: string;
+  readonly countryCode?: string;
+}): journal.Destination {
+  return {
+    ...(trip.city !== undefined ? { city: trip.city } : {}),
+    ...(trip.countryCode !== undefined ? { countryCode: trip.countryCode } : {}),
+  };
+}
+
 export function journalView(
   store: ReadStore,
   tripId: TripId,
@@ -121,6 +132,7 @@ export function journalView(
     expenses: store.expenses.listByTrip(tripId),
     members: store.members.listByGroup(trip.groupId),
     timeZone: trip.timeZone,
+    destination: destinationOf(trip),
     ...(opts?.now !== undefined ? { now: opts.now } : {}),
   });
 }
@@ -188,6 +200,8 @@ export interface RecordInput {
   readonly facts: readonly JournalFact[];
   /** Trav's own recent group lines: a place named there that they then do is a suggestion taken. */
   readonly travLines?: readonly string[];
+  /** The trip's city and country: never a journal place (nor transit hubs or anything medical). */
+  readonly destination?: journal.Destination;
 }
 
 /**
@@ -203,6 +217,7 @@ export function recordFacts(
   const rows = (): readonly JournalEntry[] =>
     store.journal.listByTrip(input.tripId).filter((r) => r.status !== 'forgotten');
   for (const f of input.facts) {
+    if (journal.excludedPlace(f.place, input.destination)) continue;
     if (f.status === 'off') {
       for (const r of rows()) {
         if (r.status !== 'planned' || !journal.samePlace(r.place, f.place)) continue;

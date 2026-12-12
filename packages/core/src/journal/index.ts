@@ -319,8 +319,51 @@ export interface BuildJournalInput {
   readonly expenses: readonly Expense[];
   readonly members: readonly Member[];
   readonly timeZone: TimeZone;
-  /** When given, a plan whose day has passed reads as done. */
+  /** Kept for callers; a plan's status never depends on the clock (a past plan stays "planned"). */
   readonly now?: IsoDateTime;
+  /** The trip's destination: an expense named after it is not a place they went. */
+  readonly destination?: Destination;
+}
+
+// ---------- what is never a journal place ----------
+
+export interface Destination {
+  readonly city?: string;
+  /** ISO 3166 alpha-2 ("PT"); its English name is excluded too. */
+  readonly countryCode?: string;
+}
+
+/** Airports, stations and the like: getting somewhere is not going somewhere. */
+const TRANSIT_HUB =
+  /\b(?:airport|aeroporto|aeropuerto|aéroport|terminal|station|estação|estacion|estación|gare|metro|subway|underground|bus stop|train|ferry|check-?in|baggage|car rental|rent a car)\b/i;
+/** Medical places are never recorded (SAFETY §2: health is a sensitive trait). */
+const MEDICAL =
+  /\b(?:hospital|hospitais|clinic|clínica|clinica|pharmacy|farmácia|farmacia|chemist|doctor|doctors|dentist|urgent care|emergency|a&e|medical|health cent(?:re|er)|centro de saúde|vet)\b/i;
+
+function countryName(code: string): string | undefined {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'region' }).of(code.toUpperCase());
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * True when `place` must never be a journal entry: the trip's own city or
+ * country ("we're in Lisbon!" is not a visit), a transit hub, or anything
+ * medical.
+ */
+export function excludedPlace(place: string, dest: Destination = {}): boolean {
+  if (TRANSIT_HUB.test(place) || MEDICAL.test(place)) return true;
+  const key = placeKey(place);
+  if (key.length === 0) return true;
+  const names = [
+    dest.city,
+    dest.countryCode !== undefined ? countryName(dest.countryCode) : undefined,
+  ]
+    .filter((n): n is string => n !== undefined && n.trim().length > 0)
+    .map((n) => placeKey(n));
+  return names.some((n) => n === key);
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -379,15 +422,20 @@ export function buildJournal(input: BuildJournalInput): JournalItem[] {
     if (hidden.has(e.expenseId)) continue;
     const at = expensePlace(e, tz);
     if (at === undefined) continue;
+    // The destination itself, an airport, a pharmacy: not a place they went.
+    if (at.place !== undefined && excludedPlace(at.place, input.destination)) continue;
     const source: JournalSource =
       e.source === 'receipt_photo' || e.source === 'email_receipt' ? 'receipt' : 'expense';
     const who = expenseMembers(e, input.members);
     const live = items.filter((i) => i.status !== 'off');
+    // A placeless "dinner" only joins a meal they said they had: next to a
+    // mere plan it proves nothing about where they went.
+    const said = live.filter((i) => i.status === 'done');
     const target =
       live.find((i) => i.expenseIds.includes(e.expenseId)) ??
       (at.place !== undefined
         ? live.find((i) => i.localDate === at.localDate && samePlace(i.place, at.place!))
-        : (live.find(
+        : (said.find(
             (i) =>
               i.localDate === at.localDate &&
               (i.kind === at.kind || (at.kind === 'meal' && i.kind === 'cafe')) &&
@@ -395,7 +443,7 @@ export function buildJournal(input: BuildJournalInput): JournalItem[] {
           ) ??
           // A placeless "dinner" with exactly one meal said that evening.
           singleOrUndefined(
-            live.filter(
+            said.filter(
               (i) =>
                 i.localDate === at.localDate &&
                 i.kind === at.kind &&
@@ -425,12 +473,10 @@ export function buildJournal(input: BuildJournalInput): JournalItem[] {
       entryIds: [],
     });
   }
-  if (input.now !== undefined) {
-    const today = journalDayOf(input.now, tz);
-    for (const i of items) {
-      if (i.status === 'planned' && daysBetween(i.localDate, today) > 0) i.status = 'done';
-    }
-  }
+  // A plan never turns into a visit by itself (a wrong memory is worse than a
+  // missing one): only a matching expense or a later "we went" does that. A
+  // plan whose day has passed stays "planned"; readers call it not confirmed
+  // (`isUnconfirmedPlan`) and never count it as visited.
   return items.sort(
     (a, b) =>
       a.localDate.localeCompare(b.localDate) ||
@@ -592,9 +638,20 @@ function dayWord(date: IsoDate, today: IsoDate): string {
   return `${weekdayName(date).slice(0, 3)} ${date}`;
 }
 
-function itemLine(i: JournalItem, name: (id: MemberId) => string | undefined): string {
+/** A plan whose day has passed with no expense or "we went": it may not have happened. */
+export function isUnconfirmedPlan(i: JournalItem, today: IsoDate): boolean {
+  return i.status === 'planned' && i.localDate < today;
+}
+
+const UNCONFIRMED = 'planned, not confirmed';
+
+function itemLine(
+  i: JournalItem,
+  name: (id: MemberId) => string | undefined,
+  today: IsoDate,
+): string {
   const parts = [`${i.timeOfDay ?? 'sometime'} ${i.place} (${i.kind})`];
-  if (i.status === 'planned') parts.push('planned');
+  if (i.status === 'planned') parts.push(isUnconfirmedPlan(i, today) ? UNCONFIRMED : 'planned');
   // A member `name` won't name (undefined) is left out of "with", and their quotes too.
   const withNames = i.memberIds.flatMap((id) => name(id) ?? []);
   if (withNames.length > 0) parts.push(`with ${withNames.join(', ')}`);
@@ -624,9 +681,14 @@ export function renderJournalBlock(
     const of = shown.filter((i) => i.localDate === date);
     const age = daysBetween(date, today);
     if (age <= detail) {
-      lines.push(`${dayWord(date, today)}: ${of.map((i) => itemLine(i, opts.name)).join(' · ')}`);
+      lines.push(
+        `${dayWord(date, today)}: ${of.map((i) => itemLine(i, opts.name, today)).join(' · ')}`,
+      );
     } else {
-      lines.push(`${dayWord(date, today)}: ${of.map((i) => i.place).join(', ')}`);
+      const names = of.map((i) =>
+        isUnconfirmedPlan(i, today) ? `${i.place} (${UNCONFIRMED})` : i.place,
+      );
+      lines.push(`${dayWord(date, today)}: ${names.join(', ')}`);
     }
   }
   const max = opts.maxChars ?? 1400;
@@ -634,4 +696,30 @@ export function renderJournalBlock(
   while (total > max && lines.length > 1) total -= lines.shift()!.length;
   if (total > max && lines.length === 1) lines[0] = `${lines[0]!.slice(0, max - 1)}…`;
   return lines;
+}
+
+/**
+ * Every place visited on the whole trip, names only (" · " between), within
+ * `maxChars` (oldest kept first; "+N more" when cut). It rides next to the
+ * day lines so a day-1 place is not suggested again after the detailed days
+ * are trimmed. Unconfirmed plans are not in it. Family mode drops bars.
+ */
+export function visitedNamesLine(
+  items: readonly JournalItem[],
+  opts: { readonly maxChars?: number; readonly familyMode?: boolean } = {},
+): string {
+  const max = opts.maxChars ?? 600;
+  const names = visited(items.filter((i) => !(opts.familyMode === true && i.kind === 'bar'))).map(
+    (v) => v.place,
+  );
+  const kept: string[] = [];
+  let len = 0;
+  for (const n of names) {
+    const add = (kept.length > 0 ? 3 : 0) + n.length;
+    if (len + add > max - 12) break;
+    kept.push(n);
+    len += add;
+  }
+  const rest = names.length - kept.length;
+  return rest > 0 ? `${kept.join(' · ')} · +${String(rest)} more` : kept.join(' · ');
 }

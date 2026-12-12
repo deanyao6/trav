@@ -361,6 +361,11 @@ export function createTravServer(options: TravServerOptions): TravServer {
         log.warn(e.type, fields);
       else log.info(e.type, fields);
     },
+    // T-234 r2: the trip journal failed on a line; the turn went on silently.
+    // Ids, the stage and an error code only, never the line.
+    onJournalError: (e) => {
+      log.error(e.type, { groupId: e.groupId, kind: e.stage, reason: e.code });
+    },
     // r1 #1: an opted-out member has no DM lane for the agent. Their DMs drop
     // with the send path's honest count line, and their tickets are held
     // (the receipt says so) until START. The guard below stays as a backstop.

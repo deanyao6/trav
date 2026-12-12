@@ -100,6 +100,7 @@ import { createV0ToolRegistry } from './tools/index.js';
 import type { ToolRegistry } from './tools/registry.js';
 import { readWebSearchConfig, WEB_SEARCH_OFF } from './websearch/index.js';
 import type { WebSearchConfig, WebSearchEvent } from './websearch/index.js';
+import type { JournalErrorEvent } from './journal/service.js';
 
 export interface TravRuntimeOptions {
   readonly channel: ChannelAdapter;
@@ -189,6 +190,8 @@ export interface TravRuntimeOptions {
   readonly webSearch?: WebSearchConfig | 'off';
   /** T-233: web search events (hosts, pattern names, counts) for the runtime log. */
   readonly onWebSearchEvent?: (event: WebSearchEvent) => void;
+  /** T-234 r2: trip journal failures (ids and an error code) for the runtime log. */
+  readonly onJournalError?: (event: JournalErrorEvent) => void;
   /**
    * T-232 (D-063): seams for the morning ideas section: SEAM(T-234) the trip
    * journal. Web search on the ideas call follows `webSearch` above (T-233).
@@ -411,6 +414,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     ...(options.onWebSearchEvent !== undefined
       ? { onWebSearchEvent: options.onWebSearchEvent }
       : {}),
+    ...(options.onJournalError !== undefined ? { onJournalError: options.onJournalError } : {}),
     // T-232: SEAM(T-234) journal for the morning ideas.
     ...(options.morningIdeas !== undefined ? { morningIdeas: options.morningIdeas } : {}),
   };

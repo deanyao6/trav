@@ -305,7 +305,11 @@ import {
   SKIPPED_TEXT as PREFS_SKIPPED_TEXT,
 } from './prefs/text.js';
 // T-234 (D-064): the trip journal.
-import { createJournalService } from './journal/service.js';
+import {
+  createJournalService,
+  type JournalErrorEvent,
+  type JournalPromptExtras,
+} from './journal/service.js';
 import {
   forgetMemberJournal,
   forgetPlace,
@@ -480,6 +484,8 @@ export interface AgentDeps {
   readonly webSearch?: WebSearchConfig;
   /** T-233: web search events for the runtime log (hosts, pattern names, counts; never page text). */
   readonly onWebSearchEvent?: (event: WebSearchEvent) => void;
+  /** T-234 r2: the trip journal failed on a line (ids and an error code only); the turn goes on silently. */
+  readonly onJournalError?: (event: JournalErrorEvent) => void;
   /**
    * T-232 (D-063): seam for the morning ideas section: SEAM(T-234) `journal`
    * (visited places, a day's entries); absent = empty journal. Web search on
@@ -2149,11 +2155,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       ? built
       : withExtra(built, 'group_tastes', blendForModel(tastes));
     // T-234 (D-064): where they went and what they planned (member words are data).
-    if (r.trip !== null) await tripJournal.flush(r.group.groupId);
+    // Always present with a trip, even empty, so the model never guesses (D-064 r2).
     const journalExtra =
-      r.trip === null ? undefined : tripJournal.promptExtra(r.trip, r.members, built.familyMode);
+      r.trip === null ? undefined : await journalExtrasFor(r.trip, r.members, built.familyMode);
+    const withJournal =
+      journalExtra === undefined
+        ? withTastes
+        : withExtra(withTastes, 'trip_journal', journalExtra.trip_journal);
     const ctx =
-      journalExtra === undefined ? withTastes : withExtra(withTastes, 'trip_journal', journalExtra);
+      journalExtra?.trip_journal_days === undefined
+        ? withJournal
+        : withExtra(withJournal, 'trip_journal_days', journalExtra.trip_journal_days);
     const prompt = renderGroupPrompt(ctx, template, {
       lane: r.lane === 'dm' ? 'dm' : 'group',
       ...(bookingsOn ? {} : { bookings: false }),
@@ -3004,23 +3016,27 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // ---- T-234 (D-064): the trip journal reads every member's own group line ----
     // (addressed or not). It only writes journal rows: never a reply, a DM or an
     // audit event. DMs, guests, forwarded or pasted text never feed it.
-    if (r.lane === 'group' && me !== null && r.trip !== null && quotedMatches.length === 0) {
-      await tripJournal.observe({
-        lane: r.lane,
-        trip: r.trip,
-        me,
-        members: r.members,
-        text: split.remainder,
-        messageId: event.messageId,
-        at: event.receivedAt,
-        forwarded: event.forwarded === true,
-        attachmentFollowUp: followUp,
-        // STOP: the server drops an opted-out number before the agent; this is the backstop.
-        optedOut: deps.dmHold?.(me.memberId) === true,
-        travLines: (recent.get(groupKey) ?? [])
-          .filter((m) => m.fromTrav && parseIso(r.now) - parseIso(m.at) <= 6 * 60 * 60_000)
-          .map((m) => m.text),
-      });
+    // A journal failure never touches the turn: logged, and an unaddressed line stays silent.
+    const journalTrip = r.trip;
+    if (r.lane === 'group' && me !== null && journalTrip !== null && quotedMatches.length === 0) {
+      await journalSafely('observe', r.group.groupId, () =>
+        tripJournal.observe({
+          lane: 'group',
+          trip: journalTrip,
+          me,
+          members: r.members,
+          text: split.remainder,
+          messageId: event.messageId,
+          at: event.receivedAt,
+          forwarded: event.forwarded === true,
+          attachmentFollowUp: followUp,
+          // STOP: the server drops an opted-out number before the agent; this is the backstop.
+          optedOut: deps.dmHold?.(me.memberId) === true,
+          travLines: (recent.get(groupKey) ?? [])
+            .filter((m) => m.fromTrav && parseIso(r.now) - parseIso(m.at) <= 6 * 60 * 60_000)
+            .map((m) => m.text),
+        }),
+      );
     }
     // ---- end T-234 ----
 
@@ -4030,6 +4046,46 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
     // 6. the model.
     return withResumed(await modelTurn(r, event, text, mention.reason));
+  }
+
+  /**
+   * T-234 r2: a journal step that may fail without touching the turn: the
+   * error is reported (ids and a code only) and the turn goes on as if the
+   * journal had nothing. An unaddressed line therefore stays silent.
+   */
+  async function journalSafely(
+    stage: JournalErrorEvent['stage'],
+    groupId: GroupId,
+    step: () => Promise<void> | void,
+  ): Promise<void> {
+    try {
+      await step();
+    } catch (e) {
+      try {
+        deps.onJournalError?.({
+          type: 'journal.failed',
+          stage,
+          groupId,
+          code: e instanceof TravError ? e.code : 'failed',
+        });
+      } catch {
+        // the log hook failing must not take the turn down either
+      }
+    }
+  }
+
+  /** T-234: the journal extras for a model turn (the lines waiting for the live read go first). */
+  async function journalExtrasFor(
+    trip: Trip,
+    members: readonly Member[],
+    familyMode: boolean,
+  ): Promise<JournalPromptExtras | undefined> {
+    await journalSafely('flush', trip.groupId, () => tripJournal.flush(trip.groupId));
+    let out: JournalPromptExtras | undefined;
+    await journalSafely('prompt', trip.groupId, () => {
+      out = tripJournal.promptExtra(trip, members, familyMode);
+    });
+    return out;
   }
 
   /** T-234: one journal read per turn, matched per catalog place. */

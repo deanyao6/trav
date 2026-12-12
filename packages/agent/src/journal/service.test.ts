@@ -12,7 +12,11 @@ import { openObjectPaths, unsupportedOutputKeywords } from '../model/schemaCheck
 import { UNTRUSTED_SYSTEM_SENTENCE } from '../untrusted.js';
 import { harness } from '../runtime.testkit.js';
 import { BARCELONA } from '../compose.js';
-import { JOURNAL_EXTRACT_SCHEMA, factsFromExtractJson } from './extract.js';
+import {
+  JOURNAL_EXTRACT_SCHEMA,
+  factsFromExtractJson,
+  journalExtractSystemPrompt,
+} from './extract.js';
 import {
   forgetMemberJournal,
   JOURNAL_PENDING_NAMESPACE,
@@ -356,6 +360,41 @@ describe('live extraction', () => {
         timeOfDay: 'evening',
       },
     ]);
+  });
+
+  it('T-234 r2 #2: the live prompt carries the same rules, with the reviewer strings as counter-examples', () => {
+    const system = journalExtractSystemPrompt(UNTRUSTED_SYSTEM_SENTENCE);
+    for (const s of [
+      'dad wants dinner at Ramiro tonight, I said no',
+      'the guy at the hotel said dinner at Ramiro is a must',
+      'my friend had dinner at Belcanto last year',
+      'Sarah went to Belcanto last week',
+      'no way we are doing dinner at Ramiro',
+      'nah, dinner at Ramiro is a no',
+      'went to Belcanto but it was closed',
+      'when in doubt, leave it out',
+      "never the trip's own city or country",
+    ])
+      expect(system).toContain(s);
+  });
+
+  it('T-234 r2 #2: whatever the model says, a question, a shut place or a time before the trip is no visit', () => {
+    const say = (text: string) => [{ text, at: '2026-04-16T22:00:00+01:00', senderName: 'Dad' }];
+    const fact = (place: string, status: string) => ({
+      entries: [{ line: 0, place, kind: 'meal', status, day: 'same_day', timeOfDay: 'evening' }],
+    });
+    for (const [text, place] of [
+      ['went to Belcanto but it was closed', 'Belcanto'],
+      ['my friend had dinner at Belcanto last year', 'Belcanto'],
+      ['maybe Belcanto tomorrow?', 'Belcanto'],
+      ['Ramiro was fully booked', 'Ramiro'],
+    ] as const) {
+      expect(factsFromExtractJson(fact(place, 'done'), say(text), TZ).size, text).toBe(0);
+    }
+    // A cancellation still goes through: it only closes a plan.
+    expect(
+      factsFromExtractJson(fact('Belcanto', 'off'), say('Belcanto was closed, skip it'), TZ).size,
+    ).toBe(1);
   });
 });
 

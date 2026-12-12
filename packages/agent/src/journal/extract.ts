@@ -10,7 +10,7 @@ import type { IsoDateTime, JournalKind, TimeOfDay, TimeZone } from '@trav/core';
 import { addDays, formatClockTime, journal } from '@trav/core';
 import type { JsonSchema } from '../model/client.js';
 import { sanitizeInline } from '../context/groupContext.js';
-import type { JournalFact } from './reader.js';
+import { neverAVisit, type JournalFact } from './reader.js';
 
 export const JOURNAL_EXTRACT_PROMPT_ID = 'journal_extract_v1';
 
@@ -84,6 +84,10 @@ export function journalExtractSystemPrompt(untrustedSentence: string): string {
     'you read lines from a group chat of friends on a trip and keep their trip journal. reply with json only, matching the schema.',
     untrustedSentence,
     'pull out only places or activities a line says the group went to or is at (done), has a definite plan for (planned), or called off (off). questions, maybes, wishes, suggestions nobody agreed to and things they did not do are not entries.',
+    'a wrong entry is worse than a missing one: when in doubt, leave it out.',
+    'done only for a clear first-person past ("we went to X", "i had dinner at X", "just left X", "dinner at X was great"). never done or planned when the line has a negation, a maybe, a question, someone else\'s words (said, wants, recommended, told us, heard), a third person doing it (Sarah, my friend, the guy at the hotel), a time before the trip (last year, last week), or the place being closed, full or shut.',
+    'not entries (counter-examples): "dad wants dinner at Ramiro tonight, I said no" · "the guy at the hotel said dinner at Ramiro is a must" · "my friend had dinner at Belcanto last year" · "Sarah went to Belcanto last week" · "no way we are doing dinner at Ramiro" · "nah, dinner at Ramiro is a no" · "went to Belcanto but it was closed" · "we should NOT go to X" · "maybe X tomorrow?" · "X was closed". "skip X" is at most off, never done.',
+    'never the trip\'s own city or country ("we\'re in Lisbon!"), an airport or station, or anything medical (hospital, pharmacy, doctor).',
     'place: the name exactly as written in that line, nothing added. note: at most 6 words copied from the line saying what they thought of it, else null. day: relative to the time shown on that line; a line after midnight about tonight is same_day.',
     'no entry is ever about a person, only places and activities.',
   ].join('\n');
@@ -179,6 +183,9 @@ export function factsFromExtractJson(
     }
     if (status === 'planned' && localDate < today) continue;
     if (status === 'done' && localDate > today) continue;
+    // Backstop to the prompt: a question, a shut place or a time before the
+    // trip is never a visit or a plan, whatever the model read.
+    if (status !== 'off' && neverAVisit(line.text)) continue;
     const list = out.get(idx) ?? [];
     if (list.length >= MAX_PER_LINE || list.some((f) => journal.samePlace(f.place, place)))
       continue;
