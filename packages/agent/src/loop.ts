@@ -2069,7 +2069,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       { recentMessages: recent.get(key) ?? [], recentMessageLimit: recentLimit },
     );
     // T-230: what the people going like, blended and naming nobody (SAFETY §2.3).
-    const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now);
+    const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now, r.lane);
     const ctx = blendIsEmpty(tastes)
       ? built
       : withExtra(built, 'group_tastes', blendForModel(tastes));
@@ -3688,7 +3688,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // the blend, so the line is the blend itself (live: the model's turn).
         // Never one person's private answers listed back to a group (`soleSource`).
         if (model.mode === 'offline') {
-          const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now);
+          const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now, r.lane);
           if (
             !soleSource(tastes) &&
             !blendIsEmpty(tastes) &&
@@ -5199,16 +5199,35 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
       if (asks.length === 0) return res;
       const before = snapshotAudit(groupId);
-      const sent = await send(
-        r,
-        asks.map((a) => a.message),
-      );
-      for (const a of asks) if (wentOut(sent, a.message.id)) a.commit();
+      let sent: readonly Outbound[] = [];
+      try {
+        sent = await send(
+          r,
+          asks.map((a) => a.message),
+        );
+      } catch {
+        // Counted as a failed try below, like a refused send.
+      }
+      // T-230 r2: a DM that neither went out nor was queued counts as a try;
+      // after two, Trav stops and says so once in the group (naming nobody).
+      let gaveUp = false;
+      for (const a of asks) {
+        if (wentOut(sent, a.message.id)) a.commit();
+        else if (a.failed().gaveUp) gaveUp = true;
+      }
+      const notice = gaveUp ? prefs.unreachableNotice(r.group, clock.now()) : undefined;
+      if (notice !== undefined) {
+        const out = await send(r, [notice.message]);
+        if (wentOut(out, notice.message.id)) notice.commit();
+        sent = [...sent, ...out];
+      }
       return {
         ...res,
         outbound: [...res.outbound, ...sent],
         auditEventIds: [...new Set([...res.auditEventIds, ...auditIdsSince(groupId, before)])],
         silent: res.silent && sent.length === 0,
+        // Shown in the server's `turn` log line (ids-only audit: `preferences.ask_failed`).
+        ...(gaveUp ? { note: `${res.note} +prefs:dm_unreachable` } : {}),
       };
     } catch {
       return res;
