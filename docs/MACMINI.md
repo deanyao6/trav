@@ -143,6 +143,16 @@ Replace every `REPLACE_…`:
 
 The example already has `"splitStyle": "family"`, so the trip is one pot. Trav keeps the totals, the categories and who paid what, and never asks who owes whom. Add `"budgetMinor": 150000` to the `trip` for a €1,500 budget, or set it in the chat with "@trav budget 1500". "@trav split evenly" switches to splitting, and "@trav we're one pot" switches back. Nothing is lost either way.
 
+Fixing money on the family pot (all in the chat, no model needed):
+
+| Say | What happens |
+|---|---|
+| "@trav actually the taxi was €40", "@trav change the taxi to €40", "@trav make that €40", or reply "€40" to Trav's "logged:" line | The taxi is edited, not logged twice: "fixed: taxi €45 → €40 · €40 of €1,500 so far" |
+| "@trav got a €20 refund for the dinner" | The dinner goes down by €20: "refund: dinner €84 → €64 · …" |
+| "@trav undo" right after a "logged:" line, or 👎 on it | That expense comes off |
+| "@trav delete the taxi" | The latest taxi comes off |
+| "@trav budget off" | No budget. A restart doesn't bring the file's budget back |
+
 `deploy/groups.*.json` is gitignored (only `*.example.json` is tracked), and so is `.trav/`. Don't commit the real file: it holds your addresses. Someone who isn't in the file gets one setup DM and becomes a member once they answer (T-170); until then they can't book, approve or pay.
 
 Then check the file against the chat:

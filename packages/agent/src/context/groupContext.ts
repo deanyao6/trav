@@ -322,7 +322,11 @@ function potPromptLines(
 ): string[] {
   if (pot === undefined) return [];
   const out: string[] = [];
-  const total = [`pot: ${formatMoney(pot.total)} so far`, `${formatMoney(pot.onDay)} today`];
+  // T-226 r3 #1/#2: "today" from 06:00 (the recap's day), "nothing today"
+  // rather than "€0 today", and the recap's average (days that ended).
+  const total = [`pot: ${formatMoney(pot.total)} so far`];
+  if (pot.onDay.amountMinor > 0) total.push(`${formatMoney(pot.onDay)} today`);
+  else if (pot.onTrip) total.push('nothing today');
   if (pot.dailyAverage !== undefined) total.push(`about ${formatMoney(pot.dailyAverage)} a day`);
   const cats = pot.byCategory
     .slice(0, 4)
@@ -345,7 +349,9 @@ function potPromptLines(
         : `${formatMoney(b.remaining)} left`;
     const pace =
       b.perDayLeft !== undefined && pot.daysLeft > 0
-        ? ` · about ${formatMoney(b.perDayLeft)} a day for the ${String(pot.daysLeft)} day${pot.daysLeft === 1 ? '' : 's'} left`
+        ? pot.tripDays === 1
+          ? ' for the day'
+          : ` · about ${formatMoney(b.perDayLeft)} a day for the ${String(pot.daysLeft)} day${pot.daysLeft === 1 ? '' : 's'} left`
         : '';
     out.push(`budget: ${asSet} · ${left}${pace}`);
   } else {
@@ -463,6 +469,7 @@ export function renderGroupPrompt(
       '',
       'money: family tab, one pot, nobody owes anybody and there is nothing to settle',
       'you keep the budget: talk totals, categories and who paid (information only), never shares, "each" or who owes whom',
+      'a correction or refund ("actually the taxi was €40", "got €20 back for the dinner") edits that expense; never log it as a new expense',
       ...potPromptLines(ctx.pot, ctx.trip?.budget, name),
     );
   } else if ((ctx.balancesWaitingOn?.length ?? 0) > 0) {

@@ -158,6 +158,34 @@ function bcnInput(over: Partial<WrappedAwardsInput> = {}): WrappedAwardsInput {
 describe('Wrapped awards on the Barcelona fixture (T-016)', () => {
   const result = computeAwards(bcnInput());
 
+  it('T-226 r3 #5: on one family pot, no Most Fronted and no count award under 2', () => {
+    expect(result.awards.some((a) => a.id === 'most_fronted')).toBe(true);
+    const pot = computeAwards(bcnInput({ familyPot: true }));
+    expect(pot.awards.some((a) => a.id === 'most_fronted')).toBe(false);
+    const counts = new Set(['planner', 'uber_captain', 'early_bird', 'photographer']);
+    for (const a of pot.awards)
+      if (counts.has(a.id)) expect(a.value, a.title).toBeGreaterThanOrEqual(2);
+    // one ride is no Uber Captain: keep only the first ride on the trip
+    const rides = LEDGER.expenses.filter(
+      (e) =>
+        e.category === 'transport' && /\b(uber|taxi|cab|bolt|cabify|lyft)\b/i.test(e.description),
+    );
+    expect(rides.length).toBeGreaterThan(1);
+    const oneRide = computeAwards(
+      bcnInput({
+        familyPot: true,
+        expenses: LEDGER.expenses.filter((e) => !rides.slice(1).includes(e)),
+      }),
+    );
+    expect(oneRide.awards.some((a) => a.id === 'uber_captain')).toBe(false);
+    // friends trips: unchanged
+    expect(
+      computeAwards(
+        bcnInput({ expenses: LEDGER.expenses.filter((e) => !rides.slice(1).includes(e)) }),
+      ).awards.some((a) => a.id === 'uber_captain'),
+    ).toBe(true);
+  });
+
   for (const truth of TRUTH.awards) {
     it(`${truth.award}: stats, top holders and the one-per-person winner match the ground truth`, () => {
       const id = TITLE_TO_ID.get(truth.award)!;

@@ -116,7 +116,9 @@ export function potPaidLine(
  * "€1,088 of the €1,500 budget left, about €272 a day for 4 days" /
  * "€60 over the €1,500 budget" / "right on the €1,500 budget". Undefined with no budget.
  */
-export function potBudgetLine(s: Pick<PotSummary, 'budget' | 'daysLeft'>): string | undefined {
+export function potBudgetLine(
+  s: Pick<PotSummary, 'budget' | 'daysLeft'> & Partial<Pick<PotSummary, 'tripDays'>>,
+): string | undefined {
   const b = s.budget;
   if (b === undefined) return undefined;
   const of = formatMoney(b.total);
@@ -126,6 +128,8 @@ export function potBudgetLine(s: Pick<PotSummary, 'budget' | 'daysLeft'>): strin
   if (b.remaining.amountMinor === 0) return `right on the ${of} budget`;
   const left = `${formatMoney(b.remaining)} of the ${of} budget left`;
   if (b.perDayLeft === undefined || s.daysLeft <= 0) return left;
+  // A one-day trip has no "last" day and no pace to speak of (T-226 r3 #4).
+  if (s.tripDays === 1) return `${left} for the day`;
   const days = s.daysLeft === 1 ? 'the last day' : `${String(s.daysLeft)} days`;
   return `${left}, about ${formatMoney(b.perDayLeft)} a day for ${days}`;
 }
@@ -150,7 +154,7 @@ export function potSummaryText(
   } else {
     // Today's total during the trip ("nothing today" rather than "€0 today");
     // before or after the trip there is no "today" to speak of.
-    const during = s.daysCounted > 0 && s.daysLeft > 0;
+    const during = s.onTrip;
     const today =
       s.onDay.amountMinor > 0
         ? ` · ${formatMoney(s.onDay)} today`

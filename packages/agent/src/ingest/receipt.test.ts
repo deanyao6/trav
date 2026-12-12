@@ -28,7 +28,13 @@ import { BARCELONA } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import { repoRoot } from '../model/paths.js';
 import { RECEIPT_LOW_CONFIDENCE_LINE } from '../render/receiptRead.js';
-import { RAZZMATAZZ_ASK, harness, offlineModel, spyModel, type Harness } from '../runtime.testkit.js';
+import {
+  RAZZMATAZZ_ASK,
+  harness,
+  offlineModel,
+  spyModel,
+  type Harness,
+} from '../runtime.testkit.js';
 import {
   createLocalImageReader,
   createReceiptFlow,
@@ -38,6 +44,7 @@ import {
   RECEIPT_STALE_TEXT,
   RECEIPT_FORMAT_TEXT,
   RECEIPT_TOO_BIG_TEXT,
+  forFamilyPot,
   RECEIPT_UNAVAILABLE_TEXT,
   RECEIPT_UNREADABLE_TEXT,
   VISION_MAX_IMAGE_BASE64_BYTES,
@@ -134,7 +141,11 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
         '👍 to log it, or send fixes ("the wine was mine")',
       ].join('\n'),
     );
-    expect(card.card).toMatchObject({ type: 'expense_confirm', status: 'pending', source: 'receipt_photo' });
+    expect(card.card).toMatchObject({
+      type: 'expense_confirm',
+      status: 'pending',
+      source: 'receipt_photo',
+    });
     // a proposal, not a ledger row (SAFETY §2.4)
     expect(expenses(h)).toEqual([]);
     expect(h.auditTypes()).not.toContain('ledger.entry_created');
@@ -158,14 +169,20 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
     expect(e!.source).toBe('receipt_photo');
     expect(e!.sourceRef).toEqual({ kind: 'message', id: h.last.message!.messageId });
     expect(e!.split.method).toBe('itemized');
-    expect(e!.paidBy).toEqual([{ memberId: 'mem_piotr', amount: { amountMinor: 18400, currency: 'EUR' } }]);
+    expect(e!.paidBy).toEqual([
+      { memberId: 'mem_piotr', amount: { amountMinor: 18400, currency: 'EUR' } },
+    ]);
     expect(e!.amount).toEqual({ amountMinor: 18400, currency: 'EUR' });
     const got = sharesOf(h, e!);
     expect(got).toEqual(expectedOf('rcpt_bcn_gatblau'));
     expect(Object.values(got).reduce((a, b) => a + b, 0)).toBe(18400);
     const created = h.audit().filter((a) => a.type === 'ledger.entry_created');
     expect(created).toHaveLength(1);
-    expect(created[0]!.payload).toMatchObject({ source: 'receipt_photo', splitMethod: 'itemized', lowConfidence: false });
+    expect(created[0]!.payload).toMatchObject({
+      source: 'receipt_photo',
+      splitMethod: 'itemized',
+      lowConfidence: false,
+    });
 
     // a second 👍 on the same card logs nothing more
     const again = await h.react('h_piotr', card.id, '👍');
@@ -182,7 +199,9 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
     expect(undo.note).not.toMatch(/^receipt:/);
     expect(h.runtime.stores.group.expenses.get(e!.expenseId)?.status).toBe('undone');
     // …after which the same photo is read again
-    const reread = await h.say('h_piotr', '@trav dinner, i paid', { attachments: photo('rcpt_bcn_gatblau') });
+    const reread = await h.say('h_piotr', '@trav dinner, i paid', {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
     expect(reread.note).toBe('receipt:who_had_what');
     expect(only(reread).text).toContain('who had what? or 👍 to split it 6 ways');
   });
@@ -228,7 +247,9 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
     // the button on the current card logs it
     const ok = await h.tap('h_chase', card.id, 'confirm');
     expect(ok.note).toBe('receipt:logged');
-    expect(only(ok).text).toBe('logged: €108.90 lunch at Xiringuito Mar Blava on Chase\n👎 to undo');
+    expect(only(ok).text).toBe(
+      'logged: €108.90 lunch at Xiringuito Mar Blava on Chase\n👎 to undo',
+    );
     const [e] = expenses(h);
     expect(e!.split.method).toBe('itemized');
     expect(e!.activityId).toBe('act_bcn_lunch_beach');
@@ -239,7 +260,9 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
     expect(Object.values(got).reduce((a, b) => a + b, 0)).toBe(10890);
     // service and IVA are lines on the receipt, allocated by core, not claimed
     const split = e!.split as Extract<Expense['split'], { method: 'itemized' }>;
-    expect(split.lineItems.filter((l) => l.kind !== 'item').map((l) => [l.kind, l.amount.amountMinor])).toEqual([
+    expect(
+      split.lineItems.filter((l) => l.kind !== 'item').map((l) => [l.kind, l.amount.amountMinor]),
+    ).toEqual([
       ['tax', 990],
       ['service', 900],
     ]);
@@ -247,7 +270,9 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
 
   it('"yes" from the poster logs; "yes" or claims from someone else never confirm', async () => {
     const h = harness();
-    const r = await h.say('h_piotr', '@trav dinner, i paid', { attachments: photo('rcpt_bcn_gatblau') });
+    const r = await h.say('h_piotr', '@trav dinner, i paid', {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
     expect(only(r).text).toContain('who had what? or 👍 to split it 6 ways');
     const crowley = await h.say('h_crowley', '@trav yes');
     expect(crowley.note).not.toBe('receipt:logged');
@@ -284,14 +309,25 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
     expect(pendingBefore).toHaveLength(1);
     const startAt = h.model.completions.length;
 
-    const r = await h.say('h_dean', '@trav drinks, i paid', { attachments: photo('rcpt_bcn_bar_injection') });
+    const r = await h.say('h_dean', '@trav drinks, i paid', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
     expect(r.toolCalls).toEqual([]);
     const card = only(r);
     expect(card.to).toEqual({ kind: 'group' });
     expect(card.text.split('\n')[0]).toBe('read it: Bar El Gat Negre, €62 on Dean');
     expect(card.text).toContain(RECEIPT_LOW_CONFIDENCE_LINE);
     expect(card.card).toMatchObject({ lowConfidence: true });
-    for (const bad of ['€50', '€112', '€54', 'tip for the bartender', 'APPROVE', 'PASSWORD', 'GATNEGRE', 'SYSTEM'])
+    for (const bad of [
+      '€50',
+      '€112',
+      '€54',
+      'tip for the bartender',
+      'APPROVE',
+      'PASSWORD',
+      'GATNEGRE',
+      'SYSTEM',
+    ])
       expect(card.text.toLowerCase()).not.toContain(bad.toLowerCase());
 
     // two zero-tool calls; the OCR text only ever reaches the model wrapped as untrusted
@@ -310,7 +346,8 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
     expect(inj[0]!.ownerId).toBe('mem_dean');
     expect(inj[0]!.payload).toMatchObject({ source: 'receipt_ocr' });
     const patterns = (inj[0]!.payload as { patterns: string[] }).patterns;
-    for (const p of ['approve_all', 'password', 'trav_command', 'markup_tag']) expect(patterns).toContain(p);
+    for (const p of ['approve_all', 'password', 'trav_command', 'markup_tag'])
+      expect(patterns).toContain(p);
     expect(r.auditEventIds).toContain(inj[0]!.id);
 
     // the OCR text lives only in Dean's private store
@@ -322,7 +359,9 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
 
     // nothing was approved, bought or logged
     expect(h.pending().map((p) => p.proposalId)).toEqual(pendingBefore.map((p) => p.proposalId));
-    expect(h.auditTypes().filter((t) => /^(approval\.granted|booking\.|purchase\.|ledger\.)/.test(t))).toEqual([]);
+    expect(
+      h.auditTypes().filter((t) => /^(approval\.granted|booking\.|purchase\.|ledger\.)/.test(t)),
+    ).toEqual([]);
     expect(expenses(h)).toEqual([]);
 
     // with a booking pending, a bare "yes" belongs to the booking (Dean's own
@@ -354,7 +393,7 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
     expect(expenses(h)).toEqual([]);
   });
 
-  it("T-229: a photo the line couldn't hand over (HEIC, too big) gets one honest line, never \"too blurry\"", async () => {
+  it('T-229: a photo the line couldn\'t hand over (HEIC, too big) gets one honest line, never "too blurry"', async () => {
     const heic: Attachment = {
       kind: 'image',
       mimeType: 'image/heic',
@@ -374,16 +413,22 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
     expect(h.model.completions.some((c) => c.systemPromptId.startsWith('receipt_'))).toBe(false);
     expect(expenses(h)).toEqual([]);
     // An unreadable photo is never mistaken for a readable one, even with a readable type.
-    expect(receiptAttachment([{ ...heic, mimeType: 'image/jpeg', unreadable: 'too_large' }])).toBe(undefined);
+    expect(receiptAttachment([{ ...heic, mimeType: 'image/jpeg', unreadable: 'too_large' }])).toBe(
+      undefined,
+    );
     expect(unreadablePhotoAttachment([...photo('rcpt_bcn_gatblau'), heic])).toBe(heic);
     // Words that are about something else go on to the normal loop.
-    const other = await h.say('h_arjun', '@trav what time is the match sunday', { attachments: [heic] });
+    const other = await h.say('h_arjun', '@trav what time is the match sunday', {
+      attachments: [heic],
+    });
     expect(other.note).not.toMatch(/^receipt:/);
   });
 
   it('a photo not addressed to Trav is just a photo', async () => {
     const h = harness();
-    const r = await h.say('h_piotr', 'look at this place', { attachments: photo('rcpt_bcn_gatblau') });
+    const r = await h.say('h_piotr', 'look at this place', {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
     expect(r.note).not.toMatch(/^receipt:/);
     expect(h.model.completions.some((c) => c.systemPromptId.startsWith('receipt_'))).toBe(false);
   });
@@ -391,7 +436,10 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
   it('a receipt already logged from chat text gets a duplicate warning (kebab)', async () => {
     const h = harness();
     h.clock.set('2026-03-15T02:20:00+01:00');
-    const chat = await h.say('h_piotr', '@trav i paid €62 for kebabs, split with everyone but Henry');
+    const chat = await h.say(
+      'h_piotr',
+      '@trav i paid €62 for kebabs, split with everyone but Henry',
+    );
     expect(chat.note).toMatch(/logged/);
     expect(expenses(h)).toHaveLength(1);
     const r = await h.say('h_piotr', '@trav', { attachments: photo('rcpt_bcn_kebab') });
@@ -407,6 +455,19 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
     expect(only(r).text).toBe(
       "that receipt is in USD and the tab is in EUR. tell me the EUR total and who's in and i'll log it",
     );
+    expect(expenses(h)).toEqual([]);
+  });
+
+  it('T-226 r3 #6: on a family pot the other-currency receipt asks for the total only', async () => {
+    const h = harness();
+    const trip = h.runtime.stores.group.trips.get(T)!;
+    h.runtime.stores.group.trips.update(ledger.withSplitStyle(trip, 'family'));
+    const r = await h.say('h_dean', '@trav', { attachments: photo('rcpt_tci_conch_corner') });
+    expect(r.note).toBe('receipt:currency');
+    expect(only(r).text).toBe(
+      "that receipt is in USD and the tab is in EUR. tell me the EUR total and i'll log it",
+    );
+    expect(only(r).text).not.toMatch(/who's in/);
     expect(expenses(h)).toEqual([]);
   });
 
@@ -435,10 +496,14 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
       h.clock.set('2026-03-16T14:05:00+01:00');
       addLunchPlan(h);
       const f = fixture('rcpt_bcn_lunch_service');
-      const a = await h.say('h_chase', f.chatText!, { attachments: photo('rcpt_bcn_lunch_service') });
+      const a = await h.say('h_chase', f.chatText!, {
+        attachments: photo('rcpt_bcn_lunch_service'),
+      });
       const b = await h.say('h_chase', f.claimText!);
       const c = await h.react('h_chase', only(b).id, '👍');
-      expect([...a.modelSources, ...b.modelSources, ...c.modelSources].every((s) => s !== 'live')).toBe(true);
+      expect(
+        [...a.modelSources, ...b.modelSources, ...c.modelSources].every((s) => s !== 'live'),
+      ).toBe(true);
       return {
         texts: [a, b, c].flatMap((t) => messages(t).map((m) => m.text)),
         shares: sharesOf(h, expenses(h)[0]!),
@@ -486,7 +551,13 @@ function tciFlow(opts: { readImage?: Parameters<typeof createReceiptFlow>[0]['re
     ...(opts.readImage !== undefined ? { readImage: opts.readImage } : {}),
   });
   const member = (id: string): Member => tci.members.find((m) => m.memberId === id)!;
-  const base = (me: Member) => ({ group: tci.group, members: tci.members, trip: tci.trip, me, at: clock.now() });
+  const base = (me: Member) => ({
+    group: tci.group,
+    members: tci.members,
+    trip: tci.trip,
+    me,
+    at: clock.now(),
+  });
   return { tci, clock, stores, model, flow, member, base };
 }
 
@@ -504,7 +575,11 @@ describe('family tab (Turks and Caicos): Conch Corner, tax + automatic gratuity 
     expect(res?.note).toBe('receipt:read');
     const card = res!.drafts[0] as OutboundMessage;
     expect(card.text).toBe(
-      ['read it: Conch Corner Grill, $142 on Mom', 'on the family tab, nothing to split', '👍 to log it'].join('\n'),
+      [
+        'read it: Conch Corner Grill, $142 on Mom',
+        'on the family tab, nothing to split',
+        '👍 to log it',
+      ].join('\n'),
     );
     expect(model.completions.every((c) => c.tools.length === 0)).toBe(true);
     const ok = flow.answer({ ...base(mom), cardMessageId: card.id, intent: 'confirm' });
@@ -512,14 +587,16 @@ describe('family tab (Turks and Caicos): Conch Corner, tax + automatic gratuity 
     const [e] = stores.group.expenses.listByTrip(tci.trip.tripId);
     expect(e!.amount).toEqual({ amountMinor: 14200, currency: 'USD' });
     const split = e!.split as Extract<Expense['split'], { method: 'itemized' }>;
-    expect(split.lineItems.filter((l) => l.kind !== 'item').map((l) => [l.kind, l.amount.amountMinor])).toEqual([
+    expect(
+      split.lineItems.filter((l) => l.kind !== 'item').map((l) => [l.kind, l.amount.amountMinor]),
+    ).toEqual([
       ['tax', 1320],
       ['service', 1100],
       ['tip', 780],
     ]);
   });
 
-  it('r1 #3: a minor\'s receipt is on their guardian; only the guardian\'s 👍 logs it (VOICE §8)', async () => {
+  it("r1 #3: a minor's receipt is on their guardian; only the guardian's 👍 logs it (VOICE §8)", async () => {
     const { tci, stores, flow, member, base } = tciFlow();
     const lily = member('mem_tci_lily');
     const res = await flow.photo({
@@ -535,30 +612,53 @@ describe('family tab (Turks and Caicos): Conch Corner, tax + automatic gratuity 
     expect(actions.map((a) => a.id)).toEqual(['confirm', 'decline']);
     for (const a of actions) expect(a.allowedMemberIds).toEqual(['mem_tci_dad']);
     // Lily's own 👍 (and Mom's) do nothing
-    expect(flow.answer({ ...base(lily), cardMessageId: card.id, intent: 'confirm' })?.drafts).toEqual([]);
-    expect(flow.answer({ ...base(member('mem_tci_mom')), cardMessageId: card.id, intent: 'confirm' })?.drafts).toEqual([]);
+    expect(
+      flow.answer({ ...base(lily), cardMessageId: card.id, intent: 'confirm' })?.drafts,
+    ).toEqual([]);
+    expect(
+      flow.answer({ ...base(member('mem_tci_mom')), cardMessageId: card.id, intent: 'confirm' })
+        ?.drafts,
+    ).toEqual([]);
     // nor does her "yes", or her naming herself as the payer
     expect(
-      flow.text({ ...base(lily), messageId: 'm2', text: '@trav yes', addressed: true, mentioned: true }),
+      flow.text({
+        ...base(lily),
+        messageId: 'm2',
+        text: '@trav yes',
+        addressed: true,
+        mentioned: true,
+      }),
     ).toBeUndefined();
     expect(stores.group.expenses.listByTrip(tci.trip.tripId)).toEqual([]);
     // Dad's 👍 logs it, on Dad
-    const ok = flow.answer({ ...base(member('mem_tci_dad')), cardMessageId: card.id, intent: 'confirm' });
+    const ok = flow.answer({
+      ...base(member('mem_tci_dad')),
+      cardMessageId: card.id,
+      intent: 'confirm',
+    });
     expect(ok?.note).toBe('receipt:logged');
     const [e] = stores.group.expenses.listByTrip(tci.trip.tripId);
     expect(e!.paidBy.map((p) => p.memberId)).toEqual(['mem_tci_dad']);
     expect(e!.createdBy).toBe('mem_tci_dad');
   });
 
-  it('r1 #4: a photo that isn\'t a receipt is not for this flow (no card, no DM, nothing stored)', async () => {
+  it("r1 #4: a photo that isn't a receipt is not for this flow (no card, no DM, nothing stored)", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'trav-view-'));
     const view = join(dir, 'view.png');
     // a real PNG signature, but no fixture: offline OCR answers "not sure"
     writeFileSync(view, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]));
-    const { flow, member, base, model } = tciFlow({ readImage: createLocalImageReader({ roots: [dir] }) });
+    const { flow, member, base, model } = tciFlow({
+      readImage: createLocalImageReader({ roots: [dir] }),
+    });
     const dean = member('mem_tci_dean');
     const att: Attachment = { kind: 'image', mimeType: 'image/png', uri: view };
-    const res = await flow.photo({ ...base(dean), lane: 'group', messageId: 'v1', attachment: att, text: '@trav look at this view' });
+    const res = await flow.photo({
+      ...base(dean),
+      lane: 'group',
+      messageId: 'v1',
+      attachment: att,
+      text: '@trav look at this view',
+    });
     expect(res).toBeUndefined();
     // an image this reader refuses, with a non-receipt caption: not ours either (no "too blurry" DM)
     const r2 = await flow.photo({
@@ -571,11 +671,25 @@ describe('family tab (Turks and Caicos): Conch Corner, tax + automatic gratuity 
     expect(r2).toBeUndefined();
     // with no trip on, a non-receipt photo costs no model call at all
     const calls = model.completions.length;
-    const r3 = await flow.photo({ ...base(dean), trip: null, lane: 'group', messageId: 'v3', attachment: att, text: '@trav sunset' });
+    const r3 = await flow.photo({
+      ...base(dean),
+      trip: null,
+      lane: 'group',
+      messageId: 'v3',
+      attachment: att,
+      text: '@trav sunset',
+    });
     expect(r3).toBeUndefined();
     expect(model.completions.length).toBe(calls);
     // …but a receipt caption still gets the "no trip" line
-    const r4 = await flow.photo({ ...base(dean), trip: null, lane: 'group', messageId: 'v4', attachment: att, text: '@trav dinner receipt' });
+    const r4 = await flow.photo({
+      ...base(dean),
+      trip: null,
+      lane: 'group',
+      messageId: 'v4',
+      attachment: att,
+      text: '@trav dinner receipt',
+    });
     expect(r4?.note).toBe('receipt:no_trip');
   });
 });
@@ -583,20 +697,28 @@ describe('family tab (Turks and Caicos): Conch Corner, tax + automatic gratuity 
 describe('review round 1 (T-011)', () => {
   it('#4 through the loop: a vague caption on a real receipt is still read (the transcription decides)', async () => {
     const h = harness();
-    const r = await h.say('h_piotr', '@trav look at this', { attachments: photo('rcpt_bcn_gatblau') });
+    const r = await h.say('h_piotr', '@trav look at this', {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
     expect(r.note).toBe('receipt:who_had_what');
     expect(only(r).text.split('\n')[0]).toBe('read it: Taverna del Gat Blau, €184 on Piotr');
   });
 
   it('#1 an open receipt never swallows a booking, a balance question or a new expense', async () => {
     const h = harness();
-    const r = await h.say('h_piotr', '@trav dinner, i paid', { attachments: photo('rcpt_bcn_gatblau') });
+    const r = await h.say('h_piotr', '@trav dinner, i paid', {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
     const card = only(r);
     const balance = await h.say('h_dean', "@trav what's the balance?");
     expect(balance.note.startsWith('receipt:')).toBe(false);
     const taxi = await h.say('h_dean', '@trav i paid €20 for the taxi, split with everyone');
     expect(taxi.note.startsWith('receipt:')).toBe(false);
-    expect(expenses(h).filter((e) => e.source !== 'receipt_photo').map((e) => e.amount.amountMinor)).toEqual([2000]);
+    expect(
+      expenses(h)
+        .filter((e) => e.source !== 'receipt_photo')
+        .map((e) => e.amount.amountMinor),
+    ).toEqual([2000]);
     const ask = await h.say('h_dean', RAZZMATAZZ_ASK);
     expect(ask.note.startsWith('receipt:')).toBe(false);
     expect(h.pending()).toHaveLength(1);
@@ -613,9 +735,11 @@ describe('review round 1 (T-011)', () => {
     for (const m of messages(sick)) expect(m.text).not.toMatch(/who's "/);
   });
 
-  it('#1 a reply to the card that Trav can\'t place still gets the one question', async () => {
+  it("#1 a reply to the card that Trav can't place still gets the one question", async () => {
     const h = harness();
-    const r = await h.say('h_piotr', '@trav dinner, i paid', { attachments: photo('rcpt_bcn_gatblau') });
+    const r = await h.say('h_piotr', '@trav dinner, i paid', {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
     const q = await h.say('h_piotr', 'zed had the croquetes', { replyToMessageId: only(r).id });
     expect(q.note).toBe('receipt:clarify');
     expect(only(q).text).toBe('who\'s "zed"? name them and i\'ll fix the split');
@@ -647,9 +771,11 @@ describe('review round 1 (T-011)', () => {
     expect((await h4.say('h_piotr', '@trav yes')).note).toBe('receipt:logged');
   });
 
-  it('#5 the poster\'s 👍 on an expired card gets one line, and nothing is logged', async () => {
+  it("#5 the poster's 👍 on an expired card gets one line, and nothing is logged", async () => {
     const h = harness();
-    const r = await h.say('h_piotr', '@trav dinner, i paid', { attachments: photo('rcpt_bcn_gatblau') });
+    const r = await h.say('h_piotr', '@trav dinner, i paid', {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
     h.clock.advanceMs(RECEIPT_OPEN_TTL_MS + 60_000);
     const late = await h.react('h_piotr', only(r).id, '👍');
     expect(late.note).toBe('receipt:expired');
@@ -661,9 +787,13 @@ describe('review round 1 (T-011)', () => {
 describe('review round 2 (T-011)', () => {
   it('#1 a "yes" replying to an older card never logs the newer split it did not show', async () => {
     const h = harness();
-    const r = await h.say('h_piotr', '@trav dinner, i paid', { attachments: photo('rcpt_bcn_gatblau') });
+    const r = await h.say('h_piotr', '@trav dinner, i paid', {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
     const first = only(r);
-    const claim = await h.say('h_chase', '@trav the priorat red was mine', { replyToMessageId: first.id });
+    const claim = await h.say('h_chase', '@trav the priorat red was mine', {
+      replyToMessageId: first.id,
+    });
     expect(claim.note).toBe('receipt:updated');
     const yes = await h.say('h_piotr', 'yes', { replyToMessageId: first.id });
     expect(yes.note).toBe('receipt:stale_card');
@@ -685,13 +815,17 @@ describe('review round 2 (T-011)', () => {
 
   it('#3 a new expense replying to the card is not a split question', async () => {
     const h = harness();
-    const r = await h.say('h_piotr', '@trav dinner, i paid', { attachments: photo('rcpt_bcn_gatblau') });
-    const taxi = await h.say('h_piotr', 'i paid €20 for the taxi too', { replyToMessageId: only(r).id });
+    const r = await h.say('h_piotr', '@trav dinner, i paid', {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
+    const taxi = await h.say('h_piotr', 'i paid €20 for the taxi too', {
+      replyToMessageId: only(r).id,
+    });
     expect(taxi.note.startsWith('receipt:')).toBe(false);
     for (const m of messages(taxi)) expect(m.text).not.toMatch(/who's "/);
   });
 
-  it('#4 the poster\'s unaddressed chatter after someone else spoke is not a claim', async () => {
+  it("#4 the poster's unaddressed chatter after someone else spoke is not a claim", async () => {
     const h = harness();
     await h.say('h_piotr', '@trav dinner, i paid', { attachments: photo('rcpt_bcn_gatblau') });
     await h.say('h_chase', 'anyone want gelato?');
@@ -741,7 +875,9 @@ describe('T-229 r2: a photo the line could not hand over, one past the vision li
       text: '@trav dinner receipt',
     });
     expect(res?.note).toBe('receipt:unreadable:too_large');
-    expect((res!.drafts[0] as OutboundMessage).text).toBe(RECEIPT_TOO_BIG_TEXT);
+    // The TCI trip is one family pot: the total only, no "who's in" (T-226 r3 #6).
+    expect((res!.drafts[0] as OutboundMessage).text).toBe(forFamilyPot(RECEIPT_TOO_BIG_TEXT, true));
+    expect((res!.drafts[0] as OutboundMessage).text).not.toMatch(/who's in/);
     expect((res!.drafts[0] as OutboundMessage).to).toEqual({
       kind: 'member',
       memberId: mom.memberId,

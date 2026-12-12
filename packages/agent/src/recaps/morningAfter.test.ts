@@ -677,8 +677,9 @@ describe('Turks and Caicos: family mode never uses night-out framing ("morning, 
     expect(r.facts.expenseIds).toEqual([]);
     // T-226: this morning's breakfast isn't "yesterday", but it is in the trip so far and the
     // budget (r2: one cutoff, the recap's own instant, the same as "@trav balances" at 10:00).
+    // r3 #1: the average is over the 6 days that ended, without this morning: $806 / 6 = $134.
     expect(r.message.text).toBe(
-      'morning, day 7 ☀️\n$860 on the family tab so far, about $143 a day\n$5,140 of the $6,000 budget left, about $2,570 a day for 2 days',
+      'morning, day 7 ☀️\n$860 on the family tab so far, about $134 a day\n$5,140 of the $6,000 budget left, about $2,570 a day for 2 days',
     );
   });
 });
