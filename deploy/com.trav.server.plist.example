@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Trav server LaunchAgent (T-228, docs/MACMINI.md).
+
+  A LaunchAgent, not a LaunchDaemon: Messages and BlueBubbles live in the
+  logged-in user's session, so Trav runs there too (LimitLoadToSessionType Aqua).
+
+  Install: replace every /Users/REPLACE_ME/trav with the clone's absolute path
+  (docs/MACMINI.md step 11 does it with sed), save it as
+  ~/Library/LaunchAgents/com.trav.server.plist, then launchctl bootstrap.
+  No secrets here: the server reads <repo>/.env itself.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.trav.server</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/REPLACE_ME/trav/scripts/trav-start.sh</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/REPLACE_ME/trav</string>
+
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+
+  <!-- Start at login, restart whenever it exits, at most once every 30 s. -->
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+
+  <!-- The directory must exist before the first bootstrap (mkdir -p .trav/logs). -->
+  <key>StandardOutPath</key>
+  <string>/Users/REPLACE_ME/trav/.trav/logs/server.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/REPLACE_ME/trav/.trav/logs/server.err.log</string>
+</dict>
+</plist>

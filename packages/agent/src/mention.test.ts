@@ -142,6 +142,22 @@ describe('mention rules', () => {
     expect(detectMentionRules('trav booked it already', base())).toBe('ambiguous');
   });
 
+  it('T-228: a classifier that throws (live budget used up, API down) is unsure, so not addressed', async () => {
+    const model: ModelClient = {
+      mode: 'live',
+      complete: () => Promise.reject(new Error('not used')),
+      classify: () => Promise.reject(new Error('budget_exhausted')),
+    };
+    expect(await detectMention('trav booked it already', base(), model)).toMatchObject({
+      addressed: false,
+      confidence: 0,
+    });
+    // An explicit @trav never needs the classifier.
+    expect(await detectMention('@trav split dinner', base(), model)).toMatchObject({
+      addressed: true,
+    });
+  });
+
   it('ambiguous ⇒ classify(mention_v1); a low score or not_mention stays silent (bias to silence)', async () => {
     const calls: ClassifyRequest<string>[] = [];
     const answer = { label: 'mention', score: 0.4 };

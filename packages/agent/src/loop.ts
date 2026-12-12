@@ -106,6 +106,7 @@ import {
 } from './approval/whitelist.js';
 import {
   AUTO_APPROVE_FAILED_TEXT,
+  BUDGET_OUT_TEXT,
   TURN_FAILED_AFTER_PURCHASE_TEXT,
   TURN_FAILED_TEXT,
 } from './approval/text.js';
@@ -489,6 +490,7 @@ export const ONE_SETTING_AT_A_TIME_TEXT =
 /** VOICE §4.10 failure lines live in `approval/text.ts` (a leaf, T-030 note c); re-exported for callers. */
 export {
   AUTO_APPROVE_FAILED_TEXT,
+  BUDGET_OUT_TEXT,
   TURN_FAILED_AFTER_PURCHASE_TEXT,
   TURN_FAILED_TEXT,
 } from './approval/text.js';
@@ -870,6 +872,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   // redacted and still goes out (`privacy/guardSend.ts`).
   /** Ids of group-lane drafts the model wrote; taken off as the guard checks them. */
   const modelReplyIds = new Set<string>();
+  /** T-228: chat lanes (`<groupId>:group` / `<groupId>:<memberId>`) already told the live budget ran out. */
+  const budgetNoticeSent = new Set<string>();
   // T-185 (D-054): the runtime state below is written through to the stores,
   // so a restart over the same SQLite file keeps pending cards, dedupe keys,
   // Trav's last questions and the lane guard's DM corpus (`state/persisted.ts`).
@@ -4049,9 +4053,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     } catch {
       // the audit store failing must not take the turn down with it
     }
+    // T-228: an exhausted live budget says so once per lane, then stays quiet
+    // (retrying in a minute would not help). A purchase that landed is still reported.
+    const budgetOut = code === 'budget_exhausted' && !bought;
+    const laneKey = `${r.group.groupId}:${r.lane === 'dm' && r.me !== null ? r.me.memberId : 'group'}`;
+    if (budgetOut && budgetNoticeSent.has(laneKey)) {
+      return { ...silent(`error:${code}`), auditEventIds };
+    }
     const sent = await send(r, [
-      message(r, bought ? TURN_FAILED_AFTER_PURCHASE_TEXT : TURN_FAILED_TEXT),
+      message(
+        r,
+        bought ? TURN_FAILED_AFTER_PURCHASE_TEXT : budgetOut ? BUDGET_OUT_TEXT : TURN_FAILED_TEXT,
+      ),
     ]).catch((): readonly Outbound[] => []);
+    if (budgetOut && sent.length > 0) budgetNoticeSent.add(laneKey);
     return {
       outbound: sent,
       toolCalls: [],

@@ -9,6 +9,15 @@
 export const TURN_FAILED_TEXT =
   "something went wrong on my end. no charge went through\n@ me again in a minute and i'll retry";
 
+/**
+ * T-228: the live model budget (`TRAV_LIVE_BUDGET_USD`, the spend guard) is
+ * used up. Retrying in a minute would not help, so this line says so instead
+ * of `TURN_FAILED_TEXT`, once per chat lane per process; after that Trav is
+ * silent until the budget is raised and the server restarted.
+ */
+export const BUDGET_OUT_TEXT =
+  "i've hit my usage limit, so i'm going quiet for now. no charge went through\neverything logged so far is saved. i'll be back once the limit is raised";
+
 /** Same shape, for a turn that failed AFTER `booking.completed` was written: money did move. */
 export const TURN_FAILED_AFTER_PURCHASE_TEXT =
   "something went wrong on my end after the purchase. the charge went through and the booking stands\n@ me in a minute and i'll sort out the receipt and tickets";
