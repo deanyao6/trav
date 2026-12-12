@@ -234,7 +234,21 @@ import {
   type SettingsOutcome,
   type SettingsTurnContext,
 } from './settings/flow.js';
-import { balancesFor, guardianDmMessages, renderSettleUpFor } from './tools/ledger.js';
+import {
+  balancesFor,
+  GUARDIAN_PRIVATE_NO_LEAD_TEXT,
+  guardianDmMessages,
+  guardianDmOf,
+  guardianDmSentText,
+  renderSettleUpFor,
+} from './tools/ledger.js';
+import {
+  canBeGuardian,
+  GUARDIAN_NOT_ADULT_TEXT,
+  guardianSetText,
+  parseGuardianAnswer,
+} from './settle/guardian.js';
+import { pickNamedGroup, routeDm, whichGroupText, type DmRouteDeps } from './onboarding/route.js';
 import { createSettleFlow } from './settle/flow.js';
 import {
   answerSetup,
@@ -244,7 +258,7 @@ import {
   joinHelloJob,
   noteNameHint,
   ONBOARDING_HELLO_JOB,
-  readSetup,
+  removePending,
   setupDm,
 } from './onboarding/flow.js';
 import {
@@ -253,7 +267,14 @@ import {
   isAboutLeave,
   mayDeleteGroup,
 } from './onboarding/leave.js';
-import { isLeaveCancel, isLeaveCommand, isLeaveConfirm, parseRename } from './onboarding/parse.js';
+import {
+  isLeaveCancel,
+  isLeaveCommand,
+  isLeaveConfirm,
+  parseRename,
+  renameNeedsConfirm,
+  yesNo,
+} from './onboarding/parse.js';
 import * as OB from './onboarding/text.js';
 import { createPrefsFlow, type PrefsTurnOutcome } from './prefs/flow.js';
 import { blendForModel, blendIsEmpty, soleSource } from './prefs/blend.js';
@@ -485,6 +506,18 @@ export interface TravAgent {
    * so a later write never puts deleted data back. Idempotent.
    */
   forgetRuntimeState(target: { readonly memberId: MemberId } | { readonly tripId: TripId }): void;
+  /**
+   * T-170 r3 #5: after "delete my data", a newcomer still in setup is removed
+   * (row, partition, queued setup DM), as when they leave the chat. False when
+   * the member isn't a pending newcomer. Idempotent.
+   */
+  removePendingNewcomer(memberId: MemberId): boolean;
+  /**
+   * T-170 r3 #6: the group this event belongs to, by the agent's own rules (a
+   * DM by `onboarding/route.ts`), so the server's STOP, START and "delete my
+   * data" use the group the agent would. Reads only.
+   */
+  resolveGroupId(event: InboundEvent): GroupId | undefined;
   /**
    * T-188 r1 #1: sends the ticket DMs held for a member while they couldn't
    * be DMed (`AgentDeps.dmHold`), one turn per group, and drops each pointer
@@ -1068,6 +1101,41 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   /** T-170: open "@trav leave" questions (one per group). */
   const leaveAsks = createLeaveAsks();
 
+  /**
+   * T-170 r3: the guardian question went out to this lead about this minor on
+   * this trip (key `<tripId>:<minorId>`). Sent at most once per minor per trip;
+   * filed under the trip, so "forget this trip" and "@trav leave" take it.
+   */
+  interface GuardianAsked {
+    readonly groupId: GroupId;
+    readonly tripId: TripId;
+    readonly lead: MemberId;
+    readonly at: IsoDateTime;
+  }
+  const guardianAsked = new PersistedMap<GuardianAsked>(stateDeps, 'guardian_asked', (_k, v) =>
+    groupScope(v.groupId, v.tripId),
+  );
+  /** A minor still has no adult carrying their share. */
+  const lacksGuardian = (minor: Member | undefined, now: IsoDateTime): boolean => {
+    if (minor === undefined || !safety.isMinor(minor, now)) return false;
+    const g =
+      minor.guardianMemberId === undefined
+        ? undefined
+        : stores.group.members.get(minor.guardianMemberId);
+    return g === undefined || g.groupId !== minor.groupId || !canBeGuardian(g, now);
+  };
+  /** The minors whose guardian question this lead was sent in this group and hasn't answered. */
+  function guardianOpenFor(groupId: GroupId, lead: MemberId, now: IsoDateTime): MemberId[] {
+    const out: MemberId[] = [];
+    for (const [key, v] of guardianAsked) {
+      if (v.groupId !== groupId || v.lead !== lead) continue;
+      const minorId = key.slice(v.tripId.length + 1);
+      if (stores.group.trips.current(groupId, now)?.tripId !== v.tripId) continue;
+      if (lacksGuardian(stores.group.members.get(minorId), now)) out.push(minorId);
+    }
+    return out;
+  }
+
   /** Place suggestions shaped by spending tier, and the one "fancy or casual?" (T-167). Rules only. */
   const suggestions = createSuggestFlow({
     stores,
@@ -1164,26 +1232,97 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     readonly me: Member | null;
     readonly lane: 'group' | 'dm';
     readonly now: IsoDateTime;
+    /** T-170 r3: a DM that could answer open questions in more than one group. */
+    readonly ambiguous?: readonly Group[];
+    /** T-170 r3: the held DM, replayed once its sender said which group it was for. */
+    readonly replayText?: string;
+  }
+
+  // ---------- T-170 r3: one DM router (also the server's, `resolveGroupId`) ----------
+
+  /** "is that for … ?" asked, per sender handle: the held text, for 10 minutes. In memory. */
+  const whichAsks = new Map<
+    string,
+    { readonly text: string; readonly groupIds: readonly GroupId[]; readonly at: IsoDateTime }
+  >();
+  const WHICH_WINDOW_MS = 10 * 60_000;
+  const groupWords = (g: Group): string => OB.plainGroupName(g.name);
+
+  function dmRouteDeps(now: IsoDateTime): DmRouteDeps {
+    return {
+      stores,
+      now,
+      sentInDm: (groupId, memberId, messageId) =>
+        (recent.get(laneKey(groupId, 'dm', memberId)) ?? []).some(
+          (x) => x.fromTrav && x.messageId === messageId,
+        ),
+      openDmQuestion: (groupId, memberId) => {
+        const at = lastQuestionAt.get(laneKey(groupId, 'dm', memberId));
+        return at !== undefined && parseIso(now) - parseIso(at) <= REPLY_WINDOW_MS;
+      },
+      guardianOpen: (groupId, memberId) => guardianOpenFor(groupId, memberId, now),
+    };
   }
 
   /**
-   * T-170 r2 #1: a DM from someone who is a member of one group and is being
-   * set up in another answers the open setup question, so it goes to the
-   * group whose name/age question is open. Several open ⇒ the latest setup DM
-   * (then the group id), so the choice is deterministic.
+   * The group a DM goes to (T-170 r3, `onboarding/route.ts`), with onboarding
+   * on; without it, the group with a current trip, then the first. A held
+   * "which chat?" answer naming one group replays the held text there.
    */
-  function openSetupGroup(candidates: readonly Group[], sender: string): Group | undefined {
-    let best: { readonly g: Group; readonly at: number } | undefined;
-    for (const g of candidates) {
-      const m = stores.group.members.getBySenderId(g.groupId, sender);
-      if (m === undefined || !isOnboardingPending(m)) continue;
-      const s = readSetup(stores, m);
-      if (s === undefined || (s.step !== 'name' && s.step !== 'age')) continue;
-      const at = s.dmAt !== undefined ? parseIso(s.dmAt) : 0;
-      if (best === undefined || at > best.at || (at === best.at && g.groupId > best.g.groupId))
-        best = { g, at };
+  function routeDmEvent(
+    event: InboundEvent,
+    sender: string,
+    now: IsoDateTime,
+  ):
+    | { readonly group: Group; readonly ambiguous?: readonly Group[]; readonly replayText?: string }
+    | undefined {
+    if (!onboardingOn) {
+      const candidates = stores.group.groups
+        .list()
+        .filter((g) => stores.group.members.getBySenderId(g.groupId, sender) !== undefined);
+      const group =
+        candidates.find((g) => stores.group.trips.current(g.groupId, now) !== undefined) ??
+        candidates[0];
+      return group === undefined ? undefined : { group };
     }
-    return best?.g;
+    const held = whichAsks.get(sender);
+    if (
+      held !== undefined &&
+      event.type === 'message' &&
+      parseIso(now) - parseIso(held.at) <= WHICH_WINDOW_MS
+    ) {
+      const groups = held.groupIds
+        .map((id) => stores.group.groups.get(id))
+        .filter((g): g is Group => g !== undefined);
+      const picked = pickNamedGroup(stripInvisible(event.text), groups, groupWords);
+      if (picked !== undefined) return { group: picked, replayText: held.text };
+    }
+    const text =
+      event.type === 'message'
+        ? stripInvisible(event.text)
+        : event.type === 'reaction' && !event.removed
+          ? ((): string | undefined => {
+              const intent = reactionIntent(event.reaction);
+              return intent === 'approve' ? 'yes' : intent === 'decline' ? 'no' : undefined;
+            })()
+          : undefined;
+    const target =
+      event.type === 'message'
+        ? event.replyToMessageId
+        : event.type === 'reaction'
+          ? event.targetMessageId
+          : event.type === 'button_tap'
+            ? event.cardMessageId
+            : undefined;
+    const route = routeDm(dmRouteDeps(now), {
+      sender,
+      ...(text !== undefined ? { text } : {}),
+      ...(target !== undefined ? { targetMessageId: target } : {}),
+    });
+    if (route === undefined) return undefined;
+    return route.kind === 'group'
+      ? { group: route.group }
+      : { group: route.groups[0]!, ambiguous: route.groups };
   }
 
   function resolve(event: InboundEvent): Resolved | undefined {
@@ -1191,16 +1330,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const sender = 'sender' in event ? event.sender : event.participant.handle;
     const displayName = 'participant' in event ? event.participant.displayName : undefined;
     let group: Group | undefined;
+    let routed: ReturnType<typeof routeDmEvent>;
     if (event.lane === 'group') {
       group = stores.group.groups.getByConversation(event.conversationId);
     } else {
-      const candidates = stores.group.groups
-        .list()
-        .filter((g) => stores.group.members.getBySenderId(g.groupId, sender) !== undefined);
-      group =
-        (onboardingOn ? openSetupGroup(candidates, sender) : undefined) ??
-        candidates.find((g) => stores.group.trips.current(g.groupId, now) !== undefined) ??
-        candidates[0];
+      routed = routeDmEvent(event, sender, now);
+      group = routed?.group;
     }
     if (group === undefined) return undefined;
     const members = stores.group.members.listByGroup(group.groupId);
@@ -1213,6 +1348,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       me: memberOf(identity),
       lane: event.lane,
       now,
+      ...(routed?.ambiguous !== undefined ? { ambiguous: routed.ambiguous } : {}),
+      ...(routed?.replayText !== undefined ? { replayText: routed.replayText } : {}),
     };
   }
 
@@ -1265,7 +1402,71 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
   }
 
+  /**
+   * T-170 r3: a batch carrying the lead's guardian DM (`guardianDmMessages`).
+   * The DM goes first and at most once per minor per trip; the group's "i sent
+   * <lead> one question first" stays only when it went out (now or before),
+   * else the neutral "one share still needs sorting" (held by `dmHold`, an
+   * opt-out, a channel error). Undefined: no guardian DM in the batch.
+   */
+  async function sendGuardianBatch(
+    r: Resolved,
+    drafts: readonly Outbound[],
+    optionsFor?: TurnSendContext['optionsFor'],
+  ): Promise<readonly Outbound[] | undefined> {
+    const idx = drafts.findIndex((d) => !isReaction(d) && guardianDmOf(d) !== undefined);
+    if (idx < 0) return undefined;
+    const dm = drafts[idx] as OutboundMessage;
+    const meta = guardianDmOf(dm)!;
+    const rest = drafts.filter((_, i) => i !== idx);
+    const nameOf = (id: MemberId): string => stores.group.members.get(id)?.displayName ?? 'a lead';
+    const askedLine = guardianDmSentText(nameOf(meta.lead));
+    const tripId = r.trip?.tripId;
+    const prior =
+      tripId === undefined ? [] : meta.minors.map((id) => guardianAsked.get(`${tripId}:${id}`));
+    let out: readonly Outbound[] = [];
+    let line: string;
+    const earlier = prior.find((p) => p !== undefined);
+    if (tripId !== undefined && prior.length > 0 && prior.every((p) => p !== undefined)) {
+      // Asked already this trip: no second DM.
+      line = guardianDmSentText(nameOf(earlier!.lead));
+    } else if (deps.dmHold?.(meta.lead) === true) {
+      // Opted out: no DM lane, so nothing is tried (and no "couldn't go out" count line).
+      line = GUARDIAN_PRIVATE_NO_LEAD_TEXT;
+    } else {
+      out = await sendPlain(r, [dm]);
+      if (wentOut(out, dm.id)) {
+        line = askedLine;
+        if (tripId !== undefined)
+          for (const id of meta.minors)
+            if (guardianAsked.get(`${tripId}:${id}`) === undefined)
+              guardianAsked.set(`${tripId}:${id}`, {
+                groupId: r.group.groupId,
+                tripId,
+                lead: meta.lead,
+                at: r.now,
+              });
+      } else {
+        line = GUARDIAN_PRIVATE_NO_LEAD_TEXT;
+      }
+    }
+    const fixed = rest.map((d) =>
+      !isReaction(d) && d.to.kind === 'group' && d.text.includes(askedLine)
+        ? { ...d, text: d.text.replace(askedLine, line) }
+        : d,
+    );
+    return [...out, ...(await sendPlain(r, fixed, optionsFor))];
+  }
+
   async function send(
+    r: Resolved,
+    drafts: readonly Outbound[],
+    optionsFor?: TurnSendContext['optionsFor'],
+  ): Promise<readonly Outbound[]> {
+    return (await sendGuardianBatch(r, drafts, optionsFor)) ?? sendPlain(r, drafts, optionsFor);
+  }
+
+  async function sendPlain(
     r: Resolved,
     drafts: readonly Outbound[],
     optionsFor?: TurnSendContext['optionsFor'],
@@ -4402,6 +4603,54 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     return turnOf(asMember, [...sent, ...notice], answer.note, before);
   }
 
+  /**
+   * T-170 r3: the lead's DM answer to the guardian question (`guardianAsk`):
+   * a short reply naming one adult member ("me", "Chase") sets each minor's
+   * `guardianMemberId`, confirmed in one DM line; settle-up then goes ahead.
+   * Undefined: no open question for this lead here, or not plainly an answer.
+   */
+  async function guardianAnswerTurn(
+    r: Resolved,
+    me: Member,
+    text: string,
+  ): Promise<TurnResult | undefined> {
+    if (r.lane !== 'dm') return undefined;
+    const minors = guardianOpenFor(r.group.groupId, me.memberId, r.now);
+    if (minors.length === 0) return undefined;
+    const answer = parseGuardianAnswer(text, me, r.members, minors, r.now);
+    if (answer === undefined) return undefined;
+    const before = snapshotAudit(r.group.groupId);
+    if (answer.kind === 'not_adult')
+      return turnOf(
+        r,
+        await send(r, [message(r, GUARDIAN_NOT_ADULT_TEXT)]),
+        'guardian:not_adult',
+        before,
+      );
+    const g = answer.guardian;
+    const names: string[] = [];
+    for (const id of minors) {
+      const minor = stores.group.members.get(id);
+      if (minor === undefined) continue;
+      stores.group.members.upsert({ ...minor, guardianMemberId: g.memberId });
+      names.push(minor.displayName);
+      // Owner-only, like the DM it came from: ids, never an age or a name.
+      audit(r, {
+        type: 'settings.changed',
+        actor: { kind: 'member', id: me.memberId },
+        visibility: 'owner',
+        ownerId: me.memberId,
+        payload: { setting: 'guardianMemberId', memberId: id, after: g.memberId },
+      });
+    }
+    const line = guardianSetText(names, g.memberId === me.memberId ? null : g.displayName);
+    return turnOf(r, await send(r, [message(r, line)]), 'guardian:set', before);
+  }
+
+  /** T-170 r3: open "call you Tmrw?" questions, per member, for 10 minutes. In memory. */
+  const renameAsks = new Map<MemberId, { readonly name: string; readonly at: IsoDateTime }>();
+  const RENAME_CONFIRM_MS = 10 * 60_000;
+
   /** "my name is Sammy" in a member's DM (onboarding on): a new label, same member. */
   async function renameTurn(
     r: Resolved,
@@ -4409,9 +4658,32 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     text: string,
   ): Promise<TurnResult | undefined> {
     if (!onboardingOn || r.lane !== 'dm') return undefined;
-    const name = parseRename(text);
+    // T-170 r3: the answer to "call you Tmrw? yes or no".
+    const asked = renameAsks.get(me.memberId);
+    renameAsks.delete(me.memberId);
+    let confirmed: string | undefined;
+    if (asked !== undefined && parseIso(r.now) - parseIso(asked.at) <= RENAME_CONFIRM_MS) {
+      const yn = yesNo(text);
+      if (yn === 'no') {
+        const b = snapshotAudit(r.group.groupId);
+        return turnOf(
+          r,
+          await send(r, [message(r, OB.renameKeptText(me.displayName))]),
+          'rename:kept',
+          b,
+        );
+      }
+      if (yn === 'yes') confirmed = asked.name;
+    }
+    const name = confirmed ?? parseRename(text);
     if (name === undefined) return undefined;
     const before = snapshotAudit(r.group.groupId);
+    if (confirmed === undefined && renameNeedsConfirm(text) && name !== me.displayName) {
+      const q = message(r, OB.renameConfirmText(name));
+      const sent = await send(r, [q]);
+      if (wentOut(sent, q.id)) renameAsks.set(me.memberId, { name, at: r.now });
+      return turnOf(r, sent, 'rename:confirm', before);
+    }
     const lower = name.toLocaleLowerCase();
     const taken = r.members.some(
       (m) =>
@@ -4547,6 +4819,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const turn =
       (await leaveTurn(r, r.me, text, event.replyToMessageId)) ??
       (await renameTurn(r, r.me, text)) ??
+      (await guardianAnswerTurn(r, r.me, text)) ??
       (await prefsTurn(r, r.me, event, text));
     return turn === undefined ? { r } : { r, turn };
   }
@@ -4818,6 +5091,35 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
   }
 
+  /**
+   * T-170 r3: the DM could answer an open question in more than one group.
+   * Trav asks which, in that DM, and holds the text for 10 minutes; a reply
+   * naming one of the groups replays it there (`routeDmEvent`).
+   */
+  async function askWhichGroup(
+    r: Resolved,
+    event: InboundMessage,
+    before: ReadonlySet<string>,
+  ): Promise<TurnResult> {
+    const groups = r.ambiguous ?? [];
+    const row = stores.group.members.getBySenderId(r.group.groupId, event.sender);
+    if (row === undefined) return silent('route:ambiguous');
+    const question: OutboundMessage = {
+      id: ids.next('msg'),
+      groupId: r.group.groupId,
+      to: { kind: 'member', memberId: row.memberId },
+      text: whichGroupText(groups.map((g) => groupWords(g).toLowerCase())),
+    };
+    const sent = await send(r, [question]);
+    if (wentOut(sent, question.id))
+      whichAsks.set(event.sender, {
+        text: stripInvisible(event.text),
+        groupIds: groups.map((g) => g.groupId),
+        at: r.now,
+      });
+    return turnOf(r, sent, 'route:which_group', before);
+  }
+
   async function handleInbound(event: InboundEvent): Promise<TurnResult> {
     if (!remember(dedupeKey(event))) return silent('duplicate');
     let r: Resolved | undefined;
@@ -4826,6 +5128,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       r = resolve(event);
       if (r === undefined) return silent('unknown_conversation');
       before = snapshotAudit(r.group.groupId);
+      // T-170 r3: a DM that could answer open questions in two groups waits for "which chat?".
+      if (r.lane === 'dm' && event.type === 'message') {
+        whichAsks.delete(event.sender);
+        if (r.ambiguous !== undefined) return await askWhichGroup(r, event, before);
+        if (r.replayText !== undefined) event = { ...event, text: r.replayText };
+      }
+      // A bare tapback can't say which: it answers nothing (never an age step's "yes").
+      if (r.lane === 'dm' && r.ambiguous !== undefined) return silent('route:ambiguous');
       // T-170: roster changes, newcomer setup answers, "@trav leave", renames.
       const pre = await beforeDispatch(r, event);
       if (pre.turn !== undefined) return pre.turn;
@@ -5417,6 +5727,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       } else {
         stateRegistry.evictTrip(target.tripId);
       }
+    },
+    removePendingNewcomer(memberId) {
+      const m = stores.group.members.get(memberId);
+      if (m === undefined || !isOnboardingPending(m)) return false;
+      const group = stores.group.groups.get(m.groupId);
+      if (group === undefined) return false;
+      scheduler.cancel(`onboarding_hello:${memberId}`);
+      removePending(obDeps, group, m, clock.now(), 'delete_my_data');
+      forgetMemberState(memberId);
+      return true;
+    },
+    resolveGroupId(event) {
+      if (event.lane === 'group')
+        return stores.group.groups.getByConversation(event.conversationId)?.groupId;
+      const sender = 'sender' in event ? event.sender : event.participant.handle;
+      return routeDmEvent(event, sender, clock.now())?.group.groupId;
     },
     deliverHeld,
   };

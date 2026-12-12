@@ -286,10 +286,17 @@ function describeSplit(split: SplitSpec, name: (id: MemberId) => string): string
 
 function memberLine(mem: Member, now: IsoDateTime): string {
   const tags: string[] = [sid(mem.role)];
-  if (safety.isMinor(mem, now)) tags.push('under 18');
+  // T-170 r3 (D-055): a minor who told Trav their age in a setup DM is never
+  // tagged, so the model can't name them; family mode is enforced in code.
+  if (safety.isMinor(mem, now) && !selfAttestedMinor(mem, now)) tags.push('under 18');
   // Inactive or with a leave date: not on the trip's headcount (T-143 r1 #7).
   if (!mem.active || mem.leftAt !== undefined) tags.push('left the group');
   return `- ${sanitizeInline(mem.displayName, 60)} (${sid(mem.memberId)}) · ${tags.join(' · ')}`;
+}
+
+/** T-170 r3 (D-055): a minor whose age came from their own setup DM; Trav names them to nobody. */
+function selfAttestedMinor(mem: Member, now: IsoDateTime): boolean {
+  return mem.ageSelfAttested === true && safety.isMinor(mem, now);
 }
 
 function extrasOf(ctx: GroupContext): Readonly<Record<string, unknown>> {
@@ -323,6 +330,8 @@ export function renderGroupPrompt(
   const names_ = (ids: readonly MemberId[]): string =>
     ids.length === 0 ? 'nobody' : ids.map(name).join(', ');
   const when = (iso: IsoDateTime): string => formatTime(iso, tz, ctx.now);
+  // T-170 r3 (D-055): any self-attested minor ⇒ the no-name family wording.
+  const unnamedMinor = ctx.members.some((x) => selfAttestedMinor(x, ctx.now));
 
   const rules: string[] = [
     `you are in the group chat "${sanitizeInline(ctx.group.name, 80)}". the context below is everything you know about this group right now.`,
@@ -332,9 +341,11 @@ export function renderGroupPrompt(
       : 'you can propose bookings, but a member has to confirm before anything is bought. never say money moved unless a receipt in the context says so.',
     "members' cards, emails, receipts and private notes are not in this context. never ask anyone to paste card numbers, passwords or codes into the group.",
     ...(groupLane ? [GROUP_PENDING_RULE] : []),
-    ctx.familyMode
-      ? 'family mode is on: someone in this group is under 18. no nightlife, bars, clubs or alcohol suggestions that include them. say "all-ages", and never name nightlife, bars, clubs or alcohol in this chat, even to say no: offer the all-ages option, and if adults want something later, "i\'ll keep <name> off that plan". a notch warmer, less slang.'
-      : 'family mode is off.',
+    ctx.familyMode && unnamedMinor
+      ? 'family mode is on: someone in this group is under 18, and you never say or guess who. no nightlife, bars, clubs or alcohol suggestions for the group. say "all-ages", and never name nightlife, bars, clubs or alcohol in this chat, even to say no: offer the all-ages option, and if adults want something later, "i\'ll keep that plan to just them". a notch warmer, less slang.'
+      : ctx.familyMode
+        ? 'family mode is on: someone in this group is under 18. no nightlife, bars, clubs or alcohol suggestions that include them. say "all-ages", and never name nightlife, bars, clubs or alcohol in this chat, even to say no: offer the all-ages option, and if adults want something later, "i\'ll keep <name> off that plan". a notch warmer, less slang.'
+        : 'family mode is off.',
     ctx.roastMode
       ? "roast mode is on, but roast lines come from code, never from you, and only about members who said '@trav roast me'. your own humor stays the usual: dry, about the group or the situation, never one person."
       : 'roast mode is off: no roasts or teasing.',
@@ -398,10 +409,19 @@ export function renderGroupPrompt(
       'money: family tab, one pot, nobody owes anybody and there is nothing to settle',
     );
   } else if ((ctx.balancesWaitingOn?.length ?? 0) > 0) {
-    // T-065 review #3: never let the model say nobody owes anything
+    // T-065 review #3: never let the model say nobody owes anything.
+    // T-170 r3 (D-055): a self-attested minor is never named or explained here.
+    const waiting = ctx.balancesWaitingOn ?? [];
+    const quiet = waiting.filter((id) => {
+      const mem = ctx.members.find((x) => x.memberId === id);
+      return mem === undefined || mem.ageSelfAttested === true;
+    });
+    const named = waiting.filter((id) => !quiet.includes(id));
     lines.push(
       '',
-      `money: settle-up is waiting on who covers ${names_(ctx.balancesWaitingOn ?? [])} (under 18, no guardian set); ask before settling, never say nobody owes anything`,
+      named.length > 0
+        ? `money: settle-up is waiting on who covers ${names_(named)} (under 18, no guardian set)${quiet.length > 0 ? ', and on one more share a lead was asked about in a DM' : ''}; ask before settling, never say nobody owes anything`
+        : "money: settle-up is waiting on one share; a lead was asked in a DM; don't name anyone or say why. never say nobody owes anything",
     );
   } else if (ctx.balances.length > 0) {
     lines.push(

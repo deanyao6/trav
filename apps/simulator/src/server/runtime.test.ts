@@ -27,10 +27,14 @@ const AGENT_REST: Pick<
   | 'pendingCards'
   | 'announceFamilyMode'
   | 'forgetRuntimeState'
+  | 'removePendingNewcomer'
+  | 'resolveGroupId'
   | 'deliverHeld'
 > = {
   announceFamilyMode: () => Promise.resolve([]),
   forgetRuntimeState: () => undefined,
+  removePendingNewcomer: () => false,
+  resolveGroupId: () => undefined,
   deliverHeld: () => Promise.resolve([]),
   intakeDocument: () => Promise.reject(new Error('not used by the simulator backend')),
   importCardTransactions: () => Promise.reject(new Error('not used by the simulator backend')),
@@ -518,7 +522,12 @@ describe('agent backend', () => {
 
   it('seed: the demo-state-1 lines go through the runtime (Trav stays quiet) and the clock lands on the demo start', async () => {
     const { seen, create } = fakeRuntime();
-    const backend = await selectBackend({ choice: 'agent', offline: true, seed: true, createTravRuntime: create });
+    const backend = await selectBackend({
+      choice: 'agent',
+      offline: true,
+      seed: true,
+      createTravRuntime: create,
+    });
     const bcn = backend.state().groups.find((g) => g.group.groupId === 'grp_barcelona')!;
     const texts = bcn.thread.flatMap((e) => (e.kind === 'message' ? [e.text] : []));
     expect(texts).toHaveLength(7);

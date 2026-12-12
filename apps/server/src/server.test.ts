@@ -783,6 +783,30 @@ describe('T-188: who the server answers', () => {
     ).toBe(true);
   }, 30_000);
 
+  it('T-170 r3 #5: a newcomer still in setup says "delete my data": the reply reaches them, then the row and the setup DM are gone for good', async () => {
+    const w = world();
+    const server = boot(w, 'a', { demo: false, groups: [PROVISIONED] });
+    const mock = w.mock!;
+    const deliver = async (hook: Promise<SignedWebhook>): Promise<void> => {
+      await (
+        await server.relay.handleWebhook(await hook)
+      ).delivered;
+      await server.idle();
+    };
+    await deliver(groupLine(mock, NEWCOMER, 'hey all'));
+    expect(mock.sends()).toHaveLength(1);
+    await deliver(dmLine(mock, NEWCOMER, 'delete my data'));
+    expect(mock.sends()).toHaveLength(2);
+    expect(mock.sends()[1]!.chat).toEqual({ kind: 'dm', address: NEWCOMER });
+    expect(server.stores.group.members.getBySenderId('grp_test', NEWCOMER)).toBeUndefined();
+    expect(server.runtime.scheduler.list().filter((j) => j.kind === 'onboarding_hello')).toEqual(
+      [],
+    );
+    // A DM later is from no one Trav knows: no second setup DM.
+    await deliver(dmLine(mock, NEWCOMER, 'hello?'));
+    expect(mock.sends()).toHaveLength(2);
+  }, 30_000);
+
   it("a pending newcomer's address resolves only for their own row; another member's address never does", async () => {
     const w = world();
     const server = boot(w, 'a', { demo: false, groups: [PROVISIONED] });

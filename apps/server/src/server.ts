@@ -319,16 +319,11 @@ export function createTravServer(options: TravServerOptions): TravServer {
   };
 
   // ---- inbound
+  // T-170 r3 #6: the agent's own resolver (DMs by `onboarding/route.ts`), so
+  // STOP, START and "delete my data" answer in the group the agent would.
   function groupFor(event: InboundEvent): Group | undefined {
-    if (event.lane === 'group') return stores.group.groups.getByConversation(event.conversationId);
-    const sender = senderOf(event);
-    const groups = stores.group.groups
-      .list()
-      .filter((g) => stores.group.members.getBySenderId(g.groupId, sender) !== undefined);
-    return (
-      groups.find((g) => stores.group.trips.current(g.groupId, clock.now()) !== undefined) ??
-      groups[0]
-    );
+    const groupId = runtime.agent.resolveGroupId(relayState.remap(event));
+    return groupId === undefined ? undefined : stores.group.groups.get(groupId);
   }
 
   async function saveRoster(conversationId: string): Promise<void> {
@@ -448,6 +443,10 @@ export function createTravServer(options: TravServerOptions): TravServer {
             : ALREADY_DELETED_TEXT,
       );
     }
+    // T-170 r3 #5: a newcomer still in setup goes entirely (row and queued
+    // setup DM), after the reply so it still reaches them. Next time they
+    // speak in the group they're new again, as after leaving the chat.
+    for (const m of rows) runtime.agent.removePendingNewcomer(m.memberId);
   }
 
   async function processInbound(event: InboundEvent): Promise<void> {
