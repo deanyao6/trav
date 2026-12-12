@@ -50,6 +50,10 @@ export type AuditEventType =
   | 'payment_profile.updated'
   /** T-166: Trav asked a member once, in DM, which payment apps they use (owner-visible). */
   | 'payment_profile.asked'
+  /** T-230: Trav asked a member once, in DM, what they like on a trip (owner-visible; ids only). */
+  | 'preferences.asked'
+  /** T-230: a member's trip preferences were answered, set, edited, skipped or cleared (owner-visible; never the words). */
+  | 'preferences.updated'
   | 'private.item_ingested'
   | 'private.item_promoted'
   | 'private.item_dismissed'

@@ -23,6 +23,7 @@ import {
   readSetup,
 } from './flow.js';
 import * as T from './text.js';
+import * as PT from '../prefs/text.js';
 import * as SETTINGS_T from '../settings/text.js';
 
 const G = BARCELONA.groupId;
@@ -165,10 +166,15 @@ describe('T-170 unknown handle', () => {
       ageSelfAttested: true,
     });
     expect(done.onboarding).toBeUndefined();
-    expect(msgs(age).map((m) => m.text)).toEqual([T.doneWithAppsAskText('Sam')]);
-    expect(h.runtime.stores.private.getPaymentProfile(done.memberId)?.askedAt).toBeDefined();
+    // T-230: the last setup DM asks what they like on a trip; the apps ask follows the answer.
+    expect(msgs(age).map((m) => m.text)).toEqual([PT.newcomerPrefsAskText('Sam')]);
+    expect(h.runtime.stores.private.getPaymentProfile(done.memberId)).toBeUndefined();
     expect(h.runtime.stores.private.listRuntimeState(done.memberId, ONBOARDING_NS)).toEqual([]);
     expect(roastBlock(h)).toBeNull();
+    const likes = await h.dm(PHONE, 'old streets, seafood and views. no clubs');
+    expect(likes.note).toBe('prefs:answered');
+    expect(msgs(likes).map((m) => m.text)).toEqual([PT.savedThenAppsText()]);
+    expect(h.runtime.stores.private.getPaymentProfile(done.memberId)?.askedAt).toBeDefined();
 
     // The apps answer goes through T-166's profile flow like anyone's.
     const apps = await h.dm(PHONE, "venmo and zelle, venmo's my fave");
@@ -637,7 +643,11 @@ describe('T-170 r2 #1: a member of one Trav group being set up in another', () =
       namespace: ONBOARDING_NS,
       groupId: other.groupId,
       key: 'setup',
-      value: { step: 'name', createdAt: '2026-03-14T20:00:00+01:00', dmAt: '2026-03-14T20:00:00+01:00' },
+      value: {
+        step: 'name',
+        createdAt: '2026-03-14T20:00:00+01:00',
+        dmAt: '2026-03-14T20:00:00+01:00',
+      },
     });
     // The newer one, in Barcelona.
     await alreadyInChat(h, PHONE);
@@ -669,7 +679,9 @@ describe('T-170 r2 #2: a self-attested minor and settle-up', () => {
     const out = msgs(settle);
     const group = out.filter((m) => m.to.kind === 'group');
     const dms = out.filter((m) => m.to.kind === 'member');
-    expect(group.map((m) => m.text)).toEqual(["can't settle up yet, i sent Dean one question first"]);
+    expect(group.map((m) => m.text)).toEqual([
+      "can't settle up yet, i sent Dean one question first",
+    ]);
     expect(dms.map((m) => [m.to, m.text])).toEqual([
       [
         { kind: 'member', memberId: 'mem_dean' },
@@ -685,7 +697,9 @@ describe('T-170 r2 #2: a self-attested minor and settle-up', () => {
     await alreadyInChat(h, PHONE);
     await setUp(h, PHONE, 'Sam', 'no');
     const ask = await h.say('h_dean', '@trav find us a club tonight?');
-    const lines = msgs(ask).filter((m) => m.to.kind === 'group').map((m) => m.text);
+    const lines = msgs(ask)
+      .filter((m) => m.to.kind === 'group')
+      .map((m) => m.text);
     expect(lines.join('\n')).toContain(SETTINGS_T.KEEP_ADULT_PLAN_APART_TEXT);
     expect(travGroupLines(h).join('\n')).not.toMatch(/Sam/);
   });
