@@ -49,6 +49,10 @@ import {
   IDEAS_OFF_TEXT,
   MORNING_TIME_LEAD_TEXT,
   MORNING_TIME_RANGE_TEXT,
+  parseMorningCommand,
+  QUIET_ALREADY_ON_TEXT,
+  QUIET_OFF_IDEAS_TEXT,
+  QUIET_ON_TEXT,
 } from './morningCommand.js';
 import { MORNING_IDEAS_PROMPT_ID, MORNING_SENT_NS } from './morningIdeas.js';
 import type { TripJournalReader } from './morningIdeas.js';
@@ -857,6 +861,66 @@ describe('quiet mode and the bookings switch', () => {
     const g = l.stores.group.groups.get(G)!;
     l.stores.group.groups.update({ ...g, settings: { ...g.settings, quietMode: true } });
     expect((await l.morning(at(DAY1, '10:00'))).texts).toEqual([]);
+  });
+
+  it('T-236 S2: "@trav quieter" from any member is a rules command: one line, the recap stays, the ideas go', async () => {
+    const l = lisbon({ now: at(DAY1, '12:00') });
+    const on = await l.say('h_dad', '@trav quieter');
+    expect(on.modelSources).toEqual([]);
+    expect(groupTexts(on)).toEqual([QUIET_ON_TEXT]);
+    expect(l.stores.group.groups.get(G)!.settings.quietMode).toBe(true);
+    expect(groupTexts(await l.say('h_dean', '@trav quiet mode on'))).toEqual([
+      QUIET_ALREADY_ON_TEXT,
+    ]);
+    l.clock.set(at(DAY1, '21:00'));
+    await l.say('h_dean', '@trav i paid €84 for dinner, split with everyone');
+    const quiet = await l.morning(at(DAY2, '10:00'));
+    expect(quiet.texts).toHaveLength(1);
+    expect(quiet.texts[0]).not.toContain('ideas for today');
+    expect(quiet.texts[0]).toMatch(/€84|€42/u);
+    const off = await l.say('h_dad', '@trav quiet mode off');
+    expect(groupTexts(off)).toEqual([QUIET_OFF_IDEAS_TEXT]);
+    expect(l.stores.group.groups.get(G)!.settings.quietMode).toBe(false);
+    const changes = l.stores.group.audit
+      .listByGroup(G)
+      .filter((e) => e.type === 'settings.changed' && e.payload['setting'] === 'quietMode');
+    expect(changes).toHaveLength(2);
+  });
+
+  it('T-236 S2: every quiet phrasing parses; chatter about being quiet does not', () => {
+    for (const t of [
+      '@trav quieter',
+      '@trav be quieter',
+      '@trav be quieter please',
+      '@trav a bit quieter',
+      '@trav less chatty',
+      '@trav be less chatty',
+      '@trav quiet mode',
+      '@trav quiet mode on',
+      'trav, turn on quiet mode',
+    ]) {
+      expect(parseMorningCommand(t), t).toEqual({ kind: 'quiet', on: true });
+    }
+    for (const t of [
+      '@trav quiet mode off',
+      '@trav turn off quiet mode',
+      '@trav turn quiet mode off',
+    ]) {
+      expect(parseMorningCommand(t), t).toEqual({ kind: 'quiet', on: false });
+    }
+    for (const t of [
+      '@trav the bar was quieter tonight',
+      '@trav can you find somewhere quieter for dinner',
+      '@trav dad is less chatty today',
+    ]) {
+      expect(parseMorningCommand(t), t).toBeUndefined();
+    }
+  });
+
+  it('T-236 S2: unaddressed "quieter" changes nothing', async () => {
+    const l = lisbon({ now: at(DAY1, '12:00') });
+    expect(groupTexts(await l.say('h_dad', 'quieter'))).toEqual([]);
+    expect(l.stores.group.groups.get(G)!.settings.quietMode).toBe(false);
   });
 
   it('with bookings off the ideas read the same: ideas, never a booking', async () => {

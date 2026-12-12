@@ -12,7 +12,7 @@
  * their words. Family mode leaves bar items out (SAFETY §2.7).
  */
 import type { IsoDate, IsoDateTime, MemberId, TimeOfDay, TimeZone } from '@trav/core';
-import { daysBetween, journal } from '@trav/core';
+import { daysBetween, formatDate, journal } from '@trav/core';
 import type { JournalItem } from './index.js';
 
 export type JournalAsk =
@@ -228,7 +228,10 @@ function whenText(date: IsoDate, today: IsoDate, evening: boolean): string {
   if (d === 0) return evening ? 'tonight' : 'today';
   if (d === 1) return evening ? 'last night' : 'yesterday';
   if (d === -1) return 'tomorrow';
-  return `on ${journal.weekdayName(date).slice(0, 3)}`;
+  // T-236 (QA C3): "on sunday" within the week, never "on sun"; further off,
+  // the VOICE §3.9 date ("on sun dec 6").
+  if (Math.abs(d) < 7) return `on ${journal.weekdayName(date)}`;
+  return `on ${formatDate(`${date}T12:00:00Z`, 'UTC')}`;
 }
 
 const MAX_ITEMS = 6;

@@ -3665,19 +3665,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // a roster change re-prices any pending proposal through the approval
     // handler (T-030, `roster/turn.ts`). "Henry's in" here is attendance, not
     // Henry's approval: nothing is granted, the re-proposal needs a fresh 👍.
-    if (
-      mention.addressed &&
-      mention.reason !== 'thanks' &&
-      r.trip !== null &&
-      canRequest(r.identity)
-    ) {
+    /** The rules' roster read; `changes` false keeps only the model-first fast paths. */
+    const rosterRules = (trip: Trip, changes: boolean): RosterTurn | undefined => {
       const wantCount = rosterFollowUpCount(text);
-      // T-227 r2 #5: "can i get one too" asks for a ticket. With bookings off
-      // it gets the honest line, never a roster write that reads as a booking.
-      if (!bookingsOn && parseTicketForMe(text) !== undefined) {
-        recordInbound();
-        return bookingsOffTurn(r, BOOKINGS_OFF_TEXT, 'bookings_off:ask');
-      }
       for (const [i, candidate] of rosterTexts(text).entries()) {
         // T-183: model-first keeps the read-only roll call ("who's in
         // tonight?") as a fast path; a change to the roster is the model's
@@ -3686,7 +3676,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // path as well. It is one person's ticket by its grammar, and a model
         // read of it as a booking ask once priced the whole group (A9).
         if (
-          modelFirst &&
+          !changes &&
           detectRollCall(candidate) === undefined &&
           parseTicketForMe(candidate) === undefined
         )
@@ -3696,7 +3686,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // drops the 7 and the whole message goes to the model (T-066).
         const roster = handleRosterMessage({
           group: stores.group,
-          trip: r.trip,
+          trip,
           members: r.members,
           me,
           text: candidate,
@@ -3708,10 +3698,26 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           isKnownPlace: (hint) => isKnownPlace(bundledVenueIndex(), hint),
           ...(bookingsOn ? {} : { bookings: false }),
         });
-        if (roster !== undefined) {
-          recordInbound();
-          return rosterTurn(r, roster, event, me);
-        }
+        if (roster !== undefined) return roster;
+      }
+      return undefined;
+    };
+    if (
+      mention.addressed &&
+      mention.reason !== 'thanks' &&
+      r.trip !== null &&
+      canRequest(r.identity)
+    ) {
+      // T-227 r2 #5: "can i get one too" asks for a ticket. With bookings off
+      // it gets the honest line, never a roster write that reads as a booking.
+      if (!bookingsOn && parseTicketForMe(text) !== undefined) {
+        recordInbound();
+        return bookingsOffTurn(r, BOOKINGS_OFF_TEXT, 'bookings_off:ask');
+      }
+      const roster = rosterRules(r.trip, !modelFirst);
+      if (roster !== undefined) {
+        recordInbound();
+        return rosterTurn(r, roster, event, me);
       }
     }
 
@@ -4042,8 +4048,35 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (answered !== undefined) return withResumed(answered);
       const read = await interpretTurn(r, event, text, me, boundProposalId);
       if (read.turn !== undefined) return withResumed(read.turn);
-      const chat = await modelTurn(r, event, text, mention.reason);
-      return withResumed({ ...chat, modelSources: [...read.sources, ...chat.modelSources] });
+      if (read.modelOut === undefined) {
+        const chat = await modelTurn(r, event, text, mention.reason);
+        return withResumed({ ...chat, modelSources: [...read.sources, ...chat.modelSources] });
+      }
+      // T-236 (S4): the model could not read it (budget out, a refused key,
+      // the API down, a timeout). Nothing was written yet, so the rules read
+      // it exactly as offline: attendance, a journal question, then the
+      // expense parser below. Only a turn that truly needs the model is left,
+      // and it gets the same honest line as before (once per lane for the
+      // budget and a refused key), with no second call to a model that just failed.
+      if (r.trip !== null && canRequest(r.identity)) {
+        const roster = rosterRules(r.trip, true);
+        if (roster !== undefined) return withResumed(await rosterTurn(r, roster, event, me));
+        const journalLine = journalTurnText(r, text, true);
+        if (journalLine !== undefined) {
+          const sent = await send(r, [message(r, journalLine.text)]);
+          return withResumed({
+            outbound: sent,
+            toolCalls: [],
+            auditEventIds: [],
+            silent: sent.length === 0,
+            modelSources: [],
+            note: journalLine.note,
+          });
+        }
+      }
+      const expense = await expenseTurn(false);
+      if (expense !== undefined) return withResumed(expense);
+      throw read.modelOut;
     }
     const expense = await expenseTurn(false);
     if (expense !== undefined) return withResumed(expense);
@@ -4108,6 +4141,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   function journalTurnText(
     r: Resolved,
     text: string,
+    /** T-236 (S4): the live model is out, so the rules answer the question as offline. */
+    modelOut = false,
   ): { readonly text: string; readonly note: string } | undefined {
     const trip = r.trip;
     if (trip === null) return undefined;
@@ -4119,7 +4154,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         note: out.places.length > 0 ? 'journal:forgot' : 'journal:forget_none',
       };
     }
-    if (model.mode === 'live') return undefined;
+    if (model.mode === 'live' && !modelOut) return undefined;
     const ask = parseJournalAsk(text);
     if (ask === undefined) return undefined;
     const items = withoutUnnamed(
@@ -4294,6 +4329,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     readonly turn?: TurnResult;
     readonly sources: ResponseSource[];
     readonly note?: string;
+    /** T-236 (S4): the read itself failed (no model); nothing was written. */
+    readonly modelOut?: unknown;
   }> {
     if (r.trip === null || !canRequest(r.identity)) return { sources: [] };
     // A whole-message forward is someone else's words, never the forwarder's
@@ -4328,18 +4365,25 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const plans = upcomingActivities(stores.group.trips.listActivities(trip.tripId), r.now).map(
       (a) => a.name,
     );
-    const res = await interpreter.interpret({
-      me,
-      members: r.members,
-      ctx: {
-        senderMemberId: ectx.senderMemberId,
-        members: ectx.members,
-        tripCurrency: ectx.tripCurrency,
-      },
-      text,
-      plans,
-      openCard: openCards.length > 0,
-    });
+    let res: Awaited<ReturnType<typeof interpreter.interpret>>;
+    try {
+      res = await interpreter.interpret({
+        me,
+        members: r.members,
+        ctx: {
+          senderMemberId: ectx.senderMemberId,
+          members: ectx.members,
+          tripCurrency: ectx.tripCurrency,
+        },
+        text,
+        plans,
+        openCard: openCards.length > 0,
+      });
+    } catch (e) {
+      // T-236 (S4): one read-only call with no side effects failed for any
+      // reason (budget, key, API down, timeout): the caller falls back to the rules.
+      return { sources: [], note: 'interpret:model_out', modelOut: e };
+    }
     const sources: ResponseSource[] = [res.source];
     const it = res.interpretation;
     if (it.kind === 'expense' || it.kind === 'keep_off_tab') {

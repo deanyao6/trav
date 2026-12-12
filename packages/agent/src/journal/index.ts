@@ -127,14 +127,58 @@ export function journalView(
 ): JournalItem[] {
   const trip = store.trips.get(tripId);
   if (trip === undefined) return [];
-  return journal.buildJournal({
-    entries: store.journal.listByTrip(tripId),
-    expenses: store.expenses.listByTrip(tripId),
-    members: store.members.listByGroup(trip.groupId),
-    timeZone: trip.timeZone,
-    destination: destinationOf(trip),
-    ...(opts?.now !== undefined ? { now: opts.now } : {}),
-  });
+  return journal
+    .buildJournal({
+      entries: store.journal.listByTrip(tripId),
+      expenses: store.expenses.listByTrip(tripId),
+      members: store.members.listByGroup(trip.groupId),
+      timeZone: trip.timeZone,
+      destination: destinationOf(trip),
+      ...(opts?.now !== undefined ? { now: opts.now } : {}),
+    })
+    .map((i) => {
+      const place = displayPlace(i.place);
+      return place === i.place ? i : { ...i, place };
+    });
+}
+
+/** Lowercase joining words that stay lowercase inside a name ("Tasca do Chico", "Time Out Market"). */
+const NAME_PARTICLES = new Set([
+  'a',
+  'and',
+  'at',
+  'da',
+  'das',
+  'de',
+  'del',
+  'des',
+  'di',
+  'do',
+  'dos',
+  'du',
+  'e',
+  'el',
+  'la',
+  'le',
+  'les',
+  'of',
+  'on',
+  'the',
+  'y',
+]);
+
+/**
+ * T-236 (QA C4): a place typed all in lowercase ("ramiro", "tile museum") is
+ * shown with each word capitalised ("Ramiro", "Tile Museum"); joining words
+ * after the first stay lowercase. A name with any capital already ("Tasca Ti
+ * Ze", "LX Factory", "iPhone bar") is shown as written. Display only: the
+ * stored row and every match (`journal.samePlace`) are unchanged.
+ */
+export function displayPlace(place: string): string {
+  if (place !== place.toLowerCase()) return place;
+  return place.replace(/\p{L}[\p{L}\p{M}'’-]*/gu, (word, offset: number) =>
+    offset > 0 && NAME_PARTICLES.has(word) ? word : word.charAt(0).toUpperCase() + word.slice(1),
+  );
 }
 
 export function visitedPlaces(

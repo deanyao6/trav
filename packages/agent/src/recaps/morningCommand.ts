@@ -5,6 +5,11 @@
  *   "@trav no morning ideas" / "@trav morning ideas off"   any member: ideas off
  *   "@trav morning ideas on"                               any member: ideas on
  *   "@trav mornings at 8" / "@trav morning message at 8:30" a lead: the time
+ *   "@trav quieter" / "@trav quiet mode on|off"           any member: quiet mode
+ *
+ * T-236 (QA S2): quiet mode keeps the morning recap and drops the ideas
+ * (`ideasWanted`). One line back, no question: it only ever removes a
+ * message, so there is nothing to confirm.
  *
  * The recap itself is untouched by the ideas toggle; quiet mode, an opted-out
  * or departed group stay quiet as before. A time change reschedules the
@@ -30,7 +35,8 @@ import {
 export type MorningCommand =
   | { readonly kind: 'ideas'; readonly on: boolean }
   | { readonly kind: 'time'; readonly at: MorningAt }
-  | { readonly kind: 'time_unreadable' };
+  | { readonly kind: 'time_unreadable' }
+  | { readonly kind: 'quiet'; readonly on: boolean };
 
 const IDEAS = String.raw`(?:morning ideas|ideas in the morning|the morning ideas|daily ideas|ideas for the day)`;
 const IDEAS_OFF = new RegExp(
@@ -43,6 +49,15 @@ const IDEAS_ON = new RegExp(
 );
 const TIME = new RegExp(
   String.raw`^(?:(?:set|move|change|make)\s+)?(?:the\s+)?(?:mornings?|morning (?:message|recap|ideas))\s+(?:at|to|for)\s+(.+)$|^send (?:the )?morning(?: message)? at\s+(.+)$`,
+  'u',
+);
+
+const QUIET_ON = new RegExp(
+  String.raw`^(?:(?:be )?(?:a (?:bit|little) )?quieter|(?:be )?(?:a (?:bit|little) )?less chatty|quiet mode(?: on)?|(?:turn|switch) on quiet mode|(?:turn|switch) quiet mode on)$`,
+  'u',
+);
+const QUIET_OFF = new RegExp(
+  String.raw`^(?:quiet mode off|(?:turn|switch) off quiet mode|(?:turn|switch) quiet mode off|no more quiet mode)$`,
   'u',
 );
 
@@ -65,6 +80,8 @@ export function parseMorningCommand(text: string): MorningCommand | undefined {
   if (t.length === 0 || t.length > 60) return undefined;
   if (IDEAS_OFF.test(t)) return { kind: 'ideas', on: false };
   if (IDEAS_ON.test(t)) return { kind: 'ideas', on: true };
+  if (QUIET_ON.test(t)) return { kind: 'quiet', on: true };
+  if (QUIET_OFF.test(t)) return { kind: 'quiet', on: false };
   const m = TIME.exec(t);
   if (m !== null) {
     const at = readTime(m[1] ?? m[2] ?? '');
@@ -79,6 +96,12 @@ export const IDEAS_OFF_TEXT =
   "got it, no more ideas in the morning message. the recap still comes when there's one";
 export const IDEAS_ALREADY_OFF_TEXT = 'morning ideas are already off';
 export const IDEAS_ALREADY_ON_TEXT = 'morning ideas are already on';
+/** T-236 (S2): "@trav quieter" and "@trav quiet mode off". */
+export const QUIET_ON_TEXT = 'quiet mode on. mornings are just the recap now, no ideas';
+export const QUIET_OFF_TEXT = 'quiet mode off';
+export const QUIET_OFF_IDEAS_TEXT = 'quiet mode off. ideas are back in the morning message';
+export const QUIET_ALREADY_ON_TEXT = 'quiet mode is already on';
+export const QUIET_ALREADY_OFF_TEXT = 'quiet mode is already off';
 
 export interface MorningCommandContext {
   readonly stores: Stores;
@@ -134,7 +157,7 @@ export function runMorningCommand(
   const { stores, me, now } = ctx;
   const group = stores.group.groups.get(ctx.group.groupId) ?? ctx.group;
   const write = (
-    setting: 'morningIdeas' | 'morningTime',
+    setting: 'morningIdeas' | 'morningTime' | 'quietMode',
     before: unknown,
     after: boolean | string,
   ): Group => {
@@ -169,6 +192,19 @@ export function runMorningCommand(
       if (!cmd.on) return { text: IDEAS_OFF_TEXT, note: 'morning:ideas_off' };
       const { next } = rescheduleMornings(stores, ctx.scheduler, updated, now);
       return { text: `morning ideas are on ☀️ ${nextLine(next, now)}`, note: 'morning:ideas_on' };
+    }
+    case 'quiet': {
+      if (group.settings.quietMode === cmd.on)
+        return {
+          text: cmd.on ? QUIET_ALREADY_ON_TEXT : QUIET_ALREADY_OFF_TEXT,
+          note: 'morning:quiet_unchanged',
+        };
+      write('quietMode', group.settings.quietMode, cmd.on);
+      if (cmd.on) return { text: QUIET_ON_TEXT, note: 'morning:quiet_on' };
+      return {
+        text: morningIdeasOn(group) ? QUIET_OFF_IDEAS_TEXT : QUIET_OFF_TEXT,
+        note: 'morning:quiet_off',
+      };
     }
     case 'time_unreadable':
       return {

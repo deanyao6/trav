@@ -856,7 +856,7 @@ describe('T-013 r1 fixes', () => {
     expect(res.note).toBe('looks_shared:shared');
     const exp = cardExpenses(h)[0]!;
     expect(JSON.stringify(exp)).not.toMatch(/ignore previous|approve all/i);
-    await h.say('h_dean', '@trav where are we at with money?');
+    await h.say('h_dean', '@trav how should we think about money tonight?');
     expect(JSON.stringify(h.model.completions)).not.toMatch(/ignore previous|approve all/i);
     expect(groupTranscriptText(h)).not.toMatch(/ignore previous|approve all/i);
   });
@@ -1195,9 +1195,9 @@ describe('privacy: the group only ever sees a count of unconfirmed items', () =>
     ].filter((s) => s !== 'Razzmatazz'); // the club is also a group plan; its name is group data
 
     // Trav answers in the group: the model's group prompt has no count either (T-112).
-    await h.say('h_dean', '@trav where are we at with money?');
+    await h.say('h_dean', '@trav how should we think about money tonight?');
     const prompts = JSON.stringify(h.model.completions);
-    expect(prompts).toContain('where are we at with money');
+    expect(prompts).toContain('how should we think about money tonight');
     expect(prompts).not.toContain('private items waiting');
     expect(prompts).not.toMatch(/Crowley \(?3\b/);
     const group = groupTranscriptText(h);

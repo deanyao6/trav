@@ -652,7 +652,8 @@ describe('rule-made refusals', () => {
     }
     expect(h.model.completions.length).toBe(before);
     // A model turn in the group: its prompt carries nobody's pending count (C2-style scan).
-    await h.say('h_piotr', '@trav where are we at with money?');
+    // (T-236: "where are we at with money" is a rules balance ask now)
+    await h.say('h_piotr', '@trav any thoughts on money for tonight?');
     const names = BARCELONA.members.map((m) => m.name);
     const groupPrompts = h.model.completions.slice(before).map((c) => c.system);
     expect(groupPrompts.length).toBeGreaterThan(0);

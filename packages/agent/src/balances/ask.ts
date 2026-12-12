@@ -55,10 +55,27 @@ const TAB: readonly RegExp[] = [
   // how much have we spent (so far) / how much did we spend
   /^how much (?:have we|has everyone|has the group|did we) (?:spent|spend)(?: (?:so far|in total|total|on this trip|on the trip))?(?: (?:so far))?$/,
   /^how much(?: have| has)? (?:we|everyone|the group) spent(?: (?:so far|in total))?$/,
-  // what's the tab / the running tab / balances. Never "the total" or "the
-  // damage": next to a proposal or a receipt that is the booking's price.
+  // what's the tab / the running tab / balances
   /^what(?:'s| is) the (?:running )?(?:tab|balance|balances)(?: (?:so far|right now|now|at|looking like))?$/,
   /^(?:show (?:me |us )?)?(?:the )?(?:running tab|balances|tab so far)$/,
+  // T-236 (QA S3): the ways people actually ask for the running total. "the
+  // total" and "the damage" next to a proposal or a receipt card are that
+  // booking's price: the loop's `aboutBooking` check keeps those for the model.
+  // how much so far / how much in total
+  /^how much (?:so far|in total|total|altogether)(?: (?:so far))?$/,
+  // total so far / what's the total (so far) / the total
+  /^(?:what(?:'s| is|s) )?(?:the |our )?total(?: (?:so far|spent|spend|right now|now))?$/,
+  // what's the damage (so far)
+  /^what(?:'s| is|s) the damage(?: (?:so far|now|right now))?$/,
+  // spend so far / spending so far / our spend so far
+  /^(?:the |our |total )?(?:spend|spending|spent) so far$/,
+  // where are we at (money wise)
+  /^where are we at(?: (?:money wise|moneywise|on money|on the tab|with (?:the )?(?:money|budget|tab|spending)))?$/,
+  // how are we doing on budget / how're we doing with the money
+  /^how(?:'re| are) we doing (?:on|with) (?:the |our )?(?:budget|money|spending)$/,
+  // how much is left / how much budget is left / how much is left in the budget
+  /^how much(?: money| budget)?(?: is|'s)? left(?: (?:in|of|on) (?:the |our )?budget)?$/,
+  /^how much (?:of )?(?:the |our )?budget(?: is|'s)? left$/,
 ];
 
 /**

@@ -255,10 +255,13 @@ function splitStyleCommand(t: string): SettingsCommand | undefined {
   return undefined;
 }
 
-/** "budget 1500", "set the budget to €1,500", "our budget is 1500", "budget 100 a day", "daily budget 100", "budget off", "budget". */
+/**
+ * "budget 1500", "set the budget to €1,500", "our budget is 1500", "budget 100 a day", "daily budget 100", "budget off", "budget".
+ * T-236 (S3): "how are we doing on budget" is a balance ask (`balances/ask.ts`), so it gets the whole pot, not this line alone.
+ */
 function budgetCommand(t: string): SettingsCommand | undefined {
   if (
-    /^(?:the |our |trip )?budget$|^(?:what'?s|what is|how'?s|how is) (?:the |our )?(?:trip )?budget(?: looking| doing)?$|^how are we doing (?:on|with) (?:the |our )?budget$/u.test(
+    /^(?:the |our |trip )?budget$|^(?:what'?s|what is|how'?s|how is) (?:the |our )?(?:trip )?budget(?: looking| doing)?$/u.test(
       t,
     )
   ) {

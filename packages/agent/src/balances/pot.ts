@@ -130,8 +130,10 @@ export function potBudgetLine(
   if (b.perDayLeft === undefined || s.daysLeft <= 0) return left;
   // A one-day trip has no "last" day and no pace to speak of (T-226 r3 #4).
   if (s.tripDays === 1) return `${left} for the day`;
-  const days = s.daysLeft === 1 ? 'the last day' : `${String(s.daysLeft)} days`;
-  return `${left}, about ${formatMoney(b.perDayLeft)} a day for ${days}`;
+  // T-236 (QA C2): the last day has no pace, only what's left ("€792.50 of the
+  // €1,000 budget left for today", never "about €792 a day for the last day").
+  if (s.daysLeft === 1) return `${left} for today`;
+  return `${left}, about ${formatMoney(b.perDayLeft)} a day for ${String(s.daysLeft)} days`;
 }
 
 /**

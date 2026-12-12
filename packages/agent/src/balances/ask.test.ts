@@ -72,6 +72,25 @@ describe('parseBalanceAsk', () => {
     ["@trav what's the tab", 'tab'],
     ["@trav what's the running tab so far", 'tab'],
     ['@trav balances', 'tab'],
+    // T-236 (QA S3): the running-total asks people actually type
+    ['@trav how much so far', 'tab'],
+    ['how much so far?', 'tab'],
+    ['@trav total so far', 'tab'],
+    ["@trav what's the total", 'tab'],
+    ["@trav what's the total so far", 'tab'],
+    ['@trav how much have we spent so far', 'tab'],
+    ['@trav where are we at', 'tab'],
+    ['@trav where are we at money wise?', 'tab'],
+    ["@trav what's the damage", 'tab'],
+    ['@trav whats the damage so far', 'tab'],
+    ['@trav spend so far', 'tab'],
+    ['@trav spending so far?', 'tab'],
+    ['@trav how are we doing on budget', 'tab'],
+    ['@trav how are we doing with the budget?', 'tab'],
+    ['@trav how much is left', 'tab'],
+    ["@trav how much's left in the budget", 'tab'],
+    ['@trav how much budget is left', 'tab'],
+    ['@trav how much of the budget is left?', 'tab'],
   ] as const)('%s → %s', (text, kind) => {
     expect(parseBalanceAsk(text)).toBe(kind);
   });
@@ -85,13 +104,22 @@ describe('parseBalanceAsk', () => {
     'we should settle up later',
     '@trav what do i owe henry for the uber and also where should we eat',
     '@trav what are we doing tonight',
-    // the ticket share and the booking's price, never the ledger (r2 #1)
+    // the ticket share, never the ledger (r2 #1). "what's the total" and "what's
+    // the damage" are balance asks since T-236; next to an open proposal or a
+    // receipt card the loop's `aboutBooking` check keeps them for the model.
     "@trav what's my share",
     '@trav what is my share so far',
     "@trav what's my total",
-    "@trav what's the total",
-    "@trav what's the total so far",
-    "@trav what's the damage",
+    // T-236 (QA S3): a price question is never a balance ask
+    '@trav how much is the tram',
+    '@trav how much was dinner',
+    '@trav how much is the tram ticket so far',
+    '@trav how much is left on the metro card',
+    "@trav what's the total for the fado tickets",
+    "@trav what's the damage on the dinner",
+    '@trav where are we at with dinner plans',
+    '@trav where are we eating',
+    '@trav how much is a taxi to belem',
     '@trav',
     '',
   ])('%s → not a balance ask', (text) => {
@@ -309,6 +337,39 @@ describe('balance asks route deterministically for every member (T-091)', () => 
     if (note === 'balances:settle_up') expect(msg.card?.type).toBe('settle_up');
     else expect(msg.text).toContain('€107.40');
   });
+
+  it.each([
+    '@trav how much so far',
+    'trav, how much so far?',
+    '@trav total so far',
+    "@trav what's the total",
+    '@trav how much have we spent so far',
+    '@trav where are we at',
+    "@trav what's the damage",
+    '@trav spend so far',
+    '@trav how are we doing on budget',
+    '@trav how much is left',
+  ])('T-236 S3, friends trip: %s is the running tab, never a model turn', async (text) => {
+    const h = harness();
+    await withTab(h);
+    const before = h.model.completions.length;
+    const turn = await h.say('h_chase', text);
+    const msg = only(turn);
+    expect(turn.note).toBe('balances:tab');
+    expect(turn.modelSources).toEqual([]);
+    expect(h.model.completions.length).toBe(before);
+    expect(msg.text).toContain('€107.40');
+  });
+
+  it.each(['@trav how much is the tram', '@trav how much was dinner'])(
+    'T-236 S3: %s is not a balance ask',
+    async (text) => {
+      const h = harness();
+      await withTab(h);
+      const turn = await h.say('h_chase', text);
+      expect(turn.note ?? '').not.toMatch(/^balances:/);
+    },
+  );
 
   it('"who\'s paid for what so far" is the running tab card with the total (T-085)', async () => {
     const h = harness();

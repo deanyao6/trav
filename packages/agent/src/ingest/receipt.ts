@@ -79,6 +79,7 @@ import { renderExpenseLogged } from '../render/expenseConfirm.js';
 import { renderReceiptRead } from '../render/receiptRead.js';
 import { wrapUntrusted } from '../untrusted.js';
 import { intakeDocument } from './intake.js';
+import { receiptOccurredAt } from './receiptDate.js';
 import { plansAt } from './looksShared.js';
 import { activeMembers, activityWindows } from './pending.js';
 import {
@@ -701,7 +702,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
             currency: checkedOrNull.total.currency,
             merchantDisplay: checkedOrNull.merchant,
             ...(checkedOrNull.occurredAt !== undefined
-              ? { occurredAt: checkedOrNull.occurredAt }
+              ? { occurredAt: receiptOccurredAt(checkedOrNull.occurredAt, input.at, trip) }
               : {}),
             category: checkedOrNull.category,
             ...(checkedOrNull.itemized ? { lineItems: checkedOrNull.lines } : {}),
@@ -757,7 +758,8 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     }
 
     // 4. the table, the poster's own words, the card
-    const occurredAt = checked.occurredAt ?? input.at;
+    // T-236 (S1): the printed date only when it fits the trip and the send time.
+    const occurredAt = receiptOccurredAt(checked.occurredAt, input.at, trip);
     const plan = receiptTable(trip, members, me.memberId, occurredAt);
     const confirmers = confirmersFor(me, members);
     // A minor's receipt is on their guardian (VOICE §8: never a payer or debtor).
