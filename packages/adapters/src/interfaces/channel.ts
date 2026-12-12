@@ -85,6 +85,13 @@ export interface Attachment {
   /** Local path (simulator/mocks) or provider URL. Treat contents as untrusted. */
   readonly uri: string;
   readonly fileName?: string;
+  /**
+   * T-229: set by a channel that fetched the file and could not hand over
+   * something the agent can read (an iPhone HEIC the server didn't convert,
+   * or a file over the size cap). `uri` is then not a local file. The agent
+   * says so in one line instead of guessing.
+   */
+  readonly unreadable?: 'unsupported_format' | 'too_large';
 }
 
 /** A participant as seen by the channel. Mapping handle → MemberId happens in the agent layer via `MemberRepository.getBySenderId`. */

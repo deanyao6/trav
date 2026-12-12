@@ -188,7 +188,8 @@ export interface RelayChannelOptions {
   /**
    * Turns an accepted inbound `https:` attachment into what the agent reads
    * (Trav's receipt reader only opens files under `.trav/attachments/`, never
-   * a URL). A live deployment downloads the vendor URL there (T-188); the
+   * a URL). A live BlueBubbles line downloads the server URL there
+   * (`createInboundMediaFromEnv`, T-229); the
    * mock relay maps its upload URL back to the member's original file.
    * Default: the URL as is. Returning undefined drops the attachment.
    */

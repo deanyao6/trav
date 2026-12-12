@@ -36,7 +36,11 @@ import {
   RECEIPT_EXPIRED_TEXT,
   RECEIPT_OPEN_TTL_MS,
   RECEIPT_STALE_TEXT,
+  RECEIPT_FORMAT_TEXT,
+  RECEIPT_TOO_BIG_TEXT,
   RECEIPT_UNREADABLE_TEXT,
+  receiptAttachment,
+  unreadablePhotoAttachment,
 } from './receipt.js';
 
 const G = BARCELONA.groupId;
@@ -345,6 +349,33 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
     expect(only(r).to).toEqual({ kind: 'member', memberId: 'mem_arjun' });
     expect(only(r).text).toBe(RECEIPT_UNREADABLE_TEXT);
     expect(expenses(h)).toEqual([]);
+  });
+
+  it("T-229: a photo the line couldn't hand over (HEIC, too big) gets one honest line, never \"too blurry\"", async () => {
+    const heic: Attachment = {
+      kind: 'image',
+      mimeType: 'image/heic',
+      uri: 'http://127.0.0.1:1234/api/v1/attachment/at_0_X/download',
+      unreadable: 'unsupported_format',
+    };
+    const h = harness();
+    // "@trav" and the photo alone, and a receipt caption: one DM to the poster, nothing read, nothing logged.
+    const bare = await h.say('h_arjun', '@trav', { attachments: [heic] });
+    expect(bare.note).toBe('receipt:unreadable:unsupported_format');
+    expect(only(bare).to).toEqual({ kind: 'member', memberId: 'mem_arjun' });
+    expect(only(bare).text).toBe(RECEIPT_FORMAT_TEXT);
+    const big = await h.say('h_arjun', '@trav dinner receipt, i paid', {
+      attachments: [{ ...heic, mimeType: 'image/jpeg', unreadable: 'too_large' }],
+    });
+    expect(only(big).text).toBe(RECEIPT_TOO_BIG_TEXT);
+    expect(h.model.completions.some((c) => c.systemPromptId.startsWith('receipt_'))).toBe(false);
+    expect(expenses(h)).toEqual([]);
+    // An unreadable photo is never mistaken for a readable one, even with a readable type.
+    expect(receiptAttachment([{ ...heic, mimeType: 'image/jpeg', unreadable: 'too_large' }])).toBe(undefined);
+    expect(unreadablePhotoAttachment([...photo('rcpt_bcn_gatblau'), heic])).toBe(heic);
+    // Words that are about something else go on to the normal loop.
+    const other = await h.say('h_arjun', '@trav what time is the match sunday', { attachments: [heic] });
+    expect(other.note).not.toMatch(/^receipt:/);
   });
 
   it('a photo not addressed to Trav is just a photo', async () => {
