@@ -84,6 +84,18 @@ export interface GroupSettings {
    * shown again in a recap or in Wrapped, whatever the album says. Absent = none.
    */
   readonly droppedPhotoIds?: readonly string[];
+  /**
+   * T-232 (D-063): the morning message ends with 2-3 ideas for the day, and
+   * the first trip day gets an ideas-only good morning. Absent = off: seeded
+   * demo groups stay as they were; the server's groups file turns it on.
+   * `@trav no morning ideas` / `@trav morning ideas on`.
+   */
+  readonly morningIdeas?: boolean;
+  /**
+   * T-232: when the morning message posts, local trip time, "HH:MM" (24h).
+   * Absent = 10:00 (`recaps.RECAP_HOUR`). A lead's "@trav mornings at 8".
+   */
+  readonly morningTime?: string;
 }
 
 export interface Group {

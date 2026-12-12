@@ -468,6 +468,14 @@ Card: `settle_up` with `mode: "running" | "final"`. Notes: running mode shows ne
 
 Card: `recap` with `photos[]` (may be empty). Notes: one ☀️, that's the emoji. Order is always: last night → money → tab → today. "today" only if something is booked. Event labels use the same short name as the receipt ("razzmatazz €90"), never the provider's full listing title ("Razzmatazz: Saturday club night"). Roast lines (max 2 in a recap) come only from spending and trip events (§7).
 
+**Ideas for today (T-232, D-063; groups with morning ideas on):** after the recap body, a header and 2-3 lines, each a rough time of day, a middot, then one concrete thing. Ideas only: never a price, a booking, a hold or "want me to book". No names. The first trip day, or a morning with nothing to recap, gets the ideas alone under one line.
+
+> **trav:**
+> morning, day 1 in Lisbon ☀️ ideas for today:
+> morning · a walk through a part of Lisbon you haven't seen yet
+> lunch · a long, slow lunch somewhere local
+> evening · sunset somewhere with a view, then dinner
+
 ### 4.8 End-of-trip Wrapped
 
 **Trigger:** the day after the last departure, or "@trav wrapped". Shareable card. Final settle attached.

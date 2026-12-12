@@ -351,6 +351,36 @@ function groupsCheck(config: ServerConfig, env: RelayEnv, vendor: string | undef
     : pass('groups file', summary);
 }
 
+// ---------- T-232 (D-063): birth dates ----------
+
+/**
+ * A member without `birthDate` has an unknown age: their morning ideas and
+ * suggestions stay family-safe (no bars, no wine) and roast mode stays off.
+ * A WARN, never a FAIL. Undefined when the file can't be read (the groups
+ * check says why). Names field paths, never a value.
+ */
+export function birthDatesCheck(config: ServerConfig): DoctorCheck | undefined {
+  if (config.groupsFile === undefined) return undefined;
+  let groups;
+  try {
+    groups = readGroupsFile(config.groupsFile);
+  } catch {
+    return undefined;
+  }
+  const missing = groups.flatMap((g, gi) =>
+    g.members.flatMap((m, mi) =>
+      m.birthDate === undefined ? [`groups[${String(gi)}].members[${String(mi)}]`] : [],
+    ),
+  );
+  if (missing.length === 0) return pass('birth dates', 'every member has a birthDate');
+  return warn(
+    'birth dates',
+    `${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} no birthDate: age unknown, so ideas stay family-safe (no bars or wine) until every member has one or a lead says "@trav everyone's 18+"`,
+  );
+}
+
+// ---------- end T-232 ----------
+
 function bbTransport(env: RelayEnv, options: DoctorOptions): RelayTransport {
   const origin = blueBubblesServerOrigin(env['TRAV_BLUEBUBBLES_URL'] ?? '');
   return createLiveRelayTransport({
@@ -518,6 +548,8 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   if (config !== undefined) {
     checks.push(databaseCheck(config));
     checks.push(groupsCheck(config, env, mode.vendor));
+    const births = birthDatesCheck(config); // T-232
+    if (births !== undefined) checks.push(births);
   }
   checks.push(await blueBubblesCheck(env, mode.vendor, options));
   checks.push(...modelChecks(env));

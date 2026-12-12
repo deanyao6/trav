@@ -1,10 +1,12 @@
 {
+  "_readme": "Replace every REPLACE_ value (docs/MACMINI.md step 8). Both birthDate values are needed: a member without one has an unknown age, so the morning ideas stay family-safe (no bars or wine) and roast mode stays off. pnpm server:doctor warns about any missing one.",
   "groups": [
     {
       "groupId": "grp_lisbon",
       "name": "lisbon",
       "chatId": "REPLACE_WITH_CHAT_GUID_FROM_pnpm_server:doctor_--chats",
       "currency": "EUR",
+      "morningTime": "10:00",
       "members": [
         {
           "memberId": "mem_dean",
@@ -13,14 +15,14 @@
             "REPLACE_WITH_DEANS_PHONE_+15551234567",
             "REPLACE_WITH_DEANS_APPLE_ID_EMAIL"
           ],
-          "birthDate": "REPLACE_YYYY-MM-DD",
+          "birthDate": "REPLACE_WITH_DEANS_BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas",
           "role": "lead"
         },
         {
           "memberId": "mem_dad",
           "name": "Dad",
           "addresses": ["REPLACE_WITH_DADS_PHONE_+15551234567", "REPLACE_WITH_DADS_APPLE_ID_EMAIL"],
-          "birthDate": "REPLACE_YYYY-MM-DD",
+          "birthDate": "REPLACE_WITH_DADS_BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas",
           "role": "member"
         }
       ],

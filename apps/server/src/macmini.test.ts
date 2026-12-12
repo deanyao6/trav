@@ -299,6 +299,7 @@ describe('T-228: pnpm server:doctor', () => {
       'relay mode',
       'database',
       'groups file',
+      'birth dates',
       'bluebubbles',
       'TRAV_ANTHROPIC_API_KEY',
       'TRAV_OFFLINE',
@@ -455,6 +456,31 @@ describe('T-228: pnpm server:doctor', () => {
     const short = await doctor(m, { ...m.env, TRAV_RELAY_WEBHOOK_SECRET: 'shortsecret' });
     expect(byName(short, 'TRAV_RELAY_WEBHOOK_SECRET').status).toBe('warn');
     expect(doctorFailed(short)).toBe(false);
+  });
+
+  it('T-232: birth dates: pass when every member has one, WARN (never FAIL) naming the member path when not', async () => {
+    const m = mini();
+    expect(byName(await doctor(m), 'birth dates')).toEqual({
+      name: 'birth dates',
+      status: 'pass',
+      note: 'every member has a birthDate',
+    });
+    const json = groupsJson() as { groups: { members: Record<string, unknown>[] }[] };
+    delete json.groups[0]!.members[1]!['birthDate'];
+    const p = join(m.dir, 'g-nobirth.json');
+    writeFileSync(p, JSON.stringify(json));
+    const checks = await doctor(m, { ...m.env, TRAV_SERVER_GROUPS: p });
+    const c = byName(checks, 'birth dates');
+    expect(c.status).toBe('warn');
+    expect(c.note).toMatch(
+      /^groups\[0\]\.members\[1\] has no birthDate: age unknown, so ideas stay family-safe/u,
+    );
+    expect(byName(checks, 'groups file').status).toBe('pass');
+    expect(doctorFailed(checks)).toBe(false);
+    expectNoValues(formatChecks(checks));
+    // An unreadable file: the groups check fails, no birth-dates line
+    const none = await doctor(m, { ...m.env, TRAV_SERVER_GROUPS: join(m.dir, 'nope.json') });
+    expect(none.some((x) => x.name === 'birth dates')).toBe(false);
   });
 
   it('the groups file: the field name on error, never its value; a chat id that is no BlueBubbles group; Trav as a member', async () => {
@@ -751,8 +777,15 @@ describe('T-228: deploy files', () => {
       .replace('REPLACE_WITH_DEANS_APPLE_ID_EMAIL', 'dean.t228@example.com')
       .replace('REPLACE_WITH_DADS_PHONE_+15551234567', '+1 555 555 0199')
       .replace('REPLACE_WITH_DADS_APPLE_ID_EMAIL', DAD)
-      .replaceAll('REPLACE_YYYY-MM-DD', '2026-12-20');
+      .replace('REPLACE_WITH_DEANS_BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas', '1990-04-02')
+      .replace('REPLACE_WITH_DADS_BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas', '1960-08-09')
+      .replaceAll('REPLACE_YYYY-MM-DD', '2026-12-20')
+      // the "_readme" note mentions the word itself; it is not a value
+      .replace(/"_readme": "[^"]*"/u, '"_readme": ""');
     expect(filled).not.toContain('REPLACE');
+    // T-232: the file says both birth dates are needed for adult ideas
+    expect(raw).toMatch(/Both birthDate values are needed/u);
+    expect(raw.match(/BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas/gu)).toHaveLength(2);
     const [g] = parseGroupsFile(JSON.parse(filled));
     expect(g).toMatchObject({ chatId: CHAT, currency: 'EUR' });
     expect(g!.members.map((m) => [m.name, m.role])).toEqual([

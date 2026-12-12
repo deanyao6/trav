@@ -92,13 +92,15 @@ export function morningAfterJobId(tripId: string, date: IsoDate): string {
 export function morningAfterJobFor(
   trip: Pick<Trip, 'tripId' | 'groupId' | 'timeZone'>,
   date: IsoDate,
+  /** T-232: the group's morning time (`morningAtOf`); default 10:00. */
+  at?: { readonly hour: number; readonly minute: number },
 ): ScheduledJob {
   return {
     jobId: morningAfterJobId(trip.tripId, date),
     groupId: trip.groupId,
     tripId: trip.tripId,
     kind: 'morning_after',
-    runAt: core.recapTime(date, trip.timeZone),
+    runAt: core.recapTime(date, trip.timeZone, at?.hour, at?.minute),
     payload: { date },
   };
 }
@@ -106,17 +108,19 @@ export function morningAfterJobFor(
 /** One job per trip night: the mornings `startDate + 1 … endDate`. */
 export function morningAfterJobsFor(
   trip: Pick<Trip, 'tripId' | 'groupId' | 'timeZone' | 'startDate' | 'endDate'>,
+  at?: { readonly hour: number; readonly minute: number },
 ): ScheduledJob[] {
-  return core.recapMornings(trip).map((d) => morningAfterJobFor(trip, d));
+  return core.recapMornings(trip).map((d) => morningAfterJobFor(trip, d, at));
 }
 
 /** The job for the morning after `date`, or undefined when `date` is the last recap morning. */
 export function nextMorningAfterJob(
   trip: Pick<Trip, 'tripId' | 'groupId' | 'timeZone' | 'startDate' | 'endDate'>,
   date: IsoDate,
+  at?: { readonly hour: number; readonly minute: number },
 ): ScheduledJob | undefined {
   const next = core.recapMornings(trip).find((d) => d > date);
-  return next === undefined ? undefined : morningAfterJobFor(trip, next);
+  return next === undefined ? undefined : morningAfterJobFor(trip, next, at);
 }
 
 export interface MorningAfterDeps {

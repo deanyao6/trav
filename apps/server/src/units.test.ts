@@ -395,6 +395,46 @@ describe('provisioning', () => {
     expect(() => provisionGroups(s, other, NOW)).toThrow(/another group/);
   });
 
+  it('T-232: a provisioned group gets morning ideas on and the file time; a stored one gets them once', () => {
+    const s = stores();
+    provisionGroups(s, parseGroupsFile(file), NOW);
+    expect(s.group.groups.get('grp_test')!.settings).toMatchObject({ morningIdeas: true });
+    expect(s.group.groups.get('grp_test')!.settings.morningTime).toBeUndefined();
+
+    const timed = parseGroupsFile({
+      groups: [{ ...file.groups[0]!, morningTime: '8:30', morningIdeas: false }],
+    });
+    expect(timed[0]).toMatchObject({ morningTime: '08:30', morningIdeas: false });
+    const s2 = stores();
+    provisionGroups(s2, timed, NOW);
+    expect(s2.group.groups.get('grp_test')!.settings).toMatchObject({
+      morningIdeas: false,
+      morningTime: '08:30',
+    });
+
+    // A group stored before T-232 (no morning settings) gets them once; a
+    // chat command's later value is never overwritten by the file.
+    const s3 = stores();
+    provisionGroups(s3, parseGroupsFile(file), NOW);
+    const g = s3.group.groups.get('grp_test')!;
+    const { morningIdeas: _i, ...legacy } = g.settings;
+    s3.group.groups.update({ ...g, settings: legacy });
+    provisionGroups(s3, timed, NOW);
+    expect(s3.group.groups.get('grp_test')!.settings).toMatchObject({
+      morningIdeas: false,
+      morningTime: '08:30',
+    });
+    const g3 = s3.group.groups.get('grp_test')!;
+    s3.group.groups.update({ ...g3, settings: { ...g3.settings, morningTime: '09:00' } });
+    provisionGroups(s3, timed, NOW);
+    expect(s3.group.groups.get('grp_test')!.settings.morningTime).toBe('09:00');
+
+    for (const bad of [{ morningTime: '15:00' }, { morningTime: 'eight' }, { morningIdeas: 'yes' }])
+      expect(() => parseGroupsFile({ groups: [{ ...file.groups[0]!, ...bad }] })).toThrow(
+        /morningTime|morningIdeas/,
+      );
+  });
+
   it('the demo seeds Barcelona on the relay once, every member on a fictional 555 number', () => {
     const s = stores();
     const addresses = seedBarcelonaOnRelay(s);
