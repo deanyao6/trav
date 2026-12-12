@@ -42,7 +42,7 @@ export interface ExpenseLoggedRenderInput {
   /** Low-confidence parse (injection detected or below threshold): ask them to check the total. */
   readonly lowConfidence?: boolean;
   /**
-   * T-226 (D-063): the trip is one family pot. The line reads as a running
+   * T-226 (D-060): the trip is one family pot. The line reads as a running
    * total ("logged: €84 dinner on Dean · €312 so far"), with no shares, no
    * "N ways" and no split chips on the card. `total` is the trip total after
    * this expense; `budget` the whole-trip budget, if any. `{}` = no total.

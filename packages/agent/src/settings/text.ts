@@ -191,7 +191,7 @@ export function capCurrencyText(current: string): string {
   return `caps are in ${current}, so give me the amount in ${current}`;
 }
 
-// ---------- T-226: split style and the trip budget (D-063) ----------
+// ---------- T-226: split style and the trip budget (D-060) ----------
 
 /** "@trav we're one pot" on a trip that already is. */
 export const ALREADY_ONE_POT_TEXT = 'already one family pot, nothing to settle';

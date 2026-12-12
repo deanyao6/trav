@@ -768,7 +768,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     );
   }
 
-  // ---------- T-226: split style and the trip budget (D-063) ----------
+  // ---------- T-226: split style and the trip budget (D-060) ----------
 
   /** The stored trip (a command earlier in the turn may have changed it). */
   const tripNow = (ctx: SettingsTurnContext): Trip | undefined =>

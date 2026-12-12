@@ -1,5 +1,5 @@
 /**
- * T-226 (D-063): the trip's split style and budget, set in chat.
+ * T-226 (D-060): the trip's split style and budget, set in chat.
  *
  * "@trav we're one pot" / "@trav split evenly" is a lead call, applied at once
  * and confirmed in one line, audited; it is lossless both ways. "@trav budget

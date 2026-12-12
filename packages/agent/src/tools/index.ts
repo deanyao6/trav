@@ -68,9 +68,19 @@ export function createV0Tools(deps: ToolDeps): readonly ToolDefinition[] {
   return [...tools].sort((a, b) => (order.get(a.name) ?? 99) - (order.get(b.name) ?? 99));
 }
 
-/** A registry with every v0 tool registered. */
-export function createV0ToolRegistry(deps: ToolDeps): ToolRegistry {
+/**
+ * A registry with every v0 tool registered, minus `without` (T-227: a runtime
+ * with bookings off leaves out `BOOKING_TOOL_NAMES`, so the model is never
+ * offered a booking or inventory-search tool at all).
+ */
+export function createV0ToolRegistry(
+  deps: ToolDeps,
+  opts: { readonly without?: ReadonlySet<string> } = {},
+): ToolRegistry {
   const registry = createToolRegistry();
-  for (const tool of createV0Tools(deps)) registry.register(tool);
+  for (const tool of createV0Tools(deps)) {
+    if (opts.without?.has(tool.name) === true) continue;
+    registry.register(tool);
+  }
   return registry;
 }

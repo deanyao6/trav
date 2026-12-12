@@ -45,6 +45,7 @@ async function main(): Promise<void> {
     port: bound.port,
     mode: server.relayConfig.live ? 'live' : 'mock',
     vendor: server.relayConfig.vendor,
+    bookings: server.bookings,
     // Which relay variables are set (names only).
     detail: describeRelayConfig(server.relayConfig, serverRelayEnv(env, demo)).replaceAll(
       ' · ',

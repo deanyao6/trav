@@ -26,7 +26,7 @@ export interface WrappedRenderInput {
     /** Family tab: one pot, nothing to split (VOICE §8). */
     readonly familyTab?: boolean;
     /**
-     * T-226 (D-063): the family pot's totals. With it, line 2 adds the daily
+     * T-226 (D-060): the family pot's totals. With it, line 2 adds the daily
      * average, a categories line and the budget line follow, and there is no
      * settle line (one pot never settles).
      */

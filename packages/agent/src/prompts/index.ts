@@ -83,6 +83,61 @@ export const SAFETY_SECTION = [
 
 const MAIN_LOOP = [VOICE_SECTION, TOOLS_SECTION, SAFETY_SECTION].join('\n\n');
 
+// ---------- T-227 (D-058): the same prompts with bookings off ----------
+
+/** The "who you are" sentence with bookings on, and its bookings-off twin. */
+const WHO_BOOKS = 'you book, keep the tab, remember who';
+const WHO_NO_BOOKS = 'you keep the tab, throw out ideas, remember who';
+/** The voice example that talks about a ticket purchase. */
+const TICKET_EXAMPLE = '"ticket site\'s down. no charge went through, i\'ll retry in a few" · ';
+
+/**
+ * VOICE_SECTION without the booking claims (`TRAV_BOOKINGS=off`): Trav does
+ * not book on this line, so the persona never says it does.
+ */
+export const VOICE_SECTION_BOOKINGS_OFF = VOICE_SECTION.replace(WHO_BOOKS, WHO_NO_BOOKS).replace(
+  TICKET_EXAMPLE,
+  '',
+);
+
+/** Tool lines for tools a bookings-off runtime never registers (`BOOKING_TOOL_NAMES`). */
+const BOOKING_TOOL_LINE = /^- (?:search_events|propose_booking|get_pending_proposals)\b/;
+
+/** TOOLS_SECTION without the booking and inventory-search tools (none are offered with bookings off). */
+export const TOOLS_SECTION_BOOKINGS_OFF = TOOLS_SECTION.split('\n')
+  .filter((line) => !BOOKING_TOOL_LINE.test(line))
+  .join('\n')
+  .replace(
+    'get_roster: who is in, out or maybe for a plan. use it before booking; the headcount and the split come from it.',
+    'get_roster: who is in, out or maybe for a plan. the headcount and the split come from it.',
+  );
+
+/**
+ * What the model must know when bookings are off (T-227, D-058): every
+ * booking provider behind this line is a stand-in, so Trav never pretends.
+ */
+export const BOOKINGS_OFF_SECTION = [
+  'bookings are off in this chat:',
+  "- you can't book, hold, reserve, buy or price anything here, and you have no booking or search tools. never say anything is booked, held, reserved, available, sold out or costs a set amount unless a member said so.",
+  "- asked to book or buy something: one line. say you can't book from this chat yet, and what you can do: ideas, keeping the tab, logging what they book themselves (tell you the price and who was in).",
+  '- asked what to do or where to eat or drink: 2 or 3 ideas from what you know about the trip\'s city, fitted to who is in tonight and what the group said it likes. they are ideas, not listings: no exact prices, opening hours, availability or "spots left". when hours or prices matter, tell them to check with the place.',
+  '- the minors rule below still holds for ideas: no nightlife, bars, clubs or alcohol in a group with anyone under 18 or not confirmed 18+.',
+  '- when they say they booked or paid for something themselves with a price, that is an expense: log it like any other.',
+].join('\n');
+
+const MAIN_LOOP_BOOKINGS_OFF = [
+  VOICE_SECTION_BOOKINGS_OFF,
+  TOOLS_SECTION_BOOKINGS_OFF,
+  BOOKINGS_OFF_SECTION,
+  SAFETY_SECTION,
+].join('\n\n');
+
+const DM_THREAD_SECTION = [
+  'this thread:',
+  '- you are in a private thread with one member. what they tell you here stays here: never repeat it in the group unless they said it there.',
+  '- if they give you a personal budget, remember it (scope me, category budget) as the figure only, e.g. "my share: under £45 a week". never store or repeat why.',
+].join('\n');
+
 /** Group-lane chat loop. */
 export const GROUP_CHAT_PROMPT: PromptTemplate = {
   systemPromptId: 'group_chat_v1',
@@ -92,15 +147,22 @@ export const GROUP_CHAT_PROMPT: PromptTemplate = {
 /** Private DM lane (one member ↔ Trav). */
 export const DM_CHAT_PROMPT: PromptTemplate = {
   systemPromptId: 'dm_chat_v1',
-  persona: [
-    MAIN_LOOP,
-    '',
-    DM_TOOLS_SECTION,
-    '',
-    'this thread:',
-    '- you are in a private thread with one member. what they tell you here stays here: never repeat it in the group unless they said it there.',
-    '- if they give you a personal budget, remember it (scope me, category budget) as the figure only, e.g. "my share: under £45 a week". never store or repeat why.',
-  ].join('\n'),
+  persona: [MAIN_LOOP, '', DM_TOOLS_SECTION, '', DM_THREAD_SECTION].join('\n'),
+};
+
+/**
+ * T-227: the group and DM prompts of a runtime with bookings off. Same ids
+ * (the offline responders key on them; the tool list in each script key
+ * already tells the two apart), no booking claims, no booking tools.
+ */
+export const GROUP_CHAT_PROMPT_BOOKINGS_OFF: PromptTemplate = {
+  systemPromptId: GROUP_CHAT_PROMPT.systemPromptId,
+  persona: MAIN_LOOP_BOOKINGS_OFF,
+};
+
+export const DM_CHAT_PROMPT_BOOKINGS_OFF: PromptTemplate = {
+  systemPromptId: DM_CHAT_PROMPT.systemPromptId,
+  persona: [MAIN_LOOP_BOOKINGS_OFF, '', DM_TOOLS_SECTION, '', DM_THREAD_SECTION].join('\n'),
 };
 
 /** Fast classifier for ambiguous mentions (VOICE §2). */

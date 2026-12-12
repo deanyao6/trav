@@ -1,5 +1,5 @@
 /**
- * T-226 (D-063): the one-pot summary (split style itself: `style.ts`).
+ * T-226 (D-060): the one-pot summary (split style itself: `style.ts`).
  *
  * A `family` trip is one pot. The ledger keeps recording who paid and each
  * expense's split exactly as a `friends` trip would (so switching back to

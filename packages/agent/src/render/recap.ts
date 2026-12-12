@@ -69,7 +69,7 @@ export interface RecapRenderInput {
   readonly roastLines?: readonly string[];
   readonly settle: SettleUpRenderInput;
   /**
-   * T-226 (D-063): the trip is one family pot (`potFor(..., 'yesterday')`).
+   * T-226 (D-060): the trip is one family pot (`potFor(..., 'yesterday')`).
    * The list is "yesterday:" with who paid, the money line is yesterday · the
    * trip so far · the daily average, then the budget pace; no tab line.
    */

@@ -1,5 +1,5 @@
 /**
- * T-226 (D-063): the family pot in words. On a `family` trip Trav is the
+ * T-226 (D-060): the family pot in words. On a `family` trip Trav is the
  * budget keeper, not a debt tracker: every money answer is the trip total,
  * today, the top categories, who has paid what (information, never a debt)
  * and the budget, and nothing here ever says who owes whom, "each", "N ways",

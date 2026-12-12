@@ -146,7 +146,9 @@ export type ExecuteResult =
         | 'price_changed'
         | 'payers_changed'
         | 'proposal_not_pending'
-        | 'consistency';
+        | 'consistency'
+        /** T-227 (D-058): the refusing executor of a runtime with bookings off; no provider was called. */
+        | 'bookings_disabled';
       /** The replacement proposal when a re-quote was needed. */
       readonly reproposalId?: ProposalId;
     }

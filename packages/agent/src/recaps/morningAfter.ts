@@ -461,7 +461,7 @@ export async function composeMorningAfter(
   const familyMode = safety.isFamilyMode(group, members, now);
   const consent: ConsentLookup = (memberId) => stores.private.getConsent(memberId, groupId);
   const night = core.lastNightWindow(morning, tz);
-  // T-226 (D-063): a family pot's recap is the budget keeper's: yesterday's
+  // T-226 (D-060): a family pot's recap is the budget keeper's: yesterday's
   // spend, the trip so far, the daily average and the budget, never a tab.
   // Independent of family mode (minors): no all-ages filtering comes with it.
   const familyPot = ledger.isFamilyPot(trip);

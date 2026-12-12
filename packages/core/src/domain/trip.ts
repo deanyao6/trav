@@ -21,7 +21,7 @@ import type { Money } from '../money.js';
 export type TripStatus = 'planning' | 'active' | 'ended' | 'closed';
 
 /**
- * How the trip shares money (T-226, D-063). `friends`: split evenly unless
+ * How the trip shares money (T-226, D-060). `friends`: split evenly unless
  * someone says otherwise, balances and settle-up as usual. `family`: one pot,
  * Trav keeps the budget and never says who owes whom. Independent of family
  * mode (minors, VOICE §8): two adults can run a family pot with no all-ages
@@ -45,12 +45,12 @@ export interface Trip {
   readonly budget?: { readonly total?: Money; readonly perDay?: Money };
   /**
    * Family tab: one pot, no splitting (VOICE §8). Defaults true when a minor is
-   * present. T-226 (D-063): kept equal to `splitStyle === 'family'` whenever
+   * present. T-226 (D-060): kept equal to `splitStyle === 'family'` whenever
    * `splitStyle` is set; read both through `ledger.isFamilyPot(trip)`.
    */
   readonly familyTab: boolean;
   /**
-   * T-226 (D-063): the split style someone chose (groups file or chat). Absent
+   * T-226 (D-060): the split style someone chose (groups file or chat). Absent
    * on trips stored before T-226 and on trips nobody set: `familyTab` decides
    * (`ledger.splitStyleOf`). Stored inside the trip's JSON document, so older
    * SQLite rows need no migration.

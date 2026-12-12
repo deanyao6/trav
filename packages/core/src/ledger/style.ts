@@ -1,5 +1,5 @@
 /**
- * T-226 (D-063): the trip's split style. `Trip.splitStyle` is the choice
+ * T-226 (D-060): the trip's split style. `Trip.splitStyle` is the choice
  * (groups file or chat); trips stored before T-226, or never set, fall back
  * to the legacy `Trip.familyTab` flag. Every writer sets both together
  * (`withSplitStyle`), and every reader asks `isFamilyPot`.
