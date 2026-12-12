@@ -11,7 +11,7 @@
  * totals).
  */
 import type { IsoDateTime, Member, MemberId, Money, Stores, Trip } from '@trav/core';
-import { formatMoney, ledger, money } from '@trav/core';
+import { formatMoney, ledger, money, safety } from '@trav/core';
 
 export type PotSummary = ledger.PotSummary;
 
@@ -42,7 +42,7 @@ export function potFor(
 ): PotSummary {
   const members = stores.group.members.listByGroup(trip.groupId);
   const folding = ledger.minorFolding(members, now);
-  return ledger.potSummary({
+  const s = ledger.potSummary({
     trip,
     expenses: stores.group.expenses.listByTrip(trip.tripId),
     now,
@@ -50,6 +50,28 @@ export function potFor(
     memberOrder: members.map((m) => m.memberId),
     creditTo: (id) => (folding.guardianOf.has(id) ? (folding.guardianOf.get(id) ?? null) : id),
   });
+  // Family mode (someone under 18, or forced): drinks are never named; they
+  // read as "other" (SAFETY §2.6, the same rule as Wrapped's top category).
+  const group = stores.group.groups.get(trip.groupId);
+  if (group === undefined || !safety.isFamilyMode(group, members, now)) return s;
+  return { ...s, byCategory: foldDrinks(s.byCategory) };
+}
+
+function foldDrinks(cats: PotSummary['byCategory']): PotSummary['byCategory'] {
+  const drinks = cats.find((c) => c.category === 'drinks');
+  if (drinks === undefined) return cats;
+  const rest = cats.filter((c) => c.category !== 'drinks' && c.category !== 'other');
+  const other = cats.find((c) => c.category === 'other');
+  const merged = {
+    category: 'other' as const,
+    amount: money(
+      drinks.amount.amountMinor + (other?.amount.amountMinor ?? 0),
+      drinks.amount.currency,
+    ),
+  };
+  return [...rest, merged].sort(
+    (a, b) => b.amount.amountMinor - a.amount.amountMinor || (a.category < b.category ? -1 : 1),
+  );
 }
 
 function nameIn(members: readonly Member[], id: MemberId): string | undefined {
@@ -119,7 +141,15 @@ export function potSummaryText(
         : 'nothing on the family tab yet',
     );
   } else {
-    const today = s.onDay.amountMinor > 0 ? ` · ${formatMoney(s.onDay)} today` : '';
+    // Today's total during the trip ("nothing today" rather than "€0 today");
+    // before or after the trip there is no "today" to speak of.
+    const during = s.daysCounted > 0 && s.daysLeft > 0;
+    const today =
+      s.onDay.amountMinor > 0
+        ? ` · ${formatMoney(s.onDay)} today`
+        : during
+          ? ' · nothing today'
+          : '';
     lines.push(
       opts.settle === true
         ? `one family pot, nothing to settle. ${formatMoney(s.total)} so far${today}`

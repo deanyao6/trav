@@ -576,3 +576,28 @@ One entry per significant decision. Format: context, decision, alternatives, con
 - **Consequences:** a restart (to pick up a raised budget) resets the once-only notice, so a budget that is still used up says it once more per lane. Paths that never call the model (code-owned parsers) keep working when the budget is out, which is intended. The real groups file and an edited plist are gitignored (`deploy/groups.*.json` except `*.example.json`, and `deploy/*.plist`).
   - A member who opts out still sees the group thread, which Trav can't control.
   - Deployment to Fly.io or Render is documented (docs/SERVER.md), not wired.
+
+## D-063: Every trip has a split style, `friends` (default) or `family`; a family trip is one pot with Trav as budget keeper, over the same ledger (2026-12-12, builder T-226)
+
+- **Context:** Dean's answer to QUESTIONS item 8: every trip has an explicit split setting. In a family, Trav is the budget keeper, recommender and planner: one shared pot, no "who owes whom", no settle-up nudges, no pay links. Dean's first live trip is Lisbon with his dad, two adults. `Trip.familyTab` (T-058/T-065) already gave a minor's family a zero-balance tab, but nothing let two adults choose it, and the family tab still spoke in settle-up terms ("nothing to split", a settle_up card with zero transfers).
+- **Decision:**
+  1. `Trip.splitStyle?: 'friends' | 'family'` (core `domain/trip.ts`). Missing means `friends`, or `family` when an older row has `familyTab: true`. Rows are JSON documents, so a stored SQLite file needs no migration (`storage/splitStyle.test.ts` reopens one). `ledger.withSplitStyle` always writes both fields, so `familyTab` stays equal to the style and its existing readers (proposals, flights) keep working. New readers use `ledger.isFamilyPot(trip)`.
+  2. **Lossless.** A family trip records every expense exactly like a friends trip: who paid, when, and the split the parser read. Only the readers change: `tripLedger` returns `family_tab` with zero balances. "@trav split evenly" therefore gives back the friends balances from the same rows (`ledger/pot.test.ts`, the Lisbon scenario test).
+  3. **The pot in words** (`core ledger/pot.ts` `potSummary`, pure, integer minor units; `agent balances/pot.ts`):
+     - The summary has the trip total and today's total, per-category totals, and who has paid what (information only; a minor's payment is credited to their guardian).
+     - It also has the daily average, and the budget's spent, remaining and pace. Per-day figures are whole units.
+     - "So far" counts what was logged or happened by the end of the as-of day. That keeps this morning's breakfast out of yesterday's recap and still counts a booking logged early.
+     - In family mode (minors), drinks read as "other".
+  4. **Every money surface on a family trip uses the pot:**
+     - "logged:" lines carry the running total ("· €312 of €1,500 so far") and never a split.
+     - Notices say "on the family tab", never "N ways".
+     - "@trav balances", "what do i owe", "how much have we spent" and "settle up" all answer with the pot summary as text. There's no settle_up card, no payment-app questions and no pay links. `askOnJoin` is skipped.
+     - The Morning After lists yesterday with who paid, then "€X yesterday · €Y so far, about €Z a day", then the budget pace. Quiet mode never shows the settle card.
+     - Wrapped shows the total, the daily average, categories and under/over budget, with no settle line, no top-category stat and no "transfers" roast.
+  5. **Set it** with `trip.splitStyle` / `trip.budgetMinor` in the server groups file. These fill in a stored trip that doesn't have them yet, and never overwrite a choice made in chat. In chat, "@trav we're one pot" / "@trav split evenly" (and variants) is a lead call: applied at once, one line back, audited as `settings.changed` with setting `splitStyle`. "@trav budget 1500" / "budget 100 a day" / "budget off" can be set by any adult, in the trip currency only, audited as `tripBudget`. Both show in "@trav settings". A no-op "split evenly" falls through to the agent, so it can still answer an open expense question.
+  6. **Family style is not family mode.** Family mode (`safety.isFamilyMode`: a minor, or forced) drives the all-ages rules. Two adults on a family pot get none of them.
+- **Consequences / deviations:**
+  - The backlog line's "ask once on the first expense" is not built. The default stays `friends`, so existing groups and the Barcelona demo are unchanged. A lead sets the style in the groups file or with one line.
+  - A friends → family switch mid-trip confirms instead of asking about existing balances. It is lossless both ways, and the confirm says the money so far goes in the pot.
+  - An amount in another currency ("$40" on a euro trip) uses the existing FX path (T-084): it is converted with the rate shown ("$40 museum (≈€36.40)"), or Trav asks when there's no rate. It is never recorded as €40.
+  - The D-number skips 058–062 to stay clear of concurrent builders.

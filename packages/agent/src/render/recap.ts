@@ -195,12 +195,14 @@ export function renderRecap(
       pot.dailyAverage !== undefined && pot.daysCounted >= 2
         ? `, about ${formatMoney(pot.dailyAverage)} a day`
         : '';
-    const so = `${formatMoney(pot.total)} so far${avg}`;
-    lines.push(
-      input.lastNight.total.amountMinor !== 0
-        ? `${formatMoney(input.lastNight.total)} yesterday · ${so}`
-        : `${so} on the family tab`,
-    );
+    if (input.lastNight.total.amountMinor !== 0) {
+      lines.push(
+        `${formatMoney(input.lastNight.total)} yesterday · ${formatMoney(pot.total)} so far${avg}`,
+      );
+    } else if (pot.total.amountMinor !== 0) {
+      // Never a "€0" line: an empty pot says nothing about money.
+      lines.push(`${formatMoney(pot.total)} on the family tab so far${avg}`);
+    }
     const budget = potBudgetLine(pot);
     if (budget !== undefined) lines.push(budget);
   } else if (events.length > 0 || input.lastNight.total.amountMinor !== 0) {

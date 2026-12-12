@@ -91,7 +91,13 @@ describe('split style (T-226)', () => {
     const ctx = { memberOrder: ORDER, participantsUniverse: ORDER };
     const entries = buildLedger(expenses, ctx);
     const now = '2026-12-15T21:00:00+00:00';
-    const fam = tripLedger({ trip: withSplitStyle(LISBON, 'family'), members: MEMBERS, expenses, entries, now });
+    const fam = tripLedger({
+      trip: withSplitStyle(LISBON, 'family'),
+      members: MEMBERS,
+      expenses,
+      entries,
+      now,
+    });
     expect(fam.mode).toBe('family_tab');
     expect(fam.transfers).toEqual([]);
     expect(fam.balances.every((b) => b.net.amountMinor === 0)).toBe(true);
@@ -106,11 +112,12 @@ describe('split style (T-226)', () => {
     expect(friends).toEqual(plain);
     // Dean paid 84.00, owes 42.00 + 15.00 + his half of 10.01; Dad the rest.
     const deanOwes = expenses.reduce(
-      (s, e) =>
-        s + computeShares(e, ctx).find((x) => x.memberId === DEAN)!.amount.amountMinor,
+      (s, e) => s + computeShares(e, ctx).find((x) => x.memberId === DEAN)!.amount.amountMinor,
       0,
     );
-    expect(friends.balances.find((b) => b.memberId === DEAN)!.net.amountMinor).toBe(8400 - deanOwes);
+    expect(friends.balances.find((b) => b.memberId === DEAN)!.net.amountMinor).toBe(
+      8400 - deanOwes,
+    );
     expect(friends.transfers).toHaveLength(1);
     expect(friends.transfers[0]).toMatchObject({ from: DAD, to: DEAN });
   });
@@ -142,8 +149,53 @@ describe('potSummary (T-226)', () => {
     expect(s.tripDays).toBe(5);
     expect(s.daysCounted).toBe(2);
     expect(s.daysLeft).toBe(4);
-    expect(s.dailyAverage).toEqual(money(6492, 'EUR')); // 12983 / 2 = 6491.5 → 6492
+    expect(s.dailyAverage).toEqual(money(6500, 'EUR')); // €129.83 over 2 days = €64.92, whole units → €65
     expect(s.budget).toBeUndefined();
+  });
+
+  it('"so far" stops at the end of the as-of day: logged or happened by then', () => {
+    const breakfast = exp(5000, DAD, '2026-12-16T08:00:00+00:00');
+    // yesterday's taxi, logged this morning
+    const backfill = {
+      ...exp(700, DEAN, '2026-12-15T22:00:00+00:00'),
+      createdAt: '2026-12-16T08:30:00+00:00',
+    };
+    // a fado booking for Friday, logged on day 1
+    const booking = {
+      ...exp(6000, DEAN, '2026-12-18T21:00:00+00:00'),
+      createdAt: '2026-12-14T15:00:00+00:00',
+    };
+    const all = [...expenses, breakfast, backfill, booking];
+    const y = potSummary({
+      trip: LISBON,
+      expenses: all,
+      now: '2026-12-16T11:00:00+00:00',
+      asOf: 'yesterday',
+      memberOrder: ORDER,
+    });
+    expect(y.total).toEqual(money(12983 + 700 + 6000, 'EUR'));
+    expect(y.onDay).toEqual(money(4583 + 700, 'EUR'));
+    expect(y.paidBy.find((p) => p.memberId === DAD)?.amount).toEqual(money(4583, 'EUR'));
+    // as of today, everything logged counts
+    const t = potSummary({ trip: LISBON, expenses: all, now: '2026-12-16T11:00:00+00:00' });
+    expect(t.total).toEqual(money(12983 + 5000 + 700 + 6000, 'EUR'));
+  });
+
+  it('a zero-decimal currency rounds per-day figures to whole yen', () => {
+    const tokyo = { ...LISBON, currency: 'JPY', budget: { total: money(100000, 'JPY') } };
+    const s = potSummary({
+      trip: tokyo,
+      expenses: [
+        {
+          ...exp(0, DEAN, '2026-12-15T09:00:00+00:00'),
+          amount: money(3001, 'JPY'),
+          paidBy: [{ memberId: DEAN, amount: money(3001, 'JPY') }],
+        },
+      ],
+      now: day2Noon,
+    });
+    expect(s.dailyAverage).toEqual(money(1501, 'JPY')); // 1500.5 → 1501
+    expect(s.budget?.perDayLeft).toEqual(money(24249, 'JPY')); // floor(96999 / 4)
   });
 
   it('an empty pot is all zeros, nobody listed', () => {
@@ -161,7 +213,7 @@ describe('potSummary (T-226)', () => {
       total: money(150000, 'EUR'),
       spent: money(12983, 'EUR'),
       remaining: money(137017, 'EUR'),
-      perDayLeft: money(34254, 'EUR'), // floor(137017 / 4)
+      perDayLeft: money(34200, 'EUR'), // €1,370.17 over 4 days = €342.54, floored to whole units
       onPace: true,
     });
     // spending exactly at the straight-line pace is on pace; one cent more is not
@@ -212,7 +264,7 @@ describe('potSummary (T-226)', () => {
     expect(s.onDay.amountMinor).toBe(4583);
     expect(s.daysCounted).toBe(2);
     expect(s.daysLeft).toBe(3);
-    expect(s.budget?.perDayLeft).toEqual(money(45672, 'EUR')); // floor(137017 / 3)
+    expect(s.budget?.perDayLeft).toEqual(money(45600, 'EUR')); // €1,370.17 over 3 days, floored to €456
   });
 
   it('before the trip: no average, every day ahead; after it: no days left', () => {

@@ -363,7 +363,10 @@ export function createExpenseNotices(deps: ExpenseNoticeDeps): ExpenseNotices {
         groupId,
         due,
         (e, r, trip) =>
-          renderExpenseNotice({ expenses: e, ...(ledger.isFamilyPot(trip) ? { familyTab: true } : {}) }, r),
+          renderExpenseNotice(
+            { expenses: e, ...(ledger.isFamilyPot(trip) ? { familyTab: true } : {}) },
+            r,
+          ),
         out,
       );
       await sendBatches(groupId, undone, (e, r) => renderExpenseCorrection(e, r), out);

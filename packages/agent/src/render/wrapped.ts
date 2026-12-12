@@ -100,7 +100,9 @@ export function renderWrappedForSend(
       pot.dailyAverage !== undefined && pot.total.amountMinor > 0
         ? ` · about ${formatMoney(pot.dailyAverage)} a day`
         : '';
-    lines.push(`${plural(trip.days, 'day')} · ${formatMoney(totals.spent)} on the family tab${avg}`);
+    lines.push(
+      `${plural(trip.days, 'day')} · ${formatMoney(totals.spent)} on the family tab${avg}`,
+    );
     const cats = potCategoriesLine(pot);
     if (cats !== undefined) lines.push(cats);
     const b = pot.budget;

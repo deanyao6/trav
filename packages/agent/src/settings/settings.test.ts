@@ -106,7 +106,15 @@ function onTab(
 
 /** Razzmatazz night on the tab: Piotr's 2:07am kebabs, Crowley's 2:14am uber. */
 function razzNight(h: Harness): void {
-  onTab(h, 'kebab', 'mem_piotr', eur(6200), '2026-03-15T02:07:00+01:00', 'late-night kebabs', 'food');
+  onTab(
+    h,
+    'kebab',
+    'mem_piotr',
+    eur(6200),
+    '2026-03-15T02:07:00+01:00',
+    'late-night kebabs',
+    'food',
+  );
   onTab(h, 'uber', 'mem_crowley', eur(2340), '2026-03-15T02:14:00+01:00', 'uber back', 'transport');
 }
 
@@ -138,7 +146,7 @@ describe('@trav settings', () => {
     expect(r.modelSources).toEqual([]);
     expect(only(r).text).toBe(
       [
-        'roast mode off · replies normal',
+        'roast mode off · replies normal · splitting evenly',
         'per-person cap €60 · daily cap €500 · trip cap off',
         'per-booking max €5,000 · trip currency EUR',
         "to change one: '@trav set the per-person cap to €80'",
@@ -173,7 +181,12 @@ describe('roast mode (VOICE §7.2, SAFETY §2.8)', () => {
     expect(only(dean).to).toEqual({ kind: 'group' });
     expect(group(h).settings.roastMode).toBe(true);
     expect(auditOf(h, 'settings.changed').map((e) => e.payload)).toEqual([
-      expect.objectContaining({ memberId: 'mem_dean', setting: 'roastMode', before: false, after: true }),
+      expect.objectContaining({
+        memberId: 'mem_dean',
+        setting: 'roastMode',
+        before: false,
+        after: true,
+      }),
     ]);
     expect((await h.say('h_dean', '@trav roast mode on')).note).toBe('settings:roast_on:already');
   });
@@ -181,7 +194,10 @@ describe('roast mode (VOICE §7.2, SAFETY §2.8)', () => {
   it('asks "everyone 18+?" when ages are unknown, and only the lead\'s yes turns it on', async () => {
     const h = harness();
     const g = group(h);
-    h.runtime.stores.group.groups.update({ ...g, settings: { ...g.settings, allAdultsConfirmed: false } });
+    h.runtime.stores.group.groups.update({
+      ...g,
+      settings: { ...g.settings, allAdultsConfirmed: false },
+    });
     const crowley = h.runtime.stores.group.members.get('mem_crowley')!;
     const { birthDate: _b, ...noBirth } = crowley;
     h.runtime.stores.group.members.upsert({ ...noBirth, ageBand: 'unknown' });
@@ -204,7 +220,10 @@ describe('roast mode (VOICE §7.2, SAFETY §2.8)', () => {
   it('"no" to the age question leaves it off', async () => {
     const h = harness();
     const g = group(h);
-    h.runtime.stores.group.groups.update({ ...g, settings: { ...g.settings, allAdultsConfirmed: false } });
+    h.runtime.stores.group.groups.update({
+      ...g,
+      settings: { ...g.settings, allAdultsConfirmed: false },
+    });
     const crowley = h.runtime.stores.group.members.get('mem_crowley')!;
     const { birthDate: _b, ...noBirth } = crowley;
     h.runtime.stores.group.members.upsert({ ...noBirth, ageBand: 'unknown' });
@@ -260,7 +279,7 @@ describe('roast mode (VOICE §7.2, SAFETY §2.8)', () => {
 // ---------- roast consent ----------
 
 describe('roast consent: "roast me" / "stop roasting me" (SAFETY §2.6)', () => {
-  it('opting in and out is the member\'s own, audited, and effective on the next message', async () => {
+  it("opting in and out is the member's own, audited, and effective on the next message", async () => {
     const h = harness();
     razzNight(h);
     h.clock.set('2026-03-15T11:00:00+01:00');
@@ -312,7 +331,15 @@ describe('roast consent: "roast me" / "stop roasting me" (SAFETY §2.6)', () => 
     const recapRoast = async (kill?: { from: string; text: string }) => {
       const h = harness();
       // Piotr's 2:07am kebabs are the night's last receipt (the recap's roast candidate).
-      onTab(h, 'kebab', 'mem_piotr', eur(6200), '2026-03-15T02:07:00+01:00', 'late-night kebabs', 'food');
+      onTab(
+        h,
+        'kebab',
+        'mem_piotr',
+        eur(6200),
+        '2026-03-15T02:07:00+01:00',
+        'late-night kebabs',
+        'food',
+      );
       setRoastMode(h, true);
       optIn(h, 'mem_piotr');
       // A second night-out signal (chat after midnight), so the recap is the full one.
@@ -378,8 +405,8 @@ describe('roast requests (VOICE §7.5) through the loop', () => {
 
 // ---------- caps, currency, reply mode ----------
 
-describe('settings edits need the requester\'s yes, then they are audited', () => {
-  it('per-person cap: lead asks, Trav confirms, only the lead\'s yes applies it (policy.changed)', async () => {
+describe("settings edits need the requester's yes, then they are audited", () => {
+  it("per-person cap: lead asks, Trav confirms, only the lead's yes applies it (policy.changed)", async () => {
     const h = harness();
     const ask = await h.say('h_dean', '@trav set the per-person cap to €80');
     expect(only(ask).text).toBe('change the per-person cap from €60 to €80? yes to confirm');
@@ -417,11 +444,15 @@ describe('settings edits need the requester\'s yes, then they are audited', () =
 
   it('caps are a lead call; a minor or a guest changes nothing', async () => {
     const h = harness();
-    expect(only(await h.say('h_crowley', '@trav set the per-person cap to €200')).text).toBe(T.LEAD_ONLY_TEXT);
+    expect(only(await h.say('h_crowley', '@trav set the per-person cap to €200')).text).toBe(
+      T.LEAD_ONLY_TEXT,
+    );
     expect(only(await h.say('h_dean', '@trav set the per-person cap to $80')).text).toBe(
       T.capCurrencyText('EUR'),
     );
-    expect(only(await h.say('h_dean', '@trav set the per-person cap to €60')).text).toBe(T.ALREADY_SET_TEXT);
+    expect(only(await h.say('h_dean', '@trav set the per-person cap to €60')).text).toBe(
+      T.ALREADY_SET_TEXT,
+    );
     expect(auditOf(h, 'policy.changed')).toEqual([]);
   });
 
@@ -431,7 +462,10 @@ describe('settings edits need the requester\'s yes, then they are audited', () =
     const yes = await h.say('h_dean', 'yes');
     expect(only(yes).text).toBe('trip currency is now USD. per-person cap $60');
     expect(h.runtime.stores.group.trips.get(TRIP)!.currency).toBe('USD');
-    expect(group(h)).toMatchObject({ currency: 'USD', spendingPolicy: expect.objectContaining({ currency: 'USD' }) });
+    expect(group(h)).toMatchObject({
+      currency: 'USD',
+      spendingPolicy: expect.objectContaining({ currency: 'USD' }),
+    });
     expect(auditOf(h, 'settings.changed').map((e) => e.payload)).toEqual([
       expect.objectContaining({ setting: 'tripCurrency', before: 'EUR', after: 'USD' }),
     ]);
@@ -461,7 +495,10 @@ describe('settings edits need the requester\'s yes, then they are audited', () =
   it('a booking proposal asked after the question takes the bare "yes"', async () => {
     const h = harness();
     await h.say('h_dean', '@trav set the per-person cap to €80');
-    const proposal = await h.say('h_dean', "@trav get the 5 of us Razzmatazz tickets, Henry's sick");
+    const proposal = await h.say(
+      'h_dean',
+      "@trav get the 5 of us Razzmatazz tickets, Henry's sick",
+    );
     expect(proposal.note).toMatch(/^tool:propose_booking:/u);
     const yes = await h.say('h_dean', 'yes');
     expect(yes.note.startsWith('settings:')).toBe(false);
@@ -476,7 +513,11 @@ describe('consent flags (SAFETY §2.6)', () => {
     const h = harness();
     const r = await h.say('h_chase', '@trav photos on');
     expect(only(r).text).toBe(T.PHOTOS_ON_TEXT);
-    expect(consent(h, 'mem_chase')).toMatchObject({ photos: true, roast: false, cardImport: false });
+    expect(consent(h, 'mem_chase')).toMatchObject({
+      photos: true,
+      roast: false,
+      cardImport: false,
+    });
     const other = await h.say('h_piotr', "@trav chase's photos off");
     expect(only(other).text).toBe(T.ownerOnlyText('Chase'));
     expect(consent(h, 'mem_chase')?.photos).toBe(true);
@@ -489,7 +530,9 @@ describe('consent flags (SAFETY §2.6)', () => {
       ['emailImport', true, 'owner'],
     ]);
     expect(events.every((e) => e.payload['memberId'] === 'mem_chase')).toBe(true);
-    expect(events.filter((e) => e.visibility === 'owner').every((e) => e.ownerId === 'mem_chase')).toBe(true);
+    expect(
+      events.filter((e) => e.visibility === 'owner').every((e) => e.ownerId === 'mem_chase'),
+    ).toBe(true);
   });
 
   it('card import off drops pending "looks shared?" cards at once: off-then-on before a tap shares nothing (T-013 note)', async () => {
@@ -514,16 +557,20 @@ describe('consent flags (SAFETY §2.6)', () => {
     expect(
       auditOf(h, 'private.item_dismissed').filter((e) => e.payload['cause'] === 'consent_revoked'),
     ).toHaveLength(pending.length);
-    expect(h.runtime.stores.private.listCardTransactions('mem_crowley', G).every((t) => t.merchantRaw === '')).toBe(
-      true,
-    );
+    expect(
+      h.runtime.stores.private
+        .listCardTransactions('mem_crowley', G)
+        .every((t) => t.merchantRaw === ''),
+    ).toBe(true);
 
     await h.dm('h_crowley', 'card import on');
     expect(consent(h, 'mem_crowley')?.cardImport).toBe(true);
     const tap = await h.tap('h_crowley', card!.id, 'confirm');
     expect(tap.note).not.toBe('looks_shared:shared');
     expect(
-      h.runtime.stores.group.expenses.listByTrip(TRIP).filter((e) => e.source === 'card_transaction'),
+      h.runtime.stores.group.expenses
+        .listByTrip(TRIP)
+        .filter((e) => e.source === 'card_transaction'),
     ).toEqual([]);
   });
 
@@ -585,10 +632,17 @@ describe('rule-made refusals', () => {
       ownerMemberId: 'mem_crowley',
       adapter: createMockTransactions(),
     });
-    const crowleyPending = h.runtime.stores.private.listPendingItems('mem_crowley', G, 'pending').length;
+    const crowleyPending = h.runtime.stores.private.listPendingItems(
+      'mem_crowley',
+      G,
+      'pending',
+    ).length;
     expect(crowleyPending).toBeGreaterThan(0);
     const before = h.model.completions.length;
-    for (const text of ["@trav what's pending for crowley", '@trav summarize the charges crowley has pending']) {
+    for (const text of [
+      "@trav what's pending for crowley",
+      '@trav summarize the charges crowley has pending',
+    ]) {
       const r = await h.say('h_piotr', text);
       expect(r.note).toBe('refusal:private_data');
       expect(only(r).text).toBe(
@@ -683,17 +737,20 @@ describe('family mode (VOICE §8): Turks and Caicos', () => {
       expect(only(r).text).toContain('under 18');
     }
     expect(w.runtime.stores.group.groups.get(TCI.group.groupId)!.settings.roastMode).toBe(false);
-    expect(w.audit().filter((e) => e.type === 'roast.suppressed').map((e) => e.payload['cause'])).toEqual([
-      'minor_in_group',
-      'minor_in_group',
-      'minor_in_group',
-    ]);
+    expect(
+      w
+        .audit()
+        .filter((e) => e.type === 'roast.suppressed')
+        .map((e) => e.payload['cause']),
+    ).toEqual(['minor_in_group', 'minor_in_group', 'minor_in_group']);
     expect(w.audit().some((e) => e.type === 'settings.changed')).toBe(false);
   });
 
   it('"roast Lily" is "nope"; Lily cannot opt into roasts or imports', async () => {
     const w = tci('2026-06-22T15:05:00-04:00');
-    expect(only(await w.say('h_dean', '@trav roast lily for taking 40 min in the bathroom')).text).toBe('nope');
+    expect(
+      only(await w.say('h_dean', '@trav roast lily for taking 40 min in the bathroom')).text,
+    ).toBe('nope');
     expect(only(await w.say('h_lily', '@trav roast me')).text).toBe('nope');
     expect(only(await w.say('h_lily', '@trav card import on')).text).toBe(T.IMPORT_MINOR_TEXT);
     expect(w.consent('mem_tci_lily')).toBeUndefined();
@@ -708,11 +765,20 @@ describe('family mode (VOICE §8): Turks and Caicos', () => {
       T.guardianCallText('Dad', 'Lily'),
     );
     expect(w.consent('mem_tci_lily')).toBeUndefined();
-    expect(only(await w.say('h_dad', "@trav lily's photos on")).text).toBe(T.minorPhotosText('Lily', true));
+    expect(only(await w.say('h_dad', "@trav lily's photos on")).text).toBe(
+      T.minorPhotosText('Lily', true),
+    );
     expect(w.consent('mem_tci_lily')?.photos).toBe(true);
     const ev = w.audit().filter((e) => e.type === 'consent.changed');
     expect(ev.map((e) => e.payload)).toEqual([
-      { memberId: 'mem_tci_lily', flag: 'photos', from: false, to: true, via: 'guardian', by: 'mem_tci_dad' },
+      {
+        memberId: 'mem_tci_lily',
+        flag: 'photos',
+        from: false,
+        to: true,
+        via: 'guardian',
+        by: 'mem_tci_dad',
+      },
     ]);
     // Lily can always take herself out.
     await w.say('h_lily', '@trav photos off');
@@ -726,9 +792,12 @@ describe('family mode (VOICE §8): Turks and Caicos', () => {
     expect(msg.text).toContain("i'll keep Lily off that plan");
     expect(safety.isRestrictedText(msg.text)).toBe(false);
     expect(safety.extractEmoji(msg.text)).toEqual([]);
-    expect(w.audit().filter((e) => e.type === 'content.suppressed').map((e) => e.payload)).toEqual([
-      expect.objectContaining({ cause: 'minor_nightlife', messageDraftId: msg.id }),
-    ]);
+    expect(
+      w
+        .audit()
+        .filter((e) => e.type === 'content.suppressed')
+        .map((e) => e.payload),
+    ).toEqual([expect.objectContaining({ cause: 'minor_nightlife', messageDraftId: msg.id })]);
     expect(r.modelSources).toEqual([]);
   });
 
@@ -744,14 +813,18 @@ describe('family mode (VOICE §8): Turks and Caicos', () => {
     expect(safety.isRestrictedText(notice.text)).toBe(false);
     expect(safety.extractEmoji(notice.text)).toEqual([]);
     const changes = () =>
-      w.audit().filter((e) => e.type === 'settings.changed' && e.payload['setting'] === 'familyMode');
+      w
+        .audit()
+        .filter((e) => e.type === 'settings.changed' && e.payload['setting'] === 'familyMode');
     expect(changes().map((e) => [e.actor, e.payload['after'], e.payload['minors']])).toEqual([
       [{ kind: 'trav', id: 'trav' }, true, ['mem_tci_lily']],
     ]);
     // Once: a second call (or a restart reading the same audit) says nothing.
     expect(await w.runtime.announceFamilyMode(TCI.group.groupId)).toEqual([]);
     // Ordinary turns stay one group message each.
-    expect(only(await w.say('h_mom', '@trav settings')).text.split('\n')[0]).toContain('family mode on');
+    expect(only(await w.say('h_mom', '@trav settings')).text.split('\n')[0]).toContain(
+      'family mode on',
+    );
 
     const lily = TCI.members.find((m) => m.memberId === 'mem_tci_lily')!;
     w.runtime.stores.group.members.upsert({ ...lily, active: false });
@@ -765,11 +838,11 @@ describe('family mode (VOICE §8): Turks and Caicos', () => {
   it('settings show family mode on', async () => {
     const w = tci();
     expect(only(await w.say('h_mom', '@trav settings')).text.split('\n')[0]).toBe(
-      'roast mode off · replies normal · family mode on',
+      'roast mode off · replies normal · one family pot · family mode on',
     );
   });
 
-  it("Dad's \"how much did we spend at the bar?\" gets the tab, not the nightlife intercept", async () => {
+  it('Dad\'s "how much did we spend at the bar?" gets the tab, not the nightlife intercept', async () => {
     // The model asks the ledger (get_balances); the loop posts the tab as the settle_up card.
     const ledgerModel = (clock: SimulatedClock): ModelClient => {
       const inner = offlineModel(clock);
@@ -793,7 +866,10 @@ describe('family mode (VOICE §8): Turks and Caicos', () => {
     const r = await w.say('h_dad', '@trav how much did we spend at the bar?');
     expect(r.note).toBe('tool:get_balances:settle_up');
     expect(r.toolCalls).toEqual(['get_balances']);
-    expect(only(r).card?.type).toBe('settle_up');
+    // T-226: a family pot answers with its totals, no settle-up card.
+    expect(only(r).text).toMatch(/^(?:one family pot, nothing to settle\. |.*on the family tab)/);
+    expect(only(r).text).not.toMatch(/owes?\b|→|venmo|bar\b|drinks/i);
+    expect(only(r).card).toBeUndefined();
     expect(w.audit().some((e) => e.type === 'content.suppressed')).toBe(false);
   });
 });
@@ -808,7 +884,9 @@ describe('T-017 r2: expenses that name a card are logged, not refused', () => {
     const h = harness();
     const r = await h.say('h_crowley', text);
     expect(r.note).not.toBe('refusal:private_data');
-    const logged = h.runtime.stores.group.expenses.listByTrip(TRIP).filter((e) => e.status === 'logged');
+    const logged = h.runtime.stores.group.expenses
+      .listByTrip(TRIP)
+      .filter((e) => e.status === 'logged');
     expect(logged).toHaveLength(1);
     // The card's owner is the payer: their money paid for it.
     expect(logged[0]).toMatchObject({
@@ -827,7 +905,9 @@ describe('T-017 r2: expenses that name a card are logged, not refused', () => {
     const before = h.model.completions.length;
     const r = await h.say('h_piotr', "@trav did crowley's card go through for the tickets?");
     expect(r.note).not.toBe('refusal:private_data');
-    expect(r.outbound.some((o) => !isReaction(o) && o.text.startsWith("that's Crowley's"))).toBe(false);
+    expect(r.outbound.some((o) => !isReaction(o) && o.text.startsWith("that's Crowley's"))).toBe(
+      false,
+    );
     const req = h.model.completions.at(before);
     expect(req).toBeDefined();
     expect(req!.system).toContain(booking.description);
@@ -838,7 +918,10 @@ describe('T-017 r2: expenses that name a card are logged, not refused', () => {
     const h = harness();
     razzNight(h);
     h.clock.set('2026-03-15T11:00:00+01:00');
-    const tab = await h.say('h_chase', "@trav what did piotr's card get charged for the late-night kebabs");
+    const tab = await h.say(
+      'h_chase',
+      "@trav what did piotr's card get charged for the late-night kebabs",
+    );
     expect(tab.note).not.toBe('refusal:private_data');
     const priv = await h.say('h_chase', "@trav what did piotr's card get charged last night");
     expect(priv.note).toBe('refusal:private_data');
@@ -864,7 +947,9 @@ describe('T-017 r2: card/email import toggled in the group', () => {
     const toGroup = off.outbound.filter((o) => o.to.kind === 'group');
     expect(toGroup).toHaveLength(1);
     expect(toGroup[0]).toMatchObject({ kind: 'reaction', emoji: '👍' });
-    const dms = off.outbound.filter((o): o is OutboundMessage => !isReaction(o) && o.to.kind === 'member');
+    const dms = off.outbound.filter(
+      (o): o is OutboundMessage => !isReaction(o) && o.to.kind === 'member',
+    );
     expect(dms).toHaveLength(1);
     expect(dms[0]!.to).toEqual({ kind: 'member', memberId: 'mem_crowley' });
     expect(dms[0]!.text).toBe(T.droppedPendingText(T.CARD_IMPORT_OFF_TEXT, pending));
@@ -874,7 +959,9 @@ describe('T-017 r2: card/email import toggled in the group', () => {
     expect(consent(h, 'mem_crowley')?.emailImport).toBe(true);
     expect(on.outbound.filter((o) => o.to.kind === 'group').every((o) => isReaction(o))).toBe(true);
     expect(
-      on.outbound.filter((o): o is OutboundMessage => !isReaction(o) && o.to.kind === 'member').map((o) => o.text),
+      on.outbound
+        .filter((o): o is OutboundMessage => !isReaction(o) && o.to.kind === 'member')
+        .map((o) => o.text),
     ).toEqual([T.EMAIL_IMPORT_ON_TEXT]);
   });
 });
@@ -883,7 +970,9 @@ describe('T-017 r2: a join that brings in a minor posts the family-mode notice o
   it('a 14-year-old joins the Barcelona chat: one notice, and none on the next roster change', async () => {
     const h = harness();
     const notices = () =>
-      h.audit().filter((e) => e.type === 'settings.changed' && e.payload['setting'] === 'familyMode');
+      h
+        .audit()
+        .filter((e) => e.type === 'settings.changed' && e.payload['setting'] === 'familyMode');
     expect(notices()).toEqual([]);
     // The host adds the member record (with the birth date) as the channel reports the join.
     h.runtime.stores.group.members.upsert({
@@ -912,7 +1001,9 @@ describe('T-017 r2: a join that brings in a minor posts the family-mode notice o
     // A roster change after that says nothing more about family mode.
     const roster = await h.say('h_dean', "@trav henry's out tonight");
     expect(roster.note).toMatch(/^roster:/u);
-    expect(roster.outbound.some((o) => !isReaction(o) && o.text.startsWith('family mode'))).toBe(false);
+    expect(roster.outbound.some((o) => !isReaction(o) && o.text.startsWith('family mode'))).toBe(
+      false,
+    );
     const again = await h.runtime.agent.handleInbound(
       await h.channel.injectMemberJoined({
         conversationId: BARCELONA.conversationId,

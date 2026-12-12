@@ -32,7 +32,9 @@ import { isSettlementCleared, ledger } from '@trav/core';
 export type TripLedgerView = ReturnType<typeof ledger.tripLedger>;
 
 export interface TripMoneyInput {
-  readonly trip: Pick<Trip, 'familyTab' | 'currency'> & { readonly splitStyle?: Trip['splitStyle'] };
+  readonly trip: Pick<Trip, 'familyTab' | 'currency'> & {
+    readonly splitStyle?: Trip['splitStyle'];
+  };
   /** Every group member, minors and people who left included (an inactive guardian still carries a minor). */
   readonly members: readonly Member[];
   readonly expenses: readonly Expense[];

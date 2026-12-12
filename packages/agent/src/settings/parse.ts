@@ -29,7 +29,8 @@ export type SettingChange =
   | { readonly setting: 'tripCurrency'; readonly currency: string }
   | { readonly setting: 'replyMode'; readonly quiet: boolean };
 
-export type ConsentSubject = { readonly kind: 'self' } | { readonly kind: 'named'; readonly name: string };
+export type ConsentSubject =
+  { readonly kind: 'self' } | { readonly kind: 'named'; readonly name: string };
 
 export type SettingsCommand =
   | { readonly kind: 'show' }
@@ -72,11 +73,7 @@ const LEADING_TRAV = /^\s*(?:(?:hey|hi|yo|ok|okay)\s+)?trav\b\s*[,:]?\s*/iu;
  * a trailing "please"/"thanks" dropped.
  */
 export function commandText(text: string): string {
-  let t = text
-    .replace(/[‘’]/gu, "'")
-    .replace(AT_TRAV, '$1 ')
-    .replace(/\s+/gu, ' ')
-    .trim();
+  let t = text.replace(/[‘’]/gu, "'").replace(AT_TRAV, '$1 ').replace(/\s+/gu, ' ').trim();
   t = t.replace(LEADING_TRAV, '');
   t = t
     .toLowerCase()
@@ -96,7 +93,10 @@ const ON = String.raw`(on|off)`;
 const CAP_NAMES: readonly { readonly re: string; readonly setting: CapSetting }[] = [
   { re: String.raw`per[- ]?person(?: cap| limit| max)?`, setting: 'perPersonAutoCapMinor' },
   { re: String.raw`daily(?: group)?(?: cap| limit| max)|day cap`, setting: 'dailyGroupCapMinor' },
-  { re: String.raw`trip(?: group)?(?: cap| limit| max)|trip budget cap`, setting: 'tripGroupCapMinor' },
+  {
+    re: String.raw`trip(?: group)?(?: cap| limit| max)|trip budget cap`,
+    setting: 'tripGroupCapMinor',
+  },
   {
     re: String.raw`per[- ]?booking(?: cap| limit| max)?|booking (?:cap|limit|max)|max per booking`,
     setting: 'hardMaxPerBookingMinor',
@@ -114,15 +114,16 @@ const CURRENCY_WORDS: Readonly<Record<string, string>> = {
   pound: 'GBP',
   pounds: 'GBP',
   '€': 'EUR',
-  '$': 'USD',
+  $: 'USD',
   '£': 'GBP',
 };
 
 /** "€80", "80", "80.50 eur", "$1,200" → decimal + typed currency. Undefined if unreadable. */
 export function parseAmount(raw: string): { amount: string; currency?: string } | undefined {
-  const m = /^([€$£])?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*([a-z]{3}|euros?|dollars?|pounds?)?$/u.exec(
-    raw.trim(),
-  );
+  const m =
+    /^([€$£])?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*([a-z]{3}|euros?|dollars?|pounds?)?$/u.exec(
+      raw.trim(),
+    );
   if (m === null) return undefined;
   const whole = m[2]!.replace(/,/g, '');
   const amount = m[3] !== undefined ? `${whole}.${m[3]}` : whole;
@@ -216,7 +217,9 @@ function consentToggle(t: string): SettingsCommand | undefined {
   if (/^remember me (?:across|after|between) trips$|^keep my memory(?: across trips)?$/u.test(t)) {
     return { kind: 'consent', flag: 'memoryAcrossTrips', on: true, subject: { kind: 'self' } };
   }
-  if (/^(?:forget me after (?:the|this) trip|don'?t remember me after (?:the|this) trip)$/u.test(t)) {
+  if (
+    /^(?:forget me after (?:the|this) trip|don'?t remember me after (?:the|this) trip)$/u.test(t)
+  ) {
     return { kind: 'consent', flag: 'memoryAcrossTrips', on: false, subject: { kind: 'self' } };
   }
   return undefined;
@@ -268,19 +271,22 @@ function budgetCommand(t: string): SettingsCommand | undefined {
   ) {
     return { kind: 'budget', amount: null };
   }
-  const daily = /^(?:set |change |make |put )?(?:the |our |a )?(?:daily|per[- ]day) budget(?:\s+(?:to|at|=|is|of))?\s+(.+)$/u.exec(
-    t,
-  );
-  const total = /^(?:set |change |make |put )?(?:the |our |a )?(?:trip |total )?budget(?:\s+(?:to|at|=|is|of))?\s+(.+?)(\s+(?:a|per) day)?$/u.exec(
-    t,
-  );
+  const daily =
+    /^(?:set |change |make |put )?(?:the |our |a )?(?:daily|per[- ]day) budget(?:\s+(?:to|at|=|is|of))?\s+(.+)$/u.exec(
+      t,
+    );
+  const total =
+    /^(?:set |change |make |put )?(?:the |our |a )?(?:trip |total )?budget(?:\s+(?:to|at|=|is|of))?\s+(.+?)(\s+(?:a|per) day)?$/u.exec(
+      t,
+    );
   const m = daily ?? total;
   if (m === null) return undefined;
   const raw = m[1]!.trim();
   // "budget cap ..." is the trip cap (`CAP_NAMES`), not this
   if (/^(?:cap|limit|max)\b/u.test(raw)) return undefined;
   const parsed = parseAmount(raw.replace(/\s+(?:total|for the trip|for the whole trip)$/u, ''));
-  if (parsed === undefined || /^0+(?:\.0+)?$/u.test(parsed.amount)) return { kind: 'budget_unreadable' };
+  if (parsed === undefined || /^0+(?:\.0+)?$/u.test(parsed.amount))
+    return { kind: 'budget_unreadable' };
   const perDay = daily !== null || (total?.[2] !== undefined && total[2].length > 0);
   return {
     kind: 'budget',
@@ -295,7 +301,11 @@ export function parseSettingsCommand(text: string): SettingsCommand | undefined 
   const t = commandText(text);
   if (t.length === 0 || t.length > 80) return undefined;
 
-  if (/^(?:show (?:me )?(?:the |our |my )?settings|(?:the |our |my )?settings|what are (?:the |our |my )?settings)$/u.test(t)) {
+  if (
+    /^(?:show (?:me )?(?:the |our |my )?settings|(?:the |our |my )?settings|what are (?:the |our |my )?settings)$/u.test(
+      t,
+    )
+  ) {
     return { kind: 'show' };
   }
   if (ROAST_ME_OFF.test(t)) {
@@ -320,9 +330,10 @@ export function parseSettingsCommand(text: string): SettingsCommand | undefined 
   for (const { re, setting } of CAP_NAMES) {
     const m = new RegExp(String.raw`^${SET_VERB}(?:${re})\s+(?:to|at|=|is)\s+(.+)$`, 'u').exec(t);
     if (m !== null) return capChange(setting, m[1]!.trim());
-    const off = new RegExp(String.raw`^(?:turn off|remove|drop|no)\s+(?:the\s+)?(?:${re})$`, 'u').exec(
-      t,
-    );
+    const off = new RegExp(
+      String.raw`^(?:turn off|remove|drop|no)\s+(?:the\s+)?(?:${re})$`,
+      'u',
+    ).exec(t);
     if (off !== null) return capChange(setting, 'off');
   }
 
@@ -343,9 +354,10 @@ export function parseSettingsCommand(text: string): SettingsCommand | undefined 
       : { kind: 'set_unreadable', setting: 'tripCurrency' };
   }
 
-  const reply = new RegExp(String.raw`^${SET_VERB}(?:reply|replies) mode\s+(?:to\s+|=\s*)?(.+)$`, 'u').exec(
-    t,
-  );
+  const reply = new RegExp(
+    String.raw`^${SET_VERB}(?:reply|replies) mode\s+(?:to\s+|=\s*)?(.+)$`,
+    'u',
+  ).exec(t);
   if (reply !== null) {
     const v = reply[1]!.trim();
     if (/^(?:quiet|quieter|quiet mode|minimal|on)$/u.test(v)) {

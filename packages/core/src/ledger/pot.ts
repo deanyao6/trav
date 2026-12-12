@@ -11,7 +11,7 @@
  */
 import type { CurrencyCode, IsoDate, IsoDateTime, MemberId } from '../primitives.js';
 import type { Money } from '../money.js';
-import { money } from '../money.js';
+import { currencyExponent, money } from '../money.js';
 import { addDays, daysBetween, localDate } from '../clock.js';
 import type { Expense, Share } from '../domain/expense.js';
 import type { Trip } from '../domain/trip.js';
@@ -79,10 +79,7 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n));
 }
 
-function budgetTotal(
-  trip: PotSummaryInput['trip'],
-  tripDays: number,
-): Money | undefined {
+function budgetTotal(trip: PotSummaryInput['trip'], tripDays: number): Money | undefined {
   const b = trip.budget;
   if (b === undefined) return undefined;
   if (b.total !== undefined && b.total.currency === trip.currency && b.total.amountMinor > 0) {
@@ -97,8 +94,8 @@ function budgetTotal(
 export function potSummary(input: PotSummaryInput): PotSummary {
   const { trip, now } = input;
   const currency = trip.currency;
-  const logged = input.expenses.filter((e) => e.status === 'logged');
-  for (const e of logged) {
+  const loggedAll = input.expenses.filter((e) => e.status === 'logged');
+  for (const e of loggedAll) {
     if (e.amount.currency !== currency || !Number.isInteger(e.amount.amountMinor)) {
       throw new TravError('currency_mismatch', 'potSummary: expense not in the trip currency', {
         expenseId: e.expenseId,
@@ -117,6 +114,16 @@ export function potSummary(input: PotSummaryInput): PotSummary {
       : day > trip.endDate
         ? 0
         : clamp(tripDays - dayIndex + 1, 0, tripDays);
+  // "So far" is up to the end of `day`: an expense counts once it was logged
+  // or happened by then. This morning's breakfast is not in yesterday's
+  // recap; a booking logged last week for next Friday is; so is yesterday's
+  // taxi logged this morning. As of today, that is everything logged.
+  const logged = loggedAll.filter(
+    (e) =>
+      localDate(e.occurredAt, trip.timeZone) <= day || localDate(e.createdAt, trip.timeZone) <= day,
+  );
+  // Per-day figures are whole units ("about €137 a day", never "€136.67").
+  const unit = 10 ** currencyExponent(currency);
 
   let totalMinor = 0;
   let dayMinor = 0;
@@ -151,7 +158,7 @@ export function potSummary(input: PotSummaryInput): PotSummary {
       spent: total,
       remaining: money(remaining, currency),
       ...(daysLeft > 0 && remaining > 0
-        ? { perDayLeft: money(Math.floor(remaining / daysLeft), currency) }
+        ? { perDayLeft: money(Math.floor(remaining / daysLeft / unit) * unit, currency) }
         : {}),
       ...(daysCounted > 0
         ? // spent ≤ total × counted / tripDays, in integers (no float drift)
@@ -170,7 +177,7 @@ export function potSummary(input: PotSummaryInput): PotSummary {
     daysCounted,
     daysLeft,
     ...(daysCounted > 0
-      ? { dailyAverage: money(Math.round(totalMinor / daysCounted), currency) }
+      ? { dailyAverage: money(Math.round(totalMinor / daysCounted / unit) * unit, currency) }
       : {}),
     ...(budget !== undefined ? { budget } : {}),
   };

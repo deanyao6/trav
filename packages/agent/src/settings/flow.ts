@@ -191,7 +191,11 @@ function budgetPayload(b: Trip['budget']): Record<string, number | string> | nul
   if (b === undefined) return null;
   const m = b.total ?? b.perDay;
   if (m === undefined) return null;
-  return { kind: b.total !== undefined ? 'total' : 'perDay', amountMinor: m.amountMinor, currency: m.currency };
+  return {
+    kind: b.total !== undefined ? 'total' : 'perDay',
+    amountMinor: m.amountMinor,
+    currency: m.currency,
+  };
 }
 
 /** "budget €1,500" / "budget €100 a day" (T-226), or undefined with none set. */
@@ -856,7 +860,8 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     } catch {
       return say(ctx, T.UNREADABLE_BUDGET_TEXT, 'settings:budget:unreadable');
     }
-    if (amount.amountMinor <= 0) return say(ctx, T.UNREADABLE_BUDGET_TEXT, 'settings:budget:unreadable');
+    if (amount.amountMinor <= 0)
+      return say(ctx, T.UNREADABLE_BUDGET_TEXT, 'settings:budget:unreadable');
     const budget = cmd.perDay === true ? { perDay: amount } : { total: amount };
     const updated: Trip = { ...trip, budget };
     stores.group.trips.update(updated);
