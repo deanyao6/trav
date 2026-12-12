@@ -283,6 +283,7 @@ describe('Wrapped composer on the Barcelona world (T-016)', () => {
       3 rides, €74
       3 nights on the tab · latest receipt 2:14am
       €184 on the biggest meal (dinner at Taverna del Gat Blau)
+      places: Barça vs Sevilla · Sagrada Família · Park Güell · Taverna del Gat Blau · Razzmatazz · Xiringuito Mar Blava · Apolo
       awards 🏆 MVP Spender: Dean (€2,065.20) · Uber Captain: Crowley (1 ride) · Night Owl: Arjun
       final settle is in the card, 5 transfers and you're done 💸
       6 photos in the card, from everyone who shared

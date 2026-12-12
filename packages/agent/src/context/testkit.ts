@@ -141,6 +141,14 @@ export function createFakeGroupStore(d: FakeGroupData): GroupStore {
       },
       delete: () => unused('groupMemory.delete'),
     },
+    // T-234: a fixture group has no journal rows.
+    journal: {
+      upsert: () => unused('journal.upsert'),
+      get: () => undefined,
+      listByTrip: () => [],
+      listByGroup: () => [],
+      delete: () => unused('journal.delete'),
+    },
     runtime: {
       put: () => unused('runtime.put'),
       get: () => unused('runtime.get'),

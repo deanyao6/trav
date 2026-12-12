@@ -13,6 +13,7 @@ import type {
   GroupMemoryRepository,
   GroupRepository,
   GroupStore,
+  JournalRepository,
   MemberRepository,
   SettlementRepository,
   TripRepository,
@@ -34,6 +35,7 @@ import {
   settlementSourceKey,
   settlementsSpec,
   sourceRefKey,
+  tripJournalSpec,
   tripsSpec,
 } from './schema.js';
 import { createAuditRepository } from './auditRepository.js';
@@ -510,6 +512,25 @@ export function createGroupStore(backend: Backend, clock: Clock, ids: IdGenerato
     bookings: createBookingRepository(backend),
     audit: createAuditRepository(backend, clock, ids),
     groupMemory: createGroupMemoryRepository(backend),
+    journal: createJournalRepository(backend),
     runtime: createRuntimeStateRepository(backend),
+  };
+}
+
+// ---------- trip journal (T-234, D-064) ----------
+
+function createJournalRepository(backend: Backend): JournalRepository {
+  const rows = backend.table(tripJournalSpec);
+  return {
+    upsert(entry) {
+      requireId(entry.entryId, 'entryId');
+      requireId(entry.tripId, 'tripId');
+      requireId(entry.groupId, 'groupId');
+      rows.upsert(entry);
+    },
+    get: (entryId) => rows.get(entryId),
+    listByTrip: (tripId) => rows.find({ trip_id: tripId }),
+    listByGroup: (groupId) => rows.find({ group_id: groupId }),
+    delete: (entryId) => rows.deleteKey(entryId),
   };
 }

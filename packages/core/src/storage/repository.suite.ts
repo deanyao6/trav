@@ -1500,6 +1500,25 @@ export function runRepositorySuite(name: string, factory: StoresFactory): void {
         );
         stores.group.groupMemory.upsert(makeGroupFact(`gf_${suffix}`, { sourceTripId: tripId }));
         stores.group.settlements.record(makePayment(`pay_${suffix}`, { tripId }));
+        // T-234: a journal row said in the group thread.
+        stores.group.journal.upsert({
+          entryId: `jrn_${suffix}`,
+          groupId: G,
+          tripId,
+          place: 'Ramiro',
+          kind: 'meal',
+          localDate: '2026-03-12',
+          timeOfDay: 'evening',
+          memberIds: [DEAN],
+          sources: ['chat'],
+          status: 'done',
+          notes: [],
+          expenseIds: [],
+          saidBy: [DEAN],
+          sourceMessageIds: ['msg_1'],
+          createdAt: T0,
+          updatedAt: T0,
+        });
         stores.private.putCardTransaction(DEAN, makeCard(`priv_c_${suffix}`, DEAN, { tripId }));
         stores.private.putEmailReceipt(CHASE, makeEmail(`priv_e_${suffix}`, CHASE, { tripId }));
         stores.private.putReceiptScan(DEAN, makeScan(`priv_s_${suffix}`, DEAN, { tripId }));
@@ -1572,6 +1591,7 @@ export function runRepositorySuite(name: string, factory: StoresFactory): void {
           proposals: 1,
           activities: 1,
           group_memory: 1,
+          trip_journal: 1,
           trips: 1,
           card_transactions: 1,
           email_receipts: 1,

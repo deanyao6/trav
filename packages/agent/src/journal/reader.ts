@@ -1,0 +1,302 @@
+/**
+ * T-234 (D-064): the deterministic journal reader. One group-thread line in,
+ * zero or more journal facts out: a visit ("just left the tile museum",
+ * "dinner at Ramiro tonight was unreal"), a plan ("we're doing Sintra
+ * tomorrow") or a plan called off ("sintra's off"). It is the whole reader in
+ * `TRAV_OFFLINE=1` and the first pass in live mode (the fast model reads what
+ * it misses, `extract.ts`).
+ *
+ * Conservative on purpose: a question, a maybe ("we could do Sintra"), a
+ * negation ("never been to X") or a name with no distinctive word ("the
+ * hotel", "dinner") is no fact. The place must be words the member wrote.
+ */
+import type { IsoDate, IsoDateTime, JournalKind, TimeOfDay, TimeZone } from '@trav/core';
+import { journal } from '@trav/core';
+
+export interface JournalFact {
+  readonly place: string;
+  readonly kind: JournalKind;
+  readonly status: 'done' | 'planned' | 'off';
+  readonly localDate: IsoDate;
+  readonly timeOfDay: TimeOfDay | null;
+  /** The member's own few words about it ("unreal", "too touristy"). */
+  readonly note?: string;
+  /** Names written after "with" ("with dad"); matched to members by the caller. */
+  readonly withNames?: readonly string[];
+}
+
+export interface ReadContext {
+  /** When the line was sent. */
+  readonly at: IsoDateTime;
+  readonly timeZone: TimeZone;
+  readonly tripStart?: IsoDate;
+}
+
+const MAX_PLACE_WORDS = 5;
+const MAX_NOTE_CHARS = 40;
+
+/** Where a place name stops. */
+const STOP = String.raw`(?=\s+(?:tomorrow|tonight|today|yesterday|last night|this (?:morning|afternoon|evening)|later|earlier|now|with|and|then|but|because|cause|bc|so|was|were|is|it's|its|are|on (?:mon|tue|wed|thu|fri|sat|sun)\w*|at \d|around \d|by \d|for (?:lunch|dinner|breakfast|brunch|drinks|coffee)|after|before|again|anymore|any more|lol|haha)\b|\s*[.,!?;:\n()]|\s+-\s|\s*$)`;
+const PLACE = String.raw`(?:the\s+)?([\p{L}\p{N}'’&][\p{L}\p{N}'’&\- ]*?)`;
+
+const MEAL = String.raw`(breakfast|brunch|lunch|dinner|supper|coffee|coffees|drinks|cocktails|a drink|a beer|beers|pastries|pasteis|pastéis|pastel de nata|pasteis de nata|ice cream|gelato|tapas|wine)`;
+
+const QUESTION =
+  /\?|^\s*(?:should|could|can|shall|where|what|which|who|how|any|anyone)\b|^\s*(?:do|does|did|have|has|is|are|were|was)\s+(?:we|you|u|they|y'?all|anyone|it|he|she|i)\b/i;
+const HEDGE =
+  /\b(?:if|maybe|might|could|should|would|want to|wanna|thinking (?:about|of)|how about|what about|not sure|probably not|anyone|someone|never|didn'?t|did not|haven'?t|have not|hasn'?t|can'?t|cannot|wish)\b/i;
+
+const FUTURE =
+  /\b(?:tomorrow|tonight|later|this (?:afternoon|evening)|on (?:mon|tue|wed|thu|fri|sat|sun)\w*|gonna|going to|we'?ll|we will|let'?s|lets|plan(?:ning)?|booked|reserved|reservation|heading|we'?re (?:doing|going|having|eating|hitting|seeing|visiting|trying)|at \d)\b/i;
+const PAST =
+  /\b(?:was|were|had|ate|loved|liked|hated|just|went|been|last night|yesterday|earlier|got back|left)\b/i;
+
+const MEAL_TOD: Readonly<Record<string, TimeOfDay>> = {
+  breakfast: 'morning',
+  brunch: 'morning',
+  lunch: 'midday',
+  dinner: 'evening',
+  supper: 'evening',
+  drinks: 'evening',
+  cocktails: 'evening',
+  'a drink': 'evening',
+  'a beer': 'evening',
+  beers: 'evening',
+  wine: 'evening',
+};
+
+function mealKind(meal: string): JournalKind {
+  const m = meal.toLowerCase();
+  if (/coffee|pastr|pastel|pasteis|pastéis|ice cream|gelato/.test(m)) return 'cafe';
+  if (/drink|cocktail|beer|wine/.test(m)) return 'bar';
+  return 'meal';
+}
+
+/** Words a place name never is, said alone. */
+const NOT_A_PLACE =
+  /^(?:it|that|this|there|here|home|bed|sleep|out|in|back|up|down|them|him|her|you|me|us|everyone|everything|something|nothing|anything|some|a|an|one|lots|food|stuff|a walk|a nap|nap|shower|the plan|plans|laundry|work|groceries|shopping)$/i;
+
+function cleanName(raw: string): string | undefined {
+  const name = journal.cleanPlace(raw.replace(/^(?:the|some)\s+/i, ''));
+  if (name === undefined) return undefined;
+  if (NOT_A_PLACE.test(name)) return undefined;
+  const words = name.split(/\s+/);
+  if (words.length > MAX_PLACE_WORDS) return undefined;
+  if (!journal.isDistinctive(name)) return undefined;
+  return name;
+}
+
+/** "was unreal", "too touristy": the member's own few words after the place. */
+function noteAfter(rest: string): string | undefined {
+  const m =
+    /^\s*(?:,\s*)?(?:(?:tonight|today|last night|yesterday|this morning)\s+)?(?:was|were|is|'s)\s+((?:so |really |pretty |very |too |kinda |a bit |super |actually |honestly )?[\p{L}' -]{2,40}?)(?=\s*(?:[.,!?;]|$|\s+(?:but|and|tho|though|lol|haha)\b))/iu.exec(
+      rest,
+    ) ??
+    /^\s*[,-]\s*((?:too |so |really |very |kinda |a bit )[\p{L}' -]{2,30}?)(?=\s*(?:[.,!?;]|$))/iu.exec(
+      rest,
+    );
+  if (m === null) return undefined;
+  const note = m[1]!.trim().replace(/\s+/g, ' ');
+  if (note.length === 0 || note.length > MAX_NOTE_CHARS) return undefined;
+  if (/^(?:the|a|an|at|in|on|closed|open|booked|full)$/i.test(note)) return undefined;
+  return note;
+}
+
+function withNames(text: string): string[] {
+  const m =
+    /\bwith\s+([\p{L}' ]+?)(?=[.,!?;]|$|\s+(?:tonight|today|yesterday|last night|tomorrow|was|were)\b)/iu.exec(
+      text,
+    );
+  if (m === null) return [];
+  return m[1]!
+    .split(/\s*(?:,|\band\b|&)\s*/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s.length <= 30);
+}
+
+interface Pattern {
+  readonly re: RegExp;
+  readonly status: 'done' | 'planned' | 'off' | 'by_tense';
+  /** Index of the place group. */
+  readonly place: number;
+  /** Index of a meal-word group, when there is one. */
+  readonly meal?: number;
+  readonly kind?: JournalKind;
+}
+
+const re = (s: string): RegExp => new RegExp(s, 'iu');
+
+const PATTERNS: readonly Pattern[] = [
+  // called off
+  {
+    re: re(
+      String.raw`\b(?:not|no longer|aren'?t|won'?t)\s+(?:doing|going to|going|visiting|hitting|seeing)\s+${PLACE}${STOP}`,
+    ),
+    status: 'off',
+    place: 1,
+  },
+  {
+    re: re(
+      String.raw`\b(?:skip|skipping|cancel|cancelling|canceling|scrap|scrapping|ditch|ditching|drop|dropping)\s+${PLACE}${STOP}`,
+    ),
+    status: 'off',
+    place: 1,
+  },
+  {
+    re: re(
+      String.raw`^(?:(?:ok|okay|so|actually|nvm|update|change of plans?)[,:]?\s+)*${PLACE}\s*(?:is|'s|’s)\s+(?:off|cancelled|canceled|not happening)\b`,
+    ),
+    status: 'off',
+    place: 1,
+  },
+  {
+    re: re(String.raw`\bno\s+${PLACE}\s+(?:tomorrow|today|tonight|after all)\b`),
+    status: 'off',
+    place: 1,
+  },
+  // a meal or drinks at a place
+  {
+    re: re(
+      String.raw`\b(?:had|ate|grabbed|got|having|grabbing|getting)\s+(?:some\s+|a\s+)?${MEAL}\s+(?:at|@|in)\s+${PLACE}${STOP}`,
+    ),
+    status: 'by_tense',
+    place: 2,
+    meal: 1,
+  },
+  {
+    re: re(String.raw`\b${MEAL}\s+(?:at|@)\s+${PLACE}${STOP}`),
+    status: 'by_tense',
+    place: 2,
+    meal: 1,
+  },
+  // plans
+  {
+    re: re(
+      String.raw`\b(?:we'?re|we are|we'?ll|we will|let'?s|lets|gonna|going to|we'?re going to|plan is to|planning to|planning on|booked)\s+(?:go\s+)?(?:do|doing|go to|going to|head to|heading to|hit|hitting|visit|visiting|check out|checking out|see|seeing|try|trying|eat at|eating at)\s+${PLACE}${STOP}`,
+    ),
+    status: 'planned',
+    place: 1,
+  },
+  {
+    re: re(String.raw`\b(?:heading to|off to|on our way to|on the way to)\s+${PLACE}${STOP}`),
+    status: 'planned',
+    place: 1,
+  },
+  // visits
+  {
+    re: re(String.raw`\b(?:just\s+)?(?:left|leaving)\s+${PLACE}${STOP}`),
+    status: 'done',
+    place: 1,
+  },
+  {
+    re: re(
+      String.raw`\b(?:went to|been to|visited|got back from|back from|came back from|ended up at|stopped at|stopped by|walked around|walked through|toured|explored)\s+${PLACE}${STOP}`,
+    ),
+    status: 'done',
+    place: 1,
+    kind: 'sight',
+  },
+  {
+    re: re(
+      String.raw`\b(?:we|i)\s+(?:just\s+)?(?:did|saw|loved|liked|checked out|tried)\s+${PLACE}${STOP}`,
+    ),
+    status: 'done',
+    place: 1,
+  },
+  {
+    re: re(String.raw`\b(?:we'?re|we are|i'?m|currently)\s+(?:at|in)\s+${PLACE}${STOP}`),
+    status: 'done',
+    place: 1,
+  },
+];
+
+const VERB_NOTE = /\b(loved|liked|hated)\b/i;
+
+/**
+ * Facts in one line. `ctx.at` anchors "tonight", "tomorrow", "last night" and
+ * a weekday; with no day word a visit is the line's own trip day (01:00 ⇒ the
+ * evening before) and a plan is today.
+ */
+export function readJournalLine(text: string, ctx: ReadContext): JournalFact[] {
+  const line = text
+    .replace(/^\s*@trav\b[\s,:]*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (line.length === 0 || line.length > 400) return [];
+  if (QUESTION.test(line)) return [];
+  const out: JournalFact[] = [];
+  const taken: [number, number][] = [];
+  for (const p of PATTERNS) {
+    const m = p.re.exec(line);
+    if (m === null) continue;
+    const start = m.index;
+    const end = start + m[0].length;
+    if (taken.some(([s, e]) => start < e && end > s)) continue;
+    const name = cleanName(m[p.place] ?? '');
+    if (name === undefined) continue;
+    const before = line.slice(0, start);
+    const meal = p.meal !== undefined ? m[p.meal]?.toLowerCase() : undefined;
+    let status: 'done' | 'planned' | 'off';
+    if (p.status === 'by_tense') {
+      if (HEDGE.test(line)) continue;
+      const past = PAST.test(line);
+      status = past ? 'done' : FUTURE.test(line) ? 'planned' : 'done';
+    } else {
+      if (p.status !== 'off' && HEDGE.test(before)) continue;
+      status = p.status;
+    }
+    const dir = status === 'planned' ? 'future' : 'past';
+    const day = journal.resolveDay(line, {
+      now: ctx.at,
+      timeZone: ctx.timeZone,
+      ...(ctx.tripStart !== undefined ? { tripStart: ctx.tripStart } : {}),
+      direction: dir,
+    });
+    // "we're doing Sintra tomorrow": a plan said with a past day is no plan.
+    const today = journal.journalDayOf(ctx.at, ctx.timeZone);
+    if (status === 'planned' && day !== undefined && day.date < today) continue;
+    if (status === 'done' && day !== undefined && day.date > today) continue;
+    let tod: TimeOfDay | null = meal !== undefined ? (MEAL_TOD[meal] ?? null) : null;
+    if (tod === null) {
+      if (/\b(?:last night|tonight)\b/i.test(line)) tod = 'evening';
+      else if (/\bthis morning\b/i.test(line)) tod = 'morning';
+      else if (/\bthis afternoon\b/i.test(line)) tod = 'afternoon';
+      else if (status === 'done' && day === undefined)
+        tod = journal.timeOfDayOf(ctx.at, ctx.timeZone);
+    }
+    let kind: JournalKind;
+    if (meal !== undefined) {
+      const mk = mealKind(meal);
+      kind = mk === 'meal' && journal.kindFromName(name) === 'cafe' ? 'cafe' : mk;
+    } else {
+      const verbKind: JournalKind = /\b(?:do|doing|did)\b/i.test(m[0]) ? 'activity' : 'other';
+      kind = journal.kindFromName(name, p.kind ?? verbKind);
+    }
+    const rest = line.slice(end);
+    const verb = VERB_NOTE.exec(m[0]);
+    const note = noteAfter(rest) ?? (verb !== null ? `${verb[1]!.toLowerCase()} it` : undefined);
+    const names = withNames(line);
+    out.push({
+      place: name,
+      kind,
+      status,
+      localDate: day?.date ?? today,
+      timeOfDay: tod,
+      ...(note !== undefined && status !== 'off' ? { note } : {}),
+      ...(names.length > 0 ? { withNames: names } : {}),
+    });
+    taken.push([start, end]);
+  }
+  // One fact per place: the first pattern that named it wins.
+  return out.filter((f, i) => out.findIndex((g) => journal.samePlace(g.place, f.place)) === i);
+}
+
+/** A cheap pre-filter for the live batch: could this line mention a place or a plan? */
+export function mightMentionPlace(text: string): boolean {
+  if (text.length < 6 || text.length > 600) return false;
+  return (
+    /\b(?:at|to|from|left|visited|did|doing|saw|tried|loved|dinner|lunch|breakfast|brunch|coffee|drinks|tomorrow|tonight|yesterday|last night|off|skip|cancel|museum|market|castle|tower|beach|tour|restaurant|bar|cafe|café)\b/i.test(
+      text,
+    ) || /\s[A-Z][\p{L}]{2,}/u.test(text)
+  );
+}

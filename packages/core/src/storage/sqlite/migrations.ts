@@ -114,12 +114,19 @@ const V5 = [
   ),
 ].join('\n\n');
 
+/**
+ * T-234 (D-064): the trip journal (what members said in the group thread, and
+ * "forget" tombstones). A new table only: an existing DB file gets it empty.
+ */
+const V6 = table('trip_journal', ['trip_id', 'group_id']);
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, sql: V1 },
   { version: 2, sql: V2 },
   { version: 3, sql: V3 },
   { version: 4, sql: V4 },
   { version: 5, sql: V5 },
+  { version: 6, sql: V6 },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

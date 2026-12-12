@@ -250,6 +250,8 @@ export interface SuggestTurnInput {
   readonly now: IsoDateTime;
   /** Members' own recent group-thread lines (stated wants: "keep it cheap"). */
   readonly groupLines: readonly GroupLine[];
+  /** T-234: true for a place the trip journal says they already went to (left out while others remain). */
+  readonly visited?: (placeName: string) => boolean;
 }
 
 export interface SuggestOutcome {
@@ -498,6 +500,11 @@ export function createSuggestFlow(deps: SuggestFlowDeps): SuggestFlow {
       if (fit.length >= 2) pool = fit;
     }
     if (pool.length === 0) return undefined;
+    // T-234: no repeats of where they already went, as long as something else is left.
+    if (input.visited !== undefined) {
+      const fresh = pool.filter((p) => !input.visited!(p.name));
+      if (fresh.length > 0) pool = fresh;
+    }
 
     // A figure: the ask's (said in this thread), else in a DM the member's own.
     // Only compared in one currency: a catalog priced otherwise gets no figure.

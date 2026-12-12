@@ -20,6 +20,7 @@ import type { AuditEvent } from '../../domain/audit.js';
 import type { ConsentFlags } from '../../domain/consent.js';
 import type { PaymentProfile } from '../../domain/payments.js';
 import type { GroupMemoryFact, MemberMemoryFact } from '../../domain/memory.js';
+import type { JournalEntry } from '../../domain/journal.js';
 import type {
   CardTransaction,
   EmailReceipt,
@@ -146,6 +147,13 @@ export const groupMemorySpec: TableSpec<GroupMemoryFact> = {
   name: 'group_memory',
   key: (f) => f.factId,
   columns: { group_id: (f) => f.groupId, source_trip_id: (f) => f.sourceTripId },
+};
+
+/** T-234 (D-064): the trip journal's stored rows (GroupStore). */
+export const tripJournalSpec: TableSpec<JournalEntry> = {
+  name: 'trip_journal',
+  key: (e) => e.entryId,
+  columns: { trip_id: (e) => e.tripId, group_id: (e) => e.groupId },
 };
 
 export function settlementSourceKey(
@@ -345,4 +353,5 @@ export const ALL_SPECS: Readonly<Record<TableName, TableSpec<never>>> = {
   seen_keys: seenKeysSpec as TableSpec<never>,
   scheduled_jobs: scheduledJobsSpec as TableSpec<never>,
   private_runtime_state: privateRuntimeStateSpec as TableSpec<never>,
+  trip_journal: tripJournalSpec as TableSpec<never>,
 };

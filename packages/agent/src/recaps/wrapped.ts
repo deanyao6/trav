@@ -57,6 +57,8 @@ import type { GuardianAsk } from '../tools/ledger.js';
 import { guardianDmMessages, settleUpFor } from '../tools/ledger.js';
 import { detectInjection } from '../untrusted.js';
 import type { ToolContext } from '../tools/registry.js';
+// T-234 (D-064): the trip journal's places line.
+import { wrappedPlacesLine } from '../journal/recap.js';
 
 /** Wrapped posts at 10:00 trip time the day after the last trip day. */
 export const WRAPPED_HOUR = 10;
@@ -423,6 +425,11 @@ export async function buildWrappedInput(
     photos: recapPhotos.filter((p) => p.url.length > 0),
     finalSettle: (({ mode: _mode, ...rest }) => rest)(settle.input),
     closing: WRAPPED_CLOSING,
+    // T-234 (D-064): the places from the trip journal.
+    ...((): { places?: string } => {
+      const line = wrappedPlacesLine(stores, tripId, now, familyMode);
+      return line === undefined ? {} : { places: line };
+    })(),
   };
   return {
     kind: 'ok',

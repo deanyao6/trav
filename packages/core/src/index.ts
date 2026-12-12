@@ -24,4 +24,6 @@ export * as recaps from './recaps/index.js';
 export * as wrapped from './wrapped/index.js';
 export * as payments from './payments/index.js';
 export * as tiers from './tiers/index.js';
+// T-234 (D-064): the trip journal's pure part.
+export * as journal from './journal/index.js';
 export type { SpendingTier, TierSignal, TierInference, TierBlend } from './tiers/index.js';
