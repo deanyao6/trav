@@ -456,6 +456,8 @@ describe('inbound attachments on a live BlueBubbles line (fake server on 127.0.0
         'http_status 404; in 1000ms',
         'http_status 404; in 2000ms',
         'http_status 404; in 4000ms',
+        'http_status 404; in 8000ms',
+        'http_status 404; in 12000ms',
         'unavailable http_status 404',
       ]);
       const all = JSON.stringify(diags);
@@ -545,8 +547,8 @@ describe('inbound attachments on a live BlueBubbles line (fake server on 127.0.0
       uri: `${bb.origin}/api/v1/attachment/never/download`,
       unreadable: 'unavailable',
     });
-    expect(waits).toEqual([1_000, 2_000, 4_000]);
-    expect(bb.hits()).toHaveLength(4);
+    expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 12_000]);
+    expect(bb.hits()).toHaveLength(6);
     // A tighter budget: only the waits that fit are made.
     waits.length = 0;
     const tight = resolver({ budgetMs: 3_500 });
@@ -556,8 +558,85 @@ describe('inbound attachments on a live BlueBubbles line (fake server on 127.0.0
     expect(
       await r({ ...image(bb.origin, 'never'), kind: 'file', mimeType: 'application/octet-stream' }),
     ).toBeUndefined();
-    expect(INBOUND_MEDIA_RETRY_DELAYS_MS).toEqual([1_000, 2_000, 4_000]);
-    expect(INBOUND_MEDIA_BUDGET_MS).toBeGreaterThan(7_000);
+    expect(INBOUND_MEDIA_RETRY_DELAYS_MS).toEqual([1_000, 2_000, 4_000, 8_000, 12_000]);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('T-229 r3: the waits use the 30 s budget (an iPhone transfer of 10 s or more is still read), never past it', async () => {
+    const total = INBOUND_MEDIA_RETRY_DELAYS_MS.reduce((s, w) => s + w, 0);
+    expect(INBOUND_MEDIA_BUDGET_MS).toBe(30_000);
+    expect(total).toBeGreaterThan(20_000);
+    expect(total).toBeLessThanOrEqual(INBOUND_MEDIA_BUDGET_MS);
+    // A transfer that finishes 15 s after the webhook: on a simulated clock
+    // that advances with each wait, the try after the 8 s wait (at 15 s) reads it.
+    let clockMs = 0;
+    const readyAtMs = 15_000;
+    let tries = 0;
+    const r = createBlueBubblesInboundMedia({
+      serverUrl: bb.origin,
+      password: PASSWORD,
+      dir,
+      now: () => nowMs,
+      get: async () => {
+        tries += 1;
+        return clockMs >= readyAtMs
+          ? { ok: true as const, bytes: JPEG }
+          : { ok: false as const, reason: 'http_status' as const, status: 404 };
+      },
+      sleep: async (ms) => {
+        waits.push(ms);
+        clockMs += ms;
+      },
+      monotonicMs: () => clockMs,
+    });
+    expect(await r(image(bb.origin, 'slow-heic'))).toMatchObject({ mimeType: 'image/jpeg' });
+    expect(waits).toEqual([1_000, 2_000, 4_000, 8_000]);
+    expect(tries).toBe(5);
+    // Never ready: every wait that fits the 30 s budget is made, then unavailable.
+    waits.length = 0;
+    clockMs = 0;
+    const never = createBlueBubblesInboundMedia({
+      serverUrl: bb.origin,
+      password: PASSWORD,
+      dir,
+      now: () => nowMs,
+      get: async () => {
+        clockMs += 500; // each try itself takes time
+        return { ok: false as const, reason: 'http_status' as const, status: 404 };
+      },
+      sleep: async (ms) => {
+        waits.push(ms);
+        clockMs += ms;
+      },
+      monotonicMs: () => clockMs,
+    });
+    expect(await never(image(bb.origin, 'never'))).toMatchObject({ unreadable: 'unavailable' });
+    // 0.5 + 1 + 0.5 + 2 + 0.5 + 4 + 0.5 + 8 + 0.5 = 17.5 s; +12 s would end at 29.5 s < 30 s.
+    expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 12_000]);
+    expect(clockMs).toBeLessThanOrEqual(INBOUND_MEDIA_BUDGET_MS);
+  });
+
+  it('T-229 r3: an untyped file over the cap whose head is not an image (a QuickTime video) is dropped, not "too big"', async () => {
+    const quicktime = Buffer.concat([
+      Buffer.from([0, 0, 0, 0x14]),
+      Buffer.from('ftypqt  \0\0\0\0qt  ', 'latin1'),
+      Buffer.alloc(INBOUND_MEDIA_MAX_BYTES, 1),
+    ]);
+    const bigJpeg = Buffer.concat([JPEG, Buffer.alloc(INBOUND_MEDIA_MAX_BYTES, 1)]);
+    bb.attachment('movie', { bytes: quicktime });
+    bb.attachment('big-photo', { bytes: bigJpeg });
+    const r = resolver();
+    const untyped = (guid: string): Attachment => ({
+      ...image(bb.origin, guid),
+      kind: 'file',
+      mimeType: 'application/octet-stream',
+    });
+    expect(await r(untyped('movie'))).toBeUndefined();
+    expect(diags.at(-1)).toEqual({ type: 'attachment_refused', detail: 'not_an_image too_large' });
+    // An untyped file whose head IS an image is still a photo that's too big.
+    expect(await r(untyped('big-photo'))).toMatchObject({ kind: 'image', unreadable: 'too_large' });
+    // A reported image over the cap stays too_large whatever its head.
+    expect(await r(image(bb.origin, 'movie'))).toMatchObject({ unreadable: 'too_large' });
     expect(readdirSync(dir)).toEqual([]);
   });
 

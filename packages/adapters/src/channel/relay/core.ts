@@ -463,21 +463,64 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
   const handlers = new Set<(event: InboundEvent) => void | Promise<void>>();
   const serial = createSerialQueue();
 
-  async function withResolvedMedia(event: InboundEvent): Promise<InboundEvent> {
+  // ---- inbound attachment keys (T-229 r3)
+  // A message's attachment key (`a:<message>:<guid>`) is marked seen only
+  // once its download has settled with something other than `unavailable`:
+  // a photo the server didn't have ready in time is told to the member once,
+  // and a later `updated-message` carrying it (the transfer finished) is read
+  // once. Meanwhile the key is `pendingMedia`, so a report arriving while it
+  // downloads never starts a second read. `u:<key>` in the seen store records
+  // that the member already heard "didn't come through", so a second miss on
+  // a later update is dropped quietly instead of told twice.
+  const pendingMedia = new Set<string>();
+  const mediaKeyOf = new WeakMap<Attachment, string>();
+  /** Follow-ups delivered per vendor message: each one gets its own message id. */
+  const followUps = new Map<string, number>();
+
+  function claimMedia(key: string): void {
+    if (options.resolveInboundMedia === undefined) firstSighting(key);
+    else pendingMedia.add(key);
+  }
+  function settleMedia(key: string, unavailable: boolean): void {
+    pendingMedia.delete(key);
+    if (!unavailable) firstSighting(key);
+  }
+  const mediaClaimed = (key: string): boolean =>
+    pendingMedia.has(key) || seen.has(`${vendor.id}:${key}`);
+
+  async function withResolvedMedia(event: InboundEvent): Promise<InboundEvent | undefined> {
     const resolve = options.resolveInboundMedia;
     if (event.type !== 'message' || event.attachments.length === 0 || resolve === undefined) {
       return event;
     }
     const attachments: Attachment[] = [];
     for (const a of event.attachments) {
+      const key = mediaKeyOf.get(a);
+      let r: Attachment | undefined;
       try {
-        const r = await resolve(a);
-        if (r) attachments.push(r);
-        else diag('attachment_dropped', 'resolver declined');
+        r = await resolve(a);
       } catch {
+        if (key !== undefined) settleMedia(key, false);
         diag('attachment_dropped', 'resolver failed');
+        continue;
       }
+      const unavailable = r?.unreadable === 'unavailable';
+      if (key !== undefined) settleMedia(key, unavailable);
+      if (!r) {
+        diag('attachment_dropped', 'resolver declined');
+        continue;
+      }
+      if (unavailable && key !== undefined) {
+        // The member hears "didn't come through" once per photo.
+        if (!firstSighting(`u:${key}`)) {
+          diag('attachment_dropped', 'still unavailable');
+          continue;
+        }
+      }
+      attachments.push(r);
     }
+    // A follow-up is only its attachments: with none left there is nothing to say.
+    if (event.attachmentFollowUp === true && attachments.length === 0) return undefined;
     return { ...event, attachments };
   }
 
@@ -508,7 +551,7 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
       const prev = lanes.get(key) ?? Promise.resolve();
       const run = prev
         .then(() => ready)
-        .then((event) => serial(() => toHandlers(event)))
+        .then((event) => (event === undefined ? undefined : serial(() => toHandlers(event))))
         .catch(() => undefined);
       lanes.set(key, run);
       void run.then(() => {
@@ -609,16 +652,18 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
       diag('ignored', 'update of an unseen message');
       return none;
     }
-    const fresh = item.media.filter(
-      (m) => !seen.has(`${vendor.id}:${mediaKey(item.vendorMessageId, m)}`),
-    );
+    // New attachments, and ones whose download never came through (a photo
+    // the server finished transferring after the member was told): read once.
+    const fresh = item.media.filter((m) => !mediaClaimed(mediaKey(item.vendorMessageId, m)));
     if (fresh.length === 0) {
       diag('ignored', 'update without new attachments');
       return none;
     }
-    for (const m of fresh) firstSighting(mediaKey(item.vendorMessageId, m));
-    const attachments = inboundAttachments(fresh);
+    for (const m of fresh) claimMedia(mediaKey(item.vendorMessageId, m));
+    const attachments = inboundAttachments(item.vendorMessageId, fresh);
     if (attachments.length === 0) return none;
+    const nth = (followUps.get(item.vendorMessageId) ?? 0) + 1;
+    remember(followUps, item.vendorMessageId, nth, RELAY_MEMORY_CAP);
     const mentioned =
       (item.mentionedAddresses ?? []).some((a) => normalizeAddress(a) === line) ||
       mentionsContactName(item.text, travNames) ||
@@ -631,7 +676,10 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
       lane: item.chat.kind === 'group' ? 'group' : 'dm',
       receivedAt: clock.now(),
       // Its own id: the agent dedupes by message id, and this is a new turn.
-      messageId: `${item.vendorMessageId}/${fresh[0]!.vendorId ?? String(fresh.length)}`,
+      // A second follow-up for the same message (a photo retried) gets its own.
+      messageId: `${item.vendorMessageId}/${fresh[0]!.vendorId ?? String(fresh.length)}${
+        nth > 1 ? `#${String(nth)}` : ''
+      }`,
       sender: handleOf(item.from),
       text: '',
       attachments,
@@ -641,19 +689,23 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
     return { events: [message], duplicate: false };
   }
 
-  function inboundAttachments(list: readonly RelayMedia[]): Attachment[] {
+  function inboundAttachments(vendorMessageId: string, list: readonly RelayMedia[]): Attachment[] {
     const out: Attachment[] = [];
     for (const m of list) {
+      const key = mediaKey(vendorMessageId, m);
       if (!isAcceptableInboundMediaUrl(m.url) && !fromVendorOrigin(m.url)) {
         diag('attachment_dropped', 'not an https url');
+        settleMedia(key, false);
         continue;
       }
-      out.push({
+      const a: Attachment = {
         kind: attachmentKindOf(m.mimeType),
         mimeType: m.mimeType,
         uri: m.url,
         ...(m.fileName !== undefined ? { fileName: m.fileName } : {}),
-      });
+      };
+      mediaKeyOf.set(a, key);
+      out.push(a);
     }
     return out;
   }
@@ -701,7 +753,7 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
         }
         if (item.update === true) return mapUpdate(item);
         if (!firstSighting(`m:${item.vendorMessageId}`)) return { events: [], duplicate: true };
-        for (const m of item.media) firstSighting(mediaKey(item.vendorMessageId, m));
+        for (const m of item.media) claimMedia(mediaKey(item.vendorMessageId, m));
         if (item.chat.kind === 'dm' && item.chat.vendorChatId !== undefined) {
           // The member's own thread, exactly as the line reports it: Trav's
           // DMs to them go there (never another address: the vendor checks).
@@ -750,7 +802,7 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
           messageId: item.vendorMessageId,
           sender,
           text: item.text,
-          attachments: inboundAttachments(item.media),
+          attachments: inboundAttachments(item.vendorMessageId, item.media),
           ...(item.replyToVendorId !== undefined
             ? { replyToMessageId: travTarget(item.replyToVendorId) }
             : {}),

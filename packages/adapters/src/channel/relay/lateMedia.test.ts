@@ -10,6 +10,9 @@
  *   (`any;-;…` on newer macOS);
  * - a timed-out send is never retried where it could go out twice.
  */
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Attachment, InboundEvent, InboundMessage } from '../../interfaces/channel.js';
 import { createMockRelay } from '../../mock/relay/index.js';
@@ -31,6 +34,7 @@ import {
   createMemorySeenStore,
   createRelayChannel,
 } from './core.js';
+import { createBlueBubblesInboundMedia } from './attachments.js';
 import { createMemoryMediaHost } from './media.js';
 import type { RelayTransport } from './types.js';
 import { blueBubblesChatGuid, bluebubblesVendor } from './vendors/index.js';
@@ -246,6 +250,168 @@ describe('updated-message: a photo the first report lacked is delivered once, ne
     await b.deliver(hook);
     await b.deliver(update);
     expect(b.events).toEqual([]);
+  });
+});
+
+describe('T-229 r3: a photo that never came through is read once when a later update brings it', () => {
+  const ORIGIN = 'https://bluebubbles.mock-relay.invalid';
+  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('JFIF\0r')]);
+
+  /** The real BlueBubbles resolver, over a fake GET whose answer per guid the test sets. */
+  function liveish(extra: Partial<RelayChannelOptions> = {}) {
+    const ready = new Set<string>();
+    const gets: string[] = [];
+    const dir = mkdtempSync(join(tmpdir(), 'trav-t229r3-'));
+    const resolveInboundMedia = createBlueBubblesInboundMedia({
+      serverUrl: ORIGIN,
+      password: 'not-a-real-password',
+      dir,
+      now: () => Date.parse(NOW),
+      sleep: async () => undefined,
+      get: async (url) => {
+        const guid = decodeURIComponent(/attachment\/([^/]+)\/download/.exec(url)![1]!);
+        gets.push(guid);
+        return ready.has(guid)
+          ? { ok: true, bytes: JPEG }
+          : { ok: false, reason: 'http_status', status: 404 };
+      },
+    });
+    const t = setup({ resolveInboundMedia, ...extra });
+    return { ...t, ready, gets, dir };
+  }
+
+  const unavailable = (m: InboundMessage) => m.attachments.map((a) => a.unreadable);
+
+  it("the reviewer's repro: every try 404s, the member is told once; the update with the finished file is read once", async () => {
+    const t = liveish();
+    const hook = rewrite(
+      await t.mock.memberMessage({
+        chat: { kind: 'group', chatId: CHAT },
+        from: CHASE,
+        text: '@trav dinner receipt',
+        vendorMessageId: 'R3-1',
+      }),
+      { attachments: [photoRow('at_0_R3-1')] },
+    );
+    await t.deliver(hook);
+    const first = messages(t.events);
+    expect(first).toHaveLength(1);
+    expect(unavailable(first[0]!)).toEqual(['unavailable']);
+    // Every wait was tried before giving up (1 + 5 retries).
+    expect(t.gets).toHaveLength(6);
+
+    // The transfer finishes; BlueBubbles reports the row again.
+    t.ready.add('at_0_R3-1');
+    const update = rewrite(hook, { type: 'updated-message' });
+    await t.deliver(update);
+    const all = messages(t.events);
+    expect(all).toHaveLength(2);
+    expect(all[1]).toMatchObject({
+      text: '',
+      attachmentFollowUp: true,
+      messageId: 'R3-1/at_0_R3-1',
+      platformMention: true,
+    });
+    expect(all[1]!.attachments).toHaveLength(1);
+    expect(all[1]!.attachments[0]).toMatchObject({ kind: 'image', mimeType: 'image/jpeg' });
+    expect(all[1]!.attachments[0]!.unreadable).toBeUndefined();
+    expect(existsSync(all[1]!.attachments[0]!.uri)).toBe(true);
+
+    // Read once: the same update again, or a read receipt, is nothing (and no download).
+    const getsBefore = t.gets.length;
+    await t.deliver(update);
+    await t.deliver(update);
+    expect(messages(t.events)).toHaveLength(2);
+    expect(t.gets).toHaveLength(getsBefore);
+    rmSync(t.dir, { recursive: true, force: true });
+  });
+
+  it('a second miss on an update is dropped quietly (no second "didn\'t come through"); a third report that has it is read', async () => {
+    const t = liveish();
+    const hook = rewrite(
+      await t.mock.memberMessage({
+        chat: { kind: 'group', chatId: CHAT },
+        from: DEAN,
+        text: 'receipt',
+        vendorMessageId: 'R3-2',
+      }),
+      { attachments: [photoRow('at_0_R3-2')] },
+    );
+    await t.deliver(hook);
+    expect(unavailable(messages(t.events)[0]!)).toEqual(['unavailable']);
+    const update = rewrite(hook, { type: 'updated-message' });
+    await t.deliver(update);
+    // Still not there: nothing reaches the agent, so no second DM.
+    expect(messages(t.events)).toHaveLength(1);
+    expect(t.diags).toContainEqual({ type: 'attachment_dropped', detail: 'still unavailable' });
+    t.ready.add('at_0_R3-2');
+    await t.deliver(update);
+    const all = messages(t.events);
+    expect(all).toHaveLength(2);
+    // Its own message id (the agent dedupes by id), never the first follow-up's.
+    expect(all[1]!.messageId).toBe('R3-2/at_0_R3-2#2');
+    expect(all[1]!.attachments[0]!.unreadable).toBeUndefined();
+    await t.deliver(update);
+    expect(messages(t.events)).toHaveLength(2);
+    rmSync(t.dir, { recursive: true, force: true });
+  });
+
+  it('a photo read the first time is never read again; an update while it is still downloading starts no second read', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const t = setup({
+      resolveInboundMedia: async (a: Attachment) => {
+        calls += 1;
+        await gate;
+        return a;
+      },
+    });
+    const hook = rewrite(
+      await t.mock.memberMessage({
+        chat: { kind: 'group', chatId: CHAT },
+        from: CHASE,
+        text: '@trav',
+        vendorMessageId: 'R3-3',
+      }),
+      { attachments: [photoRow('at_0_R3-3')] },
+    );
+    const p1 = await t.relay.handleWebhook(hook);
+    const p2 = await t.relay.handleWebhook(rewrite(hook, { type: 'updated-message' }));
+    release();
+    await Promise.all([p1.delivered, p2.delivered]);
+    expect(calls).toBe(1);
+    expect(messages(t.events)).toHaveLength(1);
+    await t.deliver(rewrite(hook, { type: 'updated-message' }));
+    expect(calls).toBe(1);
+    expect(messages(t.events)).toHaveLength(1);
+  });
+
+  it('after a restart the persisted store still knows the member was told: a second miss stays quiet', async () => {
+    const seen = createMemorySeenStore();
+    const a = liveish({ seen });
+    const hook = rewrite(
+      await a.mock.memberMessage({
+        chat: { kind: 'group', chatId: CHAT },
+        from: DEAN,
+        text: 'receipt',
+        vendorMessageId: 'R3-4',
+      }),
+      { attachments: [photoRow('at_0_R3-4')] },
+    );
+    await a.deliver(hook);
+    expect(messages(a.events)).toHaveLength(1);
+    const b = liveish({ seen });
+    const update = rewrite(hook, { type: 'updated-message' });
+    await b.deliver(update);
+    expect(b.events).toEqual([]);
+    b.ready.add('at_0_R3-4');
+    await b.deliver(update);
+    expect(messages(b.events)).toHaveLength(1);
+    expect(messages(b.events)[0]!.attachments[0]!.unreadable).toBeUndefined();
+    for (const d of [a.dir, b.dir]) rmSync(d, { recursive: true, force: true });
   });
 });
 
