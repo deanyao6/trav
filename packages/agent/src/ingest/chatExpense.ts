@@ -55,7 +55,7 @@ import type {
   Stores,
   Trip,
 } from '@trav/core';
-import { formatMoney, isReaction, ledger, localDate, parseIso } from '@trav/core';
+import { isReaction, ledger, localDate, parseIso } from '@trav/core';
 import { familyPotFor } from '../balances/pot.js';
 import { buildGroupContext, sanitizeInline } from '../context/groupContext.js';
 import type { ModelClient, ResponseSource } from '../model/client.js';
@@ -65,7 +65,7 @@ import {
   expenseTextSystemPrompt,
 } from '../prompts/expenseText.js';
 import { DOLLAR_CURRENCIES } from '../prompts/interpret.js';
-import { paidPhrase, renderExpenseLogged } from '../render/expenseConfirm.js';
+import { paidPhrase, potSoFarLine, renderExpenseLogged } from '../render/expenseConfirm.js';
 import type { RenderContext } from '../render/common.js';
 import {
   askedFacts,
@@ -423,11 +423,7 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
     // Several from one message: one post (VOICE §2 batching), one 👎 for all of them.
     const lines = rendered.map((m) => m.text.split('\n')[0]!);
     if (pot !== undefined) {
-      lines.push(
-        pot.budget === undefined
-          ? `${formatMoney(pot.total)} on the family tab so far`
-          : `${formatMoney(pot.total)} of the ${formatMoney(pot.budget)} budget so far`,
-      );
+      lines.push(potSoFarLine(pot));
     }
     lines.push(`👎 to undo ${rendered.length === 2 ? 'both' : `all ${String(rendered.length)}`}`);
     const text = lines.join('\n');

@@ -42,7 +42,9 @@ import type {
 import {
   currencyExponent,
   formatMoney,
+  formatTransfer,
   isOnboardingPending,
+  isSettlementPending,
   ledger,
   localDate,
   money,
@@ -51,6 +53,7 @@ import {
   safety,
 } from '@trav/core';
 import { potBudgetLine, potFor } from '../balances/pot.js';
+import { tripMoney } from '../context/tripMoney.js';
 import { answerRoast, parseRoastRequest } from '../personality/roast.js';
 import {
   minorNightlifeRefusal,
@@ -91,6 +94,8 @@ export interface PendingSettingsQuestion {
   readonly askedAt: IsoDateTime;
   /** Booking proposals already pending when Trav asked: a newer one owns a bare "yes". */
   readonly proposalsAtAsk: ReadonlySet<string>;
+  /** T-226 r2: the question is "fold it into the pot, or settle first?" (`foldAnswerIntent`). */
+  readonly fold?: boolean;
 }
 
 export interface SettingsFlow {
@@ -118,6 +123,7 @@ type Pending = PendingSettingsQuestion &
   (
     | { readonly kind: 'change'; readonly change: ResolvedChange }
     | { readonly kind: 'adults_then_roast' }
+    | { readonly kind: 'fold'; readonly tripId: string }
   );
 
 type ResolvedChange =
@@ -203,6 +209,26 @@ function budgetText(trip: Trip): string | undefined {
   const b = trip.budget;
   if (b?.total !== undefined) return `budget ${formatMoney(b.total)}`;
   if (b?.perDay !== undefined) return `budget ${formatMoney(b.perDay)} a day`;
+  return undefined;
+}
+
+// ---------- T-226 r2: the fold question ----------
+
+const FOLD_IN =
+  /^(?:(?:yes|yeah|yep|sure)\s*,?\s+)?(?:just\s+|let'?s\s+)?(?:fold|roll|put|throw)(?:\s+(?:it|them|that|those|everything|it all))?(?:\s+(?:in|into (?:the|one) pot|in the pot|in too))?$/u;
+const SETTLE_FIRST =
+  /^(?:(?:no|nah|nope)\s*,?\s+)?(?:let'?s\s+|we'?ll\s+|we should\s+)?settle(?:\s+up)?\s+first$/u;
+
+/**
+ * The lead's answer to "fold it into the pot, or settle first?" in words:
+ * "fold it in" / "put it in the pot" is a yes, "settle first" / "let's settle
+ * up first" a no. Undefined for anything else (a plain yes/no is read by
+ * `classifyApprovalText`, as for every settings question).
+ */
+export function foldAnswerIntent(text: string): 'approve' | 'decline' | undefined {
+  const t = commandText(text);
+  if (FOLD_IN.test(t)) return 'approve';
+  if (SETTLE_FIRST.test(t)) return 'decline';
   return undefined;
 }
 
@@ -793,6 +819,75 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     if (safety.isMinor(ctx.me, ctx.now))
       return say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:split_style:minor');
     if (!isLead(ctx.me)) return say(ctx, T.LEAD_ONLY_TEXT, 'settings:split_style:not_lead');
+    if (style === 'family') {
+      // T-226 r2: money still open between members (a balance, a payment sent
+      // and not confirmed) is said once and asked about once; nothing changes
+      // until the lead answers. Nothing open: the one line, as before.
+      const open = openBetweenMembers(ctx, trip);
+      if (open.length > 0) {
+        const msg = line(ctx, T.foldQuestionText(open));
+        pending.set(key(ctx.group.groupId, ctx.me.memberId), {
+          kind: 'fold',
+          tripId: trip.tripId,
+          messageId: msg.id,
+          askedAt: ctx.now,
+          proposalsAtAsk: pendingProposalIds(ctx),
+        });
+        return { drafts: [msg], note: 'settings:split_style:ask_fold' };
+      }
+    }
+    return switchStyle(ctx, trip, style, false);
+  }
+
+  /**
+   * What is still open between members on a splitting trip, phrased for the
+   * fold question: the transfers settle-up would ask for (largest first, two
+   * named), then payments sent and not confirmed. Empty when everyone's square.
+   */
+  function openBetweenMembers(ctx: SettingsTurnContext, trip: Trip): string[] {
+    const members = stores.group.members.listByGroup(trip.groupId);
+    const name = (id: MemberId): string =>
+      members.find((m) => m.memberId === id)?.displayName ?? 'someone';
+    const payments = stores.group.settlements.listByTrip(trip.tripId);
+    const view = tripMoney({
+      trip,
+      members,
+      expenses: stores.group.expenses.listByTrip(trip.tripId),
+      entries: stores.group.expenses.listEntries(trip.tripId),
+      payments,
+      now: ctx.now,
+    });
+    const out: string[] = [];
+    if (view.kind === 'needs_guardian') {
+      out.push('money on the tab nobody has settled');
+    } else {
+      const transfers = [...view.ledger.transfers]
+        .filter((t) => t.amount.amountMinor > 0)
+        .sort((a, b) => b.amount.amountMinor - a.amount.amountMinor);
+      for (const t of transfers.slice(0, 2))
+        out.push(formatTransfer(name(t.from), name(t.to), t.amount));
+      if (transfers.length > 2) out.push(`+${String(transfers.length - 2)} more`);
+    }
+    const sent = payments.filter((p) => isSettlementPending(p));
+    if (sent.length === 1) {
+      const p = sent[0]!;
+      out.push(
+        `${name(p.from)}'s ${formatMoney(p.amount)} to ${name(p.to)} is sent, not confirmed yet`,
+      );
+    } else if (sent.length > 1) {
+      out.push(`${String(sent.length)} payments sent, not confirmed yet`);
+    }
+    return out;
+  }
+
+  /** Applies the style, audits it, and says so in one line. */
+  function switchStyle(
+    ctx: SettingsTurnContext,
+    trip: Trip,
+    style: SplitStyle,
+    folded: boolean,
+  ): SettingsOutcome {
+    const before = ledger.splitStyleOf(trip);
     stores.group.trips.update(ledger.withSplitStyle(trip, style));
     audit(ctx, {
       type: 'settings.changed',
@@ -804,6 +899,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
         before,
         after: style,
         messageId: ctx.messageId,
+        ...(folded ? { folded: true } : {}),
       },
     });
     const spent = potFor(stores, trip, ctx.now).total;
@@ -1086,7 +1182,12 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       pending.delete(key(groupId, memberId));
       return undefined;
     }
-    return { messageId: p.messageId, askedAt: p.askedAt, proposalsAtAsk: p.proposalsAtAsk };
+    return {
+      messageId: p.messageId,
+      askedAt: p.askedAt,
+      proposalsAtAsk: p.proposalsAtAsk,
+      ...(p.kind === 'fold' ? { fold: true } : {}),
+    };
   }
 
   function answer(
@@ -1101,11 +1202,25 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     if (intent === 'decline') {
       return say(
         ctx,
-        p.kind === 'adults_then_roast' ? T.ROAST_AGE_DECLINED_TEXT : T.CONFIRM_DECLINED_TEXT,
-        'settings:declined',
+        p.kind === 'adults_then_roast'
+          ? T.ROAST_AGE_DECLINED_TEXT
+          : p.kind === 'fold'
+            ? T.FOLD_DECLINED_TEXT
+            : T.CONFIRM_DECLINED_TEXT,
+        p.kind === 'fold' ? 'settings:split_style:settle_first' : 'settings:declined',
       );
     }
     if (p.kind === 'change') return applyChange(ctx, p.change);
+    if (p.kind === 'fold') {
+      // Re-checked at the answer: the trip or the role may have moved since.
+      const trip = tripNow(ctx);
+      if (trip === undefined || trip.tripId !== p.tripId)
+        return say(ctx, T.NO_TRIP_TEXT, 'settings:split_style:no_trip');
+      if (ledger.isFamilyPot(trip))
+        return say(ctx, T.ALREADY_ONE_POT_TEXT, 'settings:split_style:already');
+      if (!isLead(ctx.me)) return say(ctx, T.LEAD_ONLY_TEXT, 'settings:split_style:not_lead');
+      return switchStyle(ctx, trip, 'family', true);
+    }
     // "everyone's 18+?" → yes: confirm ages, then the roast mode the lead asked for.
     if (familyOrMinor(ctx)) return say(ctx, T.ROAST_MINOR_TEXT, 'settings:roast_on:minor');
     if (!isLead(ctx.me)) return say(ctx, T.ROAST_LEAD_ONLY_TEXT, 'settings:roast_on:not_lead');

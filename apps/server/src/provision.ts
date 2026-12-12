@@ -250,7 +250,34 @@ export function readGroupsFile(path: string): ProvisionedGroup[] {
   return parseGroupsFile(json);
 }
 
-/** Writes whatever is not stored yet. Returns the group ids it created. */
+/**
+ * Was `setting` changed in chat for this trip? Every chat change is audited
+ * as `settings.changed` by a member (`settings/flow.ts`), and the audit log
+ * persists, so this holds across restarts.
+ */
+function changedInChat(
+  stores: Stores,
+  groupId: string,
+  tripId: string,
+  setting: 'splitStyle' | 'tripBudget',
+): boolean {
+  return stores.group.audit
+    .listByGroup(groupId)
+    .some(
+      (e) =>
+        e.type === 'settings.changed' &&
+        e.actor.kind === 'member' &&
+        e.payload['setting'] === setting &&
+        (e.tripId === null || e.tripId === tripId),
+    );
+}
+
+/**
+ * Writes whatever is not stored yet. Returns the group ids it created. Never
+ * overwrites a stored value: the group's caps and members are written only
+ * when they are created; the trip's split style and budget only fill a gap
+ * nobody chose in chat.
+ */
 export function provisionGroups(
   stores: Stores,
   groups: readonly ProvisionedGroup[],
@@ -312,12 +339,22 @@ export function provisionGroups(
     }
     const stored = spec.trip === undefined ? undefined : stores.group.trips.get(spec.trip.tripId);
     if (spec.trip !== undefined && stored !== undefined && stored.groupId === spec.groupId) {
-      // T-226: fill in what the stored trip never had; a choice made in chat stays.
+      // T-226: fill in what the stored trip never had; a choice made in chat
+      // stays, an "off" included ("@trav budget off" leaves no budget behind,
+      // so the audit row is what says it was a choice, r2 review #2).
       let next: Trip = stored;
-      if (spec.trip.splitStyle !== undefined && stored.splitStyle === undefined) {
+      if (
+        spec.trip.splitStyle !== undefined &&
+        stored.splitStyle === undefined &&
+        !changedInChat(stores, spec.groupId, stored.tripId, 'splitStyle')
+      ) {
         next = ledger.withSplitStyle(next, spec.trip.splitStyle);
       }
-      if (spec.trip.budgetMinor !== undefined && stored.budget === undefined) {
+      if (
+        spec.trip.budgetMinor !== undefined &&
+        stored.budget === undefined &&
+        !changedInChat(stores, spec.groupId, stored.tripId, 'tripBudget')
+      ) {
         next = { ...next, budget: { total: money(spec.trip.budgetMinor, stored.currency) } };
       }
       if (next !== stored) stores.group.trips.update(next);

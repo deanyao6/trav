@@ -69,7 +69,7 @@ import type {
   Stores,
   Trip,
 } from '@trav/core';
-import { addDays, localDate, markPrivate, parseIso, TravError } from '@trav/core';
+import { addDays, ledger, localDate, markPrivate, parseIso, TravError } from '@trav/core';
 import type {
   EmailReceiptSource,
   InboundEmail,
@@ -521,7 +521,8 @@ export async function importEmailReceipts(
         occurredAt: receipt.occurredAt,
         category,
       }),
-      receipt.ride?.riders,
+      // T-226 r2: one family pot never asks who rode.
+      ledger.isFamilyPot(trip) ? undefined : receipt.ride?.riders,
       {
         ownerMemberId: owner.memberId,
         occurredAt: receipt.occurredAt,
@@ -595,7 +596,11 @@ export async function importEmailReceipts(
     ];
     for (const batch of batches) {
       const msg = renderLooksShared(
-        { ownerMemberId: owner.memberId, items: batch.map(entry) },
+        {
+          ownerMemberId: owner.memberId,
+          items: batch.map(entry),
+          ...(ledger.isFamilyPot(trip) ? { familyPot: true } : {}),
+        },
         rctx,
       );
       for (const c of batch) {

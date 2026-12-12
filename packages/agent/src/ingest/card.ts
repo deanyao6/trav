@@ -797,7 +797,11 @@ export async function importCardTransactions(
     const batches = toPrompt.length >= digestMin ? [toPrompt] : toPrompt.map((i) => [i]);
     for (const batch of batches) {
       const msg = renderLooksShared(
-        { ownerMemberId: owner.memberId, items: batch.map(entry) },
+        {
+          ownerMemberId: owner.memberId,
+          items: batch.map(entry),
+          ...(ledger.isFamilyPot(trip) ? { familyPot: true } : {}),
+        },
         rctx,
       );
       for (const item of batch) {

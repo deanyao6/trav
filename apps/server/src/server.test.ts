@@ -948,4 +948,23 @@ describe('T-230: preferences on a provisioned line (Lisbon, Dean and Dad)', () =
       pace: 'slow',
     });
   }, 30_000);
+
+  it('T-226 r2: "@trav budget off" survives a restart; the groups file never refills it', async () => {
+    const w = world();
+    const family: ProvisionedGroup = {
+      ...LISBON,
+      trip: { ...LISBON.trip!, splitStyle: 'family', budgetMinor: 150000 },
+    };
+    const first = boot(w, 'a', { demo: false, groups: [family] });
+    expect(first.stores.group.trips.get('trip_lisbon')?.budget?.total?.amountMinor).toBe(150000);
+    await deliver(first, inGroup(w.mock!, DEAN_L, '@trav budget off'));
+    expect(first.stores.group.trips.get('trip_lisbon')?.budget).toBeUndefined();
+    await first.close();
+
+    const second = boot(w, 'b', { demo: false, groups: [family] });
+    const trip = second.stores.group.trips.get('trip_lisbon')!;
+    expect(trip.budget).toBeUndefined();
+    expect(ledger.splitStyleOf(trip)).toBe('family');
+    await second.close();
+  }, 30_000);
 });
