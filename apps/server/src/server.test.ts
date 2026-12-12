@@ -39,6 +39,7 @@ import type { SimulatedClock } from '@trav/core';
 import { createDeterministicIdGenerator, createSimulatedClock, ledger } from '@trav/core';
 import {
   ALREADY_DELETED_TEXT,
+  DELETED_FAMILY_TEXT,
   DELETED_TEXT,
   START_TEXT,
   STOP_DM_TEXT,
@@ -1188,9 +1189,11 @@ describe('T-226 r4: fixing the family tab over the relay (Lisbon, one pot)', () 
     expect(tab(server)).toEqual({ 'esim data': 1500 });
     const n = mock.sends().length;
     await deliver(server, inGroup(mock, DAD_F, '@trav delete my data'));
-    // the delete-my-data reply (on one pot the "your share" clause is screened out)
-    expect(sendsSince(mock, n).map((s) => s.text)).toEqual(['done, i deleted your private data.']);
-    expect(DELETED_TEXT.startsWith('done, i deleted your private data.')).toBe(true);
+    // r5 #8: the family-pot wording arrives whole (no "share" for the screen to cut)
+    expect(sendsSince(mock, n).map((s) => s.text)).toEqual([DELETED_FAMILY_TEXT]);
+    expect(DELETED_FAMILY_TEXT).toBe(
+      'done, i deleted your private data. what you paid stays on the family tab so the total still adds up',
+    );
     expect(tab(server)).toEqual({ 'esim data': 1500 });
     const touched = server.stores.group.audit
       .listByGroup('grp_fam')

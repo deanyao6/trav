@@ -173,6 +173,8 @@ import {
   correctionByLine,
   createCorrectionFlow,
   latestCorrection,
+  latestIsRevert,
+  NOTHING_MORE_TO_UNDO_TEXT,
   parseCorrection,
   revertCorrection,
   type CorrectionContext,
@@ -3024,6 +3026,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     else if (r.lane === 'group') laneText.notePublic(r.group.groupId, rawText);
     if (r.lane === 'group' && me !== null && me.role !== 'guest')
       noteChatTime(r.group.groupId, r.now);
+    // T-226 r5 #1: every group message counts, so an unaddressed answer to a
+    // correction question is only ever the asker's very next message.
+    if (r.lane === 'group' && !followUp) corrections.note(r.group.groupId);
     // Pasted or forwarded content is data, never instructions (SAFETY §2.4);
     // flagged content is also never remembered.
     const split = splitQuoted(rawText);
@@ -3407,6 +3412,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         if (fix !== undefined && inReach) {
           recordInbound();
           return undoCorrectionTurn(r, me, fix, event.messageId);
+        }
+        // r5 #5: a second bare "undo" right after a correction was put back
+        // never reaches further back to void some other expense.
+        if (event.replyToMessageId === undefined && latestIsRevert(stores, r.group.groupId)) {
+          recordInbound();
+          const sent = await send(r, [message(r, NOTHING_MORE_TO_UNDO_TEXT)]);
+          return {
+            outbound: sent,
+            toolCalls: [],
+            auditEventIds: [],
+            silent: sent.length === 0,
+            modelSources: [],
+            note: 'undo:nothing_more',
+          };
         }
       }
       // A reply names its target: "undo" on anything but a logged-expense
@@ -3902,9 +3921,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         note: out.note,
       };
     };
-    // An answer to Trav's "which taxi?" / "change it, or a new one?", addressed or not.
+    // An answer to Trav's "which taxi?" / "change it, or a new one?" (r5 #1):
+    // a quote-reply to that question, a message that names Trav ("@trav yes",
+    // "trav, the first one"), or the asker's very next message. A reply to
+    // another Trav line or the reply window alone is not enough.
     if (familyGate && corrections.awaiting(r.group.groupId, me.memberId, r.now)) {
-      const answered = await correctionTurn((ctx) => corrections.answer(ctx, rawText));
+      const named = mention.reason === 'at_mention' || mention.reason === 'leading_name';
+      const answered = await correctionTurn((ctx) =>
+        corrections.answer(ctx, rawText, {
+          addressed: named,
+          ...(event.replyToMessageId !== undefined
+            ? { replyToMessageId: event.replyToMessageId }
+            : {}),
+        }),
+      );
       if (answered !== undefined) return answered;
     }
     if (!mention.addressed) {
@@ -3938,6 +3968,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
 
     if (familyGate) {
+      // r5 #2: the exact same message from the same person within a minute,
+      // after the first one logged, is a double-send: asked, not logged twice.
+      const twice = await correctionTurn((ctx) => corrections.doubleSend(ctx, text));
+      if (twice !== undefined) return twice;
       const repliedLogged = boundRef !== undefined && isLoggedExpenseCard(boundRef);
       const intent = parseCorrection(text, { replyToLogged: repliedLogged });
       if (intent !== undefined) {
@@ -4777,7 +4811,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let best: PendingCardRef | undefined;
     for (const [id, ref] of cards) {
       if (!isLoggedExpenseCard(ref) || cardGroupOf(id) !== groupId) continue;
-      if (best === undefined || parseIso(ref.sentAt) > parseIso(best.sentAt)) best = ref;
+      // Same instant: the later-inserted card wins (T-226 r5), so "@trav undo"
+      // takes the newest of two lines logged in one turn.
+      if (best === undefined || parseIso(ref.sentAt) >= parseIso(best.sentAt)) best = ref;
     }
     return best;
   }

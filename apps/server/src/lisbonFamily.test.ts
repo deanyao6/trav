@@ -792,3 +792,220 @@ describe('T-226 r4: the correction reader never puts a wrong number on the tab',
     w.runtime.close();
   });
 });
+
+describe('T-226 r5: an open question never takes chat meant for someone else', () => {
+  const loggedOf = (w: ReturnType<typeof world>) =>
+    w.runtime.stores.group.expenses.listByTrip(TRIP).filter((e) => e.status === 'logged');
+  const amounts = (w: ReturnType<typeof world>) =>
+    loggedOf(w).map((e) => [e.description, e.amount.amountMinor] as const);
+  const first = (r: TurnResult) => textOf(r).split('\n')[0];
+  const lineOf = (r: TurnResult): OutboundMessage =>
+    r.outbound.find((o): o is OutboundMessage => !isReaction(o))!;
+
+  it('#1: "no" / "yeah" said to someone else change nothing', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T20:00:00+01:00');
+    await w.say(DAD, '@trav I paid €64 for dinner');
+    // "no" after Dad's gelato question: nothing logged
+    expect(textOf(await w.say(DEAN, '@trav dinner was 46'))).toBe(
+      'change the €64 dinner to €46, or a new one?',
+    );
+    await w.say(DAD, 'want gelato on the way back?');
+    expect(textOf(await w.say(DEAN, 'no'))).not.toMatch(/logged|fixed/);
+    expect(amounts(w)).toEqual([['dinner', 6400]]);
+    // "yeah" to "shall we walk back?": the dinner is not edited
+    await w.say(DAD, 'shall we walk back?');
+    expect(textOf(await w.say(DEAN, 'yeah'))).not.toMatch(/fixed/);
+    expect(amounts(w)).toEqual([['dinner', 6400]]);
+    w.runtime.close();
+  });
+
+  it('#1: "dad" to "who wants to shower first?" picks no taxi; "yes" to "ready to go?" deletes nothing', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T09:10:00+01:00');
+    await w.say(DAD, '@trav I paid €40 for the taxi');
+    w.clock.set('2026-04-15T18:00:00+01:00');
+    await w.say(DEAN, '@trav I paid €40 for the taxi');
+    w.clock.set('2026-04-15T18:30:00+01:00');
+    expect(textOf(await w.say(DEAN, '@trav actually the taxi was €35'))).toBe(
+      'which taxi? taxi €40 on Dean, 6pm · taxi €40 on Dad, 9:10am',
+    );
+    await w.say(DAD, 'who wants to shower first?');
+    expect(textOf(await w.say(DEAN, 'dad'))).not.toMatch(/fixed/);
+    expect(amounts(w)).toEqual([
+      ['taxi', 4000],
+      ['taxi', 4000],
+    ]);
+    await w.say(DEAN, '@trav I paid €15 for esim data');
+    expect(first(await w.say(DEAN, '@trav delete the data'))).toBe(
+      'you mean the esim data €15 on Dean, 6:30pm? "yes" and i\'ll take off that one',
+    );
+    await w.say(DAD, 'ready to go?');
+    expect(textOf(await w.say(DEAN, 'yes'))).not.toMatch(/undone/);
+    expect(amounts(w)).toContainEqual(['esim data', 1500]);
+    w.runtime.close();
+  });
+
+  it('#1: the three ways an answer counts: a quote-reply, "@trav …", the very next message', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T20:00:00+01:00');
+    await w.say(DAD, '@trav I paid €64 for dinner');
+    // (a) a quote-reply to the question, even after someone else spoke
+    const q = await w.say(DEAN, '@trav dinner was 46');
+    await w.say(DAD, 'want gelato on the way back?');
+    expect(textOf(await w.say(DEAN, 'change', undefined, lineOf(q).id))).toBe(
+      'fixed: dinner €64 → €46 · €46 of €1,500 so far',
+    );
+    // (b) addressed to Trav, after someone else spoke
+    await w.say(DEAN, '@trav dinner was 50');
+    await w.say(DAD, 'shall we walk back?');
+    expect(textOf(await w.say(DEAN, '@trav change'))).toBe(
+      'fixed: dinner €46 → €50 · €50 of €1,500 so far',
+    );
+    // (c) the asker's very next message, nobody in between, inside 2 minutes
+    expect(textOf(await w.say(DEAN, '@trav dinner was 52'))).toBe(
+      'change the €50 dinner to €52, or a new one?',
+    );
+    expect(textOf(await w.say(DEAN, 'change'))).toBe(
+      'fixed: dinner €50 → €52 · €52 of €1,500 so far',
+    );
+    // past 2 minutes, the next message alone is not an answer
+    await w.say(DEAN, '@trav dinner was 55');
+    w.clock.set('2026-04-15T20:03:00+01:00');
+    expect(textOf(await w.say(DEAN, 'change'))).not.toMatch(/fixed/);
+    expect(amounts(w)).toEqual([['dinner', 5200]]);
+    // "trav, …" still counts while the question is open
+    expect(textOf(await w.say(DEAN, 'trav, change it'))).toBe(
+      'fixed: dinner €52 → €55 · €55 of €1,500 so far',
+    );
+    w.runtime.close();
+  });
+
+  it('#2: the same thing at the same price today is asked about; "I paid" lines still log at once', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T18:00:00+01:00');
+    expect(first(await w.say(DEAN, '@trav taxi was 12'))).toBe(
+      'logged: €12 taxi on Dean · €12 of €1,500 so far',
+    );
+    w.clock.set('2026-04-15T18:10:00+01:00');
+    expect(textOf(await w.say(DAD, '@trav taxi was 12'))).toBe(
+      'already have a €12 taxi on Dean from 6pm. another one?',
+    );
+    expect(textOf(await w.say(DAD, 'no'))).toBe('ok, nothing added');
+    expect(textOf(await w.say(DAD, '@trav the taxi was €12'))).toBe(
+      'already have a €12 taxi on Dean from 6pm. another one?',
+    );
+    expect(first(await w.say(DAD, 'yes'))).toBe('logged: €12 taxi on Dad · €24 of €1,500 so far');
+    expect(amounts(w)).toEqual([
+      ['taxi', 1200],
+      ['taxi', 1200],
+    ]);
+    // two of that name today: which one, or a new one
+    w.clock.set('2026-04-15T18:20:00+01:00');
+    expect(textOf(await w.say(DEAN, '@trav taxi was 15'))).toBe(
+      'change one of these, or a new one? taxi €12 on Dad, 6:10pm · taxi €12 on Dean, 6pm',
+    );
+    expect(textOf(await w.say(DEAN, 'mine'))).toBe(
+      "fixed: taxi (Dean's, 6pm) €12 → €15 · €27 of €1,500 so far",
+    );
+    expect(textOf(await w.say(DEAN, '@trav taxi was 9'))).toMatch(/^change one of these/);
+    expect(first(await w.say(DEAN, 'a new one'))).toBe(
+      'logged: €9 taxi on Dean · €36 of €1,500 so far',
+    );
+    // "I paid €4 for coffee" twice, minutes apart: both logged, no question
+    w.clock.set('2026-04-15T19:00:00+01:00');
+    expect(first(await w.say(DEAN, '@trav I paid €4 for coffee'))).toMatch(/^logged: €4 coffee/);
+    w.clock.set('2026-04-15T19:30:00+01:00');
+    expect(first(await w.say(DEAN, '@trav I paid €4 for coffee'))).toMatch(/^logged: €4 coffee/);
+    // the same message within a minute: a double-send, asked
+    w.clock.set('2026-04-15T19:30:20+01:00');
+    expect(textOf(await w.say(DEAN, '@trav I paid €4 for coffee'))).toBe('log that twice?');
+    expect(loggedOf(w).filter((e) => e.description === 'coffee')).toHaveLength(2);
+    expect(first(await w.say(DEAN, 'yes'))).toMatch(/^logged: €4 coffee/);
+    expect(loggedOf(w).filter((e) => e.description === 'coffee')).toHaveLength(3);
+    w.runtime.close();
+  });
+
+  it('#5: a second "@trav undo" after a fix was put back voids nothing else', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T11:00:00+01:00');
+    await w.say(DAD, '@trav I paid €12 for the museum');
+    w.clock.set('2026-04-15T11:30:00+01:00');
+    await w.say(DEAN, '@trav I paid €4 for coffee');
+    await w.say(DEAN, '@trav actually the museum was €18');
+    expect(textOf(await w.say(DEAN, '@trav undo'))).toBe(
+      'put back: museum €12 · €16 of €1,500 so far',
+    );
+    expect(textOf(await w.say(DEAN, '@trav undo'))).toBe(
+      'nothing more to undo. reply undo on a logged line to take that one off',
+    );
+    expect(amounts(w)).toEqual([
+      ['museum', 1200],
+      ['coffee', 400],
+    ]);
+    w.runtime.close();
+  });
+
+  it('#6: the weekday across days; "yesterday" and "mine" pick one; still two asks once more, then drops', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T09:10:00+01:00');
+    await w.say(DAD, '@trav I paid €40 for the taxi');
+    w.clock.set('2026-04-16T09:10:00+01:00');
+    await w.say(DEAN, '@trav I paid €40 for the taxi');
+    w.clock.set('2026-04-16T12:00:00+01:00');
+    const list = 'which taxi? taxi €40 on Dean, thu 9:10am · taxi €40 on Dad, wed 9:10am';
+    expect(textOf(await w.say(DEAN, '@trav actually the taxi was €35'))).toBe(list);
+    // "9:10" fits both: asked once more, then dropped
+    expect(textOf(await w.say(DEAN, '9:10'))).toBe(list);
+    expect(textOf(await w.say(DEAN, '9:10am'))).toBe(
+      "still can't tell which, so i left them as they are",
+    );
+    expect(amounts(w)).toEqual([
+      ['taxi', 4000],
+      ['taxi', 4000],
+    ]);
+    await w.say(DEAN, '@trav actually the taxi was €35');
+    expect(textOf(await w.say(DEAN, 'yesterday'))).toBe(
+      "fixed: taxi (Dad's, 9:10am) €40 → €35 · €75 of €1,500 so far",
+    );
+    await w.say(DEAN, '@trav actually the taxi was €30');
+    expect(textOf(await w.say(DEAN, 'mine'))).toBe(
+      "fixed: taxi (Dean's, 9:10am) €40 → €30 · €65 of €1,500 so far",
+    );
+    w.runtime.close();
+  });
+
+  it('#6: "9:10" picks the one at 9:10am', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T09:10:00+01:00');
+    await w.say(DAD, '@trav I paid €40 for the taxi');
+    w.clock.set('2026-04-15T18:00:00+01:00');
+    await w.say(DEAN, '@trav I paid €40 for the taxi');
+    await w.say(DEAN, '@trav actually the taxi was €35');
+    expect(textOf(await w.say(DEAN, '9:10'))).toBe(
+      "fixed: taxi (Dad's, 9:10am) €40 → €35 · €75 of €1,500 so far",
+    );
+    w.runtime.close();
+  });
+
+  it('#7: thousands separators read like the expense parser', () => {
+    for (const [t, amount] of [
+      ['@trav actually the hotel was 1,405.30', '1405.30'],
+      ['@trav actually the hotel was 1.405,30', '1405.30'],
+      ['@trav actually the hotel was €1,405', '1405'],
+      ['@trav actually the hotel was 12,50', '12.50'],
+    ] as const) {
+      expect(parseCorrection(t), t).toMatchObject({ kind: 'amount', amount, subject: 'hotel' });
+    }
+  });
+
+  it('r5: "@trav undo" takes the newest of two lines logged at the same instant', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T11:00:00+01:00');
+    await w.say(DEAN, '@trav I paid €4 for coffee');
+    await w.say(DAD, '@trav I paid €6 for pastries');
+    await w.say(DAD, '@trav undo');
+    expect(amounts(w)).toEqual([['coffee', 400]]);
+    w.runtime.close();
+  });
+});
