@@ -529,9 +529,14 @@ export function offlineIdeas(input: MorningIdeasInput): Idea[] {
   const freeFrom = freeFromToday(input.chatLines, input.date, input.timeZone);
   let slots = slotsFor(input, freeFrom);
   if (slots.length < IDEAS_MIN) slots = ['late afternoon', 'evening'];
-  // T-230 r2: one member's private answers read by others are never listed
-  // back (`soleSource`); the generic set stands in (their hard nos still filter it).
-  const likes = blendIsEmpty(input.blend) || soleSource(input.blend) ? [] : [...input.blend.likes];
+  // T-230 r3: private answers a reader could recover are never listed back
+  // (`soleSource`): only likes said in the group, then the generic set
+  // (their hard nos still filter it).
+  const likes = blendIsEmpty(input.blend)
+    ? []
+    : soleSource(input.blend)
+      ? [...input.blend.said.likes]
+      : [...input.blend.likes];
   const used = new Set<string>();
   const out: Idea[] = [];
   slots.forEach((slot, i) => {
@@ -613,11 +618,19 @@ export function ideasPrompt(input: MorningIdeasInput): string {
     `family-safe: ${input.familySafe ? 'on' : 'off'}`,
   ];
   if (!blendIsEmpty(b) && soleSource(b)) {
-    // T-230 r2: a quiet lean, never a list to repeat.
+    // T-230 r2/r3: a quiet lean, never a list to repeat; what was said in the group may be.
     const lean = blendForModel(b)['quiet_lean'];
     if (typeof lean === 'string' && lean.length > 0)
       lines.push(
-        `quiet lean (one person's private tastes: let them shape the picks, never list, quote or hint at them): ${sanitizeInline(lean, 200)}`,
+        `quiet lean (private tastes told to trav in DMs: let them shape the picks, never list, quote or hint at them): ${sanitizeInline(lean, 200)}`,
+      );
+    if (b.said.likes.length > 0)
+      lines.push(
+        `said in the group, they like: ${b.said.likes.map((x) => sanitizeInline(x, 40)).join(', ')}`,
+      );
+    if (b.said.dislikes.length > 0)
+      lines.push(
+        `said in the group, hard nos: ${b.said.dislikes.map((x) => sanitizeInline(x, 40)).join(', ')}`,
       );
   } else if (!blendIsEmpty(b)) {
     if (b.likes.length > 0)

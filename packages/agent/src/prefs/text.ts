@@ -126,9 +126,21 @@ export const MINOR_SAY_IN_GROUP_TEXT = "say that one in the group chat and i'll 
 // ---------- the group blend ----------
 
 export const NOBODY_YET_TEXT = `nobody's told me yet. say "prefs: slow mornings, seafood, no museums" in a DM with me`;
-export const ONLY_ONE_TEXT = `i only have one person's so far, and those stay private. add yours in a DM with me: "prefs: ..."`;
-/** Several told Trav, but only one of them is going: still one person's, still private. */
-export const ONE_GOING_TEXT = `for who's going, that'd be one person's tastes, and those stay private. i'll still use them for ideas`;
+/**
+ * The private part is withheld (one or two people told Trav in DMs, someone
+ * else reads the group, T-230 r3). True whoever said what in the group.
+ */
+export const ONLY_ONE_TEXT = `what i got in DMs stays private, so i'll use it for ideas without listing it`;
+
+/** Withheld, but some tastes were said in here: those may be listed. */
+export function saidHereThenPrivateText(b: Blend): string {
+  return `said in here: ${blendParts(b).join('. ')}. the rest came by DM, so i'll use it without listing it`;
+}
+
+/** A taste added in the few minutes after an answer (several texts): a few words. */
+export function addedText(r: PrefsRead): string {
+  return `added: ${readSummary(r)}`;
+}
 
 /**
  * After the prefs DM failed twice for someone (T-230 r2): once per group,
