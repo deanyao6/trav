@@ -110,4 +110,4 @@ Not done in v0, and nothing here is wired to a platform. What it takes:
 2. A persistent volume mounted at a path that contains `.trav/` (for example `/data/.trav/trav.sqlite` via `TRAV_SERVER_DB`). One instance only: the runtime is single-writer over its file (D-054 §7).
 3. Secrets in the platform's secret store, never in the image.
 4. `GET /healthz` as the platform's health check.
-5. Still open before real members: a real `https:` media host for QR images and inbound attachment downloads into `.trav/attachments/` (docs/RELAY.md), and a legal read of docs/PRIVACY_TEXTING.md.
+5. Still open before real members on a paid line (Photon, Sendblue): a real `https:` media host for QR images, and inbound attachment downloads into `.trav/attachments/` (docs/RELAY.md); and, for every line, a legal read of docs/PRIVACY_TEXTING.md. A BlueBubbles line already has both: QR codes go up as uploads from bytes, and members' photos are downloaded from the server into `.trav/attachments/` (T-229, docs/DEPLOY_IMESSAGE.md §7).

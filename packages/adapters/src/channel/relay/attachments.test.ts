@@ -32,8 +32,8 @@ import type {
 } from '../../interfaces/channel.js';
 import { createMockRelay } from '../../mock/relay/index.js';
 import { mockQrDataUrl } from '../../mock/tickets/qr.js';
-import type { FakeBlueBubblesServer } from '../fakeBlueBubblesServer.js';
-import { startFakeBlueBubblesServer } from '../fakeBlueBubblesServer.js';
+import type { FakeBlueBubblesServer } from '../../testing/fakeBlueBubblesServer.js';
+import { startFakeBlueBubblesServer } from '../../testing/fakeBlueBubblesServer.js';
 import {
   PROPOSAL_ACTIONS,
   PROPOSAL_TEXT,
@@ -46,8 +46,10 @@ import {
 import type { InboundMediaDiagnostic } from './attachments.js';
 import {
   BLUEBUBBLES_ATTACHMENT_FILE,
+  INBOUND_MEDIA_BUDGET_MS,
   INBOUND_MEDIA_MAX_BYTES,
   INBOUND_MEDIA_RESIZE_WIDTH,
+  INBOUND_MEDIA_RETRY_DELAYS_MS,
   blueBubblesAttachmentGuidOf,
   createBlueBubblesInboundMedia,
   pruneInboundAttachments,
@@ -312,7 +314,10 @@ describe('inbound attachments on a live BlueBubbles line (fake server on 127.0.0
   let bb: FakeBlueBubblesServer;
   let diags: InboundMediaDiagnostic[];
   let nowMs: number;
-  const resolver = (extra: { maxFiles?: number; maxAgeMs?: number } = {}) =>
+  /** Retry waits asked for (instant in tests); the budget clock advances by each. */
+  let waits: number[];
+  let mono: number;
+  const resolver = (extra: { maxFiles?: number; maxAgeMs?: number; budgetMs?: number } = {}) =>
     createBlueBubblesInboundMedia({
       serverUrl: bb.origin,
       password: PASSWORD,
@@ -324,6 +329,11 @@ describe('inbound attachments on a live BlueBubbles line (fake server on 127.0.0
         allowLoopbackHttp: true,
         timeoutMs: 5_000,
       }),
+      sleep: async (ms) => {
+        waits.push(ms);
+        mono += ms;
+      },
+      monotonicMs: () => mono,
       onDiagnostic: (d) => diags.push(d),
       ...extra,
     });
@@ -331,6 +341,8 @@ describe('inbound attachments on a live BlueBubbles line (fake server on 127.0.0
   beforeEach(async () => {
     bb = await startFakeBlueBubblesServer({ password: PASSWORD });
     diags = [];
+    waits = [];
+    mono = 0;
     nowMs = Date.parse('2026-12-12T09:00:00Z');
   });
   afterEach(async () => {
@@ -354,11 +366,12 @@ describe('inbound attachments on a live BlueBubbles line (fake server on 127.0.0
     expect(statSync(out!.uri).mode & 0o777).toBe(0o600);
     expect(readdirSync(dir)).toEqual([name]);
     const hits = bb.hits();
+    // Always a resized copy (width 1600): a phone photo comes back well under the cap.
     expect(hits).toEqual([
       {
         method: 'GET',
         path: '/api/v1/attachment/at_0_GUID-1/download',
-        params: ['password'],
+        params: ['password', 'width'],
         passwordOk: true,
         contentType: '',
       },
@@ -434,10 +447,17 @@ describe('inbound attachments on a live BlueBubbles line (fake server on 127.0.0
       });
       bb.attachment('gone', { bytes: JPEG, status: 404 });
       const r = resolver();
-      expect(await r(image(bb.origin, 'moved'))).toBeUndefined();
-      expect(await r(image(bb.origin, 'gone'))).toBeUndefined();
+      // A photo that can't be fetched is `unavailable` (Trav tells the poster), never silently dropped.
+      expect(await r(image(bb.origin, 'moved'))).toMatchObject({ unreadable: 'unavailable' });
+      expect(await r(image(bb.origin, 'gone'))).toMatchObject({ unreadable: 'unavailable' });
       expect(other.hits()).toEqual([]);
-      expect(diags.map((d) => d.detail)).toEqual(['redirect 302', 'http_status 404']);
+      expect(diags.map((d) => d.detail)).toEqual([
+        'unavailable redirect 302',
+        'http_status 404; in 1000ms',
+        'http_status 404; in 2000ms',
+        'http_status 404; in 4000ms',
+        'unavailable http_status 404',
+      ]);
       const all = JSON.stringify(diags);
       for (const leak of [PASSWORD, '127.0.0.1', 'password', '/api/'])
         expect(all).not.toContain(leak);
@@ -456,12 +476,20 @@ describe('inbound attachments on a live BlueBubbles line (fake server on 127.0.0
       get: createLiveGet({ origin: bb.origin, maxBytes: 1024, allowLoopbackHttp: true }),
       onDiagnostic: (d) => diags.push(d),
     });
-    expect(await wrong(image(bb.origin, 'a'))).toBeUndefined();
-    expect(diags).toEqual([{ type: 'attachment_refused', detail: 'http_status 401' }]);
-    expect(bb.hits()[0]).toMatchObject({ params: ['password'], passwordOk: false });
+    expect(await wrong(image(bb.origin, 'a'))).toMatchObject({ unreadable: 'unavailable' });
+    // A 401 is not retried (a later try can't fix a wrong password).
+    expect(diags).toEqual([
+      { type: 'attachment_unreadable', detail: 'unavailable http_status 401' },
+    ]);
+    expect(bb.hits()).toHaveLength(1);
+    expect(bb.hits()[0]).toMatchObject({ params: ['password', 'width'], passwordOk: false });
   });
 
-  it('over the cap: asks once for a smaller width; if that is still too big, too_large (and a HEIC head is named at once)', async () => {
+  it('the cap is 3.75 MB raw (5 MB once base64-encoded); every download asks for width 1600; a server that ignores it is too_large', async () => {
+    expect(INBOUND_MEDIA_MAX_BYTES).toBe(3_932_160);
+    // base64 of the largest file kept fits the vision API's 5 MB per-image limit.
+    expect(4 * Math.ceil(INBOUND_MEDIA_MAX_BYTES / 3)).toBeLessThanOrEqual(5 * 1024 * 1024);
+    expect(INBOUND_MEDIA_RESIZE_WIDTH).toBe(1600);
     const huge = Buffer.concat([JPEG, Buffer.alloc(INBOUND_MEDIA_MAX_BYTES, 1)]);
     bb.attachment('resizes', { bytes: huge, resized: JPEG });
     bb.attachment('ignores-width', { bytes: huge });
@@ -472,15 +500,65 @@ describe('inbound attachments on a live BlueBubbles line (fake server on 127.0.0
     const small = await r(image(bb.origin, 'resizes'));
     expect(small).toMatchObject({ mimeType: 'image/jpeg' });
     expect(readFileSync(small!.uri)).toEqual(JPEG);
-    expect(bb.hits().map((h) => h.params)).toEqual([['password'], ['password', 'width']]);
-    expect(INBOUND_MEDIA_RESIZE_WIDTH).toBe(1600);
+    // One request, already at width 1600.
+    expect(bb.hits().map((h) => h.params)).toEqual([['password', 'width']]);
 
     expect(await r(image(bb.origin, 'ignores-width'))).toMatchObject({ unreadable: 'too_large' });
     expect(await r(image(bb.origin, 'huge-heic'))).toMatchObject({
       unreadable: 'unsupported_format',
     });
-    // One saved file only: nothing partial is ever left behind.
+    // Too big is never retried, and nothing partial is ever left behind.
+    expect(bb.hits()).toHaveLength(3);
+    expect(waits).toEqual([]);
     expect(readdirSync(dir)).toHaveLength(1);
+  });
+
+  it('a server that refuses the width parameter (400) is asked once for the original', async () => {
+    bb.attachment('no-resize', { bytes: JPEG, refusesWidth: true });
+    const out = await resolver()(image(bb.origin, 'no-resize'));
+    expect(out).toMatchObject({ mimeType: 'image/jpeg' });
+    expect(bb.hits().map((h) => h.params)).toEqual([['password', 'width'], ['password']]);
+  });
+
+  it('a photo the server has not finished (404, then 5xx) is retried after 1 s, 2 s and 4 s, then read', async () => {
+    bb.attachment('late', { bytes: JPEG, notReady: { times: 2 } });
+    bb.attachment('hiccup', { bytes: PNG, notReady: { times: 3, status: 503 } });
+    const r = resolver();
+    expect(await r(image(bb.origin, 'late'))).toMatchObject({ mimeType: 'image/jpeg' });
+    expect(waits).toEqual([1_000, 2_000]);
+    waits.length = 0;
+    expect(await r(image(bb.origin, 'hiccup'))).toMatchObject({ mimeType: 'image/png' });
+    expect(waits).toEqual([1_000, 2_000, 4_000]);
+    expect(diags.filter((d) => d.type === 'attachment_saved')).toHaveLength(2);
+    // Every try asked for the resized copy; no URL or password in any note.
+    expect(bb.hits().every((h) => h.params.join() === 'password,width')).toBe(true);
+    for (const d of diags) expect(d.detail).not.toMatch(/password|127\.0\.0\.1|\/api\//);
+  });
+
+  it('still not there after the retries, or out of time: unavailable, never a silent text-only message', async () => {
+    bb.attachment('never', { bytes: JPEG, notReady: { times: 99 } });
+    const r = resolver();
+    const out = await r(image(bb.origin, 'never'));
+    expect(out).toEqual({
+      kind: 'image',
+      mimeType: 'image/jpeg',
+      uri: `${bb.origin}/api/v1/attachment/never/download`,
+      unreadable: 'unavailable',
+    });
+    expect(waits).toEqual([1_000, 2_000, 4_000]);
+    expect(bb.hits()).toHaveLength(4);
+    // A tighter budget: only the waits that fit are made.
+    waits.length = 0;
+    const tight = resolver({ budgetMs: 3_500 });
+    expect(await tight(image(bb.origin, 'never'))).toMatchObject({ unreadable: 'unavailable' });
+    expect(waits).toEqual([1_000, 2_000]);
+    // An attachment the server sent without a type may not be a photo: dropped, not "unavailable".
+    expect(
+      await r({ ...image(bb.origin, 'never'), kind: 'file', mimeType: 'application/octet-stream' }),
+    ).toBeUndefined();
+    expect(INBOUND_MEDIA_RETRY_DELAYS_MS).toEqual([1_000, 2_000, 4_000]);
+    expect(INBOUND_MEDIA_BUDGET_MS).toBeGreaterThan(7_000);
+    expect(readdirSync(dir)).toEqual([]);
   });
 
   it('prunes its own old downloads by age and count, never anything else in the directory', async () => {

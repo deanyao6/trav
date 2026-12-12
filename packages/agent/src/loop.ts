@@ -2483,8 +2483,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   async function handleMessage(r: Resolved, event: InboundMessage): Promise<TurnResult> {
     const me = r.me;
+    // T-229 r2 (D-065): the late photos of a message whose words were already
+    // handled. Only a member's receipt photo is read (step 4a); everything
+    // else about it stays silent, so nothing is answered twice.
+    const followUp = event.attachmentFollowUp === true;
+    if (followUp && (me === null || !canRequest(r.identity))) {
+      return silent('attachment_follow_up:not_a_member');
+    }
     const groupKey = laneKey(r.group.groupId, 'group', null);
-    const rawText = stripInvisible(event.text);
+    const rawText = followUp ? '' : stripInvisible(event.text);
     // T-213: a member's words in their private thread are DM-only; anything
     // said in the group thread is public from now on.
     if (r.lane === 'dm' && me !== null) laneText.notePrivate(r.group.groupId, me.memberId, rawText);
@@ -3064,6 +3071,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         return receiptTurn(r, res, before);
       }
     }
+    if (followUp) return silent('attachment_follow_up:not_a_receipt');
 
     // 4b. roll call / roster override ("who's in tonight?", "Henry's sick",
     // "count me in") addressed to Trav: deterministic, never the model, and
@@ -4827,7 +4835,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (r === undefined) return silent('unknown_conversation');
       before = snapshotAudit(r.group.groupId);
       // T-170: roster changes, newcomer setup answers, "@trav leave", renames.
-      const pre = await beforeDispatch(r, event);
+      // A message's late photos (T-229 r2) carry no words: none of that applies.
+      const pre =
+        event.type === 'message' && event.attachmentFollowUp === true
+          ? { r }
+          : await beforeDispatch(r, event);
       if (pre.turn !== undefined) return pre.turn;
       r = pre.r;
       return await withPrefsAsks(

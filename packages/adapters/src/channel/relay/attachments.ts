@@ -21,9 +21,19 @@
  *   can't open that format instead of claiming the photo was blurry. The
  *   server converts HEIC to JPEG on download unless asked for the original
  *   (we never ask), so this is the fallback, not the expected path;
- * - a file over the cap is asked for once more at a smaller width (the
- *   server's resize parameter; if the server ignores it the second try is
- *   just too large again) and otherwise comes back `unreadable: 'too_large'`;
+ * - always asked for at `width=1600` (the server's resize parameter: plenty
+ *   for a receipt, and a phone photo shrinks well under the cap). The cap is
+ *   3.75 MB raw, because the vision API's 5 MB image limit applies to the
+ *   base64 payload (4/3 of the bytes). A file still over it (a server that
+ *   ignored the width) comes back `unreadable: 'too_large'`. A server that
+ *   refuses the parameter itself (400) is asked once for the original;
+ * - a 404 or 5xx (or a dropped connection) is retried after about 1 s, 2 s
+ *   and 4 s, inside a per-file time budget: on a real server the webhook for
+ *   an incoming photo can arrive before Messages has finished the transfer or
+ *   the HEIC conversion. The core holds back only that photo's own chat
+ *   meanwhile. An image that still can't be fetched comes back
+ *   `unreadable: 'unavailable'`, so Trav tells the poster in one line rather
+ *   than silently reading the message as text only;
  * - saved as `bb-<time>-<random>.<ext>` (never the sender's file name), mode
  *   0600, written to a `.part` file and renamed so the reader never sees half
  *   a file; then old downloads are pruned (age and count caps). Only files
@@ -37,12 +47,20 @@ import type { LiveGet, LiveGetFailure } from './config.js';
 import { BLUEBUBBLES_ATTACHMENT_GUID, blueBubblesServerOrigin } from './vendors/bluebubbles.js';
 
 /**
- * Largest inbound image kept: the vision API's own per-image limit (5 MB), so
- * a file Trav saves is one the model can take.
+ * Largest inbound image kept: 3.75 MB, so its base64 (4/3 of the bytes) stays
+ * within the vision API's 5 MB per-image limit and a saved file is one the
+ * model can take. The receipt reader checks the encoded size again.
  */
-export const INBOUND_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
-/** Width asked for on the one retry of a file over the cap (plenty for a receipt). */
+export const INBOUND_MEDIA_MAX_BYTES = (5 * 1024 * 1024 * 3) / 4;
+/** Width asked for on every download (plenty for a receipt). */
 export const INBOUND_MEDIA_RESIZE_WIDTH = 1600;
+/** Waits before each retry of a file the server doesn't have ready (404, 5xx). */
+export const INBOUND_MEDIA_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000];
+/**
+ * The whole download of one file, every try and wait included. Only that
+ * photo's own chat waits on it; a retry that would end past it is not made.
+ */
+export const INBOUND_MEDIA_BUDGET_MS = 30_000;
 /** Downloads kept in the attachments directory (oldest pruned first). */
 export const INBOUND_MEDIA_MAX_FILES = 200;
 /** Downloads older than this are pruned. */
@@ -104,7 +122,8 @@ export function sniffInboundImage(bytes: Uint8Array): SniffedImage | undefined {
 
 /** Content-free notes (reason labels, formats, sizes): never a URL, a password or vendor text. */
 export interface InboundMediaDiagnostic {
-  readonly type: 'attachment_saved' | 'attachment_refused' | 'attachment_unreadable';
+  readonly type:
+    'attachment_saved' | 'attachment_refused' | 'attachment_unreadable' | 'attachment_retry';
   readonly detail: string;
 }
 
@@ -121,7 +140,27 @@ export interface BlueBubblesInboundMediaOptions {
   readonly now: () => number;
   readonly maxFiles?: number;
   readonly maxAgeMs?: number;
+  /** Default `INBOUND_MEDIA_RETRY_DELAYS_MS`. */
+  readonly retryDelaysMs?: readonly number[];
+  /** Default `INBOUND_MEDIA_BUDGET_MS`. */
+  readonly budgetMs?: number;
+  /** Wait between retries. Default: a real (unref'd) timer. Tests pass an instant one. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** Elapsed time for the budget. Default `performance.now`. */
+  readonly monotonicMs?: () => number;
   readonly onDiagnostic?: (d: InboundMediaDiagnostic) => void;
+}
+
+const realSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    const t = setTimeout(resolve, Math.max(0, ms));
+    t.unref?.();
+  });
+
+/** A failure that a later try may not have: the file isn't ready yet, or the server hiccuped. */
+function worthRetrying(reason: LiveGetFailure, status: number | undefined): boolean {
+  if (reason === 'network') return true;
+  return reason === 'http_status' && status !== undefined && (status === 404 || status >= 500);
 }
 
 /** The guid of `<origin>/api/v1/attachment/<guid>/download`, or undefined for anything else. */
@@ -204,9 +243,11 @@ export function pruneInboundAttachments(
 
 /**
  * The channel's `resolveInboundMedia` for a live BlueBubbles line: downloads
- * the member's image into `dir` and hands the agent that local path.
- * Returns undefined (the attachment is dropped, the text still goes through)
- * for anything that isn't an image from this server.
+ * the member's image into `dir` and hands the agent that local path. An
+ * image it could not hand over comes back with `unreadable` set (format,
+ * size, or never available). Returns undefined (the attachment is dropped,
+ * the text still goes through) for anything that isn't an image from this
+ * server.
  */
 export function createBlueBubblesInboundMedia(
   options: BlueBubblesInboundMediaOptions,
@@ -223,7 +264,29 @@ export function createBlueBubblesInboundMedia(
       options.password,
     )}${width !== undefined ? `&width=${String(width)}` : ''}`;
 
-  const unreadable = (a: Attachment, why: 'unsupported_format' | 'too_large'): Attachment => ({
+  const retryDelays = options.retryDelaysMs ?? INBOUND_MEDIA_RETRY_DELAYS_MS;
+  const budgetMs = Math.max(0, options.budgetMs ?? INBOUND_MEDIA_BUDGET_MS);
+  const sleep = options.sleep ?? realSleep;
+  const mono = options.monotonicMs ?? ((): number => performance.now());
+
+  /** One file: tries at `width`, retrying what a later try may fix, inside the budget. */
+  async function fetchWithRetries(guid: string, width: number | undefined) {
+    const deadline = mono() + budgetMs;
+    let got = await options.get(downloadUrl(guid, width));
+    for (const wait of retryDelays) {
+      if (got.ok || !worthRetrying(got.reason, got.status)) break;
+      if (mono() + wait >= deadline) break;
+      diag('attachment_retry', `${failureLabel(got.reason, got.status)}; in ${String(wait)}ms`);
+      await sleep(wait);
+      got = await options.get(downloadUrl(guid, width));
+    }
+    return got;
+  }
+
+  const unreadable = (
+    a: Attachment,
+    why: 'unsupported_format' | 'too_large' | 'unavailable',
+  ): Attachment => ({
     kind: 'image',
     mimeType: a.mimeType,
     // The server URL as the webhook gave it (no password). Nothing opens it.
@@ -255,18 +318,32 @@ export function createBlueBubblesInboundMedia(
       diag('attachment_refused', `not_an_image ${a.kind}`);
       return undefined;
     }
-    let got = await options.get(downloadUrl(guid));
+    let got = await fetchWithRetries(guid, INBOUND_MEDIA_RESIZE_WIDTH);
+    if (!got.ok && got.reason === 'http_status' && got.status === 400) {
+      // A server that refuses the resize parameter: the original, once.
+      got = await fetchWithRetries(guid, undefined);
+    }
     if (!got.ok && got.reason === 'too_large') {
       const head = got.head !== undefined ? sniffInboundImage(got.head) : undefined;
       if (head?.kind === 'unsupported') {
         diag('attachment_unreadable', `unsupported ${head.format}`);
         return unreadable(a, 'unsupported_format');
       }
-      got = await options.get(downloadUrl(guid, INBOUND_MEDIA_RESIZE_WIDTH));
     }
     if (!got.ok) {
-      diag('attachment_refused', failureLabel(got.reason, got.status));
-      return got.reason === 'too_large' ? unreadable(a, 'too_large') : undefined;
+      const label = failureLabel(got.reason, got.status);
+      if (got.reason === 'too_large') {
+        diag('attachment_unreadable', label);
+        return unreadable(a, 'too_large');
+      }
+      // A photo the member sent that never came through: they hear about it.
+      // A file the server reported without a type might not be a photo at all.
+      if (a.kind === 'image') {
+        diag('attachment_unreadable', `unavailable ${label}`);
+        return unreadable(a, 'unavailable');
+      }
+      diag('attachment_refused', label);
+      return undefined;
     }
     const sniffed = sniffInboundImage(got.bytes);
     if (sniffed === undefined) {

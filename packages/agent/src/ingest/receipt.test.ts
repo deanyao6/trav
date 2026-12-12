@@ -23,7 +23,7 @@ import {
   ledger,
 } from '@trav/core';
 import { createMemoryStores } from '@trav/core/storage';
-import type { Attachment } from '@trav/adapters';
+import type { Attachment, InboundMessage } from '@trav/adapters';
 import { BARCELONA } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import { repoRoot } from '../model/paths.js';
@@ -38,7 +38,10 @@ import {
   RECEIPT_STALE_TEXT,
   RECEIPT_FORMAT_TEXT,
   RECEIPT_TOO_BIG_TEXT,
+  RECEIPT_UNAVAILABLE_TEXT,
   RECEIPT_UNREADABLE_TEXT,
+  VISION_MAX_IMAGE_BASE64_BYTES,
+  base64Length,
   receiptAttachment,
   unreadablePhotoAttachment,
 } from './receipt.js';
@@ -694,5 +697,144 @@ describe('review round 2 (T-011)', () => {
     await h.say('h_chase', 'anyone want gelato?');
     const lol = await h.say('h_piotr', 'lol i had way too much wine');
     expect(lol.note).not.toBe('receipt:updated');
+  });
+});
+
+describe('T-229 r2: a photo the line could not hand over, one past the vision limit, and a late photo', () => {
+  it('"unavailable" (never came through after retries) gets its own honest line, in a DM, nothing read', async () => {
+    const h = harness();
+    const gone: Attachment = {
+      kind: 'image',
+      mimeType: 'image/jpeg',
+      uri: 'http://127.0.0.1:1234/api/v1/attachment/at_0_GONE/download',
+      unreadable: 'unavailable',
+    };
+    const r = await h.say('h_arjun', '@trav', { attachments: [gone] });
+    expect(r.note).toBe('receipt:unreadable:unavailable');
+    expect(only(r).to).toEqual({ kind: 'member', memberId: 'mem_arjun' });
+    expect(only(r).text).toBe(RECEIPT_UNAVAILABLE_TEXT);
+    expect(h.model.completions.some((c) => c.systemPromptId.startsWith('receipt_'))).toBe(false);
+    expect(expenses(h)).toEqual([]);
+  });
+
+  it('an image whose base64 would pass the 5 MB vision limit gets the "too big" line before any model call', async () => {
+    expect(base64Length(3)).toBe(4);
+    expect(base64Length(4)).toBe(8);
+    // 3.75 MB raw is exactly the limit once encoded; a byte more is past it.
+    const atLimit = (VISION_MAX_IMAGE_BASE64_BYTES / 4) * 3;
+    expect(base64Length(atLimit)).toBe(VISION_MAX_IMAGE_BASE64_BYTES);
+    expect(base64Length(atLimit + 1)).toBeGreaterThan(VISION_MAX_IMAGE_BASE64_BYTES);
+    const jpeg = (n: number): Uint8Array => {
+      const b = new Uint8Array(n);
+      b.set([0xff, 0xd8, 0xff]);
+      return b;
+    };
+    const big = tciFlow({
+      readImage: async () => ({ bytes: jpeg(atLimit + 1), mediaType: 'image/jpeg', sha256: 'big' }),
+    });
+    const mom = big.member('mem_tci_mom');
+    const res = await big.flow.photo({
+      ...big.base(mom),
+      lane: 'group',
+      messageId: 'msg_big',
+      attachment: photo('rcpt_tci_conch_corner')[0]!,
+      text: '@trav dinner receipt',
+    });
+    expect(res?.note).toBe('receipt:unreadable:too_large');
+    expect((res!.drafts[0] as OutboundMessage).text).toBe(RECEIPT_TOO_BIG_TEXT);
+    expect((res!.drafts[0] as OutboundMessage).to).toEqual({
+      kind: 'member',
+      memberId: mom.memberId,
+    });
+    expect(big.model.completions).toEqual([]);
+    // Words about something else: the normal loop, still no vision call.
+    const other = await big.flow.photo({
+      ...big.base(mom),
+      lane: 'group',
+      messageId: 'msg_big_2',
+      attachment: photo('rcpt_tci_conch_corner')[0]!,
+      text: '@trav what time is the match sunday',
+    });
+    expect(other).toBeUndefined();
+    expect(big.model.completions).toEqual([]);
+    // Right at the limit it is read.
+    const ok = tciFlow({
+      readImage: async () => ({ bytes: jpeg(atLimit), mediaType: 'image/jpeg', sha256: 'ok' }),
+    });
+    await ok.flow.photo({
+      ...ok.base(ok.member('mem_tci_mom')),
+      lane: 'group',
+      messageId: 'msg_ok',
+      attachment: photo('rcpt_tci_conch_corner')[0]!,
+      text: '@trav dinner receipt',
+    });
+    expect(ok.model.completions.length).toBeGreaterThan(0);
+  });
+
+  /** The photo of a message whose words were already handled (BlueBubbles `updated-message`). */
+  async function followUp(
+    h: Harness,
+    from: string,
+    attachments: Attachment[],
+    over: Partial<InboundMessage> = {},
+  ): Promise<TurnResult> {
+    const base = await h.channel.injectMessage({ from, text: '' });
+    const event: InboundMessage = {
+      ...base,
+      messageId: `${base.messageId}/at_0`,
+      text: '',
+      attachments,
+      attachmentFollowUp: true,
+      ...over,
+    };
+    return h.runtime.agent.handleInbound(event);
+  }
+
+  it('a late receipt photo of an addressed message is read once: the card, and nothing said about the words', async () => {
+    const h = harness();
+    await h.say('h_piotr', '@trav dinner, i paid');
+    const r = await followUp(h, 'h_piotr', photo('rcpt_bcn_gatblau'), { platformMention: true });
+    // The same card the photo would have had with its words (it asks who had what).
+    expect(r.note).toBe('receipt:who_had_what');
+    expect(only(r).to).toEqual({ kind: 'group' });
+    expect(only(r).text.split('\n')[0]).toBe('read it: Taverna del Gat Blau, €184 on Piotr');
+    // A late photo Trav can't take as a receipt: silent (no "what's up?" to an empty message).
+    const view = await followUp(h, 'h_piotr', photo('not_a_file_here'), { platformMention: true });
+    expect(view.note).toBe('attachment_follow_up:not_a_receipt');
+    expect(view.outbound).toEqual([]);
+    // A late blurry receipt: the same honest DM as when it comes with its words.
+    const blurry = await followUp(h, 'h_arjun', photo('rcpt_bcn_blurry'), {
+      platformMention: true,
+    });
+    expect(only(blurry).text).toBe(RECEIPT_UNREADABLE_TEXT);
+    expect(only(blurry).to).toEqual({ kind: 'member', memberId: 'mem_arjun' });
+  });
+
+  it('a late photo of an unaddressed group message, or with words smuggled in: silent', async () => {
+    const h = harness();
+    const plain = await followUp(h, 'h_piotr', photo('rcpt_bcn_gatblau'));
+    expect(plain.note).toBe('attachment_follow_up:not_a_receipt');
+    expect(plain.outbound).toEqual([]);
+    expect(h.model.completions.some((c) => c.systemPromptId.startsWith('receipt_'))).toBe(false);
+    // A follow-up's words are never read, even if a channel put some there.
+    const words = await followUp(h, 'h_piotr', [], { text: '@trav leave', platformMention: true });
+    expect(words.outbound).toEqual([]);
+    expect(h.auditTypes().some((t) => t.startsWith('group.leave'))).toBe(false);
+    // An "unavailable" late photo, addressed: the honest DM.
+    const gone = await followUp(
+      h,
+      'h_arjun',
+      [
+        {
+          kind: 'image',
+          mimeType: 'image/jpeg',
+          uri: 'http://127.0.0.1:1/x',
+          unreadable: 'unavailable',
+        },
+      ],
+      { platformMention: true },
+    );
+    expect(only(gone).text).toBe(RECEIPT_UNAVAILABLE_TEXT);
+    expect(only(gone).to).toEqual({ kind: 'member', memberId: 'mem_arjun' });
   });
 });

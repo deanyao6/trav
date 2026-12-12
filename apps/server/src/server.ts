@@ -79,6 +79,7 @@ import type { ProvisionedGroup } from './provision.js';
 import { provisionGroups, seedBarcelonaOnRelay } from './provision.js';
 import type { RelayState } from './relayState.js';
 import { createRelayState, looksLikeAddress } from './relayState.js';
+import { createRelayDmChatStore } from './relayDmChats.js';
 
 /** Relay dedupe keys kept (the core's own in-memory default). */
 export const RELAY_SEEN_CAP = 10_000;
@@ -108,7 +109,7 @@ export interface TravServerOptions {
   readonly mockRelay?: (chats: ReturnType<RelayState['chats']>) => MockRelay;
   /** Pacing timers. Default: real (unref'd) timers; `false` = only `tick()` drains. */
   readonly timers?: ChannelTimers | false;
-  /** Relay retry backoff. Default: real timers. */
+  /** Relay send backoff and inbound download retry waits. Default: real timers. */
   readonly sleep?: (ms: number) => Promise<void>;
   /** `strict` in tests; default `log` (a voice slip is logged, not a dropped reply). */
   readonly voice?: 'strict' | 'log';
@@ -237,6 +238,8 @@ export function createTravServer(options: TravServerOptions): TravServer {
     chats: relayState.chats(),
     resolveContact: (handle, memberId) => relayState.resolveContact(handle, memberId),
     seen: stores.group.runtime.seenKeys('relay', RELAY_SEEN_CAP),
+    // T-229 r2: each member's DM thread as the line last reported it (`any;-;…`).
+    dmChats: createRelayDmChatStore(stores),
     // Outbound images: a live BlueBubbles line uploads the bytes and never
     // touches this host (T-229); the fake relay and the paid lines publish here.
     media: mock.media,
@@ -251,6 +254,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
         dir: options.attachmentsDir ?? defaultAttachmentsDir(),
         now: () => clock.nowMs(),
         ...(options.downloadFetch !== undefined ? { fetch: options.downloadFetch } : {}),
+        ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
         onDiagnostic: (d) => log.info('relay.diagnostic', { type: d.type, detail: d.detail }),
       }) ?? (async (a) => mock.uploadedOriginal(a.uri) ?? a),
     // A send failure's detail is the vendor's own error text (live: not ours to

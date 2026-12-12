@@ -12,7 +12,8 @@
  * 👍 tapback on a proposal points at the card the agent sent), and diffs
  * group rosters where the vendor has no membership events. It answers as soon
  * as the delivery is accepted; the events then reach `onEvent` handlers one
- * at a time, in order (`delivered` resolves when they have).
+ * at a time, in order within each chat (`delivered` resolves when they have).
+ * A photo still downloading holds back only its own chat (T-229 r2).
  *
  * Outbound: the group and DM lanes keep the simulator's refusals (D-009: a
  * DM-only card never goes to the group, a ticket only to its holder). There
@@ -101,6 +102,8 @@ export const RELAY_MEMORY_CAP = 10_000;
  * the queue's last try ends in a degraded success, never a "never sent".
  */
 export const RELAY_PART_TRIES = 3;
+/** "trav" as a word ("@trav", "trav,"), never inside one (Travis, travel). */
+const TRAV_WORD = /(?<![\p{L}\p{N}_])@?trav(?![\p{L}\p{N}_])/iu;
 /** Trav messages per conversation remembered for matching an iOS `Liked “…”` text. */
 const RECENT_WIRE_PER_CONVERSATION = 50;
 
@@ -114,6 +117,39 @@ const RECENT_WIRE_PER_CONVERSATION = 50;
 export interface RelaySeenStore {
   has(key: string): boolean;
   add(key: string): void;
+}
+
+/**
+ * T-229 r2: the vendor's own id for each member's one-to-one thread, by
+ * address, as last seen on an inbound DM (BlueBubbles: `any;-;+1…` on newer
+ * macOS, where a rebuilt `iMessage;-;…` might not reach the same thread).
+ * Pass one backed by the runtime's store so a restart keeps it; the default
+ * is in memory. Synchronous, like `node:sqlite`.
+ */
+export interface RelayDmChatStore {
+  get(address: string): string | undefined;
+  set(address: string, vendorChatId: string): void;
+}
+
+/** The default `RelayDmChatStore`: in memory, bounded. */
+export function createMemoryDmChatStore(cap = RELAY_MEMORY_CAP): RelayDmChatStore {
+  const chats = new Map<string, string>();
+  return {
+    get: (address) => chats.get(address),
+    set: (address, vendorChatId) => remember(chats, address, vendorChatId, cap),
+  };
+}
+
+/**
+ * Thrown by a transport whose request timed out. The request may have
+ * reached the vendor (a BlueBubbles AppleScript send waits for the row to
+ * appear), so the core never retries it on a vendor without idempotency keys.
+ */
+export class RelayTimeoutError extends Error {
+  constructor() {
+    super('relay request timed out');
+    this.name = 'RelayTimeoutError';
+  }
 }
 
 /** The default `RelaySeenStore`: in memory, bounded (oldest dropped past `cap`). */
@@ -196,6 +232,8 @@ export interface RelayChannelOptions {
   readonly resolveInboundMedia?: (attachment: Attachment) => Promise<Attachment | undefined>;
   /** Dedupe by provider message id across restarts (T-185). Default: in memory. */
   readonly seen?: RelaySeenStore;
+  /** Each member's DM thread id as last seen inbound (T-229 r2). Default: in memory. */
+  readonly dmChats?: RelayDmChatStore;
   readonly retry?: RelayRetryOptions;
   /** Backoff wait. Default: a real (unref'd) timer. Tests pass an instant one. */
   readonly sleep?: (ms: number) => Promise<void>;
@@ -364,16 +402,29 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
   const dmConversation = (handle: ChannelHandle): ConversationId => `dm:${handle}`;
   const conversationOf = (chat: RelayChatRef): ConversationId =>
     chat.kind === 'group' ? chat.chatId : dmConversation(handleOf(chat.address));
+  /** A DM to `address`, with the thread id its owner last wrote from, if one was seen. */
+  const dmRef = (address: string): RelayChatRef => {
+    let vendorChatId: string | undefined;
+    try {
+      vendorChatId = dmChats.get(normalizeAddress(address));
+    } catch {
+      vendorChatId = undefined;
+    }
+    return vendorChatId !== undefined
+      ? { kind: 'dm', address, vendorChatId }
+      : { kind: 'dm', address };
+  };
   const chatRefOf = (conversationId: ConversationId): RelayChatRef | undefined => {
     if (conversationId.startsWith('dm:')) {
       const address = addressOf(conversationId.slice(3));
-      return address === undefined ? undefined : { kind: 'dm', address };
+      return address === undefined ? undefined : dmRef(address);
     }
     return rosters.has(conversationId) ? { kind: 'group', chatId: conversationId } : undefined;
   };
 
   // ---- memory (bounded)
   const seen = options.seen ?? createMemorySeenStore();
+  const dmChats = options.dmChats ?? createMemoryDmChatStore();
   const travIdByVendorId = new Map<string, MessageId>();
   /** Inbound vendor message ids → their conversation (tapback targets Trav may react to). */
   const inboundConversation = new Map<string, ConversationId>();
@@ -418,17 +469,42 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
     return { ...event, attachments };
   }
 
-  async function dispatch(raw: readonly InboundEvent[]): Promise<void> {
-    for (const rawEvent of raw) {
-      const event = await withResolvedMedia(rawEvent);
-      for (const handler of [...handlers]) {
-        try {
-          await handler(event);
-        } catch (e) {
-          diag('handler_error', e instanceof Error ? e.name : 'error');
-        }
+  async function toHandlers(event: InboundEvent): Promise<void> {
+    for (const handler of [...handlers]) {
+      try {
+        await handler(event);
+      } catch (e) {
+        diag('handler_error', e instanceof Error ? e.name : 'error');
       }
     }
+  }
+
+  /**
+   * Each conversation is its own lane: an event reaches the handlers only
+   * after the ones before it in the same chat, and handlers never run two at
+   * a time (`serial`). A photo still downloading (a live line retries a file
+   * the server doesn't have ready yet, T-229 r2) holds back only its own
+   * chat; another chat's messages go ahead of it.
+   */
+  const lanes = new Map<ConversationId, Promise<void>>();
+  function dispatch(events: readonly InboundEvent[]): Promise<void> {
+    const done: Promise<void>[] = [];
+    for (const raw of events) {
+      const key = raw.conversationId;
+      // Downloads start now, in parallel; delivery keeps each chat's order.
+      const ready = withResolvedMedia(raw);
+      const prev = lanes.get(key) ?? Promise.resolve();
+      const run = prev
+        .then(() => ready)
+        .then((event) => serial(() => toHandlers(event)))
+        .catch(() => undefined);
+      lanes.set(key, run);
+      void run.then(() => {
+        if (lanes.get(key) === run) lanes.delete(key);
+      });
+      done.push(run);
+    }
+    return Promise.all(done).then(() => undefined);
   }
 
   function firstSighting(key: string): boolean {
@@ -499,6 +575,60 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
     }
   };
 
+  const mediaKey = (vendorMessageId: string, m: RelayMedia): string =>
+    `a:${vendorMessageId}:${m.vendorId ?? m.url}`;
+
+  /**
+   * T-229 r2: a later report of a message already delivered (BlueBubbles
+   * `updated-message`). Its text was handled the first time and is never
+   * delivered again. Attachments the first report lacked (on a real server a
+   * photo's row can be reported before its transfer finished) are delivered
+   * once, as an attachments-only follow-up the agent reads without answering
+   * the words twice. Anything else (read receipts, edits) changes nothing.
+   */
+  function mapUpdate(item: Extract<RelayInbound, { kind: 'message' }>): {
+    events: InboundEvent[];
+    duplicate: boolean;
+  } {
+    const none = { events: [], duplicate: false };
+    if (!seen.has(`${vendor.id}:m:${item.vendorMessageId}`)) {
+      // The message itself was never delivered: its own report will carry
+      // everything (BlueBubbles re-sends after a reconnect).
+      diag('ignored', 'update of an unseen message');
+      return none;
+    }
+    const fresh = item.media.filter(
+      (m) => !seen.has(`${vendor.id}:${mediaKey(item.vendorMessageId, m)}`),
+    );
+    if (fresh.length === 0) {
+      diag('ignored', 'update without new attachments');
+      return none;
+    }
+    for (const m of fresh) firstSighting(mediaKey(item.vendorMessageId, m));
+    const attachments = inboundAttachments(fresh);
+    if (attachments.length === 0) return none;
+    const mentioned =
+      (item.mentionedAddresses ?? []).some((a) => normalizeAddress(a) === line) ||
+      mentionsContactName(item.text, travNames) ||
+      TRAV_WORD.test(item.text) ||
+      (item.replyToVendorId !== undefined && travIdByVendorId.has(item.replyToVendorId));
+    const message: InboundMessage = {
+      type: 'message',
+      channel: 'imessage_relay',
+      conversationId: conversationOf(item.chat),
+      lane: item.chat.kind === 'group' ? 'group' : 'dm',
+      receivedAt: clock.now(),
+      // Its own id: the agent dedupes by message id, and this is a new turn.
+      messageId: `${item.vendorMessageId}/${fresh[0]!.vendorId ?? String(fresh.length)}`,
+      sender: handleOf(item.from),
+      text: '',
+      attachments,
+      attachmentFollowUp: true,
+      ...(mentioned ? { platformMention: true } : {}),
+    };
+    return { events: [message], duplicate: false };
+  }
+
   function inboundAttachments(list: readonly RelayMedia[]): Attachment[] {
     const out: Attachment[] = [];
     for (const m of list) {
@@ -557,7 +687,18 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
           diag('echo', 'own message');
           return none;
         }
+        if (item.update === true) return mapUpdate(item);
         if (!firstSighting(`m:${item.vendorMessageId}`)) return { events: [], duplicate: true };
+        for (const m of item.media) firstSighting(mediaKey(item.vendorMessageId, m));
+        if (item.chat.kind === 'dm' && item.chat.vendorChatId !== undefined) {
+          // The member's own thread, exactly as the line reports it: Trav's
+          // DMs to them go there (never another address: the vendor checks).
+          try {
+            dmChats.set(normalizeAddress(item.chat.address), item.chat.vendorChatId);
+          } catch {
+            // Best effort: a rebuilt thread id still works on most systems.
+          }
+        }
         const conversationId = conversationOf(item.chat);
         const lane = item.chat.kind === 'group' ? 'group' : 'dm';
         const sender = handleOf(item.from);
@@ -670,12 +811,21 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
       let outcome;
       try {
         outcome = vendor.parseSendResponse(await transport(request));
-      } catch {
+      } catch (e) {
+        // A timed-out send may have gone out (an AppleScript send waits for
+        // the row): without idempotency keys it is final, never retried here
+        // or by the pacing queue, whatever part of the message it is.
+        const timedOut = e instanceof RelayTimeoutError;
+        if (timedOut && !vendor.support.idempotencyKeys) {
+          stats.sendFailures += 1;
+          diag('send_failed', `${vendor.id}: timeout`);
+          return fail('provider_unavailable', `${vendor.id}: timeout (may have been sent)`, false);
+        }
         outcome = {
           ok: false as const,
           status: 0,
           retryable: true,
-          message: `${vendor.id}: network error`,
+          message: `${vendor.id}: ${timedOut ? 'timeout' : 'network error'}`,
         };
       }
       if (outcome.ok) return { ok: true, value: outcome.value.vendorMessageId };
@@ -883,7 +1033,7 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
         events.push(...mapped.events);
       }
       stats.webhooksAccepted += 1;
-      const delivered = events.length === 0 ? Promise.resolve() : serial(() => dispatch(events));
+      const delivered = events.length === 0 ? Promise.resolve() : dispatch(events);
       return { status: 200, accepted: events.length, duplicates, ignored, delivered };
     },
 
@@ -940,7 +1090,7 @@ export function createRelayChannel(options: RelayChannelOptions): RelayChannel {
           );
         }
       }
-      return sendMessage(dmConversation(to), { kind: 'dm', address }, message, opts);
+      return sendMessage(dmConversation(to), dmRef(address), message, opts);
     },
 
     async react(conversationId, reaction: OutboundReaction, remove = false) {
