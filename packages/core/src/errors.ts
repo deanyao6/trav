@@ -24,6 +24,10 @@ export type TravErrorCode =
   | 'policy_denied'
   | 'currency_mismatch'
   | 'budget_exhausted'
+  /** The spend file could not be locked or read: a logged fault, retried; never "the budget is gone" (T-228 r2). */
+  | 'spend_unavailable'
+  /** The model API is busy or unreachable (429, 5xx, overloaded, network): try again later (T-228 r2). */
+  | 'model_unavailable'
   | 'untrusted_with_tools'
   | 'offline_script_missing'
   | 'not_implemented';

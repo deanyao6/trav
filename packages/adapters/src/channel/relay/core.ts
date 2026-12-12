@@ -263,10 +263,22 @@ function remember<K, V>(map: Map<K, V>, key: K, value: V, cap: number): void {
   }
 }
 
-function normalizeAddress(address: string): string {
+/** A phone number as people write it: digits with spaces, dashes, dots or parentheses, maybe a leading +. */
+const LOOSE_PHONE = /^\+?[\d\s\-().]+$/;
+
+/**
+ * One form per address (T-231), the same on every side (groups file, inbound,
+ * rosters, DMs): an email is trimmed and lowercased; a phone number loses its
+ * spaces, dashes, dots and parentheses and keeps a leading `+` (E.164-like:
+ * `+1 (555) 123-4567` → `+15551234567`). Anything else is only trimmed.
+ */
+export function normalizeRelayAddress(address: string): string {
   const a = address.trim();
-  return a.includes('@') ? a.toLowerCase() : a;
+  if (a.includes('@')) return a.toLowerCase();
+  return LOOSE_PHONE.test(a) && /\d/.test(a) ? a.replace(/[\s\-().]/g, '') : a;
 }
+
+const normalizeAddress = normalizeRelayAddress;
 
 function looksLikeAddress(handle: string): boolean {
   return /^\+[1-9]\d{6,14}$/.test(handle) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(handle);
