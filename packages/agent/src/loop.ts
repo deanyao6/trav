@@ -304,6 +304,21 @@ import { guardGroupText } from './privacy/guardSend.js';
 import { createSuggestFlow, parseSuggestAsk } from './tiers/suggest.js';
 import type { SuggestOutcome, SuggestTurnInput } from './tiers/suggest.js';
 import type { GroupLine, TravelFact } from './tiers/signals.js';
+// T-233 (D-062): live web search on suggestion and current-info asks.
+import {
+  afterWebSearch,
+  finishWebSearchReply,
+  readOnlyToolSpecs,
+  suggestionModelOptions,
+  webSearchAskKind,
+  webSearchRequest,
+  WEB_SEARCH_OFF,
+  type AfterWebSearch,
+  type WebSearchConfig,
+  type WebSearchEvent,
+} from './websearch/index.js';
+import type { CompletionRequest, CompletionResponse } from './model/client.js';
+import { WEB_SEARCH_READ_ONLY_TOOLS } from './model/webSearch.js';
 
 // ---------- dependencies ----------
 
@@ -411,6 +426,14 @@ export interface AgentDeps {
    * Default `on`.
    */
   readonly bookings?: 'on' | 'off';
+  /**
+   * T-233 (D-062): live web search on suggestion and current-info asks in the
+   * group lane (`websearch/index.ts`). Absent or disabled ⇒ every request is
+   * exactly what it was before T-233.
+   */
+  readonly webSearch?: WebSearchConfig;
+  /** T-233: web search events for the runtime log (hosts, pattern names, counts; never page text). */
+  readonly onWebSearchEvent?: (event: WebSearchEvent) => void;
 }
 
 export interface TurnResult {
@@ -2169,6 +2192,74 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         ? createBookingRequestResponder()
         : undefined;
 
+    // ---------- T-233 (D-062): live web search ----------
+    // A group-lane suggestion or current-info ask, live, switch on, under the
+    // day's cap: the request offers the server web search tool and ONLY the
+    // read-only client tools (checked again before each tool runs below and
+    // in the live client). Otherwise `ask` is exactly the call it always was.
+    const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
+    const webCtx = {
+      config: webCfg,
+      modelMode: model.mode,
+      stores,
+      groupId: r.group.groupId,
+      trip: r.trip,
+      now: r.now,
+    };
+    const webTurn =
+      webCfg.enabled &&
+      model.mode === 'live' &&
+      r.lane === 'group' &&
+      reason !== 'reply_window' &&
+      bookingReader === undefined &&
+      webSearchAskKind(text) !== undefined &&
+      suggestionModelOptions(webCtx) !== undefined;
+    let webUsed = 0;
+    let webDone: AfterWebSearch | undefined;
+    let webFailed = false;
+    let webFinished = false;
+    const webAfter = (res: CompletionResponse): void => {
+      if (res.webSearch === undefined) return;
+      webUsed += res.webSearch.requests;
+      webDone = afterWebSearch(
+        {
+          config: webCfg,
+          stores,
+          groupId: r.group.groupId,
+          trip: r.trip,
+          now: r.now,
+          members: r.members,
+          maxLines: REPLY_MAX_LINES,
+          maxChars: REPLY_MAX_CHARS,
+        },
+        res,
+      );
+      for (const ev of webDone.events) deps.onWebSearchEvent?.(ev);
+    };
+    const ask = async (base: CompletionRequest): Promise<CompletionResponse> => {
+      if (!webTurn) return bookingReader?.complete?.(base) ?? (await model.complete(base));
+      const ws = suggestionModelOptions({ ...webCtx, usedThisTurn: webUsed });
+      const readOnly = { ...base, tools: readOnlyToolSpecs(base.tools) };
+      try {
+        const res = await model.complete(ws !== undefined ? webSearchRequest(base, ws) : readOnly);
+        webAfter(res);
+        return res;
+      } catch (e) {
+        // The spend guard's stop is never papered over.
+        if (e instanceof TravError && e.code === 'budget_exhausted') throw e;
+        // Search unavailable, rate-limited or refused: answer from what the
+        // model knows, said as much, never a failed turn.
+        webFailed = true;
+        deps.onWebSearchEvent?.({
+          type: 'websearch.degraded',
+          groupId: r.group.groupId,
+          reason: 'request_failed',
+        });
+        return model.complete(readOnly);
+      }
+    };
+    // ---------- end T-233 ----------
+
     for (let round = 0; round < maxRounds && terminal === undefined; round += 1) {
       const req = {
         model: 'main' as const,
@@ -2177,16 +2268,26 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         messages: [...messages],
         tools: toolSpecs,
       };
-      const res = bookingReader?.complete?.(req) ?? (await model.complete(req));
+      const res = await ask(req);
       sources.push(res.source);
       if (res.toolCalls.length === 0) {
         modelText = res.text;
+        // T-233: this response's own finished reply (`webAfter` just ran on it).
+        if (res.webSearch !== undefined && webDone !== undefined) {
+          modelText = webDone.text;
+          webFinished = true;
+        }
         break;
       }
       const assistant: ContentBlock[] = [];
-      if (res.text.trim().length > 0) assistant.push({ type: 'text', text: res.text });
-      for (const call of res.toolCalls)
-        assistant.push({ type: 'tool_use', id: call.id, name: call.name, input: call.input });
+      if (res.providerContent !== undefined) {
+        // T-233: the search results stay in the conversation, verbatim.
+        assistant.push({ type: 'provider_content', blocks: res.providerContent });
+      } else {
+        if (res.text.trim().length > 0) assistant.push({ type: 'text', text: res.text });
+        for (const call of res.toolCalls)
+          assistant.push({ type: 'tool_use', id: call.id, name: call.name, input: call.input });
+      }
       messages.push({ role: 'assistant', content: assistant });
 
       const toolResults: ContentBlock[] = [];
@@ -2194,6 +2295,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         toolCalls.push(call.name);
         let value: unknown;
         try {
+          // T-233: web results never drive a write, a booking or a DM.
+          if (webTurn && !WEB_SEARCH_READ_ONLY_TOOLS.has(call.name)) {
+            throw new TravError(
+              'not_authorized',
+              `tool "${call.name}" is not available on a web search turn`,
+            );
+          }
           dmWordingCheck(r, call.name, call.input);
           value = await tools.run(call.name, call.input, toolCtx);
           notePublicInventory(r, call.name, value);
@@ -2239,6 +2347,46 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         },
         input: first.input,
       };
+    }
+
+    // T-233: a web-search turn always ends in a reply. Nothing said (the
+    // turn paused out, or the model went quiet): one answer from what the
+    // model knows. A failed search says so in a few words; every reply has
+    // its links cleaned (VOICE §3.8).
+    if (webTurn && terminal === undefined) {
+      if (modelText.trim().length === 0 && results.length === 0) {
+        const res = await model.complete({
+          model: 'main',
+          systemPromptId: prompt.systemPromptId,
+          system,
+          messages: messages.slice(0, 1),
+          tools: readOnlyToolSpecs(toolSpecs),
+        });
+        sources.push(res.source);
+        modelText = res.toolCalls.length === 0 ? res.text : '';
+        webFailed = true;
+        webFinished = false;
+        deps.onWebSearchEvent?.({
+          type: 'websearch.degraded',
+          groupId: r.group.groupId,
+          reason: 'no_answer',
+        });
+      }
+      if (webFailed || !webFinished) {
+        modelText = finishWebSearchReply(
+          modelText,
+          {
+            requests: 0,
+            queries: [],
+            results: [],
+            citations: [],
+            errors: webFailed ? ['request_failed'] : [],
+            continuations: 0,
+            pausedOut: false,
+          },
+          { maxLines: REPLY_MAX_LINES, maxChars: REPLY_MAX_CHARS },
+        ).text;
+      }
     }
 
     // VOICE §2: a reply-window turn is Trav guessing that a short message

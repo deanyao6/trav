@@ -102,6 +102,7 @@ Everything in the SQLite file: groups, members, trips, the ledger, bookings, aud
 | `TRAV_SERVER_PUBLIC_HOSTS` | Extra accepted `Host` names (the tunnel's or platform's hostname), comma-separated |
 | `TRAV_SERVER_DEPLOY` + `TRAV_SERVER_HOST` | Containers only: `TRAV_SERVER_DEPLOY=1 TRAV_SERVER_HOST=0.0.0.0`. Without both, the server binds 127.0.0.1 and refuses any other host |
 | `TRAV_BOOKINGS` | `on` or `off` (T-227). Unset: off on a live line, on otherwise. `on` on a live line is refused (see "Bookings" above) |
+| `TRAV_WEB_SEARCH` | `on` or `off` (T-233, D-062; default off, always off offline). With `on`, group suggestion and current-info asks may use the server web search tool with read-only tools only. Tunables: `TRAV_WEB_SEARCH_MAX_PER_TURN` (3), `TRAV_WEB_SEARCH_MAX_PER_DAY` per group (40), `TRAV_WEB_SEARCH_BLOCKED_DOMAINS`, `TRAV_WEB_SEARCH_USD_PER_SEARCH` (0.01), `TRAV_WEB_SEARCH_TOOL`. Logs `websearch.*` events (hosts, pattern names, counts); injection hits also go to `.trav/injection-log.jsonl` |
 
 Plus the relay's own variables (docs/RELAY.md) and the model's (`.env.example`). The startup log names which are set, never their values.
 

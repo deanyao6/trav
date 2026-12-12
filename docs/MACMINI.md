@@ -86,6 +86,7 @@ Set these and leave everything else as it is:
 | `TRAV_RELAY_CONTACT_NAME` | Only if you saved the contact under a name other than "Trav" |
 | `TRAV_SERVER_GROUPS` | `deploy/groups.lisbon.json` (relative paths are read from the repo root) |
 | `TRAV_BOOKINGS` | `off` (or empty, which means off on a live line). Trav plans and splits but never buys anything (T-227). `on` is refused: the server won't start |
+| `TRAV_WEB_SEARCH` | `on` if you want ideas and "is it open" answers checked on the web (T-233). About 1 cent per search on top of tokens, at most 3 per answer and 40 per chat per day; it all counts toward `TRAV_LIVE_BUDGET_USD`. Leave empty for answers from the model's own knowledge |
 
 **Values with a `#`:** in `.env`, an unquoted `#` starts a comment, so `TRAV_RELAY_API_KEY=abc#def` loads as `abc` and nothing tells you. Put any value that has a `#` (or a space) in double quotes: `TRAV_RELAY_API_KEY="abc#def"`. Simplest: make the BlueBubbles password from letters and digits only. `pnpm server:doctor` names any variable whose value has an unquoted `#` (never the value): a FAIL for a key, secret, password or token, a WARN for anything else.
 
