@@ -38,6 +38,7 @@ import { journalView, visitedPlaces, journalForDay } from './index.js';
 import {
   createJournalService,
   JOURNAL_EMPTY,
+  JOURNAL_FALLBACK,
   JOURNAL_NOTE,
   type JournalErrorEvent,
 } from './service.js';
@@ -607,6 +608,121 @@ describe('T-234 r2: no guessing, no wrong places, no noise', () => {
     // Each extra fits the 2000-char extras line, JSON escaping included.
     expect(JSON.stringify(extra.trip_journal).length).toBeLessThan(2000);
     expect(JSON.stringify(extra.trip_journal_days).length).toBeLessThan(2000);
+  });
+});
+
+describe('T-234 r3: not getting in is not a visit', () => {
+  it('the reviewer lines leave no visit, the true visits are kept, and noise places never land', async () => {
+    const w = world();
+    const lines = [
+      'dinner at Ramiro was booked out so we ate at the hotel',
+      'we tried the castle but the queue was mental',
+      'just left the hotel for Belém',
+      'dinner at Ramiro was a bust, they lost our booking',
+      'we tried Ramiro, queue round the block',
+      'lunch at Time Out Market was packed so we left',
+      'we tried getting into Pena but it was rammed',
+      'we went to Sintra! jk its pouring',
+      "we're in Lisboa",
+      'just left Pingo Doce',
+      'just left gate 14',
+      'just left the Uber pickup',
+    ];
+    for (const [i, text] of lines.entries())
+      await w.say(i % 2 === 0 ? 'h_dean' : 'h_dad', text, t(16, `1${String(i % 10)}:00`));
+    expect(w.stores.group.journal.listByTrip(TRIP)).toEqual([]);
+    const visits = [
+      'we walked up to the castle this morning',
+      'me and dad did the tile museum',
+      'coffee at A Brasileira this morning',
+      'we went up to the Castelo de São Jorge',
+      'went to the fado show at Clube de Fado last night',
+      'we went to Belém, so full now lol',
+    ];
+    for (const text of visits) await w.say('h_dean', text, t(17, '15:00'));
+    expect(
+      visitedPlaces(w.stores.group, TRIP, { now: t(17, '16:00') })
+        .map((v) => v.place)
+        .sort(),
+    ).toEqual([
+      'A Brasileira',
+      'Belém',
+      'Castelo de São Jorge',
+      'Clube de Fado',
+      'castle',
+      'tile museum',
+    ]);
+  });
+
+  it('"sintra got cancelled" and a plain "forget sintra" mark the plan off', async () => {
+    for (const off of ['sintra was cancelled', 'sintra got cancelled', 'forget sintra']) {
+      const w = world();
+      await w.say('h_dad', 'we are doing Sintra tomorrow', t(16, '20:00'));
+      const turn = await w.say('h_dean', off, t(16, '21:00'));
+      expect(turn.outbound, off).toEqual([]);
+      expect(
+        journalView(w.stores.group, TRIP, { now: t(16, '21:01') }).map((i) => i.status),
+        off,
+      ).toEqual(['off']);
+    }
+  });
+
+  it('#4 a journal that throws still gives the model the never-guess note', () => {
+    const clock = createSimulatedClock(t(17, '10:00'));
+    const stores = createMemoryStores({ clock, ids: createDeterministicIdGenerator('x') });
+    seedLisbon(stores);
+    stores.group.journal.listByTrip = () => {
+      throw new Error('disk gone');
+    };
+    const extra = createJournalService({ stores, model: offlineModel(clock), clock }).promptExtra(
+      LIS.trip,
+      LIS.members,
+      false,
+    );
+    expect(extra).toBe(JOURNAL_FALLBACK);
+    expect(extra.trip_journal.note).toBe(JOURNAL_NOTE);
+    expect(extra.trip_journal.status).toContain("say you don't have it down");
+    expect(extra.trip_journal_days).toBeUndefined();
+  });
+
+  it('#4 live: the model turn still carries the note when the journal store throws', async () => {
+    const chats: CompletionRequest[] = [];
+    const clock = createSimulatedClock(t(16, '10:00'));
+    const inner = offlineModel(clock);
+    const model: ModelClient = {
+      mode: 'live',
+      async complete(req) {
+        if (req.systemPromptId === INTERPRET_PROMPT_ID)
+          return {
+            text: '',
+            toolCalls: [{ id: 'toolu_0', name: 'pass_to_chat', input: { about: 'other' } }],
+            usage: { inputTokens: 1, outputTokens: 1 },
+            source: 'live',
+            scriptKey: 'live',
+          };
+        if (req.systemPromptId === 'group_chat_v1') {
+          chats.push(structuredClone(req));
+          return {
+            text: "i don't have that down",
+            toolCalls: [],
+            usage: { inputTokens: 1, outputTokens: 1 },
+            source: 'live',
+            scriptKey: 'live',
+          };
+        }
+        return inner.complete(req);
+      },
+      classify: (req) => inner.classify(req),
+    };
+    const w = world({ clock, model, bookings: 'off' });
+    w.stores.group.journal.listByTrip = () => {
+      throw new Error('disk gone');
+    };
+    const turn = await w.say('h_dean', '@trav where did we eat last night', t(17, '10:00'));
+    expect(texts(turn)).toEqual(["i don't have that down"]);
+    expect(chats).toHaveLength(1);
+    expect(chats[0]!.system).toContain('never guess from the chat');
+    expect(chats[0]!.system).toContain("the journal couldn't be read just now");
   });
 });
 

@@ -335,35 +335,101 @@ export interface Destination {
 
 /** Airports, stations and the like: getting somewhere is not going somewhere. */
 const TRANSIT_HUB =
-  /\b(?:airport|aeroporto|aeropuerto|aéroport|terminal|station|estação|estacion|estación|gare|metro|subway|underground|bus stop|train|ferry|check-?in|baggage|car rental|rent a car)\b/i;
+  /\b(?:airport|aeroporto|aeropuerto|aéroport|terminal|station|estação|estacion|estación|gare|metro|subway|underground|bus stop|train|ferry|check-?in|baggage|car rental|rent a car|gate\s*[a-z]?\d+[a-z]?|departure gate|boarding gate|departures|arrivals|pick-?\s?up(?: point| spot| zone)?|drop-?\s?off|taxi rank|uber|lyft|bolt|cab)\b/i;
+/** Where they sleep is not somewhere they went (round 3). */
+const LODGING =
+  /\b(?:hotel|hostel|airbnb|apartment|guesthouse|guest house|b&b|bnb|our (?:place|flat|villa|room)|the (?:flat|villa|room)|accommodation|lodging)\b/i;
+/** Supermarkets and corner shops: errands, not places (round 3). */
+const GROCERY =
+  /\b(?:supermarket|supermercado|minimercado|mini mercado|mini-mercado|grocery|groceries|pingo doce|continente|lidl|aldi|carrefour|mercadona|intermarch[eé]|auchan|spar|tesco|sainsbury'?s|minipreço|minipreco|el corte ingl[eé]s supermercado|7-?eleven|convenience store)\b/i;
+
+/**
+ * Local and other common spellings of trip cities ("Lisboa" is Lisbon).
+ * Keys and values are `placeKey`s (accents folded).
+ */
+const CITY_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  lisbon: ['lisboa', 'lisbonne', 'lissabon'],
+  porto: ['oporto'],
+  barcelona: ['barna', 'bcn', 'barcelone'],
+  madrid: ['madri'],
+  seville: ['sevilla', 'seville'],
+  rome: ['roma'],
+  florence: ['firenze'],
+  venice: ['venezia'],
+  milan: ['milano'],
+  naples: ['napoli'],
+  munich: ['munchen', 'muenchen'],
+  cologne: ['koln', 'koeln'],
+  vienna: ['wien'],
+  prague: ['praha'],
+  copenhagen: ['kobenhavn'],
+  athens: ['athina'],
+  brussels: ['bruxelles', 'brussel'],
+  geneva: ['geneve', 'genf'],
+  'mexico city': ['cdmx', 'ciudad de mexico'],
+  'new york': ['nyc', 'new york city'],
+};
+
+/** The country's name in English and the main languages its places are written in. */
+const COUNTRY_LANGS = ['en', 'pt', 'es', 'fr', 'it', 'de', 'nl'];
 /** Medical places are never recorded (SAFETY §2: health is a sensitive trait). */
 const MEDICAL =
   /\b(?:hospital|hospitais|clinic|clínica|clinica|pharmacy|farmácia|farmacia|chemist|doctor|doctors|dentist|urgent care|emergency|a&e|medical|health cent(?:re|er)|centro de saúde|vet)\b/i;
 
-function countryName(code: string): string | undefined {
-  try {
-    return new Intl.DisplayNames(['en'], { type: 'region' }).of(code.toUpperCase());
-  } catch {
-    return undefined;
+function countryNames(code: string): string[] {
+  const out: string[] = [];
+  for (const lang of COUNTRY_LANGS) {
+    try {
+      const n = new Intl.DisplayNames([lang], { type: 'region' }).of(code.toUpperCase());
+      if (n !== undefined && n !== code.toUpperCase()) out.push(n);
+    } catch {
+      // an unknown code or locale: that name is simply not excluded
+    }
   }
+  return out;
+}
+
+function cityNames(city: string): string[] {
+  const key = placeKey(city);
+  const out = [key];
+  for (const [main, aliases] of Object.entries(CITY_ALIASES)) {
+    if (main === key || aliases.includes(key)) out.push(main, ...aliases);
+  }
+  return out;
 }
 
 /**
  * True when `place` must never be a journal entry: the trip's own city or
- * country ("we're in Lisbon!" is not a visit), a transit hub, or anything
- * medical.
+ * country under any common spelling ("we're in Lisbon!", "Lisboa" are not
+ * visits), a transit hub, gate or ride pickup, the lodging, a supermarket,
+ * or anything medical.
  */
 export function excludedPlace(place: string, dest: Destination = {}): boolean {
   if (TRANSIT_HUB.test(place) || MEDICAL.test(place)) return true;
+  if (LODGING.test(place) || GROCERY.test(place)) return true;
   const key = placeKey(place);
   if (key.length === 0) return true;
   const names = [
-    dest.city,
-    dest.countryCode !== undefined ? countryName(dest.countryCode) : undefined,
-  ]
-    .filter((n): n is string => n !== undefined && n.trim().length > 0)
-    .map((n) => placeKey(n));
+    ...(dest.city !== undefined && dest.city.trim().length > 0 ? cityNames(dest.city) : []),
+    ...(dest.countryCode !== undefined ? countryNames(dest.countryCode).map(placeKey) : []),
+  ];
   return names.some((n) => n === key);
+}
+
+/**
+ * Round 3: an expense confirms a plan only when it names the plan's whole
+ * place: every distinctive word of the plan is in the expense's place
+ * ("Cervejaria Ramiro" confirms "Ramiro"), never one shared word ("Out Market
+ * Bar" does not confirm "Time Out Market").
+ */
+export function confirmsPlan(planPlace: string, expensePlace: string): boolean {
+  const kp = placeKey(planPlace);
+  const ke = placeKey(expensePlace);
+  if (kp.length === 0 || ke.length === 0) return false;
+  if (kp === ke) return true;
+  const want = tokens(kp).filter((t) => !GENERIC.has(t));
+  const have = new Set(tokens(ke));
+  return want.length > 0 && want.every((t) => have.has(t));
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -434,7 +500,13 @@ export function buildJournal(input: BuildJournalInput): JournalItem[] {
     const target =
       live.find((i) => i.expenseIds.includes(e.expenseId)) ??
       (at.place !== undefined
-        ? live.find((i) => i.localDate === at.localDate && samePlace(i.place, at.place!))
+        ? live.find(
+            (i) =>
+              i.localDate === at.localDate &&
+              (i.status === 'planned'
+                ? confirmsPlan(i.place, at.place!)
+                : samePlace(i.place, at.place!)),
+          )
         : (said.find(
             (i) =>
               i.localDate === at.localDate &&

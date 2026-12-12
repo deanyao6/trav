@@ -785,6 +785,28 @@ One entry per significant decision. Format: context, decision, alternatives, con
      - **Prompt.** `trip_journal` always goes when there is a trip, even empty ("the journal has nothing for this trip yet"). The note says: answer only from it; say you don't have it otherwise; never guess from the chat or your own suggestions; a suggestion is not a visit. It also carries `already_visited`: every visited name for the whole trip, oldest first, ≤ 600 chars with "+N more". So day-1 places survive when the day lines are trimmed. The day lines moved to their own `trip_journal_days` extra (≤ 1600 chars), so each fits the 2000-char extras line.
      - **Offline asks.** "what was that place with the X" matches only a visited place's name or a member's words; with no match the reply is "i don't have a place like that down".
      - **Failures.** `observe`, `flush` and the prompt read run inside `journalSafely`. A throw is reported through `onJournalError` (the server logs `journal.failed` at error level with the group id, stage and code only), and the turn goes on. An unaddressed line stays silent.
+  9. **Round 3: not getting in is not a visit.**
+     - **Doubt.** These words make the rules record nothing:
+       - booked out, fully booked, packed, rammed;
+       - queue, line, wait;
+       - gave up, bailed, a bust, "so we left", instead;
+       - jk, kidding;
+       - couldn't get in, turned away, sold out, no tables.
+
+       Live, such a line goes to the fast model, whose prompt has the reviewer's eight lines as counter-examples. A joke, a "was full / fully booked" place, a pre-trip time or a line that is all questions is dropped from the model's output too (`neverAVisit`).
+     - **Narrower doubts.** "full" alone is not doubt ("so full now lol"); only "was/is full", "full up" or "fully booked" is. A "?" voids only its own clause (`withoutQuestions`).
+     - **What reads as a visit.**
+       - "tried X" is never a visit.
+       - "for/to X" ends a place name, so "just left the hotel for Belém" names no place.
+       - The subject of "did / saw / loved X" must be first person ("me and dad did X"; "dad loved X" is left to the model).
+       - New visit verbs: "went up to", "walked up to".
+       - "the fado show at Clube de Fado" keeps the part after "at".
+       - "X this morning" said after the morning is past.
+     - **Never places.** Also excluded: lodging (hotel, airbnb, apartment, hostel), gates, ride pickups, supermarkets, and local spellings of the city ("Lisboa", via a small alias table) and the country.
+     - **Confirming a plan.** An expense confirms a plan only when it holds every distinctive word of the plan's name (`confirmsPlan`). "Out Market Bar" does not confirm "Time Out Market".
+     - **Cancelling a plan.** "X was cancelled", "X got cancelled" and a plain "forget X" mark the plan off.
+     - **Unreadable journal.** If the journal can't be read, `promptExtra` returns a constant block: the note plus "the journal couldn't be read just now".
+     - **Expense descriptions.** A kept description never ends on de/da/do/in/at/near/the/a/of. It extends within a 6-word cap, else the dangling word is dropped.
 - **Consequences / residuals:** deterministic rows are stored as they are read; a restart loses nothing. The rule reader is English-first and, after round 2, deliberately conservative: lines like "worth it, we went to X" or "my dad and I went to X" may be missed offline (live, the fast model reads them). A Morning After is still silent on a day with no spend (the journal doesn't change the recap's mode). Members can't edit a row except by forgetting it. Migration 6 was free on main at 17c2fa7.
 
 ## D-065: The shared `Attachment` interface says when a channel could not hand a photo over (`unreadable`), and `InboundMessage` can carry a message's late photos alone (`attachmentFollowUp`) (2026-12-12, builder T-229)

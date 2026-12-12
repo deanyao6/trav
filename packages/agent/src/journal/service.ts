@@ -141,6 +141,18 @@ export const JOURNAL_NOTE = [
 
 export const JOURNAL_EMPTY = 'the journal has nothing for this trip yet';
 
+export const JOURNAL_UNREADABLE =
+  "the journal couldn't be read just now: for where they went, say you don't have it down";
+
+/** What the model gets when the journal can't be read: the rules, never a licence to guess. */
+export const JOURNAL_FALLBACK: JournalPromptExtras = {
+  trip_journal: {
+    note: JOURNAL_NOTE,
+    status: JOURNAL_UNREADABLE,
+    already_visited: 'unknown',
+  },
+};
+
 export function createJournalService(deps: {
   readonly stores: Stores;
   readonly model: ModelClient;
@@ -284,16 +296,24 @@ export function createJournalService(deps: {
     flush: (groupId) => send(groupId, true),
     promptExtra(trip, members, familyMode) {
       const now = clock.now();
-      const items = withoutUnnamed(journalView(stores.group, trip.tripId, { now }), members, now);
-      const days = journal.renderJournalBlock(items, {
-        now,
-        timeZone: trip.timeZone,
-        name: journalNamer(members, now),
-        familyMode,
-        // Each extra is one line of at most 2000 chars (JSON escaping included).
-        maxChars: 1600,
-      });
-      const visited = journal.visitedNamesLine(items, { maxChars: 600, familyMode });
+      let items: ReturnType<typeof withoutUnnamed>;
+      let days: readonly string[];
+      let visited: string;
+      try {
+        items = withoutUnnamed(journalView(stores.group, trip.tripId, { now }), members, now);
+        days = journal.renderJournalBlock(items, {
+          now,
+          timeZone: trip.timeZone,
+          name: journalNamer(members, now),
+          familyMode,
+          // Each extra is one line of at most 2000 chars (JSON escaping included).
+          maxChars: 1600,
+        });
+        visited = journal.visitedNamesLine(items, { maxChars: 600, familyMode });
+      } catch {
+        // Round 3: a journal that can't be read still tells the model not to guess.
+        return JOURNAL_FALLBACK;
+      }
       // The note always goes, so an empty journal is "nothing yet", never a licence to guess.
       return {
         trip_journal: {

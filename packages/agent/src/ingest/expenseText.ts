@@ -1412,10 +1412,19 @@ function phraseAt(text: string): string | undefined {
   // after its "at" (T-234 r2: "zé da" is not a place): up to 4 words past it.
   const all = phrase.split(/\s+/);
   const atIdx = all.indexOf('at');
-  const words = all.slice(0, atIdx >= 1 && atIdx <= 2 ? Math.min(all.length, atIdx + 5) : 4);
+  let n = Math.min(all.length, atIdx >= 1 && atIdx <= 2 ? atIdx + 5 : 4);
+  // Never end a kept name on "de", "in", "the"... (T-234 r3): take the next word
+  // within a 6-word cap, else drop the dangling ones.
+  const cap = Math.max(6, n);
+  while (n < all.length && n < cap && DANGLING.test(all[n - 1]!)) n += 1;
+  while (n > 1 && DANGLING.test(all[n - 1]!)) n -= 1;
+  const words = all.slice(0, n);
   if (words.length === 0 || /^\d/.test(words[0]!)) return undefined;
   return `${count !== null ? `${count[1]!} ` : ''}${words.join(' ')}`;
 }
+
+/** A word a kept description never ends on (T-234 r3). */
+const DANGLING = /^(?:de|da|do|dos|das|del|la|le|el|in|at|near|the|a|an|of)$/;
 
 /** A stretch of time on its own ("afternoon", "whole day", "nights"); never a description. */
 const DURATION =
