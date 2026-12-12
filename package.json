@@ -21,6 +21,7 @@
     "relay:dev": "pnpm --filter @trav/simulator relay:dev",
     "server": "pnpm --filter @trav/server start",
     "server:demo": "pnpm --filter @trav/server demo",
+    "server:doctor": "node --import tsx apps/server/src/doctorMain.ts",
     "sim": "pnpm --filter @trav/simulator sim",
     "eval": "node --import tsx packages/evals/src/cli.ts",
     "eval:live": "NODE_USE_ENV_PROXY=1 node --import tsx packages/evals/src/live.ts",

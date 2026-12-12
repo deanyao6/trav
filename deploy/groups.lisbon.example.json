@@ -1,0 +1,35 @@
+{
+  "groups": [
+    {
+      "groupId": "grp_lisbon",
+      "name": "lisbon",
+      "chatId": "REPLACE_WITH_CHAT_GUID_FROM_pnpm_server:doctor_--chats",
+      "currency": "EUR",
+      "members": [
+        {
+          "memberId": "mem_dean",
+          "name": "Dean",
+          "address": "REPLACE_WITH_DEANS_IMESSAGE_ADDRESS",
+          "birthDate": "REPLACE_YYYY-MM-DD",
+          "role": "lead"
+        },
+        {
+          "memberId": "mem_dad",
+          "name": "Dad",
+          "address": "REPLACE_WITH_DADS_IMESSAGE_ADDRESS",
+          "birthDate": "REPLACE_YYYY-MM-DD",
+          "role": "member"
+        }
+      ],
+      "trip": {
+        "tripId": "trip_lisbon",
+        "name": "lisbon",
+        "city": "Lisbon",
+        "countryCode": "PT",
+        "timeZone": "Europe/Lisbon",
+        "startDate": "2026-12-13",
+        "endDate": "REPLACE_YYYY-MM-DD"
+      }
+    }
+  ]
+}

@@ -199,13 +199,21 @@ export async function detectMention(
 ): Promise<MentionResult> {
   const ruled = detectMentionRules(text, ctx);
   if (ruled !== 'ambiguous') return ruled;
-  const res = await model.classify({
-    classifierId: MENTION_CLASSIFIER_PROMPT.classifierId,
-    labels: MENTION_CLASSIFIER_PROMPT.labels,
-    systemPromptId: MENTION_CLASSIFIER_PROMPT.systemPromptId,
-    system: MENTION_CLASSIFIER_PROMPT.system,
-    input: normalize(text),
-  });
+  let res;
+  try {
+    res = await model.classify({
+      classifierId: MENTION_CLASSIFIER_PROMPT.classifierId,
+      labels: MENTION_CLASSIFIER_PROMPT.labels,
+      systemPromptId: MENTION_CLASSIFIER_PROMPT.systemPromptId,
+      system: MENTION_CLASSIFIER_PROMPT.system,
+      input: normalize(text),
+    });
+  } catch {
+    // T-228: a classifier that can't answer (the live budget is used up, the
+    // API is down) is "unsure", and unsure is silence: chatter that only might
+    // be about Trav never draws an error line.
+    return miss('third_person', 0);
+  }
   const addressed = res.label === 'mention' && res.score >= CLASSIFIER_MIN_SCORE;
   return { addressed, confidence: res.score, reason: addressed ? 'classifier' : 'third_person' };
 }

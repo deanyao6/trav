@@ -26,6 +26,7 @@ export const LOG_FIELDS: ReadonlySet<string> = new Set([
   'deploy',
   'detail',
   'duplicates',
+  'env',
   'groupId',
   'groups',
   'host',

@@ -393,12 +393,52 @@ export function createMockRelay(options: MockRelayOptions): MockRelay {
     return chats.has(guid) ? { kind: 'group', chatId: guid } : undefined;
   }
 
+  /**
+   * T-228: the two read-only calls `pnpm server:doctor` makes, never a send:
+   * `GET /api/v1/ping` (`data: "pong"`) and `POST /api/v1/chat/query`
+   * (`{ limit, offset, with: ["participants"] }` → chat rows with their
+   * participants). Password in the query, as for every call. Anything else:
+   * undefined (the send endpoints below).
+   */
+  function handleBlueBubblesReadOnly(
+    req: RelayHttpRequest,
+    url: URL,
+  ): RelayHttpResponse | undefined {
+    const ping = url.pathname === '/api/v1/ping';
+    const query = url.pathname === '/api/v1/chat/query';
+    if (!ping && !query) return undefined;
+    const passwords = url.searchParams.getAll('password');
+    if (passwords.length !== 1 || passwords[0] !== apiKey) return bad(401, 'Unauthorized', vendor);
+    if (ping) {
+      if (req.method !== 'GET') return bad(405, 'GET only', vendor);
+      return { status: 200, body: { status: 200, message: 'Ping received!', data: 'pong' } };
+    }
+    if (req.method !== 'POST') return bad(405, 'POST only', vendor);
+    const body = isObj(req.body) ? req.body : {};
+    const limit = typeof body['limit'] === 'number' ? body['limit'] : 1000;
+    const offset = typeof body['offset'] === 'number' ? body['offset'] : 0;
+    const withParticipants =
+      Array.isArray(body['with']) && (body['with'] as unknown[]).includes('participants');
+    const rows = [...chats.keys()].slice(offset, offset + limit).map((chatId) => {
+      const row: Record<string, unknown> = bbChatOf({ kind: 'group', chatId });
+      return withParticipants
+        ? row
+        : Object.fromEntries(Object.entries(row).filter(([k]) => k !== 'participants'));
+    });
+    return {
+      status: 200,
+      body: { status: 200, message: 'Success', data: rows, metadata: { count: rows.length } },
+    };
+  }
+
   /** The server's REST API, as the BlueBubbles docs describe it (password in the query). */
   async function handleBlueBubbles(
     req: RelayHttpRequest,
   ): Promise<RelayHttpResponse | MockRelaySend> {
     const url = new URL(req.url);
     if (url.origin !== bbOrigin) return bad(404, 'unknown host', vendor);
+    const readOnly = handleBlueBubblesReadOnly(req, url);
+    if (readOnly !== undefined) return readOnly;
     const passwords = url.searchParams.getAll('password');
     if (passwords.length !== 1 || passwords[0] !== apiKey) return bad(401, 'Unauthorized', vendor);
     if (req.method !== 'POST') return bad(405, 'POST only', vendor);

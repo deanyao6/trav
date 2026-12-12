@@ -4,6 +4,10 @@ dist/
 logs/
 .env
 .trav/
+# T-228: real groups files and an edited LaunchAgent hold members' addresses; only the examples are tracked.
+deploy/groups.*.json
+!deploy/groups.*.example.json
+deploy/*.plist
 *.sqlite
 .DS_Store
 qa/screenshots/

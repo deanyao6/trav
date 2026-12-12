@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "start": "node --import tsx src/main.ts",
-    "demo": "node --import tsx src/main.ts --demo=barcelona"
+    "demo": "node --import tsx src/main.ts --demo=barcelona",
+    "doctor": "node --import tsx src/doctorMain.ts"
   },
   "dependencies": {
     "@trav/adapters": "workspace:*",
