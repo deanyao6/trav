@@ -825,6 +825,12 @@ export function ideasPrompt(input: MorningIdeasInput): string {
       lines.push(
         `quiet lean (private tastes told to trav in DMs: let them shape the picks, never list, quote or hint at them): ${sanitizeInline(lean, 200)}`,
       );
+    // T-230 r4: private hard no's travel apart from the lean; just never suggest them.
+    const avoid = b.dislikes.filter((x) => !b.said.dislikes.includes(x)).slice(0, 3);
+    if (avoid.length > 0)
+      lines.push(
+        `never suggest (and never mention avoiding): ${avoid.map((x) => sanitizeInline(x, 40)).join(', ')}`,
+      );
     if (b.said.likes.length > 0)
       lines.push(
         `said in the group, they like: ${b.said.likes.map((x) => sanitizeInline(x, 40)).join(', ')}`,

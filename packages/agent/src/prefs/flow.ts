@@ -459,7 +459,11 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     lane: 'group' | 'dm' = 'group',
   ): Blend {
     const all = stores.group.members.listByGroup(group.groupId);
-    const readers = lane === 'dm' ? 1 : Math.max(rosterMembers(all).length, going.length);
+    // A DM reader is one person, but the blend holds the OTHER members'
+    // private answers too, so a DM gets the same withholding as the group
+    // (orchestrator, T-230 r4 follow-up). `lane` is kept for callers.
+    void lane;
+    const readers = Math.max(rosterMembers(all).length, going.length);
     const minorGoing =
       safety.isFamilyMode(group, all, now) ||
       going.some(

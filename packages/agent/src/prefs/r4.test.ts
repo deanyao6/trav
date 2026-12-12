@@ -168,7 +168,9 @@ describe('r4 #1: a private answer that is only a pace is private', () => {
       yesterday: [],
     };
     const prompt = ideasPrompt(input);
-    expect(prompt).not.toMatch(/pace|slow|hard nos|museums|they like/u);
+    expect(prompt).not.toMatch(/pace|slow|hard nos|they like/u);
+    // The private hard no reaches the model only as a quiet "never suggest".
+    expect(prompt).toContain('never suggest (and never mention avoiding): museums');
     const ideas = offlineIdeas(input);
     expect(ideas.length).toBeGreaterThan(0);
     // The private hard no still shapes the picks; the pace only sets how many (never said).
