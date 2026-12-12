@@ -326,10 +326,13 @@ function buildEvents(
       ...(payers.size === 1 ? { paidBy: [...payers][0]! } : {}),
     };
   };
-  const rides = expenses.filter((e) => e.category === 'transport');
+  // T-236 (QA C5): a ride is what Wrapped counts as one (`wrapped.isRide`: a taxi, an
+  // Uber, a tuk tuk), so the morning's "3 rides" and Wrapped's count agree; a tram
+  // or a metro ticket is its own line.
+  const rides = expenses.filter((e) => wrapped.isRide(e));
   const out: RecapEvent[] = [];
   for (const e of expenses) {
-    if (e.category === 'transport' && rides.length > 1) continue;
+    if (rides.length > 1 && rides.includes(e)) continue;
     const label =
       neutralDescription(e.description, members, familyMode) ?? CATEGORY_LABEL[e.category];
     out.push(event(label, [e]));
@@ -420,7 +423,7 @@ function roastCandidates(
       );
     }
   }
-  const rides = all.filter((e) => e.category === 'transport');
+  const rides = all.filter((e) => wrapped.isRide(e));
   if (rides.length >= 2) {
     out.push(
       `${String(rides.length)} rides last night, ${formatMoney(money(sumMinor(rides), trip.currency))}. the metro is right there`,

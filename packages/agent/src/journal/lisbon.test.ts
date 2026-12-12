@@ -34,7 +34,7 @@ import { INTERPRET_PROMPT_ID } from '../interpret/schemas.js';
 import { morningAfterJobFor } from '../recaps/morningAfter.js';
 import { composeWrapped } from '../recaps/wrapped.js';
 import { offlineModel, tempStateDir } from '../runtime.testkit.js';
-import { journalView, visitedPlaces, journalForDay } from './index.js';
+import { displayPlace, journalView, visitedPlaces, journalForDay } from './index.js';
 import {
   createJournalService,
   JOURNAL_EMPTY,
@@ -213,13 +213,13 @@ describe('Lisbon, two days (offline)', () => {
     await dayOne(first);
 
     const eat = await first.say('h_dean', '@trav where did we eat last night', t(17, '10:05'));
-    expect(texts(eat)).toEqual(['last night: dinner at ramiro (Dad said "unreal")']);
+    expect(texts(eat)).toEqual(['last night: dinner at Ramiro (Dad said "unreal")']);
     expect(eat.note).toBe('journal:day');
     const been = await first.say('h_dad', '@trav have we been to the tile museum', t(17, '10:06'));
-    expect(texts(been)).toEqual(['yes, tile museum yesterday (Dean said "so good")']);
+    expect(texts(been)).toEqual(['yes, Tile Museum yesterday (Dean said "so good")']);
     const what = await first.say('h_dean', '@trav what did we do yesterday', t(17, '10:07'));
     expect(texts(what)[0]).toBe(
-      'yesterday: tile museum (Dean said "so good") · lunch at time out market (Dad said "great") · dinner at ramiro (Dad said "unreal")',
+      'yesterday: Tile Museum (Dean said "so good") · lunch at Time Out Market (Dad said "great") · dinner at Ramiro (Dad said "unreal")',
     );
     first.stores.close();
 
@@ -231,11 +231,11 @@ describe('Lisbon, two days (offline)', () => {
       prefix: 'r',
     });
     const after = await again.say('h_dad', '@trav where did we eat last night', t(17, '10:30'));
-    expect(texts(after)).toEqual(['last night: dinner at ramiro (Dad said "unreal")']);
+    expect(texts(after)).toEqual(['last night: dinner at Ramiro (Dad said "unreal")']);
     expect(visitedPlaces(again.stores.group, TRIP).map((v) => v.place)).toEqual([
-      'tile museum',
-      'time out market',
-      'ramiro',
+      'Tile Museum',
+      'Time Out Market',
+      'Ramiro',
     ]);
     again.stores.close();
   });
@@ -313,12 +313,33 @@ describe('Lisbon, two days (offline)', () => {
   );
 });
 
+describe('T-236 (QA C3, C4): how places and days read', () => {
+  it('a lowercase place reads capitalised; a day 3 days back is its weekday in full', async () => {
+    const w = world();
+    await dayOne(w);
+    const been = await w.say('h_dad', '@trav have we been to the tile museum', t(19, '10:00'));
+    expect(texts(been)).toEqual(['yes, Tile Museum on thursday (Dean said "so good")']);
+  });
+
+  it('displayPlace: each word of an all-lowercase name, joining words kept; mixed case as written', () => {
+    expect(displayPlace('ramiro')).toBe('Ramiro');
+    expect(displayPlace('tile museum')).toBe('Tile Museum');
+    expect(displayPlace('tasca do chico')).toBe('Tasca do Chico');
+    expect(displayPlace('the tile museum')).toBe('The Tile Museum');
+    expect(displayPlace('pastéis de belém')).toBe('Pastéis de Belém');
+    expect(displayPlace('Tasca Ti Ze')).toBe('Tasca Ti Ze');
+    expect(displayPlace('LX Factory')).toBe('LX Factory');
+    expect(displayPlace('time out market 2')).toBe('Time Out Market 2');
+    expect(displayPlace("o'neill's")).toBe("O'neill's");
+  });
+});
+
 describe('journal controls and privacy', () => {
   it('"@trav forget <place>" removes it in one line; the expense stays on the tab', async () => {
     const w = world();
     await dayOne(w);
     const turn = await w.say('h_dad', '@trav forget ramiro', t(17, '09:00'));
-    expect(texts(turn)).toEqual(['done, forgot ramiro. the money stays on the tab']);
+    expect(texts(turn)).toEqual(['done, forgot Ramiro. the money stays on the tab']);
     expect(turn.note).toBe('journal:forgot');
     const eat = await w.say('h_dean', '@trav where did we eat last night', t(17, '09:01'));
     expect(texts(eat)).toEqual(["i don't have anything down for last night"]);
@@ -557,7 +578,7 @@ describe('T-234 r2: no guessing, no wrong places, no noise', () => {
     );
     expect(texts(octopus)).toEqual(["i don't have a place like that down"]);
     const unreal = await w.say('h_dad', '@trav what was the place that was unreal', t(17, '10:01'));
-    expect(texts(unreal)[0]).toMatch(/^dinner at ramiro/);
+    expect(texts(unreal)[0]).toMatch(/^dinner at Ramiro/);
   });
 
   it('#6 a journal store failure on an unaddressed line is logged and the group hears nothing', async () => {
@@ -648,9 +669,9 @@ describe('T-234 r3: not getting in is not a visit', () => {
       'A Brasileira',
       'Belém',
       'Castelo de São Jorge',
+      'Castle',
       'Clube de Fado',
-      'castle',
-      'tile museum',
+      'Tile Museum',
     ]);
   });
 
@@ -734,7 +755,7 @@ describe('Morning After and Wrapped read the journal', () => {
     const job = morningAfterJobFor(LIS.trip, '2026-04-17');
     const turn = await w.runtime.agent.runScheduled(job);
     const text = texts(turn).join('\n');
-    expect(text).toMatch(/(?:also )?yesterday: tile museum/);
+    expect(text).toMatch(/(?:also )?yesterday: Tile Museum/);
   });
 
   it('Wrapped lists the places', async () => {
@@ -748,7 +769,7 @@ describe('Morning After and Wrapped read the journal', () => {
     );
     expect(out.kind).toBe('ok');
     if (out.kind !== 'ok') return;
-    expect(out.render.message.text).toContain('places: tile museum · time out market · ramiro');
+    expect(out.render.message.text).toContain('places: Tile Museum · Time Out Market · Ramiro');
   });
 });
 
@@ -766,7 +787,7 @@ describe('family pot (T-226): one recap, one list per day', () => {
     expect(list[0]).toContain('€38');
     expect(list[0]).toContain('€84');
     const at = lines.indexOf(list[0]!);
-    expect(lines[at + 1]).toBe('also: tile museum');
+    expect(lines[at + 1]).toBe('also: Tile Museum');
     // Time Out Market and Ramiro are on the list with their amounts, never twice.
     expect(lines.join('\n').match(/ramiro/gi)?.length ?? 0).toBeLessThanOrEqual(1);
     expect(lines.some((l) => l.startsWith('also yesterday:'))).toBe(false);
@@ -786,7 +807,7 @@ describe('family pot (T-226): one recap, one list per day', () => {
     const text = out.render.message.text;
     expect(text).toContain('on the family tab');
     expect(text.split('\n').filter((l) => l.startsWith('places:'))).toEqual([
-      'places: tile museum · time out market · ramiro',
+      'places: Tile Museum · Time Out Market · Ramiro',
     ]);
   });
 });

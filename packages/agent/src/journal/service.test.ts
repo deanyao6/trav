@@ -210,7 +210,7 @@ describe('live extraction', () => {
     await s.observe('Pastéis de Belém were worth the queue');
     await expect(s.svc.flush('grp_l')).resolves.toBeUndefined();
     expect(s.requests).toHaveLength(1);
-    expect(visitedPlaces(s.stores.group, 'trip_l').map((v) => v.place)).toEqual(['tile museum']);
+    expect(visitedPlaces(s.stores.group, 'trip_l').map((v) => v.place)).toEqual(['Tile Museum']);
   });
 
   it('an injection-shaped line is never buffered or stored', async () => {
@@ -312,8 +312,8 @@ describe('live extraction', () => {
     s.clock.advanceHours(1);
     const extra = s.svc.promptExtra(trip, [dean, kid], true);
     const block = JSON.stringify(extra);
-    expect(block).toContain('tile museum');
-    expect(block).toContain('ramiro');
+    expect(block).toContain('Tile Museum');
+    expect(block).toContain('Ramiro');
     // Dean's own quote stays; the one that names the minor goes.
     expect(block).toContain('Dean said \\"great\\"');
     expect(block).not.toContain('unreal');

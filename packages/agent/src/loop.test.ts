@@ -1009,6 +1009,31 @@ describe('turn boundary (flaw 3, ARCHITECTURE §6)', () => {
     expect(h.tickets.purchaseCount()).toBe(0);
   });
 
+  it('T-236 S4: live and the model refused: attendance and expenses fall back to the rules, a model ask gets the line', async () => {
+    let calls = 0;
+    const refused = (): Promise<never> => {
+      calls += 1;
+      return Promise.reject(
+        new TravError('model_misconfigured', 'live model call refused (status 401)', {
+          status: 401,
+          kind: 'config',
+        }),
+      );
+    };
+    const h = harness({ model: { mode: 'live', complete: refused, classify: refused } });
+    // the model-first read fails once, then the rules read the attendance line
+    const sick = await h.say('h_dean', "@trav henry's sick");
+    expect(sick.note).toMatch(/^roster:/);
+    expect(calls).toBe(1);
+    const dinner = await h.say('h_chase', '@trav i paid €64 for dinner, split with everyone');
+    expect(dinner.note).toMatch(/^expense:logged/);
+    expect(firstMessage(dinner).text).toMatch(/^logged: €64 dinner/);
+    const ask = await h.say('h_arjun', '@trav hype us up');
+    expect(ask.note).toBe('error:model_misconfigured:401');
+    expect(firstMessage(ask).text).toBe(MODEL_MISCONFIGURED_TEXT);
+    expect(h.tickets.purchaseCount()).toBe(0);
+  });
+
   it('a strict-voice throw from the send path is caught the same way', async () => {
     const h = harness({ model: textModel('🎉🎉🎉🎉 PARTY TIME!!! 🎉🎉') });
     const turn = await h.say('h_dean', '@trav hype us up');

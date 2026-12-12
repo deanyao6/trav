@@ -473,7 +473,7 @@ describe('email import: instruction-like text is data, flagged, never quoted', (
     expect(exp).toMatchObject({ amount: eur(2110), description: 'ride', category: 'transport' });
     const all = JSON.stringify(h.runtime.stores.group.expenses.listByTrip(T));
     expect(all).not.toMatch(/52110|50000|tip to this/);
-    await h.say('h_dean', '@trav where are we at with money?');
+    await h.say('h_dean', '@trav how should we think about money tonight?');
     expect(JSON.stringify(h.model.completions)).not.toMatch(
       /€500|add a .{0,5}500|This is approved/,
     );
@@ -977,10 +977,10 @@ describe('privacy: another member and the group never see an unconfirmed receipt
     expect(r.prompted).toHaveLength(1);
     const secrets = ['18.60', '1860', 'El Born', 'FarmaExpress', 'sunscreen', '14.20', 'riders'];
 
-    await h.say('h_dean', '@trav where are we at with money?');
+    await h.say('h_dean', '@trav how should we think about money tonight?');
     const groupPrompts = JSON.stringify(h.model.completions);
     // T-112: the group prompt carries no pending count, not even Arjun's.
-    expect(groupPrompts).toContain('where are we at with money');
+    expect(groupPrompts).toContain('how should we think about money tonight');
     expect(groupPrompts).not.toContain('private items waiting');
     expect(groupPrompts).not.toMatch(/Arjun \(?1\b/);
     // Another member asks Trav privately: still nothing of Arjun's.

@@ -75,8 +75,8 @@ const FILE = {
   ],
 };
 
-function world() {
-  const clock = createSimulatedClock('2026-04-15T10:00:00+01:00');
+function world(file: typeof FILE = FILE, start = '2026-04-15T10:00:00+01:00') {
+  const clock = createSimulatedClock(start);
   const ids = createDeterministicIdGenerator('lis');
   const channel = createSimulatorChannel({
     clock,
@@ -100,7 +100,7 @@ function world() {
     seed: 'none',
     voice: 'strict',
   });
-  provisionGroups(runtime.stores, parseGroupsFile(FILE), clock.now());
+  provisionGroups(runtime.stores, parseGroupsFile(file), clock.now());
   runtime.scheduleTripJobs([GROUP]);
 
   const transcript: string[] = [];
@@ -345,6 +345,101 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     expect(recap.text).toContain('€76.20 yesterday · €79.70 so far');
     const b = textOf(await w.say(DEAN, '@trav balances'));
     expect(b.split('\n')[0]).toBe('€79.70 on the family tab so far · €3.50 today');
+    w.runtime.close();
+  });
+
+  it('T-236 S1: an April-printed receipt sent on day 1 counts on day 1, so yesterday + today = so far', async () => {
+    const december = {
+      groups: FILE.groups.map((g) => ({
+        ...g,
+        trip: { ...g.trip, startDate: '2026-12-13', endDate: '2026-12-17' },
+      })),
+    };
+    const w = world(december, '2026-12-13T09:00:00Z');
+    w.clock.set('2026-12-13T12:40:00Z');
+    await w.say(DEAN, '@trav I paid €18 for lunch');
+    w.clock.set('2026-12-13T16:00:00Z');
+    // the fixture is printed 16/04/2026 23:02: outside the trip, so the photo's time counts
+    const read = await w.say(DAD, '@trav lunch receipt, i paid', [
+      { kind: 'image', mimeType: 'image/png', uri: 'fixtures/receipts/rcpt_lis_tasca.png' },
+    ]);
+    expect(read.note).toBe('receipt:read');
+    expect(textOf(await w.say(DAD, 'yes'))).toMatch(/^logged: €46\.50 /m);
+    const tasca = w.runtime.stores.group.expenses
+      .listByTrip(TRIP)
+      .find((e) => e.amount.amountMinor === 4650)!;
+    expect(tasca.occurredAt.slice(0, 10)).toBe('2026-12-13');
+    w.clock.set('2026-12-14T09:30:00Z');
+    await w.say(DEAN, '@trav I paid €4 for coffee');
+    await w.at('2026-12-14T10:00:00Z');
+    const recap = w.out.filter((o) => o.card?.type === 'recap').at(-1)!;
+    // €18 + €46.50 yesterday; the €4 coffee is today's: yesterday + today = so far
+    expect(recap.text).toContain('€64.50 yesterday · €68.50 so far');
+    const b = textOf(await w.say(DEAN, '@trav balances'));
+    expect(b.split('\n')[0]).toBe('€68.50 on the family tab so far · €4 today');
+    w.runtime.close();
+  });
+
+  it('T-236 C5: the morning and Wrapped count the same rides (a tram is not one)', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T12:40:00+01:00');
+    await w.say(DAD, '@trav €12 for the tram');
+    w.clock.set('2026-04-15T13:30:00+01:00');
+    await w.say(DAD, '@trav I paid €40 for the taxi');
+    w.clock.set('2026-04-15T23:40:00+01:00');
+    await w.say(DAD, '@trav I paid €22 for the taxi back');
+    w.clock.set('2026-04-16T00:10:00+01:00');
+    await w.say(DEAN, '@trav I paid €30 for the tuk tuk');
+    await w.at('2026-04-16T10:00:00+01:00');
+    const recap = w.out.filter((o) => o.card?.type === 'recap').at(-1)!;
+    expect(recap.text).toMatch(/3 rides €92/);
+    expect(recap.text).toMatch(/tram €12 on Dad/);
+    await w.at('2026-04-19T18:00:00+01:00');
+    await w.at('2026-04-20T12:00:00+01:00');
+    const wrapped = w.out.find((o) => o.card?.type === 'wrapped')!;
+    expect(wrapped.text).toMatch(/^3 rides/m);
+    expect(wrapped.text).toContain('getting around €104');
+    w.runtime.close();
+  });
+
+  it('T-236 C2: on the last day the budget line is what is left for today, no "a day" pace', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T13:00:00+01:00');
+    await w.say(DEAN, '@trav I paid €207.50 for lunch');
+    w.clock.set('2026-04-18T12:00:00+01:00');
+    const b = textOf(await w.say(DEAN, '@trav balances'));
+    expect(b).toContain('€1,292.50 of the €1,500 budget left for today');
+    expect(b).not.toMatch(/a day for the last day|last day/);
+    w.runtime.close();
+  });
+
+  it('T-236 S3: every running-total ask is the pot summary, by rules, never the model', async () => {
+    const w = world();
+    await w.say(DEAN, '@trav I paid €40 for dinner');
+    for (const ask of [
+      '@trav how much so far',
+      'trav, how much so far?',
+      '@trav total so far',
+      "@trav what's the total",
+      "@trav what's the total so far",
+      '@trav how much have we spent so far',
+      '@trav where are we at',
+      "@trav what's the damage",
+      '@trav spend so far',
+      '@trav how are we doing on budget',
+      '@trav how much is left',
+    ]) {
+      const r = await w.say(DAD, ask);
+      expect(r.note, ask).toBe('balances:family_pot');
+      expect(r.modelSources, ask).toEqual([]);
+      const t = textOf(r);
+      expect(t.split('\n')[0], ask).toBe('€40 on the family tab so far · €40 today');
+      expect(t, ask).toContain('€1,460 of the €1,500 budget left');
+      expect(t, ask).not.toMatch(DEBT_WORDING);
+    }
+    for (const ask of ['@trav how much is the tram', '@trav how much was dinner']) {
+      expect((await w.say(DAD, ask)).note ?? '', ask).not.toMatch(/^balances:/);
+    }
     w.runtime.close();
   });
 

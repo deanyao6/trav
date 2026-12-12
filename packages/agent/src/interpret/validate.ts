@@ -32,6 +32,7 @@ import { currencyExponent, parseDecimal, TravError } from '@trav/core';
 import type { CurrencyCode, ExpenseCategory, Member, MemberId } from '@trav/core';
 import type { NearMissKind } from '../approval/whitelist.js';
 import type { ExpenseDraft, ParseMember, ParticipantSpec } from '../ingest/expenseText.js';
+import { refineCategory } from '../ingest/localCategory.js';
 import { meaningfulHint, rosterMembers, type RosterUpdate } from '../roster/index.js';
 import { stripInvisible } from '../untrusted.js';
 import type { ToolCall } from '../model/client.js';
@@ -285,7 +286,8 @@ function expenseOf(v: unknown, ctx: InterpretContext): ExpenseDraft {
 
   return {
     description,
-    category: category as ExpenseCategory,
+    // T-236 (QA C7): "tuk tuk", "pasteis", "ginjinha" are not "other".
+    category: refineCategory(description, category as ExpenseCategory),
     payer,
     ...(decimal !== undefined
       ? { amount: { decimal, ...(currency !== undefined ? { currency } : {}) } }

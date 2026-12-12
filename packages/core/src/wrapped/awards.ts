@@ -106,7 +106,7 @@ const COUNT_AWARDS: ReadonlySet<AwardId> = new Set<AwardId>([
 ]);
 
 /** Ride expenses (fixture rule): transport category and a ride word in the description or merchant. */
-export const RIDE_RE = /\b(uber|lyft|taxi|cab|bolt|cabify)\b/i;
+export const RIDE_RE = /\b(uber|lyft|taxi|cab|bolt|cabify|tuk[- ]?tuk)\b/i;
 
 export interface PlannerBooking {
   readonly bookingId: BookingId;

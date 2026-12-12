@@ -54,6 +54,7 @@ import {
 } from '@trav/core';
 import { potBudgetLine, potFor } from '../balances/pot.js';
 import { tripMoney } from '../context/tripMoney.js';
+import { QUIET_OFF_TEXT, QUIET_ON_TEXT } from '../recaps/morningCommand.js';
 import { answerRoast, parseRoastRequest } from '../personality/roast.js';
 import {
   minorNightlifeRefusal,
@@ -738,13 +739,8 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     const group = groupNow(ctx);
     if (change.setting === 'replyMode') {
       writeSetting(ctx, 'quietMode', change.quiet);
-      return say(
-        ctx,
-        change.quiet
-          ? "quiet mode on. i'll only speak when @'d or when money needs a decision"
-          : 'quiet mode off',
-        'settings:set:replyMode',
-      );
+      // T-236 (S2): quiet mode only drops the morning ideas, so the line says that.
+      return say(ctx, change.quiet ? QUIET_ON_TEXT : QUIET_OFF_TEXT, 'settings:set:replyMode');
     }
     // Re-checked at "yes": the role or the tab may have moved since the question.
     if (!isLead(ctx.me)) return say(ctx, T.LEAD_ONLY_TEXT, 'settings:set:not_lead');
