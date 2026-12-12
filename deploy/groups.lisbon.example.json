@@ -5,6 +5,7 @@
       "name": "lisbon",
       "chatId": "REPLACE_WITH_CHAT_GUID_FROM_pnpm_server:doctor_--chats",
       "currency": "EUR",
+      "morningTime": "10:00",
       "members": [
         {
           "memberId": "mem_dean",

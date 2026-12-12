@@ -92,7 +92,9 @@ import {
 } from './memory/index.js';
 import { createModelClient, readModelEnv, type ModelClient } from './model/client.js';
 import { sendTurn as sendTurnViaSendPath, type SendDeps } from './outbound/send.js';
-import { morningAfterJobsFor } from './recaps/morningAfter.js';
+import { RECAP_STALE_MS } from './recaps/morningAfter.js';
+import type { MorningIdeasDeps } from './recaps/morningIdeas.js';
+import { catchUpMorningJobs, morningJobsFor } from './recaps/morningIdeas.js';
 import { wrappedJobFor } from './recaps/wrapped.js';
 import { createV0ToolRegistry } from './tools/index.js';
 import type { ToolRegistry } from './tools/registry.js';
@@ -166,6 +168,11 @@ export interface TravRuntimeOptions {
    * evals). `apps/server` decides it from the relay line (off when live).
    */
   readonly bookings?: BookingsMode;
+  /**
+   * T-232 (D-063): seams for the morning ideas section: SEAM(T-234) the trip
+   * journal, SEAM(T-233) a request transform for web search. Default none.
+   */
+  readonly morningIdeas?: MorningIdeasDeps;
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
   /** Subscribe `agent.handleInbound` to `channel.onEvent` (default false: the caller feeds events). */
@@ -267,6 +274,17 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
   // a fixture loader). One pass per trip and jobs are idempotent by jobId, so
   // the seeded demo trip is scheduled exactly once.
   for (const job of recapJobsFor(stores, clock.now())) scheduler.schedule(job);
+  // T-232 (D-063): boot catch-up for groups with morning ideas on. A morning
+  // missed by less than RECAP_STALE_MS (the server was down at its time) and
+  // not yet handled is due now; an older one is skipped; the per-day claim
+  // (`claimMorning`) makes a second send impossible either way.
+  for (const g of stores.group.groups.list()) {
+    for (const trip of stores.group.trips.listByGroup(g.groupId)) {
+      if (trip.status !== 'planning' && trip.status !== 'active') continue;
+      for (const job of catchUpMorningJobs(stores, g, trip, clock.now(), RECAP_STALE_MS))
+        scheduler.schedule(job);
+    }
+  }
   const groupMemory = createGroupMemory({ repo: stores.group.groupMemory, ids });
   const memberMemory = createMemberMemory({ store: stores.private, ids });
   // The latest group flight options per group (T-074): what "book option N" picks from.
@@ -353,6 +371,8 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     ...(options.interpretation !== undefined ? { interpretation: options.interpretation } : {}),
     ...(options.onboarding !== undefined ? { onboarding: options.onboarding } : {}),
     ...(options.dmHold !== undefined ? { dmHold: options.dmHold } : {}),
+    // T-232: SEAM(T-234) journal / SEAM(T-233) web search for the morning ideas.
+    ...(options.morningIdeas !== undefined ? { morningIdeas: options.morningIdeas } : {}),
   };
   const agent = createTravAgent(deps);
 
@@ -447,7 +467,8 @@ export function recapJobsFor(
     if (only !== undefined && !only.has(g.groupId)) continue;
     for (const trip of stores.group.trips.listByGroup(g.groupId)) {
       if (trip.status !== 'planning' && trip.status !== 'active') continue;
-      for (const job of [...morningAfterJobsFor(trip), wrappedJobFor(trip)])
+      // T-232: at the group's morning time, plus the first day's ideas when on.
+      for (const job of [...morningJobsFor(g, trip), wrappedJobFor(trip)])
         if (parseIso(job.runAt) > t) out.set(job.jobId, job);
     }
   }

@@ -156,6 +156,14 @@ export function recapMornings(trip: {
 }
 
 /** `wall(date, RECAP_HOUR)` in the trip zone: when the recap for `date` posts. */
-export function recapTime(date: IsoDate, tz: TimeZone, hour: number = RECAP_HOUR): IsoDateTime {
-  return wall(date, hour, tz);
+export function recapTime(
+  date: IsoDate,
+  tz: TimeZone,
+  hour: number = RECAP_HOUR,
+  /** T-232: a group's own morning time can be on the half hour ("mornings at 8:30"). */
+  minute = 0,
+): IsoDateTime {
+  if (minute === 0) return wall(date, hour, tz);
+  const ms = zonedWallTimeToMs(date, hour, minute, tz);
+  return formatIso(ms, zoneOffsetMinutes(ms, tz));
 }

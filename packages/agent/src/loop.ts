@@ -66,9 +66,11 @@ import type {
   TripId,
 } from '@trav/core';
 import {
+  addDays,
   approval,
   formatMoney,
   isOnboardingPending,
+  localDate,
   isReaction,
   isSettlementPending,
   ledger,
@@ -212,6 +214,9 @@ import {
 import type { OutboundSendOptions, SendOutcome } from './outbound/send.js';
 import { composeWrapped } from './recaps/wrapped.js';
 import { composeMorningAfter, nextMorningAfterJob, RECAP_STALE_MS } from './recaps/morningAfter.js';
+// T-232 (D-063): the morning message's ideas section and its chat controls.
+import * as ideasMod from './recaps/morningIdeas.js';
+import { parseMorningCommand, runMorningCommand } from './recaps/morningCommand.js';
 import { dropRecapPhoto, parseDropPhoto, type DropPhotoRequest } from './recaps/dropPhoto.js';
 import { DM_CHAT_PROMPT, GROUP_CHAT_PROMPT, type PromptTemplate } from './prompts/index.js';
 import {
@@ -226,7 +231,12 @@ import {
 import { bundledVenueIndex, createBookingRequestResponder } from './model/offline/asks.js';
 import { isKnownPlace, renderVenueCheck, type VenueSearchResult } from './roster/combined.js';
 import { handleRosterMessage, type RosterTurn } from './roster/turn.js';
-import { detectRollCall, parseTicketForMe, upcomingActivities } from './roster/index.js';
+import {
+  detectRollCall,
+  parseTicketForMe,
+  rosterMembers as presentRoster,
+  upcomingActivities,
+} from './roster/index.js';
 import { createInterpreter } from './interpret/interpreter.js';
 import {
   announceFamilyMode,
@@ -389,6 +399,12 @@ export interface AgentDeps {
    * Default `on`.
    */
   readonly bookings?: 'on' | 'off';
+  /**
+   * T-232 (D-063): seams for the morning ideas section. SEAM(T-234) `journal`
+   * (visited places, a day's entries); SEAM(T-233) `modelOptions` (web search
+   * on the ideas call). Both optional; absent = empty journal, plain call.
+   */
+  readonly morningIdeas?: ideasMod.MorningIdeasDeps;
 }
 
 export interface TurnResult {
@@ -2963,6 +2979,31 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // 4. mention gate (the claim check below needs it too).
     const mention = await detectMention(text, mentionCtx, model);
 
+    // 4·0. T-232 (D-063): the morning message's controls ("@trav mornings at
+    // 8", "@trav no morning ideas", "@trav morning ideas on"). Rules only,
+    // addressed whole messages only.
+    if (canRequest(r.identity) && mention.addressed && mention.reason !== 'thanks') {
+      const cmd = parseMorningCommand(text);
+      if (cmd !== undefined) {
+        recordInbound();
+        const before = snapshotAudit(r.group.groupId);
+        const out = runMorningCommand(
+          {
+            stores,
+            scheduler,
+            group: r.group,
+            trip: r.trip,
+            me,
+            now: r.now,
+            messageId: event.messageId,
+          },
+          cmd,
+        );
+        const sent = await send(r, [message(r, out.text)]);
+        return turnOf(r, sent, out.note, before);
+      }
+    }
+
     // 4·. settings, consent and roast-mode commands, roast requests, and the
     // rule-made refusals (someone else's card; nightlife with a minor)
     // (T-017, `settings/flow.ts`). Deterministic, never the model. Unaddressed
@@ -5009,11 +5050,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const now = clock.now();
     // ARCHITECTURE Flow 3: the job reschedules the next morning itself (same
     // jobId ⇒ idempotent; never one that is already due, so a drain never loops).
-    const next = nextMorningAfterJob(trip, date);
+    // T-232: at the group's own morning time.
+    const custom = group.settings.morningTime !== undefined;
+    const next = nextMorningAfterJob(trip, date, custom ? ideasMod.morningAtOf(group) : undefined);
     if (next !== undefined && parseIso(next.runAt) > parseIso(now)) scheduler.schedule(next);
     if (parseIso(now) - parseIso(job.runAt) > RECAP_STALE_MS)
       return silent('scheduled:morning_after:stale');
+    // ---- T-232 (D-063): one morning message per local day per group, across
+    // restarts (claimed before composing); the first trip day is ideas-only.
+    if (!ideasMod.claimMorning(stores, group.groupId, trip.tripId, date, now))
+      return silent('scheduled:morning_after:already_sent');
+    const wantIdeas = ideasMod.ideasWanted(group, trip, date);
     const before = snapshotAudit(group.groupId);
+    if (wantIdeas && date === trip.startDate)
+      return morningIdeasOnlyTurn(group, trip, date, now, before, true);
+    // ---- end T-232
     const composed = await composeMorningAfter(
       {
         stores,
@@ -5027,7 +5078,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       date,
     );
     if (composed.kind === 'no_trip') return silent('scheduled:morning_after:no_trip');
-    if (composed.kind === 'silent') return silent('scheduled:morning_after:silent');
+    if (composed.kind === 'silent') {
+      // T-232: nothing to recap, but the day still gets its ideas.
+      if (wantIdeas) return morningIdeasOnlyTurn(group, trip, date, now, before, false);
+      return silent('scheduled:morning_after:silent');
+    }
     const r: Resolved = {
       group,
       members: stores.group.members.listByGroup(group.groupId),
@@ -5037,8 +5092,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       lane: 'group',
       now,
     };
-    const draft = composed.message;
     const roastLines = composed.kind === 'ok' ? composed.roastLines : [];
+    // T-232: the ideas section after the recap body (its own renderer;
+    // SEAM(T-226) changes the body, never this). Any failure: the recap as it was.
+    let draft: OutboundMessage = composed.message;
+    let ideasNote = '';
+    if (wantIdeas && composed.kind === 'ok') {
+      const res = await morningIdeasFor(group, trip, date, now);
+      const withIdeas =
+        res.kind === 'ok' ? ideasMod.appendIdeas(composed.message, res.ideas) : undefined;
+      if (withIdeas !== undefined && ideasPassScreen(r, withIdeas, res, roastLines)) {
+        draft = withIdeas;
+        ideasNote = '+ideas';
+      } else {
+        ideasNote = `+no_ideas:${res.kind === 'none' ? res.reason : 'unfit'}`;
+      }
+    }
     const extra = composed.kind === 'needs_guardian' ? composed.dms : [];
     // SAFETY §2.8: a candidate roast line the gates dropped is audited (cause only, never the line).
     for (const s of composed.kind === 'ok' ? composed.suppressedRoast : []) {
@@ -5053,8 +5122,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         },
       });
     }
+    const draftId = draft.id;
     const sent = await send(r, [draft, ...extra], (o) =>
-      o.id === draft.id ? { roastLines } : undefined,
+      o.id === draftId ? { roastLines } : undefined,
     );
     return {
       outbound: sent,
@@ -5064,9 +5134,154 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       modelSources: [],
       note:
         composed.kind === 'ok'
-          ? `scheduled:morning_after:${composed.mode}`
+          ? `scheduled:morning_after:${composed.mode}${ideasNote}`
           : 'scheduled:morning_after:needs_guardian',
     };
+  }
+
+  // ---------- T-232 (D-063): the morning ideas section ----------
+
+  /** The ideas for one morning, from the stores, the group thread and the seams. Never throws. */
+  async function morningIdeasFor(
+    group: Group,
+    trip: Trip,
+    date: string,
+    now: IsoDateTime,
+  ): Promise<ideasMod.IdeasResult> {
+    const members = stores.group.members.listByGroup(group.groupId);
+    const roster = presentRoster(members).filter((m) => !isOnboardingPending(m));
+    const first = roster[0];
+    if (first === undefined) return { kind: 'none', reason: 'nobody' };
+    // Who is around today: the roster minus anyone out of today's plan (T-230's rule).
+    const going = goingNow({ stores, trip, members: roster, me: first, lane: 'group', now });
+    // T-230: the blended preferences of the people going (names nobody; minors filtered).
+    const blend = prefs.blendOf(group, going, now);
+    const familySafe =
+      safety.isFamilyMode(group, members, now) ||
+      going.some(
+        (m) =>
+          safety.isMinor(m, now) || (safety.isAgeUnknown(m) && !group.settings.allAdultsConfirmed),
+      );
+    const names = new Map(members.map((m) => [m.memberId, m.displayName] as const));
+    const said = (recent.get(laneKey(group.groupId, 'group', null)) ?? []).filter(
+      (m) => !m.fromTrav && m.senderMemberId !== null,
+    );
+    // T-213: group lines only, and any DM wording that reached them redacted.
+    const chatLines = laneText.redactDeep(
+      group.groupId,
+      ideasMod
+        .linesSinceYesterdayNoon(said, date, trip.timeZone, now)
+        .map((m) => ({
+          name: names.get(m.senderMemberId!) ?? m.senderDisplayName,
+          text: m.text,
+          at: m.at,
+        })),
+    );
+    // SEAM(T-234): the trip journal (default empty).
+    const journal = deps.morningIdeas?.journal ?? ideasMod.EMPTY_JOURNAL;
+    const t = parseIso(now);
+    const bookedToday = stores.group.trips
+      .listActivities(trip.tripId)
+      .filter(
+        (a) =>
+          a.startsAt !== undefined &&
+          a.bookingId !== undefined &&
+          parseIso(a.startsAt) >= t &&
+          localDate(a.startsAt, trip.timeZone) === date,
+      )
+      .filter((a) => !familySafe || a.kind !== 'nightlife')
+      .map((a) => ({ label: a.name, startsAt: a.startsAt! }));
+    const input: ideasMod.MorningIdeasInput = {
+      city: trip.city,
+      timeZone: trip.timeZone,
+      date,
+      dayNumber: ideasMod.dayNumberOf(trip, date),
+      lastDay: date === trip.endDate,
+      members,
+      going,
+      blend,
+      familySafe,
+      chatLines,
+      bookedToday,
+      visited: ideasMod.visitedPlaces(stores, trip, now, journal),
+      yesterday: journal.journalForDay(trip.tripId, addDays(date, -1)),
+      privateLeak: (text) => laneText.leaks(group.groupId, text, 'strict').length > 0,
+    };
+    return ideasMod.buildMorningIdeas(input, {
+      model,
+      // SEAM(T-233): web search on the ideas call, when T-233 provides it.
+      ...(deps.morningIdeas?.modelOptions !== undefined
+        ? { modelOptions: deps.morningIdeas.modelOptions }
+        : {}),
+    });
+  }
+
+  /**
+   * The outbound screen keeps the ideas: a dry run on the section alone
+   * (unchanged) and on the whole message (not blocked), with the same inputs
+   * the send path gives it, so a screened idea costs the ideas, never the recap.
+   */
+  function ideasPassScreen(
+    r: Resolved,
+    msg: OutboundMessage,
+    res: ideasMod.IdeasResult,
+    roastLines: readonly string[],
+  ): boolean {
+    if (res.kind !== 'ok') return false;
+    const ctx = {
+      group: r.group,
+      members: r.members,
+      trip: r.trip,
+      consent: (memberId: MemberId) => stores.private.getConsent(memberId, r.group.groupId),
+      now: r.now,
+    };
+    const section = ideasMod.renderIdeasSection(res.ideas).join('\n');
+    const alone = safety.screenOutbound(
+      { id: `${msg.id}:ideas`, groupId: msg.groupId, to: msg.to, text: section },
+      ctx,
+    );
+    if (alone.outbound === null || isReaction(alone.outbound) || alone.outbound.text !== section)
+      return false;
+    return safety.screenOutbound(msg, { ...ctx, roastLines }).outbound !== null;
+  }
+
+  /** The ideas-only good morning: the first trip day, or a morning with nothing to recap. */
+  async function morningIdeasOnlyTurn(
+    group: Group,
+    trip: Trip,
+    date: string,
+    now: IsoDateTime,
+    before: ReadonlySet<string>,
+    first: boolean,
+  ): Promise<TurnResult> {
+    const res = await morningIdeasFor(group, trip, date, now);
+    if (res.kind !== 'ok') return silent(`scheduled:morning_ideas:none:${res.reason}`);
+    const members = stores.group.members.listByGroup(group.groupId);
+    const msg = ideasMod.ideasOnlyMessage(
+      { groupId: group.groupId, members, timeZone: trip.timeZone, now, ids },
+      res.ideas,
+      ideasMod.dayNumberOf(trip, date),
+      trip.city,
+      first,
+    );
+    const r: Resolved = {
+      group,
+      members,
+      trip,
+      identity: { kind: 'guest', senderId: 'scheduler' },
+      me: null,
+      lane: 'group',
+      now,
+    };
+    if (msg === undefined || !ideasPassScreen(r, msg, res, []))
+      return silent('scheduled:morning_ideas:none:unfit');
+    const sent = await send(r, [msg]);
+    return turnOf(
+      r,
+      sent,
+      first ? 'scheduled:morning_ideas:first_day' : 'scheduled:morning_ideas',
+      before,
+    );
   }
 
   /**

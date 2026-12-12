@@ -15,7 +15,9 @@ export type UntrustedSource =
   | 'photo_caption'
   | 'card_descriptor'
   /** T-230: a member's own answer to "what do you like on a trip?" (read by the fast model only). */
-  | 'member_prefs';
+  | 'member_prefs'
+  /** T-232: trip journal entries (T-234) read by the morning ideas call (zero tools). */
+  | 'trip_journal';
 
 /** The fixed sentence the system prompt must contain whenever an `<untrusted>` block is present. */
 export const UNTRUSTED_SYSTEM_SENTENCE =

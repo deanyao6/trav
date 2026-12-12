@@ -51,6 +51,8 @@ export * from './tiers/index.js';
 // T-170 (D-055): newcomer setup, "@trav leave", Trav's contact card.
 export * as onboarding from './onboarding/index.js';
 export * as prefs from './prefs/index.js';
+// T-232 (D-063): the morning message's ideas section, its scheduling and chat commands.
+export * as morningIdeas from './recaps/morningIdeas.js';
 export { travContactCard, HOW_TO_ADD_TRAV, type ContactCardInput } from './onboarding/vcard.js';
 // T-183 (D-047): model-first interpretation, its strict tools and its eval cases.
 export {

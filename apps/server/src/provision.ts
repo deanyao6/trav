@@ -17,7 +17,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { fictionalAddress } from '@trav/adapters';
-import { BARCELONA, prefs, seedBarcelona } from '@trav/agent';
+import { BARCELONA, morningIdeas, prefs, seedBarcelona } from '@trav/agent';
 import type { Group, IsoDateTime, Member, MemberRole, Stores, Trip } from '@trav/core';
 import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, safety } from '@trav/core';
 import { looksLikeAddress } from './relayState.js';
@@ -80,6 +80,13 @@ export interface ProvisionedGroup {
   readonly perPersonAutoCapMinor?: number;
   readonly members: readonly ProvisionedMember[];
   readonly trip?: ProvisionedTrip;
+  /**
+   * T-232 (D-063): the morning message's ideas section. Default on for a
+   * provisioned group (a lead or member can still say "@trav no morning ideas").
+   */
+  readonly morningIdeas?: boolean;
+  /** T-232: the morning message's local trip time, "HH:MM" between 06:00 and 12:00 (default 10:00). */
+  readonly morningTime?: string;
 }
 
 const ID = /^[a-z][a-z0-9_]{1,63}$/;
@@ -204,6 +211,15 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
       if (trip.endDate < trip.startDate)
         throw new ProvisionError(`${tp}.endDate is before startDate`);
     }
+    // T-232: the morning message.
+    const ideas = g['morningIdeas'];
+    if (ideas !== undefined && typeof ideas !== 'boolean') {
+      throw new ProvisionError(`${p}.morningIdeas must be true or false`);
+    }
+    const morningTime = optStr(g, 'morningTime', p);
+    if (morningTime !== undefined && morningIdeas.parseMorningTime(morningTime) === undefined) {
+      throw new ProvisionError(`${p}.morningTime must be "HH:MM" between 06:00 and 12:00`);
+    }
     return {
       groupId,
       name: str(g, 'name', p),
@@ -212,6 +228,14 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
       ...(cap !== undefined ? { perPersonAutoCapMinor: cap as number } : {}),
       members,
       ...(trip !== undefined ? { trip } : {}),
+      ...(ideas !== undefined ? { morningIdeas: ideas } : {}),
+      ...(morningTime !== undefined
+        ? {
+            morningTime: morningIdeas.formatMorningTime(
+              morningIdeas.parseMorningTime(morningTime)!,
+            ),
+          }
+        : {}),
     };
   });
 }
@@ -247,7 +271,12 @@ export function provisionGroups(
         conversationId: spec.chatId,
         channelKind: RELAY_CHANNEL_KIND,
         currency: spec.currency,
-        settings: { ...DEFAULT_GROUP_SETTINGS },
+        // T-232 (D-063): morning ideas on by default for a provisioned group.
+        settings: {
+          ...DEFAULT_GROUP_SETTINGS,
+          morningIdeas: spec.morningIdeas ?? true,
+          ...(spec.morningTime !== undefined ? { morningTime: spec.morningTime } : {}),
+        },
         spendingPolicy:
           spec.perPersonAutoCapMinor !== undefined
             ? { ...policy, perPersonAutoCapMinor: spec.perPersonAutoCapMinor }
@@ -256,6 +285,22 @@ export function provisionGroups(
       };
       stores.group.groups.create(group);
       created.push(spec.groupId);
+    } else if (
+      existing.settings.morningIdeas === undefined ||
+      (existing.settings.morningTime === undefined && spec.morningTime !== undefined)
+    ) {
+      // T-232: a group stored before the morning settings existed gets them
+      // once; a value already set (the file's or a chat command's) is kept.
+      stores.group.groups.update({
+        ...existing,
+        settings: {
+          ...existing.settings,
+          morningIdeas: existing.settings.morningIdeas ?? spec.morningIdeas ?? true,
+          ...(existing.settings.morningTime === undefined && spec.morningTime !== undefined
+            ? { morningTime: spec.morningTime }
+            : {}),
+        },
+      });
     }
     for (const [i, pm] of spec.members.entries()) {
       if (stores.group.members.get(pm.memberId) !== undefined) continue;
