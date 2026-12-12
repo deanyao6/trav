@@ -38,6 +38,7 @@ import { localDate, TravError } from '@trav/core';
 import { classifyApprovalText } from '../approval/events.js';
 import { parseBalanceAsk } from '../balances/ask.js';
 import { isBookingAsk, isIdeasAsk } from '../booking/disabled.js';
+import { detectRollCall, parseRosterUpdate } from '../roster/index.js';
 import type {
   CompletionRequest,
   CompletionResponse,
@@ -58,16 +59,37 @@ import { parseSuggestAsk } from '../tiers/suggest.js';
 import type { WebSearchEvent } from './screen.js';
 import { finishWebSearchReply, screenWebSearchReport } from './screen.js';
 
-export type { WebSearchEvent } from './screen.js';
+export type { LinkLimits, LinkSources, WebSearchEvent } from './screen.js';
 export {
   COULDNT_CHECK_LIVE_TEXT,
   WEB_SEARCH_WITHHELD_TEXT,
   appendInjectionLog,
   cleanLinks,
   finishWebSearchReply,
+  linkSourcesOf,
+  replyWithholdPattern,
   screenQueries,
   screenWebSearchReport,
 } from './screen.js';
+
+/**
+ * Said when a web-search turn fails outright (r2 flaw 4). Not the general
+ * "no charge went through" line: a search turn can't buy anything, so
+ * bringing up money there only confuses.
+ */
+export const WEB_SEARCH_TURN_FAILED_TEXT = "couldn't get to that just now. @ me again in a minute";
+
+const WEB_SEARCH_TURN_ERRORS = new WeakSet<object>();
+
+/** Marks an error as thrown on a web-search turn, so the failure line fits. Returns it for `throw`. */
+export function markWebSearchTurnError(e: unknown): unknown {
+  if (typeof e === 'object' && e !== null) WEB_SEARCH_TURN_ERRORS.add(e);
+  return e;
+}
+
+export function isWebSearchTurnError(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && WEB_SEARCH_TURN_ERRORS.has(e);
+}
 
 // ---------- config ----------
 
@@ -179,15 +201,22 @@ export type WebSearchAskKind = 'suggestion' | 'current_info';
 
 /** Asks whose answer depends on now: hours, closures, what's on, entry prices, weather. */
 const CURRENT_INFO: readonly RegExp[] = [
-  /\b(?:is|are|was|will)\b[^?.!\n]{1,60}\b(?:open|closed)\b/,
+  // "is the tile museum open monday", never "is dad open to sushi"
+  /\b(?:is|are|was|will)\b[^?.!\n]{1,60}\b(?:open|closed)\b(?! to\b)/,
+  /\b(?:opening |closing )?(?:hours|times)\b[^?.!\n]{0,12}\b(?:for|of|at)\b/,
   /\bopen(?:ing)? (?:hours|times)\b/,
-  /\b(?:when|what time) (?:does|do|is|are|will)\b[^?.!\n]{1,60}\b(?:open|close|closing|start|starts|on)\b/,
-  /\bwhat(?:'s| is|s) (?:on|happening|going on)\b/,
-  /\bany (?:events?|concerts?|shows?|gigs?|exhibitions?|markets?|festivals?|fado)\b/,
+  /\b(?:when|what time) (?:does|do|is|are|will)\b[^?.!\n]{1,80}\b(?:open|opens|close|closes|closing|start|starts|on|leave|leaves|depart|departs|run|runs|arrive|arrives|finish|finishes|end|ends)\b/,
+  /\b(?:last|first|next) (?:train|tram|bus|metro|ferry|boat|funicular)\b/,
+  // "what's on tonight", never "what's going on with my card charge"
+  /\bwhat(?:'s| is|s) (?:on|happening|going on)\b(?! with\b)/,
+  /\bany (?:good |live |free |big |local |fun )?(?:events?|concerts?|shows?|gigs?|exhibitions?|markets?|festivals?|fado|music|jazz|parties|games?|matches)\b/,
   /\b(?:events?|concerts?|gigs?|exhibitions?|festivals?|markets?) (?:on )?(?:tonight|today|tomorrow|this (?:week|weekend|afternoon|evening))\b/,
-  /\bhow much (?:is|are|does)\b[^?.!\n]{0,40}\b(?:entry|admission|ticket|tickets|to get in|cost)\b/,
+  /\bhow much (?:is|are|does|do|for)\b/,
   /\b(?:entry|admission) (?:price|fee|cost)s?\b/,
-  /\bweather\b/,
+  /\bweather\b|\bforecast\b|\b(?:rain|raining|snow|sunny|hot|cold|windy)\b[^?.!\n]{0,20}\b(?:today|tonight|tomorrow|this (?:week|weekend|afternoon|evening))\b|\bgoing to (?:rain|snow|be (?:hot|cold|sunny|windy))\b/,
+  /\bhow (?:do|can|should|would) (?:we|i|you|people) (?:get|go) (?:to|from|there|back)\b|\bhow to get (?:to|from|there|back)\b|\bbest way to get\b/,
+  /\b(?:strikes?|delays?|disruptions?|closures?)\b[^?.!\n]{0,40}\b(?:today|tonight|tomorrow|metro|train|trains|tram|bus|buses|airport|flights?)\b/,
+  /\bwhere (?:can|could|do) (?:we|i|you) (?:get|find|eat|buy|try|see|hear|watch|grab)\b/,
 ];
 
 /** Idea asks beyond the shared readers: "good seafood near Alfama", "best pastel de nata around here". */
@@ -195,11 +224,15 @@ const NEAR_ASK =
   /\b(?:good|best|nice|decent|cheap|great|famous|local)\b[^?.!\n]{0,40}\b(?:near|around|in|by|close to)\b/;
 
 /**
- * Never a search turn, whatever else the message says: money, the tab,
- * attendance, settings, approvals, memory, bookings.
+ * Never a search turn, whatever else the message says (T-233 r2): money,
+ * the tab, expenses, receipts, cards, attendance, the plan, settings,
+ * approvals and votes, pending items, memory, bookings. A message that both
+ * changes state and asks for ideas ("dad's in for dinner tonight, any good
+ * spots") changes state: the state change wins, so the turn keeps its write
+ * tools and nothing is searched.
  */
 const NEVER =
-  /\b(?:paid|pay|paying|spent|split|owe|owes|owed|log|logged|undo|refund|settle|balances?|tab|cap|roast|family mode|quiet mode|settings?|approve|confirm|book|booked|booking|reserve|buy|bought|remember|forget|count me|i'?m (?:in|out)|we'?re (?:in|out)|(?:is|are) (?:in|out) (?:for|tonight))\b/;
+  /\b(?:paid|pay|paying|spent|split|owe|owes|owed|log|logged|undo|refund|settle|balances?|tab|cap|roast|family mode|quiet mode|settings?|approve|approval|approvals|confirm|vote|votes|voting|poll|polls|book|booked|booking|reserve|buy|bought|remember|forget|expense|expenses|receipt|receipts|card|cards|charge|charges|charged|transaction|transactions|statement|pending|share|shares|agenda|itinerary|add|put|remove|cancel|swap|count me|i'?m (?:in|out)|we'?re (?:in|out)|(?:is|are) (?:in|out) (?:for|tonight))\b|\b[a-z]+'s (?:in|out)\b(?! (?:the|this|there|here|town|lisbon)\b)|\b(?:the|our|my|tomorrow's|today's|tonight's|trip|group) plans?\b|\b(?:to|on|off|into|from) (?:the|our|my) plan\b/;
 
 function foldAsk(text: string): string {
   return text
@@ -222,6 +255,7 @@ export function webSearchAskKind(text: string): WebSearchAskKind | undefined {
   if (parseBalanceAsk(text) !== undefined) return undefined;
   if (classifyApprovalText(text) !== undefined) return undefined;
   if (isBookingAsk(text)) return undefined;
+  if (parseRosterUpdate(text) !== undefined || detectRollCall(text) !== undefined) return undefined;
   if (CURRENT_INFO.some((re) => re.test(t))) return 'current_info';
   if (isIdeasAsk(text) || parseSuggestAsk(text) !== undefined || NEAR_ASK.test(t))
     return 'suggestion';
@@ -394,7 +428,12 @@ export function afterWebSearch(
     ...(ctx.maxLines !== undefined ? { maxLines: ctx.maxLines } : {}),
     ...(ctx.maxChars !== undefined ? { maxChars: ctx.maxChars } : {}),
   });
-  if (done.withheld) events.push({ type: 'websearch.reply_withheld', groupId: ctx.groupId });
+  if (done.withheld)
+    events.push({
+      type: 'websearch.reply_withheld',
+      groupId: ctx.groupId,
+      ...(done.pattern !== undefined ? { pattern: done.pattern } : {}),
+    });
   if (done.degraded)
     events.push({
       type: 'websearch.degraded',

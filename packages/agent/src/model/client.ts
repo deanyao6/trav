@@ -114,12 +114,24 @@ function nonEmpty(v: string | undefined): string | undefined {
   return t === undefined || t.length === 0 ? undefined : t;
 }
 
-/** T-233: `TRAV_WEB_SEARCH_USD_PER_SEARCH`, when it is a non-negative number. */
+/**
+ * T-233: `TRAV_WEB_SEARCH_USD_PER_SEARCH`, a non-negative number (unset: the
+ * built-in price). r2: anything else is refused at startup, like the other
+ * web search settings, so a typo can never make searches look free.
+ */
 function webSearchPrice(env: Readonly<Record<string, string | undefined>>): {
   webSearchUsdPerSearch?: number;
 } {
-  const raw = Number(nonEmpty(env['TRAV_WEB_SEARCH_USD_PER_SEARCH']) ?? Number.NaN);
-  return Number.isFinite(raw) && raw >= 0 ? { webSearchUsdPerSearch: raw } : {};
+  const text = nonEmpty(env['TRAV_WEB_SEARCH_USD_PER_SEARCH']);
+  if (text === undefined) return {};
+  const raw = /^\s*\d+(?:\.\d+)?\s*$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isFinite(raw) || raw < 0 || raw > 10) {
+    throw new TravError(
+      'invalid_argument',
+      'TRAV_WEB_SEARCH_USD_PER_SEARCH must be a price in USD per search, like 0.01',
+    );
+  }
+  return { webSearchUsdPerSearch: raw };
 }
 
 /**

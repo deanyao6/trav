@@ -372,6 +372,40 @@ describe('T-228: pnpm server:doctor', () => {
     expect(() => resolveServerBookings('on', { live: true })).toThrow();
   });
 
+  it('web search (T-233): off by default, on with its caps, a bad setting is a FAIL', async () => {
+    const m = mini();
+    const off = byName(await doctor(m), 'web search');
+    expect(off.status).toBe('pass');
+    expect(off.note).toMatch(/^off/);
+    const on = byName(
+      await doctor(m, { ...m.env, TRAV_WEB_SEARCH: 'on', TRAV_WEB_SEARCH_MAX_PER_DAY: '25' }),
+      'web search',
+    );
+    expect(on).toMatchObject({
+      status: 'pass',
+      note: 'on: up to 3 searches a turn, 25 per group per day',
+    });
+    const offline = byName(
+      await doctor(m, { ...m.env, TRAV_WEB_SEARCH: 'on', TRAV_OFFLINE: '1' }),
+      'web search',
+    );
+    expect(offline.status).toBe('warn');
+    for (const [key, value] of [
+      ['TRAV_WEB_SEARCH', 'maybe'],
+      ['TRAV_WEB_SEARCH_MAX_PER_DAY', '-77'],
+      ['TRAV_WEB_SEARCH_USD_PER_SEARCH', 'free'],
+    ] as const) {
+      const checks = await doctor(m, { ...m.env, [key]: value });
+      const c = byName(checks, 'web search');
+      expect(c.status, key).toBe('fail');
+      expect(c.note, key).toMatch(new RegExp(`^${key}`));
+      expect(c.note).not.toContain(value);
+    }
+    // a bad price never throws out of the doctor; spend names it too
+    const bad = await doctor(m, { ...m.env, TRAV_WEB_SEARCH_USD_PER_SEARCH: 'free' });
+    expect(byName(bad, 'spend').status).toBe('fail');
+  });
+
   it('.env values: an unquoted # cuts a value; named, never printed; a key is a FAIL', async () => {
     const m = mini();
     writeFileSync(

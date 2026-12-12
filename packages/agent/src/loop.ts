@@ -337,17 +337,21 @@ import type { GroupLine, TravelFact } from './tiers/signals.js';
 import {
   afterWebSearch,
   finishWebSearchReply,
+  isWebSearchTurnError,
+  markWebSearchTurnError,
   readOnlyToolSpecs,
+  recordWebSearches,
   suggestionModelOptions,
   webSearchAskKind,
   webSearchRequest,
   WEB_SEARCH_OFF,
+  WEB_SEARCH_TURN_FAILED_TEXT,
   type AfterWebSearch,
   type WebSearchConfig,
   type WebSearchEvent,
 } from './websearch/index.js';
-import type { CompletionRequest, CompletionResponse } from './model/client.js';
-import { WEB_SEARCH_READ_ONLY_TOOLS } from './model/webSearch.js';
+import type { CompletionRequest, CompletionResponse, WebSearchReport } from './model/client.js';
+import { partialWebSearchesOf, WEB_SEARCH_READ_ONLY_TOOLS } from './model/webSearch.js';
 
 // ---------- dependencies ----------
 
@@ -993,6 +997,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   // redacted and still goes out (`privacy/guardSend.ts`).
   /** Ids of group-lane drafts the model wrote; taken off as the guard checks them. */
   const modelReplyIds = new Set<string>();
+  /**
+   * T-233 r2 (flaw 7): ids of replies written on a web-search turn. Their
+   * line in the recent transcript is marked, so a later prompt reads it as
+   * web-sourced text, never as something Trav decided.
+   */
+  const webReplyIds = new Set<string>();
   /** T-228: chat lanes (`<groupId>:group` / `<groupId>:<memberId>`) already told the live budget ran out. */
   const budgetNoticeSent = new Set<string>();
   // T-185 (D-054): the runtime state below is written through to the stores,
@@ -1548,6 +1558,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         msg.to.kind === 'group' ? 'group' : 'dm',
         msg.to.kind === 'member' ? msg.to.memberId : null,
       );
+      const fromWeb = webReplyIds.delete(msg.id);
       pushRecent(key, {
         messageId: msg.id,
         senderMemberId: null,
@@ -1555,6 +1566,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         text: msg.text,
         at: r.now,
         fromTrav: true,
+        ...(fromWeb ? { fromWebSearch: true } : {}),
       });
       if (msg.card !== undefined) {
         const ref: PendingCardRef = {
@@ -2261,9 +2273,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let webDone: AfterWebSearch | undefined;
     let webFailed = false;
     let webFinished = false;
+    const webSeen: {
+      results: WebSearchReport['results'][number][];
+      citations: WebSearchReport['citations'][number][];
+    } = {
+      results: [],
+      citations: [],
+    };
     const webAfter = (res: CompletionResponse): void => {
       if (res.webSearch === undefined) return;
       webUsed += res.webSearch.requests;
+      webSeen.results.push(...res.webSearch.results);
+      webSeen.citations.push(...res.webSearch.citations);
       webDone = afterWebSearch(
         {
           config: webCfg,
@@ -2279,17 +2300,35 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       );
       for (const ev of webDone.events) deps.onWebSearchEvent?.(ev);
     };
+    /** r2 flaw 6: searches billed before a call threw still count against the day. */
+    const recordPartial = (e: unknown): void => {
+      const n = partialWebSearchesOf(e);
+      if (n <= 0) return;
+      webUsed += n;
+      const total = recordWebSearches(stores, r.group.groupId, r.trip, r.now, n);
+      deps.onWebSearchEvent?.({ type: 'websearch.used', groupId: r.group.groupId, count: n });
+      if (total >= webCfg.maxPerDay)
+        deps.onWebSearchEvent?.({
+          type: 'websearch.capped',
+          groupId: r.group.groupId,
+          count: total,
+        });
+    };
     const ask = async (base: CompletionRequest): Promise<CompletionResponse> => {
       if (!webTurn) return bookingReader?.complete?.(base) ?? (await model.complete(base));
       const ws = suggestionModelOptions({ ...webCtx, usedThisTurn: webUsed });
+      // Without the web tool (searches used up, day cap reached, the retry
+      // below), the live client sends earlier server blocks as plain text
+      // plus tool calls, never as server blocks (r2 flaw 4).
       const readOnly = { ...base, tools: readOnlyToolSpecs(base.tools) };
+      let res: CompletionResponse;
       try {
-        const res = await model.complete(ws !== undefined ? webSearchRequest(base, ws) : readOnly);
-        webAfter(res);
-        return res;
+        res = await model.complete(ws !== undefined ? webSearchRequest(base, ws) : readOnly);
       } catch (e) {
+        recordPartial(e);
         // The spend guard's stop is never papered over.
-        if (e instanceof TravError && e.code === 'budget_exhausted') throw e;
+        if (e instanceof TravError && e.code === 'budget_exhausted')
+          throw markWebSearchTurnError(e);
         // Search unavailable, rate-limited or refused: answer from what the
         // model knows, said as much, never a failed turn.
         webFailed = true;
@@ -2298,8 +2337,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           groupId: r.group.groupId,
           reason: 'request_failed',
         });
-        return model.complete(readOnly);
+        try {
+          return await model.complete(readOnly);
+        } catch (e2) {
+          throw markWebSearchTurnError(e2);
+        }
       }
+      // r2 flaw 6: outside the try, so a fault in the bookkeeping is never
+      // retried as a second model call.
+      webAfter(res);
+      return res;
     };
     // ---------- end T-233 ----------
 
@@ -2398,13 +2445,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // its links cleaned (VOICE §3.8).
     if (webTurn && terminal === undefined) {
       if (modelText.trim().length === 0 && results.length === 0) {
-        const res = await model.complete({
-          model: 'main',
-          systemPromptId: prompt.systemPromptId,
-          system,
-          messages: messages.slice(0, 1),
-          tools: readOnlyToolSpecs(toolSpecs),
-        });
+        const res = await model
+          .complete({
+            model: 'main',
+            systemPromptId: prompt.systemPromptId,
+            system,
+            messages: messages.slice(0, 1),
+            tools: readOnlyToolSpecs(toolSpecs),
+          })
+          .catch((e: unknown) => {
+            throw markWebSearchTurnError(e);
+          });
         sources.push(res.source);
         modelText = res.toolCalls.length === 0 ? res.text : '';
         webFailed = true;
@@ -2421,8 +2472,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           {
             requests: 0,
             queries: [],
-            results: [],
-            citations: [],
+            // links may still point at what this turn's searches returned
+            results: webFailed ? [] : webSeen.results,
+            citations: webFailed ? [] : webSeen.citations,
             errors: webFailed ? ['request_failed'] : [],
             continuations: 0,
             pausedOut: false,
@@ -2551,6 +2603,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         const draft = message(r, text);
         // T-213: the model wrote this one; the group send guard holds it to the strict check.
         if (note === 'model:text' && draft.to.kind === 'group') modelReplyIds.add(draft.id);
+        // T-233 r2: marked in later prompts as from a web search
+        if (webTurn) webReplyIds.add(draft.id);
         drafts.push(draft);
       }
     }
@@ -4754,7 +4808,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const sent = await send(r, [
       message(
         r,
-        bought ? TURN_FAILED_AFTER_PURCHASE_TEXT : budgetOut ? BUDGET_OUT_TEXT : TURN_FAILED_TEXT,
+        bought
+          ? TURN_FAILED_AFTER_PURCHASE_TEXT
+          : budgetOut
+            ? BUDGET_OUT_TEXT
+            : // T-233 r2: a search turn can't buy anything; no money talk
+              isWebSearchTurnError(e)
+              ? WEB_SEARCH_TURN_FAILED_TEXT
+              : TURN_FAILED_TEXT,
       ),
     ]).catch((): readonly Outbound[] => []);
     if (budgetOut && sent.length > 0) budgetNoticeSent.add(laneKey);
