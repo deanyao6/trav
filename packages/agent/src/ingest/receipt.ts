@@ -163,8 +163,32 @@ const MEDIA_TYPES: readonly ReceiptMediaType[] = ['image/png', 'image/jpeg', 'im
 /** The first image attachment Trav can read as a receipt. */
 export function receiptAttachment(attachments: readonly Attachment[]): Attachment | undefined {
   return attachments.find(
-    (a) => a.kind === 'image' && (MEDIA_TYPES as readonly string[]).includes(a.mimeType),
+    (a) =>
+      a.kind === 'image' &&
+      a.unreadable === undefined &&
+      (MEDIA_TYPES as readonly string[]).includes(a.mimeType),
   );
+}
+
+/**
+ * T-229: a photo the channel fetched but couldn't hand over (an iPhone HEIC
+ * the server didn't convert, or one over the size cap). Trav says so in one
+ * line rather than calling it blurry.
+ */
+export function unreadablePhotoAttachment(
+  attachments: readonly Attachment[],
+): Attachment | undefined {
+  return attachments.find((a) => a.kind === 'image' && a.unreadable !== undefined);
+}
+
+export const RECEIPT_FORMAT_TEXT =
+  "couldn't open that photo, it's a format i can't read. send a screenshot of it or just tell me the total and who's in";
+export const RECEIPT_TOO_BIG_TEXT =
+  "couldn't open that photo, it's too big for me. send a screenshot of it or just tell me the total and who's in";
+
+/** `<repo>/.trav/attachments/`: where a live line saves members' photos for the reader. */
+export function defaultAttachmentsDir(): string {
+  return join(repoRoot(), '.trav', 'attachments');
 }
 
 function sniff(bytes: Uint8Array): ReceiptMediaType | undefined {
@@ -193,15 +217,13 @@ export function createLocalImageReader(
   opts: { readonly roots?: readonly string[]; readonly maxBytes?: number } = {},
 ): ReceiptImageReader {
   const base = repoRoot();
-  const roots = (opts.roots ?? [join(base, 'fixtures'), join(base, '.trav', 'attachments')]).map(
-    (r) => {
-      try {
-        return realpathSync(r);
-      } catch {
-        return resolve(r);
-      }
-    },
-  );
+  const roots = (opts.roots ?? [join(base, 'fixtures'), defaultAttachmentsDir()]).map((r) => {
+    try {
+      return realpathSync(r);
+    } catch {
+      return resolve(r);
+    }
+  });
   const maxBytes = opts.maxBytes ?? RECEIPT_MAX_IMAGE_BYTES;
   return (attachment) => {
     try {
@@ -535,6 +557,24 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       return {
         drafts: [text(input, back, RECEIPT_NO_TRIP_TEXT)],
         note: 'receipt:no_trip',
+        modelSources: [],
+      };
+    }
+    const cannotOpen = input.attachment.unreadable;
+    if (cannotOpen !== undefined) {
+      // Only a photo that is plainly for Trav: receipt words, or nothing but
+      // the photo (and "@trav"). Anything else goes on to the normal loop.
+      const bare = input.text.replace(/@?\btrav\b[\s,:!?.]*/giu, '').trim().length === 0;
+      if (!receipty && !bare) return undefined;
+      return {
+        drafts: [
+          text(
+            input,
+            { kind: 'member', memberId: me.memberId },
+            cannotOpen === 'too_large' ? RECEIPT_TOO_BIG_TEXT : RECEIPT_FORMAT_TEXT,
+          ),
+        ],
+        note: `receipt:unreadable:${cannotOpen}`,
         modelSources: [],
       };
     }

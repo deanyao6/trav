@@ -157,6 +157,7 @@ import { foreignOriginal } from './render/expenseConfirm.js';
 import {
   createReceiptFlow,
   receiptAttachment,
+  unreadablePhotoAttachment,
   type ReceiptImageReader,
   type ReceiptOutcome,
 } from './ingest/receipt.js';
@@ -2914,7 +2915,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // poster's 👍 on the card is what logs it.
     if (canRequest(r.identity)) {
       const addressed = mention.addressed && mention.reason !== 'thanks';
-      const photo = receiptAttachment(event.attachments);
+      const photo =
+        receiptAttachment(event.attachments) ?? unreadablePhotoAttachment(event.attachments);
       const before = snapshotAudit(r.group.groupId);
       let res: ReceiptOutcome | undefined;
       if (photo !== undefined && (addressed || r.lane === 'dm')) {

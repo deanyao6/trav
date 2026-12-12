@@ -43,7 +43,7 @@
  *   attributes carry `__kIMMentionConfirmedMention: <address>`.
  * - Inbound attachments are downloaded from the server
  *   (`GET /api/v1/attachment/<guid>/download`, password required); the URL is
- *   passed on without the password, and fetching it is T-188's downloader.
+ *   passed on without the password; `../attachments.ts` downloads it (T-229).
  * - Send text: `POST /api/v1/message/text` `{ chatGuid, tempGuid, message,
  *   method, selectedMessageGuid?, partIndex? }` → `{ status, message, data:
  *   { guid, … } }`.
@@ -142,6 +142,9 @@ function isGroupGuid(chatGuid: string): boolean {
   return /^(?:iMessage|SMS|RCS|any);\+;.+$/.test(chatGuid);
 }
 
+/** A webhook event name: a plain token (it is logged as the reason an event was ignored). */
+export const BLUEBUBBLES_EVENT_TYPE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+
 /** Attachment guids as the server issues them; anything else (`..`, `/`, `%`) is not a file of ours. */
 export const BLUEBUBBLES_ATTACHMENT_GUID = /^[A-Za-z0-9:_-]{1,200}$/;
 
@@ -166,7 +169,9 @@ function targetGuid(associated: string): string {
 function tapbackOf(
   m: Json,
 ): { reaction: string; removed: boolean } | 'not_a_tapback' | 'unsupported' {
-  const raw = m['associatedMessageType'];
+  const given = m['associatedMessageType'];
+  // Some server versions send the raw Messages code as a digit string ("2001").
+  const raw = typeof given === 'string' && /^\d{1,5}$/.test(given) ? Number(given) : given;
   if (raw === null || raw === undefined || raw === 0 || raw === '') return 'not_a_tapback';
   if (typeof raw === 'string') {
     const removed = raw.startsWith('-');
@@ -249,6 +254,8 @@ function mediaOf(serverOrigin: string, list: unknown): RelayMedia[] {
     // The guid becomes a path segment of the download URL: never `..` or a slash.
     if (guid === undefined || !BLUEBUBBLES_ATTACHMENT_GUID.test(guid)) continue;
     const fileName = optStr(a, 'transferName');
+    // A link preview's rich-link payload rides as an attachment; it is not a photo.
+    if (fileName !== undefined && /\.pluginPayloadAttachment$/i.test(fileName)) continue;
     out.push({
       url: blueBubblesAttachmentUrl(serverOrigin, guid),
       mimeType: optStr(a, 'mimeType') ?? 'application/octet-stream',
@@ -256,6 +263,12 @@ function mediaOf(serverOrigin: string, list: unknown): RelayMedia[] {
     });
   }
   return out;
+}
+
+/** `isFromMe` as a boolean, or the 0/1 some server versions send. */
+function isFromMe(m: Json): boolean {
+  const v = m['isFromMe'];
+  return v === true || v === 1;
 }
 
 function isoOf(v: unknown): string | undefined {
@@ -266,7 +279,7 @@ function isoOf(v: unknown): string | undefined {
 
 function parseNewMessage(serverOrigin: string, m: Json): RelayInbound {
   const guid = str(m, 'guid', 'message');
-  const fromMe = optBool(m, 'isFromMe') === true;
+  const fromMe = isFromMe(m);
   const from = addressOf(m['handle']);
   if (!fromMe && from === undefined) throw new RelayPayloadError('message.handle is missing');
   const chat = chatRefOf(firstChat(m, 'message'));
@@ -406,17 +419,35 @@ export function createBlueBubblesVendor(options: BlueBubblesVendorOptions): Rela
     },
 
     parseWebhook(body) {
+      // Tolerant of what a real server adds or leaves null (extra fields are
+      // never read; optional ones may be null or absent), strict on what
+      // decides who is talking where: the type, the message guid, the chat
+      // guid and the sender's handle fail closed (RelayPayloadError → 400).
       const env = obj(body, 'webhook');
       const type = str(env, 'type', 'webhook');
       switch (type) {
-        case 'new-message':
-          return [parseNewMessage(origin, obj(env['data'], 'webhook.data'))];
+        case 'new-message': {
+          const data = obj(env['data'], 'webhook.data');
+          try {
+            return [parseNewMessage(origin, data)];
+          } catch (e) {
+            // Trav's own echo is dropped either way; one the parser can't
+            // read (a sent row without its chat yet) is not worth a 400.
+            if (e instanceof RelayPayloadError && isFromMe(data)) {
+              return [{ kind: 'ignored', reason: 'bluebubbles own message' }];
+            }
+            throw e;
+          }
+        }
         case 'participant-added':
         case 'participant-removed':
         case 'participant-left':
           return [parseParticipantEvent(type, obj(env['data'], 'webhook.data'))];
         default:
-          if (!/^[a-z][a-z-]{0,63}$/.test(type)) {
+          // Any other event the server can send (updated-message, typing,
+          // read receipts, FaceTime, Find My, server updates, …) is acked and
+          // ignored by name. A name that isn't a plain token is refused.
+          if (!BLUEBUBBLES_EVENT_TYPE.test(type)) {
             throw new RelayPayloadError('webhook.type is malformed');
           }
           return [{ kind: 'ignored', reason: `bluebubbles ${type}` }];

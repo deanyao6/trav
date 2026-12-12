@@ -12,9 +12,12 @@
  */
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
+import type { CaptureRedactor } from './capture.js';
+import { createCaptureRedactor, saveCapture } from './capture.js';
 import type { RelayWebhookOutcome } from './core.js';
 import { MAX_WEBHOOK_BYTES } from './core.js';
 import type { RelayHeaders } from './types.js';
+import { bluebubblesVendor } from './vendors/bluebubbles.js';
 
 export const RELAY_HOST = '127.0.0.1';
 export const DEFAULT_RELAY_PORT = 5181;
@@ -124,6 +127,81 @@ export function createRelayWebhookHandler(
     } catch (e) {
       options.onError?.(e instanceof Error ? e.name : 'error');
       send(res, 500, { error: 'internal' });
+    }
+  };
+}
+
+export interface CaptureRecorderOptions {
+  /** `TRAV_RELAY_WEBHOOK_SECRET`: the same `?token=` check as Trav's receiver. */
+  readonly secret: string;
+  /** Where captures go (`.trav/relay-capture/`). */
+  readonly dir: string;
+  readonly nowMs: () => number;
+  readonly path?: string;
+  /** One per session (consistent placeholders). Default: a fresh one. */
+  readonly redactor?: CaptureRedactor;
+  /** The saved file's name (no content). */
+  readonly onSaved?: (file: string) => void;
+  /** A refused delivery: status and a fixed reason (no content). */
+  readonly onRefused?: (status: number, why: string) => void;
+}
+
+/**
+ * T-229 `pnpm relay:record`: stands in for Trav on the same port, path and
+ * token check, and saves each BlueBubbles webhook body, redacted
+ * (`capture.ts`), instead of acting on it. Loopback `Host` only. Nothing
+ * is saved from a delivery without the right token.
+ */
+export function createCaptureRecorderHandler(
+  options: CaptureRecorderOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  if (!/^[A-Za-z0-9._~-]+$/.test(options.secret)) {
+    throw new Error(
+      'TRAV_RELAY_WEBHOOK_SECRET must be set and URL-safe (letters, digits, - . _ ~) to record',
+    );
+  }
+  const path = options.path ?? DEFAULT_WEBHOOK_PATH;
+  const redactor = options.redactor ?? createCaptureRedactor();
+  let seq = 0;
+  const refuse = (res: ServerResponse, status: number, why: string): void => {
+    options.onRefused?.(status, why);
+    send(res, status, { error: why });
+  };
+  return async (req, res) => {
+    try {
+      if (!isLoopbackHost(req.headers.host)) return refuse(res, 403, 'loopback only');
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (url.pathname === '/healthz' && req.method === 'GET') {
+        send(res, 200, { ok: true, recording: true });
+        return;
+      }
+      if (url.pathname !== path) return refuse(res, 404, 'not found');
+      if (req.method !== 'POST') return refuse(res, 405, 'POST only');
+      const raw = await readBody(req);
+      if (raw === 'too_large') return refuse(res, 413, 'too large');
+      const ok = bluebubblesVendor.verifyWebhook({
+        rawBody: raw,
+        headers: req.headers,
+        secret: options.secret,
+        nowMs: options.nowMs(),
+        query: url.search,
+      });
+      if (!ok) return refuse(res, 401, 'bad token');
+      let body: unknown;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return refuse(res, 400, 'not json');
+      }
+      seq += 1;
+      const file = saveCapture(options.dir, redactor.redact(body), {
+        nowMs: options.nowMs(),
+        seq,
+      });
+      options.onSaved?.(file);
+      send(res, 200, { ok: true });
+    } catch (e) {
+      refuse(res, 500, e instanceof Error ? e.name : 'error');
     }
   };
 }

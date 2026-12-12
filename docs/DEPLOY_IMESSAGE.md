@@ -9,7 +9,7 @@
 
 **The step-by-step runbook for the Mac mini** (macOS settings, BlueBubbles, `.env`, the groups file, `pnpm server:doctor`, launchd, logs, updates, remote access): [docs/MACMINI.md](MACMINI.md). This page is the background.
 
-Nothing in this repo talks to a real BlueBubbles server today. Tests, `pnpm relay:dev` and `pnpm demo:barcelona --relay=bluebubbles` use the fake server in `packages/adapters/src/mock/relay/` (origin `https://bluebubbles.mock-relay.invalid`). The long-running process that would run the live channel is `apps/server` (T-188, [docs/SERVER.md](SERVER.md)). It stays on the fake relay until every live gate is set. This guide is what to set up before that.
+Nothing in this repo has talked to a real BlueBubbles server yet. Tests, `pnpm relay:dev` and `pnpm demo:barcelona --relay=bluebubbles` use the fake server in `packages/adapters/src/mock/relay/` (origin `https://bluebubbles.mock-relay.invalid`), and the live-path tests use a fake server on a real 127.0.0.1 socket (`channel/fakeBlueBubblesServer.ts`). The long-running process that would run the live channel is `apps/server` (T-188, [docs/SERVER.md](SERVER.md)). It stays on the fake relay until every live gate is set. This guide is what to set up before that.
 
 ## 1. The Mac
 
@@ -91,10 +91,10 @@ iMessage has no bot mentions. Trav is addressed when a message:
 
 ## 7. Before the first live message
 
-1. **Re-record the fixtures.** `fixtures/relay/bluebubbles/` was reconstructed from the server's public docs, not from real traffic. From the real server, capture one webhook of each kind (a message, a photo, a tapback, a tapback removal, an inline reply, a join, a leave, Trav's own echo) and the reply to one text, one attachment and one react call. Replace the fixture bodies, then run `pnpm test` and fix any field the contract tests flag.
-2. **Persistent dedupe (T-185).** BlueBubbles re-sends webhooks after a reconnect. Pass `seen: <a SQLite-backed RelaySeenStore>` to the channel so a restart doesn't replay old messages. The default store is in memory.
-3. **Inbound attachments (T-188).** A member's photo arrives as `<server>/api/v1/attachment/<guid>/download`. The downloader must add the password, save into `.trav/attachments/`, and hand that path to `resolveInboundMedia`. The receipt reader never opens a URL.
-4. Start with a two-person test group (Dean plus a second test Apple ID). Check that a message, a 👍 on a proposal, a receipt photo and a ticket QR all work, and that `pacing.failures()` is empty, before adding anyone else.
+1. **Capture real traffic first (T-229).** `fixtures/relay/bluebubbles/` was reconstructed from the server's public docs. With Trav stopped, run `pnpm relay:record` (add `--server-info` to also save the read-only server-info reply; needs `TRAV_BLUEBUBBLES_URL` and `TRAV_RELAY_API_KEY`). It listens on the same `127.0.0.1:<TRAV_RELAY_PORT>/relay/webhook` with the same `?token=` check, so the webhook you registered works unchanged. From the test group, send a message, a photo, a 👍, an un-👍, an inline reply, add and remove someone, and let one message go out from the Trav ID. Each body lands in `.trav/relay-capture/` (gitignored) with numbers, emails, names and text replaced by same-shape placeholders. Then `pnpm relay:check-capture` runs the real parser over every file and prints what each became, or exactly which field failed (exit 1 if any did). Fix those fields, and copy the bodies into the fixtures.
+2. **Persistent dedupe (T-185).** BlueBubbles re-sends webhooks after a reconnect. `apps/server` already passes a SQLite-backed `seen` store.
+3. **Inbound photos (T-229).** On a live BlueBubbles line `apps/server` downloads each member image from `<server>/api/v1/attachment/<guid>/download` (password in the query; this server's origin only, no redirects, 20 s timeout, 5 MB cap with one retry at `width=1600`) into `.trav/attachments/` under a generated name, and keeps at most 200 files or 7 days. The type comes from the file's bytes. The server converts iPhone HEIC to JPEG on download. If one still arrives as HEIC, or is too big, Trav DMs the poster one line asking for a screenshot. Videos and documents stay on the server. Outbound QR codes go up as multipart uploads from bytes.
+4. Start with a two-person test group (Dean plus a second test Apple ID). Check that a message, a 👍 on a proposal, a receipt photo and a ticket QR all work, and that `pacing.failures()` is empty, before adding anyone else. Without the Private API, a "reply yes" works as well as a 👍. The logs show each download as `relay.diagnostic` `attachment_saved`, `attachment_unreadable` or `attachment_refused` with a reason, never a URL.
 
 ## 8. If the line gets flagged
 
