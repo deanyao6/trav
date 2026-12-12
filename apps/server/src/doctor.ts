@@ -1,0 +1,541 @@
+/**
+ * `pnpm server:doctor` (T-228): a preflight for the Mac mini line. It sends
+ * no message and changes nothing. It prints check names, pass / warn / fail
+ * and short notes made only of variable names, counts and fixed text: never
+ * a value from the env, the groups file or `.env`.
+ *
+ * Checks: Node version, `.env` present, each live gate (which variables are
+ * set), the relay mode `resolveRelayConfig` would pick and why, the webhook
+ * secret is URL-safe, the database path is writable, the groups file parses
+ * (the field name on error), BlueBubbles answers a read-only ping, the model
+ * key is present with the offline flag off, spend used against
+ * `TRAV_LIVE_BUDGET_USD`, and the port is free. Any fail ⇒ exit 1.
+ *
+ * `--chats` lists the BlueBubbles server's chats (group GUIDs, participant
+ * counts, handles masked to their last 2 characters), so the group's chat id
+ * can go in the groups file.
+ *
+ * BlueBubbles read-only REST calls (server's public API docs; password in the
+ * query like every call, sent through `createLiveRelayTransport`, so the same
+ * rules hold as for sends: the configured origin only, plain `http` only on
+ * loopback, URLs never logged):
+ * - `GET /api/v1/ping` → `{ status: 200, message, data: "pong" }`;
+ * - `POST /api/v1/chat/query` `{ limit, offset, with: ["participants"] }` →
+ *   `{ status: 200, data: [{ guid, style, participants: [{ address }] }] }`.
+ * The JSON shapes are a reconstruction, like the vendor module's; the doctor
+ * reads only `status`, `data`, `guid` and `participants[].address`.
+ */
+import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { dirname, join } from 'node:path';
+import type { LiveTransportOptions, RelayEnv, RelayTransport } from '@trav/adapters';
+import {
+  URL_SAFE_SECRET,
+  blueBubblesServerOrigin,
+  createLiveRelayTransport,
+  isRelayVendorId,
+  resolveRelayConfig,
+} from '@trav/adapters';
+import { readModelEnv } from '@trav/agent';
+import { defaultSqlitePath, resolveSqlitePath } from '@trav/core/storage';
+import { LOOPBACK, resolveServerConfig } from './config.js';
+import type { ServerConfig } from './config.js';
+import type { EnvFileStatus } from './env.js';
+import { anchorConfigPaths } from './env.js';
+import { readGroupsFile } from './provision.js';
+import { serverRelayEnv } from './server.js';
+
+export type CheckStatus = 'pass' | 'warn' | 'fail' | 'skip';
+
+export interface DoctorCheck {
+  readonly name: string;
+  readonly status: CheckStatus;
+  /** Names, counts and fixed text only. */
+  readonly note: string;
+}
+
+export type FetchLike = LiveTransportOptions['fetch'];
+
+export interface DoctorOptions {
+  /** The process env after `.env` was loaded. Read, never printed. */
+  readonly env: RelayEnv;
+  readonly repoRoot: string;
+  readonly envFile: EnvFileStatus;
+  /** Default `process.versions.node`. */
+  readonly nodeVersion?: string;
+  /** The network seam for the BlueBubbles calls. Default `globalThis.fetch`; tests pass the fake server. */
+  readonly fetch?: FetchLike;
+  /** Per-request timeout for the BlueBubbles calls. Default 5 s. */
+  readonly timeoutMs?: number;
+}
+
+export const MIN_NODE: readonly [number, number] = [22, 13];
+/** A webhook secret shorter than this is accepted by the gate but weak. */
+export const MIN_SECRET_LENGTH = 32;
+/** Spend at or above this share of the budget is a warning. */
+export const SPEND_WARN_SHARE = 0.8;
+export const BLUEBUBBLES_PING_PATH = '/api/v1/ping';
+export const BLUEBUBBLES_CHAT_QUERY_PATH = '/api/v1/chat/query';
+/** A BlueBubbles group thread: `iMessage;+;chat…` (a DM is `;-;<address>`). */
+export const BLUEBUBBLES_GROUP_GUID = /^(?:iMessage|SMS|RCS|any);\+;.+$/;
+
+const nonEmpty = (v: string | undefined): v is string => v !== undefined && v.trim().length > 0;
+const pass = (name: string, note: string): DoctorCheck => ({ name, status: 'pass', note });
+const warn = (name: string, note: string): DoctorCheck => ({ name, status: 'warn', note });
+const fail = (name: string, note: string): DoctorCheck => ({ name, status: 'fail', note });
+const skip = (name: string, note: string): DoctorCheck => ({ name, status: 'skip', note });
+
+/** A handle shown as its last 2 characters only (`***67`). */
+export function maskHandle(handle: string): string {
+  const h = handle.trim();
+  return h.length <= 2 ? '***' : `***${h.slice(-2)}`;
+}
+
+function nodeCheck(version: string): DoctorCheck {
+  const [major = 0, minor = 0] = version
+    .replace(/^v/, '')
+    .split('.')
+    .map((n) => Number(n));
+  const ok = major > MIN_NODE[0] || (major === MIN_NODE[0] && minor >= MIN_NODE[1]);
+  const v = `v${version.replace(/^v/, '')}`;
+  return ok
+    ? pass('node', `${v} (need ${String(MIN_NODE[0])}.${String(MIN_NODE[1])}+)`)
+    : fail('node', `${v} is too old (need ${String(MIN_NODE[0])}.${String(MIN_NODE[1])}+)`);
+}
+
+function envFileCheck(status: EnvFileStatus): DoctorCheck {
+  if (status === 'loaded')
+    return pass('.env', 'found at the repo root and loaded (shell variables win)');
+  if (status === 'skipped') return skip('.env', 'not read');
+  return fail('.env', 'no .env at the repo root (cp .env.example .env, then fill it in)');
+}
+
+/** The relay variable for a vendor's key(s), with whether it is set. */
+function gateChecks(env: RelayEnv, vendor: string): DoctorCheck[] {
+  const set = (name: string, why: string): DoctorCheck =>
+    nonEmpty(env[name]) ? pass(name, 'set') : fail(name, `not set: ${why}`);
+  const out: DoctorCheck[] = [];
+  out.push(
+    env['TRAV_RELAY_LIVE'] === '1'
+      ? pass('TRAV_RELAY_LIVE', 'is 1')
+      : fail('TRAV_RELAY_LIVE', 'is not 1: the line stays on the fake relay'),
+  );
+  out.push(
+    set(
+      'TRAV_RELAY_API_KEY',
+      vendor === 'bluebubbles' ? 'the BlueBubbles server password' : 'the vendor key',
+    ),
+  );
+  if (vendor === 'sendblue') out.push(set('TRAV_RELAY_API_SECRET', 'the Sendblue secret key'));
+  out.push(set('TRAV_RELAY_LINE', "the line's own address, so Trav drops its own echoes"));
+  // The webhook secret: set, URL-safe (BlueBubbles puts it in the URL), long enough.
+  const secret = env['TRAV_RELAY_WEBHOOK_SECRET']?.trim() ?? '';
+  if (secret.length === 0) {
+    out.push(fail('TRAV_RELAY_WEBHOOK_SECRET', 'not set: every delivery would be refused'));
+  } else if (vendor === 'bluebubbles' && !URL_SAFE_SECRET.test(secret)) {
+    out.push(
+      fail(
+        'TRAV_RELAY_WEBHOOK_SECRET',
+        'not URL-safe (letters, digits, - . _ ~ only): make one with openssl rand -hex 32',
+      ),
+    );
+  } else if (secret.length < MIN_SECRET_LENGTH) {
+    out.push(
+      warn(
+        'TRAV_RELAY_WEBHOOK_SECRET',
+        `set, URL-safe, but shorter than ${String(MIN_SECRET_LENGTH)} characters (openssl rand -hex 32)`,
+      ),
+    );
+  } else {
+    out.push(pass('TRAV_RELAY_WEBHOOK_SECRET', 'set and URL-safe'));
+  }
+  if (vendor === 'bluebubbles') {
+    const raw = env['TRAV_BLUEBUBBLES_URL'];
+    if (!nonEmpty(raw)) {
+      out.push(fail('TRAV_BLUEBUBBLES_URL', 'not set (http://127.0.0.1:<BlueBubbles port>)'));
+    } else {
+      try {
+        const origin = blueBubblesServerOrigin(raw);
+        out.push(
+          new URL(origin).protocol === 'http:'
+            ? pass('TRAV_BLUEBUBBLES_URL', 'set, loopback http (same Mac)')
+            : warn(
+                'TRAV_BLUEBUBBLES_URL',
+                'set, https: fine for a tunnel, but on the mini use http://127.0.0.1:<port>',
+              ),
+        );
+      } catch (e) {
+        // blueBubblesServerOrigin's messages name the variable, never its value.
+        out.push(fail('TRAV_BLUEBUBBLES_URL', e instanceof Error ? e.message : 'invalid'));
+      }
+    }
+    out.push(
+      env['TRAV_BLUEBUBBLES_PRIVATE_API'] === '1'
+        ? warn(
+            'TRAV_BLUEBUBBLES_PRIVATE_API',
+            'is 1: only if the Private API helper is installed (SIP lowered)',
+          )
+        : pass('TRAV_BLUEBUBBLES_PRIVATE_API', 'off: no tapbacks out, approvals are "reply yes"'),
+    );
+  }
+  // T-227: bookings switched off on a live line.
+  out.push(
+    (env['TRAV_BOOKINGS'] ?? '').trim().toLowerCase() === 'off'
+      ? pass('TRAV_BOOKINGS', 'off (the default for a live line)')
+      : warn('TRAV_BOOKINGS', 'not off: set TRAV_BOOKINGS=off for a live line'),
+  );
+  return out;
+}
+
+function relayModeCheck(env: RelayEnv): {
+  check: DoctorCheck;
+  vendor: string | undefined;
+} {
+  const rawVendor = (env['TRAV_RELAY_VENDOR'] ?? '').trim().toLowerCase();
+  if (rawVendor !== '' && !isRelayVendorId(rawVendor)) {
+    return {
+      check: fail('relay mode', 'TRAV_RELAY_VENDOR must be photon, sendblue or bluebubbles'),
+      vendor: undefined,
+    };
+  }
+  const config = resolveRelayConfig(serverRelayEnv(env, false));
+  return {
+    check: config.live
+      ? pass('relay mode', config.reason)
+      : fail('relay mode', `${config.reason}; the server would run on the fake relay`),
+    vendor: config.vendor,
+  };
+}
+
+function nearestExisting(path: string): string {
+  let dir = path;
+  while (!existsSync(dir)) {
+    const parent = dirname(dir);
+    if (parent === dir) return dir;
+    dir = parent;
+  }
+  return dir;
+}
+
+function databaseCheck(config: ServerConfig): DoctorCheck {
+  const label = config.sqlitePath === undefined ? 'TRAV_SERVER_DB (default)' : 'TRAV_SERVER_DB';
+  let path: string;
+  try {
+    path = resolveSqlitePath(config.sqlitePath ?? defaultSqlitePath());
+  } catch {
+    return fail('database', `${label} must sit under a .trav/ directory`);
+  }
+  try {
+    if (existsSync(path)) accessSync(path, constants.R_OK | constants.W_OK);
+    else accessSync(nearestExisting(dirname(path)), constants.W_OK);
+  } catch {
+    return fail('database', `${label} is not writable by this user`);
+  }
+  return pass(
+    'database',
+    `${label} writable${existsSync(path) ? '' : ' (created on first start)'}`,
+  );
+}
+
+function groupsCheck(config: ServerConfig, env: RelayEnv, vendor: string | undefined): DoctorCheck {
+  if (config.groupsFile === undefined) {
+    return fail('groups file', 'TRAV_SERVER_GROUPS is not set: Trav would answer no chat');
+  }
+  let groups;
+  try {
+    groups = readGroupsFile(config.groupsFile);
+  } catch (e) {
+    // ProvisionError messages name the field, never its value.
+    const why = e instanceof Error && e.name === 'ProvisionError' ? e.message : 'could not be read';
+    return fail('groups file', why);
+  }
+  if (groups.length === 0) return fail('groups file', 'has no groups: Trav would answer no chat');
+  const line = env['TRAV_RELAY_LINE']?.trim().toLowerCase();
+  for (const [gi, g] of groups.entries()) {
+    if (vendor === 'bluebubbles' && !BLUEBUBBLES_GROUP_GUID.test(g.chatId)) {
+      return fail(
+        'groups file',
+        `groups[${String(gi)}].chatId is not a BlueBubbles group GUID (find it with pnpm server:doctor --chats)`,
+      );
+    }
+    for (const [mi, m] of g.members.entries()) {
+      if (line !== undefined && line.length > 0 && m.address.toLowerCase() === line) {
+        return fail(
+          'groups file',
+          `groups[${String(gi)}].members[${String(mi)}].address is Trav's own line`,
+        );
+      }
+    }
+  }
+  const members = groups.reduce((n, g) => n + g.members.length, 0);
+  const noLead = groups.filter((g) => !g.members.some((m) => m.role === 'lead')).length;
+  const summary = `${String(groups.length)} group(s), ${String(members)} member(s)`;
+  return noLead > 0
+    ? warn('groups file', `${summary}; ${String(noLead)} group(s) without a lead`)
+    : pass('groups file', summary);
+}
+
+function bbTransport(env: RelayEnv, options: DoctorOptions): RelayTransport {
+  const origin = blueBubblesServerOrigin(env['TRAV_BLUEBUBBLES_URL'] ?? '');
+  return createLiveRelayTransport({
+    origin,
+    fetch: options.fetch ?? (globalThis.fetch as unknown as FetchLike),
+    allowLoopbackHttp: true,
+    timeoutMs: options.timeoutMs ?? 5_000,
+  });
+}
+
+/** `<origin><path>?password=<key>`: the server's own auth scheme. Never printed. */
+function bbUrl(env: RelayEnv, path: string): string {
+  const url = new URL(path, blueBubblesServerOrigin(env['TRAV_BLUEBUBBLES_URL'] ?? ''));
+  url.searchParams.set('password', env['TRAV_RELAY_API_KEY']?.trim() ?? '');
+  return url.toString();
+}
+
+/** Why the BlueBubbles calls can't be made, or undefined when they can. */
+function bbNotReady(env: RelayEnv, vendor: string | undefined): string | undefined {
+  if (vendor !== 'bluebubbles') return 'TRAV_RELAY_VENDOR is not bluebubbles';
+  if (!nonEmpty(env['TRAV_BLUEBUBBLES_URL'])) return 'TRAV_BLUEBUBBLES_URL is not set';
+  try {
+    blueBubblesServerOrigin(env['TRAV_BLUEBUBBLES_URL']);
+  } catch {
+    return 'TRAV_BLUEBUBBLES_URL is invalid';
+  }
+  if (!nonEmpty(env['TRAV_RELAY_API_KEY'])) return 'TRAV_RELAY_API_KEY is not set';
+  return undefined;
+}
+
+function statusNote(status: number): string {
+  return status === 401 || status === 403
+    ? 'reachable, but it refused TRAV_RELAY_API_KEY (the server password)'
+    : `reachable, but it answered HTTP ${String(status)}`;
+}
+
+async function blueBubblesCheck(
+  env: RelayEnv,
+  vendor: string | undefined,
+  options: DoctorOptions,
+): Promise<DoctorCheck> {
+  const notReady = bbNotReady(env, vendor);
+  if (notReady !== undefined) {
+    return vendor === 'bluebubbles' ? fail('bluebubbles', notReady) : skip('bluebubbles', notReady);
+  }
+  try {
+    const res = await bbTransport(
+      env,
+      options,
+    )({
+      method: 'GET',
+      url: bbUrl(env, BLUEBUBBLES_PING_PATH),
+      headers: {},
+    });
+    if (res.status !== 200) return fail('bluebubbles', statusNote(res.status));
+    const data = (res.body as { data?: unknown } | undefined)?.data;
+    return data === 'pong'
+      ? pass('bluebubbles', 'server answered the ping, password accepted')
+      : warn('bluebubbles', 'server answered 200 but not "pong" (check the BlueBubbles version)');
+  } catch {
+    return fail(
+      'bluebubbles',
+      'not reachable at TRAV_BLUEBUBBLES_URL (is the server app running?)',
+    );
+  }
+}
+
+function modelChecks(env: RelayEnv): DoctorCheck[] {
+  const flag = (env['TRAV_OFFLINE'] ?? '').trim().toLowerCase();
+  const offline = flag === '1' || flag === 'true' || flag === 'yes';
+  return [
+    nonEmpty(env['TRAV_ANTHROPIC_API_KEY'])
+      ? pass('TRAV_ANTHROPIC_API_KEY', 'set')
+      : fail('TRAV_ANTHROPIC_API_KEY', 'not set: Trav would answer from offline scripts'),
+    offline
+      ? fail('TRAV_OFFLINE', 'is on: Trav would answer from offline scripts (set TRAV_OFFLINE=)')
+      : pass('TRAV_OFFLINE', 'off'),
+  ];
+}
+
+const usd = (n: number): string => `$${n.toFixed(2)}`;
+
+function spendCheck(env: RelayEnv): DoctorCheck {
+  const model = readModelEnv(env);
+  const budget = model.liveBudgetUsd;
+  const file = join(model.stateDir, 'spend.json');
+  let used = 0;
+  if (existsSync(file)) {
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as { estimatedUsd?: unknown };
+      if (typeof parsed.estimatedUsd !== 'number' || !Number.isFinite(parsed.estimatedUsd)) {
+        throw new Error('bad');
+      }
+      used = parsed.estimatedUsd;
+    } catch {
+      return fail('spend', '.trav/spend.json is malformed: the guard refuses every live call');
+    }
+  }
+  const line = `${usd(used)} of ${usd(budget)} TRAV_LIVE_BUDGET_USD used`;
+  if (used >= budget) {
+    return fail('spend', `${line}: no live model calls left (raise TRAV_LIVE_BUDGET_USD in .env)`);
+  }
+  return used >= budget * SPEND_WARN_SHARE
+    ? warn('spend', `${line} (over ${String(Math.round(SPEND_WARN_SHARE * 100))}%)`)
+    : pass('spend', line);
+}
+
+/** `free`, `trav` (a Trav server answers /healthz there) or `busy`. */
+export async function probePort(port: number): Promise<'free' | 'trav' | 'busy'> {
+  const free = await new Promise<boolean>((resolve) => {
+    const s = createServer();
+    s.once('error', () => resolve(false));
+    s.listen(port, LOOPBACK, () => s.close(() => resolve(true)));
+  });
+  if (free) return 'free';
+  try {
+    const res = await fetch(`http://${LOOPBACK}:${String(port)}/healthz`, {
+      signal: AbortSignal.timeout(2_000),
+    });
+    const body = (await res.json()) as { mode?: unknown; uptimeS?: unknown };
+    return typeof body.mode === 'string' && typeof body.uptimeS === 'number' ? 'trav' : 'busy';
+  } catch {
+    return 'busy';
+  }
+}
+
+async function portCheck(config: ServerConfig): Promise<DoctorCheck> {
+  const label = `TRAV_RELAY_PORT ${String(config.port)}`;
+  if (config.port === 0) return pass('port', `${label}: any free port`);
+  const state = await probePort(config.port);
+  if (state === 'free') return pass('port', `${label} is free on ${LOOPBACK}`);
+  if (state === 'trav') {
+    return warn(
+      'port',
+      `${label} is in use by a running Trav server (fine if launchd runs it; stop it before starting by hand)`,
+    );
+  }
+  return fail('port', `${label} is in use by another program`);
+}
+
+/** Every check, in runbook order. Never throws for a bad env: each problem is a fail. */
+export async function runDoctor(options: DoctorOptions): Promise<readonly DoctorCheck[]> {
+  const { env } = options;
+  const checks: DoctorCheck[] = [
+    nodeCheck(options.nodeVersion ?? process.versions.node),
+    envFileCheck(options.envFile),
+  ];
+  let config: ServerConfig | undefined;
+  try {
+    config = anchorConfigPaths(resolveServerConfig(env, []), options.repoRoot);
+    checks.push(pass('server config', `binds ${config.host}`));
+  } catch (e) {
+    // resolveServerConfig's messages name the variable and the rule, never the value.
+    checks.push(fail('server config', e instanceof Error ? e.message : 'invalid'));
+  }
+  const mode = relayModeCheck(env);
+  checks.push(...gateChecks(env, mode.vendor ?? 'unknown'));
+  checks.push(mode.check);
+  if (config !== undefined) {
+    checks.push(databaseCheck(config));
+    checks.push(groupsCheck(config, env, mode.vendor));
+  }
+  checks.push(await blueBubblesCheck(env, mode.vendor, options));
+  checks.push(...modelChecks(env));
+  checks.push(spendCheck(env));
+  if (config !== undefined) checks.push(await portCheck(config));
+  return checks;
+}
+
+export function doctorFailed(checks: readonly DoctorCheck[]): boolean {
+  return checks.some((c) => c.status === 'fail');
+}
+
+export function formatChecks(checks: readonly DoctorCheck[]): string {
+  const width = Math.max(...checks.map((c) => c.name.length));
+  const lines = checks.map(
+    (c) => `  ${c.status.toUpperCase().padEnd(4)}  ${c.name.padEnd(width)}  ${c.note}`,
+  );
+  const fails = checks.filter((c) => c.status === 'fail').length;
+  const warns = checks.filter((c) => c.status === 'warn').length;
+  return [
+    'Trav server doctor (names and pass/fail only; no values are printed)',
+    ...lines,
+    '',
+    fails > 0
+      ? `${String(fails)} failed, ${String(warns)} warning(s): fix the FAIL lines before starting Trav`
+      : `all required checks passed, ${String(warns)} warning(s)`,
+  ].join('\n');
+}
+
+export interface ChatRow {
+  readonly kind: 'group' | 'dm';
+  /** Group chats only (a DM's GUID carries the address). */
+  readonly guid?: string;
+  readonly participants: number;
+  /** Last 2 characters of each handle. */
+  readonly handles: readonly string[];
+}
+
+export type ChatList =
+  | { readonly ok: true; readonly chats: readonly ChatRow[] }
+  | { readonly ok: false; readonly note: string };
+
+/** `--chats`: the server's chats, with participant counts and masked handles. */
+export async function listChats(options: DoctorOptions): Promise<ChatList> {
+  const { env } = options;
+  const rawVendor = (env['TRAV_RELAY_VENDOR'] ?? '').trim().toLowerCase();
+  const notReady = bbNotReady(env, rawVendor);
+  if (notReady !== undefined) return { ok: false, note: notReady };
+  let res;
+  try {
+    res = await bbTransport(
+      env,
+      options,
+    )({
+      method: 'POST',
+      url: bbUrl(env, BLUEBUBBLES_CHAT_QUERY_PATH),
+      headers: { 'content-type': 'application/json' },
+      body: { limit: 200, offset: 0, with: ['participants'], sort: 'lastmessage' },
+    });
+  } catch {
+    return {
+      ok: false,
+      note: 'not reachable at TRAV_BLUEBUBBLES_URL (is the server app running?)',
+    };
+  }
+  if (res.status !== 200) return { ok: false, note: statusNote(res.status) };
+  const data = (res.body as { data?: unknown } | undefined)?.data;
+  if (!Array.isArray(data)) return { ok: false, note: 'the server did not return a chat list' };
+  const chats: ChatRow[] = [];
+  for (const row of data) {
+    if (typeof row !== 'object' || row === null) continue;
+    const r = row as { guid?: unknown; participants?: unknown };
+    if (typeof r.guid !== 'string') continue;
+    const handles = (Array.isArray(r.participants) ? r.participants : [])
+      .map((p) => (p as { address?: unknown } | null)?.address)
+      .filter((a): a is string => typeof a === 'string')
+      .map(maskHandle);
+    const group = BLUEBUBBLES_GROUP_GUID.test(r.guid);
+    chats.push({
+      kind: group ? 'group' : 'dm',
+      ...(group ? { guid: r.guid } : {}),
+      participants: handles.length,
+      handles,
+    });
+  }
+  return { ok: true, chats };
+}
+
+export function formatChats(list: ChatList): string {
+  if (!list.ok) return `bluebubbles chats: ${list.note}`;
+  const groups = list.chats.filter((c) => c.kind === 'group');
+  const dms = list.chats.length - groups.length;
+  return [
+    'BlueBubbles group chats (handles masked to their last 2 characters; Trav is not listed):',
+    ...(groups.length === 0
+      ? ['  none yet: add the Trav Apple ID to the group, send one message, then run this again']
+      : groups.map(
+          (c) =>
+            `  ${c.guid ?? ''}  ${String(c.participants)} participant(s)  ${c.handles.join(' ')}`,
+        )),
+    `${String(dms)} one-to-one chat(s) not shown. Put the group's GUID in the groups file as chatId.`,
+  ].join('\n');
+}

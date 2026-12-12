@@ -28,7 +28,14 @@ curl -s -X POST 127.0.0.1:5181/dev/say -H 'content-type: application/json' \
 
 The reply lists what went out on the wire: the receipt in the group and five ticket DMs with a QR each. The demo's database persists, so stop and restart and the tab is still there. Delete `.trav/server-demo.sqlite` to start over.
 
-The server reads its env from the shell (like `pnpm sim`). Nothing loads `.env` automatically.
+The server reads its env from the shell, then loads the repo's `.env` at startup with Node's built-in `process.loadEnvFile` (T-228, `src/env.ts`). A variable already set in the shell wins over the file, `--demo` never reads `.env`, and nothing logs a value (the startup line says only `env: file` or `env: shell`). Relative `TRAV_SERVER_DB` and `TRAV_SERVER_GROUPS` paths are read from the repo root, whatever directory the process starts in.
+
+**Running it for real on the Mac mini** (launchd, `scripts/trav-start.sh`, the `pnpm server:doctor` preflight, the Lisbon groups file): [docs/MACMINI.md](MACMINI.md).
+
+```sh
+pnpm server:doctor            # preflight: names and pass/fail only, sends nothing, exits 1 on any fail
+pnpm server:doctor --chats    # BlueBubbles group chat GUIDs, participant counts, handles masked to 2 characters
+```
 
 ## Endpoints
 

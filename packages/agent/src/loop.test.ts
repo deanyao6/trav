@@ -6,6 +6,7 @@ import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, isReaction, TravError } 
 import { BARCELONA } from './compose.js';
 import type { BookingExecutor, ExecuteResult } from './booking/executor.js';
 import {
+  BUDGET_OUT_TEXT,
   clampReply,
   GUEST_REFUSAL_TEXT,
   GUEST_TEXT_MARKER,
@@ -32,6 +33,7 @@ import type {
 } from './model/client.js';
 import { deriveScriptKey } from './model/client.js';
 import { repoRoot } from './model/paths.js';
+import { voiceViolations } from './render/lint.js';
 import { razzmatazzProposal } from './render/testkit.js';
 import {
   FIVE,
@@ -825,12 +827,12 @@ describe('turn boundary (flaw 3, ARCHITECTURE §6)', () => {
   it('a rejected model call never escapes handleInbound: one VOICE §4.10 message, one audit event, note error:<code>', async () => {
     const rejecting: ModelClient = {
       mode: 'offline',
-      complete: () => Promise.reject(new TravError('budget_exhausted', 'live budget reached')),
+      complete: () => Promise.reject(new TravError('invariant_violation', 'live call failed')),
       classify: () => Promise.reject(new Error('not used')),
     };
     const h = harness({ model: rejecting });
     const turn = await h.say('h_dean', RAZZMATAZZ_ASK);
-    expect(turn.note).toBe('error:budget_exhausted');
+    expect(turn.note).toBe('error:invariant_violation');
     expect(turn.silent).toBe(false);
     expect(messages(turn)).toHaveLength(1);
     expect(firstMessage(turn).text).toBe(TURN_FAILED_TEXT);
@@ -839,7 +841,7 @@ describe('turn boundary (flaw 3, ARCHITECTURE §6)', () => {
     const failed = h.audit().find((e) => e.type === 'booking.failed');
     expect(failed?.actor).toEqual({ kind: 'trav', id: 'trav' });
     expect(failed?.payload).toMatchObject({
-      errorCode: 'budget_exhausted',
+      errorCode: 'invariant_violation',
       stage: 'turn',
       messageId: h.last.message?.messageId,
     });
@@ -849,6 +851,41 @@ describe('turn boundary (flaw 3, ARCHITECTURE §6)', () => {
     expect(outboundCount(h)).toBe(1);
     // The next turn is unaffected.
     expect((await h.say('h_chase', 'see you at 11')).note).toBe('mention:none');
+  });
+
+  it('T-228: an exhausted live budget says so once per lane, then stays silent; chatter never draws it', async () => {
+    const budgetOut = (): Promise<never> =>
+      Promise.reject(new TravError('budget_exhausted', 'live budget reached'));
+    const h = harness({ model: { mode: 'offline', complete: budgetOut, classify: budgetOut } });
+    // Ambiguous chatter needs the classifier, which can't answer: silence, no error line.
+    const chatter = await h.say('h_chase', 'trav booked it already');
+    expect(chatter.silent).toBe(true);
+    expect(outboundCount(h)).toBe(0);
+
+    const first = await h.say('h_dean', RAZZMATAZZ_ASK);
+    expect(first.note).toBe('error:budget_exhausted');
+    expect(messages(first)).toHaveLength(1);
+    expect(firstMessage(first).text).toBe(BUDGET_OUT_TEXT);
+    expect(firstMessage(first).text).toContain('no charge went through');
+    expect(firstMessage(first).text).not.toMatch(/in a minute|retry/);
+    expect(voiceViolations(firstMessage(first), [], null)).toEqual([]);
+
+    // Every later ask in the group: silent, still audited, nothing bought.
+    const again = await h.say('h_arjun', '@trav hype us up');
+    expect(again.note).toBe('error:budget_exhausted');
+    expect(again.silent).toBe(true);
+    expect(again.outbound).toEqual([]);
+    expect(again.auditEventIds).toHaveLength(1);
+    expect(outboundCount(h)).toBe(1);
+
+    // A DM lane is told once on its own.
+    const dm = await h.dm('h_dean', 'hype me up for tonight');
+    expect(firstMessage(dm).text).toBe(BUDGET_OUT_TEXT);
+    expect(firstMessage(dm).to).toEqual({ kind: 'member', memberId: 'mem_dean' });
+    const dm2 = await h.dm('h_dean', 'hype me up again');
+    expect(dm2.note).toBe('error:budget_exhausted');
+    expect(dm2.silent).toBe(true);
+    expect(h.tickets.purchaseCount()).toBe(0);
   });
 
   it('a strict-voice throw from the send path is caught the same way', async () => {

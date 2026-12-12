@@ -1,0 +1,719 @@
+/**
+ * T-228: Mac mini operations.
+ *
+ * - `.env` loading (`env.ts`): Node's `process.loadEnvFile`, never over a
+ *   shell variable, never with `--demo`; tests use temp files only.
+ * - `pnpm server:doctor` (`doctor.ts`): every check, against the fake
+ *   BlueBubbles server (`createMockRelay`) through the real live-transport
+ *   rules, with a fetch that never opens a socket. Nothing it prints holds a
+ *   value from the env or the groups file.
+ * - The deploy files: the Lisbon groups example, the LaunchAgent template, the
+ *   start script, the gitignore rules.
+ * - An exhausted live budget through the whole server: one honest line, then
+ *   silence; the server stays up and the model transport is never called.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
+import type { Server, Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { MockRelay, RelayEnv, RelayHttpResponse } from '@trav/adapters';
+import { createMemoryMediaHost, createMockRelay } from '@trav/adapters';
+import type { LiveTransport } from '@trav/agent';
+import {
+  BARCELONA,
+  BARCELONA_NOW,
+  BUDGET_OUT_TEXT,
+  createModelClient,
+  readModelEnv,
+} from '@trav/agent';
+import { createDeterministicIdGenerator, createSimulatedClock } from '@trav/core';
+import { resolveServerConfig } from './config.js';
+import type { DoctorCheck, FetchLike } from './doctor.js';
+import {
+  BLUEBUBBLES_GROUP_GUID,
+  doctorFailed,
+  formatChats,
+  formatChecks,
+  listChats,
+  maskHandle,
+  runDoctor,
+} from './doctor.js';
+import {
+  anchorConfigPaths,
+  argvWantsDemo,
+  fromRepoRoot,
+  loadServerEnv,
+  repoEnvPath,
+} from './env.js';
+import { createLogger } from './log.js';
+import { barcelonaAddresses, parseGroupsFile, readGroupsFile } from './provision.js';
+import type { TravServer } from './server.js';
+import { createTravServer } from './server.js';
+
+const REPO = join(import.meta.dirname, '..', '..', '..');
+const dirs: string[] = [];
+const closers: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const c of closers.splice(0)) await c();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const d = mkdtempSync(join(tmpdir(), 'trav-t228-'));
+  dirs.push(d);
+  return d;
+}
+
+// ------------------------------------------------------------------ .env
+
+describe('T-228: the server loads <repo>/.env itself', () => {
+  const A = 'TRAV_T228_PROBE_SHELL';
+  const B = 'TRAV_T228_PROBE_FILE';
+
+  it('loads a file with process.loadEnvFile and never overrides a shell variable', () => {
+    const dir = tempDir();
+    const file = join(dir, '.env');
+    writeFileSync(file, `${A}=from-file\n${B}=from-file\n`);
+    process.env[A] = 'from-shell';
+    delete process.env[B];
+    try {
+      expect(loadServerEnv({ path: file, argv: ['node', 'main.ts'] })).toBe('loaded');
+      expect(process.env[A]).toBe('from-shell');
+      expect(process.env[B]).toBe('from-file');
+    } finally {
+      delete process.env[A];
+      delete process.env[B];
+    }
+  });
+
+  it('an absent file is fine; --demo never reads one; an unreadable file names neither path nor value', () => {
+    const dir = tempDir();
+    let calls = 0;
+    const load = (): void => {
+      calls += 1;
+    };
+    expect(loadServerEnv({ path: join(dir, 'nope.env'), load })).toBe('absent');
+    const file = join(dir, '.env');
+    writeFileSync(file, 'X=1\n');
+    expect(loadServerEnv({ path: file, argv: ['--demo=barcelona'], load })).toBe('skipped');
+    expect(loadServerEnv({ path: file, argv: ['--demo'], load })).toBe('skipped');
+    expect(calls).toBe(0);
+    const broken = (): void => {
+      throw new Error(`EACCES: permission denied, open '${file}'`);
+    };
+    expect(() => loadServerEnv({ path: file, load: broken })).toThrow(
+      /^the \.env file could not be read$/,
+    );
+  });
+
+  it('--demo detection agrees with resolveServerConfig', () => {
+    for (const argv of [[], ['--demo'], ['--demo=barcelona'], ['x', '--demo=barcelona']]) {
+      expect(argvWantsDemo(argv)).toBe(resolveServerConfig({}, argv).demo !== undefined);
+    }
+  });
+
+  it('relative TRAV_SERVER_DB / TRAV_SERVER_GROUPS are read from the repo root, whatever the cwd', () => {
+    expect(repoEnvPath('/r')).toBe(join('/r', '.env'));
+    expect(fromRepoRoot('/r', 'deploy/groups.lisbon.json')).toBe('/r/deploy/groups.lisbon.json');
+    expect(fromRepoRoot('/r', '/abs/g.json')).toBe('/abs/g.json');
+    const c = anchorConfigPaths(
+      resolveServerConfig({
+        TRAV_SERVER_DB: '.trav/trav.sqlite',
+        TRAV_SERVER_GROUPS: 'deploy/groups.lisbon.json',
+      }),
+      '/r',
+    );
+    expect(c.sqlitePath).toBe('/r/.trav/trav.sqlite');
+    expect(c.groupsFile).toBe('/r/deploy/groups.lisbon.json');
+    expect(anchorConfigPaths(resolveServerConfig({}), '/r').sqlitePath).toBeUndefined();
+  });
+});
+
+// ------------------------------------------------------------------ doctor
+
+const BB_URL = 'http://127.0.0.1:1234';
+const BB_PASSWORD = 'bb-test-password-9f2c';
+const WEBHOOK_SECRET = 'c0ffee'.repeat(11);
+const LINE = 'trav.line.t228@example.com';
+const MODEL_KEY = 'sk-test-not-a-real-key-7d1e';
+const CHAT = 'iMessage;+;chat800100200300';
+const DEAN = '+15555550142';
+const DAD = 'dad.t228@example.com';
+
+function groupsJson(over: Record<string, unknown> = {}, member0: Record<string, unknown> = {}) {
+  return {
+    groups: [
+      {
+        groupId: 'grp_lisbon',
+        name: 'lisbon',
+        chatId: CHAT,
+        currency: 'EUR',
+        members: [
+          {
+            memberId: 'mem_dean',
+            name: 'Dean',
+            address: DEAN,
+            role: 'lead',
+            birthDate: '1990-04-02',
+            ...member0,
+          },
+          { memberId: 'mem_dad', name: 'Dad', address: DAD, birthDate: '1960-08-09' },
+        ],
+        trip: {
+          tripId: 'trip_lisbon',
+          name: 'lisbon',
+          city: 'Lisbon',
+          countryCode: 'PT',
+          timeZone: 'Europe/Lisbon',
+          startDate: '2026-12-13',
+          endDate: '2026-12-20',
+        },
+        ...over,
+      },
+    ],
+  };
+}
+
+interface Mini {
+  readonly dir: string;
+  readonly env: Record<string, string | undefined>;
+  readonly mock: MockRelay;
+  readonly paths: string[];
+  fetch: FetchLike;
+}
+
+/** A fetch that serializes like the network and lands on the fake BlueBubbles server. No socket. */
+function fetchVia(mock: MockRelay, paths: string[]): FetchLike {
+  return async (url, init) => {
+    paths.push(new URL(url).pathname);
+    const res: RelayHttpResponse = await mock.transport({
+      method: init.method as 'GET' | 'POST',
+      url,
+      headers: init.headers,
+      ...(typeof init.body === 'string' ? { body: JSON.parse(init.body) as unknown } : {}),
+    });
+    const text = res.body === undefined ? '' : JSON.stringify(res.body);
+    return {
+      status: res.status,
+      headers: {
+        forEach: (cb: (value: string, key: string) => void) => {
+          for (const [k, v] of Object.entries(res.headers ?? {})) cb(v, k);
+        },
+      },
+      text: () => Promise.resolve(text),
+    };
+  };
+}
+
+function mini(): Mini {
+  const dir = tempDir();
+  const stateDir = join(dir, 'state');
+  mkdirSync(stateDir, { recursive: true });
+  const groups = join(dir, 'groups.lisbon.json');
+  writeFileSync(groups, JSON.stringify(groupsJson()));
+  const mock = createMockRelay({
+    vendor: 'bluebubbles',
+    clock: createSimulatedClock(BARCELONA_NOW),
+    serverUrl: BB_URL,
+    privateApi: false,
+    apiKey: BB_PASSWORD,
+    line: LINE,
+    chats: [{ chatId: CHAT, participants: [DEAN, DAD] }],
+  });
+  const paths: string[] = [];
+  return {
+    dir,
+    mock,
+    paths,
+    fetch: fetchVia(mock, paths),
+    env: {
+      TRAV_RELAY_VENDOR: 'bluebubbles',
+      TRAV_RELAY_LIVE: '1',
+      TRAV_RELAY_API_KEY: BB_PASSWORD,
+      TRAV_RELAY_WEBHOOK_SECRET: WEBHOOK_SECRET,
+      TRAV_RELAY_LINE: LINE,
+      TRAV_BLUEBUBBLES_URL: BB_URL,
+      TRAV_SERVER_GROUPS: groups,
+      TRAV_SERVER_DB: join(dir, '.trav', 'trav.sqlite'),
+      TRAV_RELAY_PORT: '0',
+      TRAV_ANTHROPIC_API_KEY: MODEL_KEY,
+      TRAV_STATE_DIR: stateDir,
+      TRAV_LIVE_BUDGET_USD: '100',
+      TRAV_BOOKINGS: 'off',
+    },
+  };
+}
+
+async function doctor(m: Mini, env: RelayEnv = m.env): Promise<readonly DoctorCheck[]> {
+  return runDoctor({
+    env,
+    repoRoot: m.dir,
+    envFile: 'loaded',
+    nodeVersion: '25.9.0',
+    fetch: m.fetch,
+  });
+}
+
+const byName = (checks: readonly DoctorCheck[], name: string): DoctorCheck => {
+  const c = checks.find((x) => x.name === name);
+  if (c === undefined) throw new Error(`no check named ${name}`);
+  return c;
+};
+
+/** Every value in the env and the groups file that must never be printed. */
+const SECRETS = [BB_PASSWORD, WEBHOOK_SECRET, LINE, MODEL_KEY, DEAN, DAD, '1990-04-02', '5555'];
+
+function expectNoValues(text: string, extra: readonly string[] = []): void {
+  for (const v of [...SECRETS, ...extra]) expect(text, v).not.toContain(v);
+}
+
+describe('T-228: pnpm server:doctor', () => {
+  it('a ready mini: every check passes, BlueBubbles answers the ping, nothing is sent, no value is printed', async () => {
+    const m = mini();
+    const checks = await doctor(m);
+    const failed = checks.filter((c) => c.status === 'fail');
+    expect(failed).toEqual([]);
+    expect(doctorFailed(checks)).toBe(false);
+    for (const name of [
+      'node',
+      '.env',
+      'server config',
+      'TRAV_RELAY_LIVE',
+      'TRAV_RELAY_API_KEY',
+      'TRAV_RELAY_LINE',
+      'TRAV_RELAY_WEBHOOK_SECRET',
+      'TRAV_BLUEBUBBLES_URL',
+      'TRAV_BLUEBUBBLES_PRIVATE_API',
+      'TRAV_BOOKINGS',
+      'relay mode',
+      'database',
+      'groups file',
+      'bluebubbles',
+      'TRAV_ANTHROPIC_API_KEY',
+      'TRAV_OFFLINE',
+      'spend',
+      'port',
+    ]) {
+      expect(byName(checks, name).status, name).toBe('pass');
+    }
+    expect(byName(checks, 'relay mode').note).toMatch(/^live bluebubbles/);
+    expect(byName(checks, 'groups file').note).toBe('1 group(s), 2 member(s)');
+    expect(byName(checks, 'spend').note).toBe('$0.00 of $100.00 TRAV_LIVE_BUDGET_USD used');
+    // One read-only ping, through the live transport, and no send of any kind.
+    expect(m.paths).toEqual(['/api/v1/ping']);
+    expect(m.mock.sends()).toEqual([]);
+    const out = formatChecks(checks);
+    expect(out).toMatch(/all required checks passed/);
+    expectNoValues(out, [CHAT, BB_URL, m.dir]);
+  });
+
+  it('names what is missing on a fresh clone and fails', async () => {
+    const m = mini();
+    const checks = await runDoctor({
+      env: { TRAV_OFFLINE: '1', TRAV_RELAY_PORT: '0', TRAV_STATE_DIR: join(m.dir, 'state') },
+      repoRoot: m.dir,
+      envFile: 'absent',
+      nodeVersion: '20.11.1',
+      fetch: m.fetch,
+    });
+    expect(doctorFailed(checks)).toBe(true);
+    for (const name of [
+      'node',
+      '.env',
+      'TRAV_RELAY_LIVE',
+      'TRAV_RELAY_API_KEY',
+      'TRAV_RELAY_LINE',
+      'TRAV_RELAY_WEBHOOK_SECRET',
+      'relay mode',
+      'groups file',
+      'TRAV_ANTHROPIC_API_KEY',
+      'TRAV_OFFLINE',
+    ]) {
+      expect(byName(checks, name).status, name).toBe('fail');
+    }
+    expect(byName(checks, 'bluebubbles').status).toBe('skip');
+    expect(byName(checks, 'TRAV_BOOKINGS').status).toBe('warn');
+    expect(m.paths).toEqual([]);
+    expect(formatChecks(checks)).toMatch(/fix the FAIL lines/);
+  });
+
+  it('the BlueBubbles ping: a wrong password, a server that is down, a non-loopback http URL', async () => {
+    const m = mini();
+    const wrong = await doctor(m, { ...m.env, TRAV_RELAY_API_KEY: 'not-the-password' });
+    expect(byName(wrong, 'bluebubbles')).toMatchObject({ status: 'fail' });
+    expect(byName(wrong, 'bluebubbles').note).toMatch(/refused TRAV_RELAY_API_KEY/);
+
+    m.fetch = () => Promise.reject(new Error(`connect ECONNREFUSED ${BB_URL}`));
+    const down = await doctor(m);
+    expect(byName(down, 'bluebubbles').note).toMatch(/not reachable at TRAV_BLUEBUBBLES_URL/);
+    expectNoValues(formatChecks(down), [BB_URL]);
+
+    // Plain http off loopback never leaves the process (the transport rules refuse it).
+    let called = 0;
+    m.fetch = () => {
+      called += 1;
+      return Promise.reject(new Error('must not be called'));
+    };
+    const remote = await doctor(m, { ...m.env, TRAV_BLUEBUBBLES_URL: 'http://10.0.0.5:1234' });
+    expect(byName(remote, 'TRAV_BLUEBUBBLES_URL').status).toBe('fail');
+    expect(byName(remote, 'relay mode').status).toBe('fail');
+    expect(byName(remote, 'bluebubbles').status).toBe('fail');
+    expect(called).toBe(0);
+    expect(formatChecks(remote)).not.toContain('10.0.0.5');
+  });
+
+  it('the webhook secret must be URL-safe (and a short one is a warning)', async () => {
+    const m = mini();
+    const plus = await doctor(m, { ...m.env, TRAV_RELAY_WEBHOOK_SECRET: 'abc+def/ghi=' });
+    expect(byName(plus, 'TRAV_RELAY_WEBHOOK_SECRET').status).toBe('fail');
+    expect(byName(plus, 'relay mode').status).toBe('fail');
+    expect(byName(plus, 'relay mode').note).toMatch(/URL-safe/);
+    expect(formatChecks(plus)).not.toContain('abc+def');
+    const short = await doctor(m, { ...m.env, TRAV_RELAY_WEBHOOK_SECRET: 'shortsecret' });
+    expect(byName(short, 'TRAV_RELAY_WEBHOOK_SECRET').status).toBe('warn');
+    expect(doctorFailed(short)).toBe(false);
+  });
+
+  it('the groups file: the field name on error, never its value; a chat id that is no BlueBubbles group; Trav as a member', async () => {
+    const m = mini();
+    const write = (json: unknown): string => {
+      const p = join(m.dir, `g-${String(Math.random()).slice(2)}.json`);
+      writeFileSync(p, JSON.stringify(json));
+      return p;
+    };
+    const badAddress = await doctor(m, {
+      ...m.env,
+      TRAV_SERVER_GROUPS: write(groupsJson({}, { address: 'dean at home 5551234' })),
+    });
+    expect(byName(badAddress, 'groups file')).toEqual({
+      name: 'groups file',
+      status: 'fail',
+      note: 'groups[0].members[0].address must be an E.164 number or an email',
+    });
+    expect(formatChecks(badAddress)).not.toContain('5551234');
+
+    const notGuid = await doctor(m, {
+      ...m.env,
+      TRAV_SERVER_GROUPS: write(groupsJson({ chatId: 'lisbon with dad' })),
+    });
+    expect(byName(notGuid, 'groups file').note).toMatch(
+      /^groups\[0\]\.chatId is not a BlueBubbles group GUID/,
+    );
+    expect(formatChecks(notGuid)).not.toContain('lisbon with dad');
+
+    const self = await doctor(m, {
+      ...m.env,
+      TRAV_SERVER_GROUPS: write(groupsJson({}, { address: LINE })),
+    });
+    expect(byName(self, 'groups file').note).toBe(
+      "groups[0].members[0].address is Trav's own line",
+    );
+
+    const missing = await doctor(m, {
+      ...m.env,
+      TRAV_SERVER_GROUPS: join(m.dir, 'nope.json'),
+    });
+    expect(byName(missing, 'groups file').note).toBe('the groups file is missing or not JSON');
+
+    const relative = await doctor(m, { ...m.env, TRAV_SERVER_GROUPS: 'groups.lisbon.json' });
+    expect(byName(relative, 'groups file').status).toBe('pass');
+  });
+
+  it('the database path must sit under .trav/ and be writable', async () => {
+    const m = mini();
+    const outside = await doctor(m, { ...m.env, TRAV_SERVER_DB: join(m.dir, 'trav.sqlite') });
+    expect(byName(outside, 'database').note).toBe(
+      'TRAV_SERVER_DB must sit under a .trav/ directory',
+    );
+    const def = await doctor(m, { ...m.env, TRAV_SERVER_DB: undefined });
+    expect(byName(def, 'database').note).toMatch(/^TRAV_SERVER_DB \(default\)/);
+  });
+
+  it('the model: key present, offline flag off; spend against the budget', async () => {
+    const m = mini();
+    const offline = await doctor(m, { ...m.env, TRAV_OFFLINE: '1' });
+    expect(byName(offline, 'TRAV_OFFLINE').status).toBe('fail');
+    const spend = (estimatedUsd: unknown): void => {
+      writeFileSync(
+        join(m.dir, 'state', 'spend.json'),
+        JSON.stringify({ calls: 1, inputTokens: 1, outputTokens: 1, estimatedUsd, byModel: {} }),
+      );
+    };
+    spend(17.25);
+    const some = await doctor(m, { ...m.env, TRAV_LIVE_BUDGET_USD: '45' });
+    expect(byName(some, 'spend')).toEqual({
+      name: 'spend',
+      status: 'pass',
+      note: '$17.25 of $45.00 TRAV_LIVE_BUDGET_USD used',
+    });
+    spend(40);
+    expect(byName(await doctor(m, { ...m.env, TRAV_LIVE_BUDGET_USD: '45' }), 'spend').status).toBe(
+      'warn',
+    );
+    spend(45);
+    const out = byName(await doctor(m, { ...m.env, TRAV_LIVE_BUDGET_USD: '45' }), 'spend');
+    expect(out.status).toBe('fail');
+    expect(out.note).toMatch(/raise TRAV_LIVE_BUDGET_USD/);
+    writeFileSync(join(m.dir, 'state', 'spend.json'), '{not json');
+    expect(byName(await doctor(m), 'spend').note).toMatch(/malformed/);
+  });
+
+  it('the port: free passes, another program fails, a running Trav is a warning', async () => {
+    const m = mini();
+    const sockets = new Set<Socket>();
+    const other: Server = createNetServer((s) => {
+      sockets.add(s);
+    });
+    const otherPort = await new Promise<number>((resolve) =>
+      other.listen(0, '127.0.0.1', () => {
+        const a = other.address();
+        resolve(typeof a === 'object' && a !== null ? a.port : 0);
+      }),
+    );
+    closers.push(
+      () =>
+        new Promise((r) => {
+          other.close(() => r());
+          for (const s of sockets) s.destroy();
+        }),
+    );
+    const busy = await doctor(m, { ...m.env, TRAV_RELAY_PORT: String(otherPort) });
+    expect(byName(busy, 'port').status).toBe('fail');
+
+    const trav = createHttpServer((_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true, mode: 'live', uptimeS: 5 }));
+    });
+    const travPort = await new Promise<number>((resolve) =>
+      trav.listen(0, '127.0.0.1', () => {
+        const a = trav.address();
+        resolve(typeof a === 'object' && a !== null ? a.port : 0);
+      }),
+    );
+    closers.push(
+      () =>
+        new Promise((r) => {
+          trav.close(() => r());
+          trav.closeAllConnections();
+        }),
+    );
+    const running = await doctor(m, { ...m.env, TRAV_RELAY_PORT: String(travPort) });
+    expect(byName(running, 'port').status).toBe('warn');
+    expect(byName(running, 'port').note).toMatch(/running Trav/);
+  });
+
+  it('--chats: group GUIDs with participant counts, handles masked to 2 characters, DMs hidden', async () => {
+    const m = mini();
+    const list = await listChats({
+      env: m.env,
+      repoRoot: m.dir,
+      envFile: 'loaded',
+      fetch: m.fetch,
+    });
+    expect(list).toEqual({
+      ok: true,
+      chats: [{ kind: 'group', guid: CHAT, participants: 2, handles: ['***42', '***om'] }],
+    });
+    expect(m.paths).toEqual(['/api/v1/chat/query']);
+    expect(m.mock.sends()).toEqual([]);
+    const out = formatChats(list);
+    expect(out).toContain(CHAT);
+    expect(out).toContain('2 participant(s)');
+    expectNoValues(out);
+
+    // A DM row's GUID carries the address: never printed.
+    const dm: FetchLike = () =>
+      Promise.resolve({
+        status: 200,
+        headers: { forEach: () => undefined },
+        text: () =>
+          Promise.resolve(
+            JSON.stringify({
+              status: 200,
+              data: [
+                { guid: `iMessage;-;${DEAN}`, participants: [{ address: DEAN }] },
+                { guid: CHAT, participants: [{ address: DEAN }, { address: DAD }] },
+              ],
+            }),
+          ),
+      });
+    const both = await listChats({ env: m.env, repoRoot: m.dir, envFile: 'loaded', fetch: dm });
+    const shown = formatChats(both);
+    expect(shown).toContain('1 one-to-one chat(s) not shown');
+    expectNoValues(shown);
+
+    const wrong = await listChats({
+      env: { ...m.env, TRAV_RELAY_API_KEY: 'nope' },
+      repoRoot: m.dir,
+      envFile: 'loaded',
+      fetch: m.fetch,
+    });
+    expect(wrong).toMatchObject({ ok: false });
+    const notBb = await listChats({
+      env: { ...m.env, TRAV_RELAY_VENDOR: 'photon' },
+      repoRoot: m.dir,
+      envFile: 'loaded',
+      fetch: m.fetch,
+    });
+    expect(notBb).toEqual({ ok: false, note: 'TRAV_RELAY_VENDOR is not bluebubbles' });
+  });
+
+  it('maskHandle keeps the last 2 characters only', () => {
+    expect(maskHandle('+15555550142')).toBe('***42');
+    expect(maskHandle('dad@example.com')).toBe('***om');
+    expect(maskHandle('ab')).toBe('***');
+    expect(BLUEBUBBLES_GROUP_GUID.test('iMessage;+;chat1')).toBe(true);
+    expect(BLUEBUBBLES_GROUP_GUID.test('iMessage;-;+15555550142')).toBe(false);
+  });
+});
+
+// ------------------------------------------------------------------ deploy files
+
+describe('T-228: deploy files', () => {
+  it('the Lisbon groups example: Dean (lead) and Dad, Lisbon PT, Europe/Lisbon, EUR, from 2026-12-13; placeholders fail by field name', () => {
+    const path = join(REPO, 'deploy', 'groups.lisbon.example.json');
+    const raw = readFileSync(path, 'utf8');
+    expect(() => readGroupsFile(path)).toThrow(/^groups\[0\]\.members\[0\]\.address must be/);
+    const filled = raw
+      .replace('REPLACE_WITH_CHAT_GUID_FROM_pnpm_server:doctor_--chats', CHAT)
+      .replace('REPLACE_WITH_DEANS_IMESSAGE_ADDRESS', DEAN)
+      .replace('REPLACE_WITH_DADS_IMESSAGE_ADDRESS', DAD)
+      .replaceAll('REPLACE_YYYY-MM-DD', '2026-12-20');
+    expect(filled).not.toContain('REPLACE');
+    const [g] = parseGroupsFile(JSON.parse(filled));
+    expect(g).toMatchObject({ chatId: CHAT, currency: 'EUR' });
+    expect(g!.members.map((m) => [m.name, m.role])).toEqual([
+      ['Dean', 'lead'],
+      ['Dad', 'member'],
+    ]);
+    expect(g!.trip).toMatchObject({
+      city: 'Lisbon',
+      countryCode: 'PT',
+      timeZone: 'Europe/Lisbon',
+      startDate: '2026-12-13',
+    });
+  });
+
+  it('real groups files, an edited LaunchAgent and .trav/ are gitignored; the examples are not', () => {
+    const lines = readFileSync(join(REPO, '.gitignore'), 'utf8').split('\n');
+    for (const l of ['.env', '.trav/', 'deploy/groups.*.json', '!deploy/groups.*.example.json']) {
+      expect(lines).toContain(l);
+    }
+    expect(lines).toContain('deploy/*.plist');
+  });
+
+  it('the LaunchAgent template: a user agent in the GUI session, kept alive, logs in .trav/logs, no secrets', () => {
+    const plist = readFileSync(join(REPO, 'deploy', 'com.trav.server.plist.example'), 'utf8');
+    expect(plist).toContain('<string>com.trav.server</string>');
+    expect(plist).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
+    expect(plist).toMatch(/<key>KeepAlive<\/key>\s*<true\/>/);
+    expect(plist).toMatch(/<key>ThrottleInterval<\/key>\s*<integer>\d+<\/integer>/);
+    expect(plist).toMatch(/<key>LimitLoadToSessionType<\/key>\s*<string>Aqua<\/string>/);
+    expect(plist).toContain('/Users/REPLACE_ME/trav/scripts/trav-start.sh');
+    expect(plist).toContain('/Users/REPLACE_ME/trav/.trav/logs/server.out.log');
+    expect(plist).toContain('/Users/REPLACE_ME/trav/.trav/logs/server.err.log');
+    expect(plist).not.toMatch(/TRAV_|EnvironmentVariables|UserName/);
+  });
+
+  it('the start script: repo cwd, launchd PATH, .trav/logs, execs node on the server; no secrets', () => {
+    const sh = readFileSync(join(REPO, 'scripts', 'trav-start.sh'), 'utf8');
+    expect(sh).toMatch(/^#!\/bin\/bash\n/);
+    expect(sh).toContain('set -euo pipefail');
+    expect(sh).toContain('cd "$REPO"');
+    expect(sh).toContain('export PATH="/opt/homebrew/bin:/usr/local/bin:');
+    expect(sh).toContain('mkdir -p .trav/logs');
+    expect(sh).toMatch(/\nexec node --import tsx apps\/server\/src\/main\.ts "\$@"\n$/);
+    expect(sh).not.toMatch(/TRAV_[A-Z_]+=|API_KEY|SECRET|source .*\.env|\. .*\.env/);
+  });
+});
+
+// ------------------------------------------------------------------ the budget runs out
+
+describe('T-228: an exhausted live budget never crashes the server', () => {
+  it('one honest line in the group, then silence; the server stays healthy; the model is never called', async () => {
+    const dir = tempDir();
+    const stateDir = join(dir, 'state');
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(
+      join(stateDir, 'spend.json'),
+      JSON.stringify({
+        calls: 900,
+        inputTokens: 1,
+        outputTokens: 1,
+        estimatedUsd: 45.01,
+        byModel: {},
+        updatedAt: '',
+      }),
+    );
+    const clock = createSimulatedClock(BARCELONA_NOW);
+    let modelCalls = 0;
+    const transport: LiveTransport = {
+      createMessage: () => {
+        modelCalls += 1;
+        return Promise.reject(new Error('must not be called'));
+      },
+    };
+    const env = { TRAV_ANTHROPIC_API_KEY: MODEL_KEY, TRAV_STATE_DIR: stateDir };
+    const model = createModelClient({ env: readModelEnv(env), clock, transport });
+    expect(model.mode).toBe('live');
+    const logs: string[] = [];
+    let mock: MockRelay | undefined;
+    const server: TravServer = createTravServer({
+      config: {
+        ...resolveServerConfig({ TRAV_RELAY_PORT: '0' }),
+        sqlitePath: join(dir, '.trav', 'trav.sqlite'),
+        demo: 'barcelona',
+      },
+      env,
+      clock,
+      ids: createDeterministicIdGenerator('b'),
+      log: createLogger({ clock, write: (l) => logs.push(l) }),
+      model,
+      mockRelay: (chats) => {
+        mock = createMockRelay({ vendor: 'photon', clock, chats, media: createMemoryMediaHost() });
+        return mock;
+      },
+      timers: false,
+      sleep: async () => undefined,
+      voice: 'strict',
+    });
+    closers.push(() => server.close());
+    const dean = barcelonaAddresses().get('mem_dean')!;
+    const chase = barcelonaAddresses().get('mem_chase')!;
+    const say = async (from: string, text: string): Promise<void> => {
+      const hook = await mock!.memberMessage({
+        chat: { kind: 'group', chatId: BARCELONA.conversationId },
+        from,
+        text,
+      });
+      await (
+        await server.relay.handleWebhook(hook)
+      ).delivered;
+      await server.idle();
+      await server.paced.tick();
+    };
+
+    await say(dean, '@trav hype us up for tonight');
+    const first = mock!.sends().filter((s) => s.kind === 'message');
+    expect(first.map((s) => s.text)).toEqual([BUDGET_OUT_TEXT]);
+
+    await say(chase, '@trav hype us up again');
+    await say(dean, 'trav booked it already');
+    expect(mock!.sends().filter((s) => s.kind === 'message')).toHaveLength(1);
+
+    // The scheduler keeps ticking; the process is fine.
+    await expect(server.tick()).resolves.toBeDefined();
+    expect(server.health()).toMatchObject({ ok: true, model: 'live' });
+    expect(modelCalls).toBe(0);
+    const events = logs.map((l) => JSON.parse(l) as { event: string; note?: string });
+    expect(events.some((e) => e.event === 'turn.failed')).toBe(false);
+    expect(events.filter((e) => e.note === 'error:budget_exhausted').length).toBeGreaterThanOrEqual(
+      2,
+    );
+    for (const l of logs) expect(l).not.toContain(MODEL_KEY);
+  }, 30_000);
+});
