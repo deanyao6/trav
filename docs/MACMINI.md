@@ -215,14 +215,15 @@ The trip is one family pot, so Trav never says who owes whom. What each step sho
 3. You: `@trav I paid €40 for dinner`. Trav: `logged: €40 dinner on Dean · €40 so far` (with a budget: `€40 of €1,500 so far`). No "split with", no shares: it's one pot.
 4. Dad: `@trav what do I owe?` (or `balances`, `how much have we spent?`). Trav gives the total so far and who paid what (`Dean's paid €40`). Never "owes", "each", "→" or a payment app.
 5. You: `@trav $40 for the museum`. With no exchange rates on a live line (T-235), Trav logs nothing yet and asks: `what was the museum in euros? the tab's in EUR and i can't convert $40 yet`. Reply with the euro amount from your bank app, say `37`: `logged: €37 museum on Dean · €77 so far`. It is never logged as €40 or at a made-up rate.
-6. When Trav asks a yes/no question (its settings changes end with "yes to confirm?"), reply `yes` on its own. It works without the Private API. Two quick lines merged into one ("yes" + "please") don't confirm: Trav asks for a single "yes".
+6. When Trav asks a yes/no question (its settings changes end with "yes to confirm?"), reply `yes` on its own. It works without the Private API. Each message counts on its own, so send just `yes`.
 7. You, in a one-to-one chat with Trav: `how much have we spent?`. Trav answers in the DM, not in the group.
 8. A booking ask: `@trav get us 2 tickets for fado tonight`. With bookings off (T-227) the **only** correct reply is this one line, in the group:
    > i can't book from this chat yet, so nothing's held or bought. i can throw out ideas, keep the tab, and log anything you book yourselves
 
    No card, no "reply yes", no receipt, no QR code, no DM, no price or venue offered as if it were held. **If anything else happens, stop Trav at once** (Ctrl-C, or `launchctl bootout`, step 13), check `curl -s http://127.0.0.1:5181/healthz` says `"bookings":"off"`, and don't go on until it does. A price you state is still an expense: `@trav €25 for the fado tickets, we booked them` is logged, not refused.
 9. A receipt photo in the group: do the three checks in step 17 first.
-10. Stop (Ctrl-C), start again, ask `@trav how much have we spent?`: the dinner and the museum are still there (€77).
+10. Stop (Ctrl-C), start again, ask `@trav how much have we spent?`: everything you logged in the test is still there (€77 for the dinner and the museum, €102 if you also sent the fado line).
+11. **Clean the tab before the trip.** The test expenses are on the real Lisbon pot, and the morning recap, the budget and Wrapped would all count them. Remove each one: `@trav delete the dinner`, `@trav delete the museum`, `@trav delete the fado tickets` (or reply `undo` to each "logged:" line). Then `@trav how much have we spent?` should show nothing on the tab. If it doesn't, stop Trav, delete `.trav/trav.sqlite*` and start again; the preferences DMs then go out once more.
 11. Check `.trav/logs/` (once launchd runs it) or the Terminal output for `"level":"error"` lines.
 
 If something's off, stop Trav before trying again, so the line doesn't send anything odd.

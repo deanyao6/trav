@@ -32,7 +32,7 @@ git push origin main                           # should succeed without a passwo
 ```
 
 ## 4. Trav's own API key (separate from Claude Code)
-1. In the Claude Console, create a **workspace** called `trav` and set its **spend limit first** (about $250 for the live trip on the Mac mini; corrected 2026-12-12, it was $50). That is the hard cap.
+1. In the Claude Console, create a **workspace** for Trav and set its **spend limit first**. That is the hard cap. For the live trip on the Mac mini, follow docs/MACMINI.md "Spend" instead: a new workspace of its own, about $250. If a `trav` workspace already exists, give the new one a different name such as `trav-live`.
 2. Then create an API key in that workspace.
 3. `cp .env.example .env` and paste it as `TRAV_ANTHROPIC_API_KEY`. `TRAV_LIVE_BUDGET_USD` is Trav's own stop, counted per machine: 45 on a build machine (evals and demo checks), 200 on the Mac mini. Always keep it at or below the workspace limit minus what's used (docs/MACMINI.md "Spend").
 
