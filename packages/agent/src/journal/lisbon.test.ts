@@ -755,7 +755,7 @@ describe('T-234 r4: leaving for a place is not having been there', () => {
     await w.say('h_dad', 'leaving for Belém now', t(16, '17:00'));
     await w.say('h_dean', 'left to Cascais at 9', t(16, '08:00'));
     const now = t(17, '10:00');
-    expect(visitedPlaces(w.stores.group, TRIP, { now }).map((v) => v.place)).toEqual(['castle']);
+    expect(visitedPlaces(w.stores.group, TRIP, { now }).map((v) => v.place)).toEqual(['Castle']);
     const been = await w.say('h_dean', '@trav have we been to Sintra', now);
     expect(texts(been)).toEqual(["you'd planned Sintra, not sure you went"]);
     // An expense naming it the same day confirms it.
