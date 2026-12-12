@@ -112,6 +112,8 @@ export interface ApprovalAttempt {
   readonly text: string;
   /** The channel says the message was forwarded (an old "yes" from somewhere else). */
   readonly forwarded?: boolean;
+  /** T-217: the relay's debounce merged 2+ messages into this one ("do" + "it"). */
+  readonly merged?: boolean;
 }
 
 /**
@@ -124,8 +126,13 @@ export function approvalCounts(a: ApprovalAttempt): boolean {
   if (a.intent !== 'approve') return false;
   if (a.via === 'button' || a.via === 'reaction') return true;
   if (a.forwarded === true) return false;
+  // T-217 (D-048 §4): a merged burst is never one exact reply, whatever it joins to.
+  if (a.merged === true) return false;
   return approvalReplyIntent(a.text) === 'approve';
 }
+
+/** T-217: the one line back to a merged burst that read like a yes: one clear reply, please. */
+export const MERGED_APPROVAL_TEXT = 'not booked. 👍 the card or send "yes" on its own to book it';
 
 /** Approval-shaped words: what makes a sentence a near miss worth a question back. */
 const APPROVAL_WORD =

@@ -94,10 +94,11 @@ import type {
   PendingCardIndex,
   PendingCardRef,
 } from './approval/events.js';
-import { followSupersededBy, isOwnCancelText } from './approval/events.js';
+import { followSupersededBy, isMergedBurst, isOwnCancelText } from './approval/events.js';
 import {
   APPROVE_TEXT_ALIASES,
   DECLINE_TEXT_ALIASES,
+  MERGED_APPROVAL_TEXT,
   NOT_ME_TEXT_ALIASES,
   approvalCounts,
   nearMissKind,
@@ -1628,6 +1629,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
 
     // T-182: only a whitelisted reply approves by text (`approval/whitelist.ts`).
+    // T-217: a debounce-merged burst never does, whatever its words join to.
+    const merged = via === 'text' && isMergedBurst(event);
     const counts =
       intent !== 'approve' ||
       (nearMiss === undefined &&
@@ -1636,6 +1639,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           intent,
           text,
           ...(event.type === 'message' && event.forwarded === true ? { forwarded: true } : {}),
+          ...(merged ? { merged: true } : {}),
         }));
 
     // "i approve for me and henry": the part said for anyone else is audited
@@ -1657,13 +1661,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         invalid('not_whitelisted', gate.proposal.proposalId, {
           addressed,
           ...(nearMiss !== undefined ? { nearMiss } : {}),
+          ...(merged ? { merged: true } : {}),
         });
       }
-      if (!addressed) return finish([], 'approval:not_whitelisted');
+      // A merged burst that reads as a yes to this card would have approved
+      // it as one message, so it was meant for Trav: always ask back.
+      if (!addressed && !merged) return finish([], 'approval:not_whitelisted');
       const sent = await send(r, [
-        message(r, nearMissReply(nearMiss ?? 'generic', gate.relayedFor !== undefined)),
+        message(
+          r,
+          merged && nearMiss === undefined && gate.relayedFor === undefined
+            ? MERGED_APPROVAL_TEXT
+            : nearMissReply(nearMiss ?? 'generic', gate.relayedFor !== undefined),
+        ),
       ]);
-      return finish(sent, 'approval:not_whitelisted');
+      return finish(sent, merged ? 'approval:merged' : 'approval:not_whitelisted');
     }
 
     // A real candidate from an adult member: the approval handler owns the rest (T-030).
@@ -2523,8 +2535,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // 0b. a pick on a ticket options card (T-168 b): exactly "2" / "option 2"
     // / "@trav 2", quote-replying the card, or bare while that card is the
     // group's newest ticket options card and still live. Never forwarded.
+    // T-217: the asker's pick can be the purchase (T-168 b), so a merged burst
+    // ("option" + "2") is never a pick either.
     const pickIndex =
-      r.lane === 'group' && me !== null && canRequest(r.identity) && event.forwarded !== true
+      r.lane === 'group' &&
+      me !== null &&
+      canRequest(r.identity) &&
+      event.forwarded !== true &&
+      !isMergedBurst(event)
         ? pickTextIndex(rawText)
         : undefined;
     if (pickIndex !== undefined && !bookingsOn) {
