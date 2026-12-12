@@ -189,6 +189,83 @@ describe('readJournalLine: things that did not happen (T-234 r2)', () => {
     expect(neverAVisit('loved Belém Tower. what is next?')).toBe(false);
   });
 
+  // Round 4 #1: leaving for a place is going there, not having been.
+  it.each([
+    ['ok we left for Sintra, train at 9:40', 'Sintra'],
+    ['leaving for Belém now', 'Belém'],
+    ['left to Cascais at 9', 'Cascais'],
+  ])('r4: %s is at most a plan for today', (text, place) => {
+    expect(brief(text)).toEqual([
+      expect.objectContaining({ place, status: 'planned', date: '2026-04-16' }),
+    ]);
+  });
+
+  it('r4: "we did the castle, then left for Alfama": the castle is done, Alfama only planned', () => {
+    const facts = brief('we did the castle, then left for Alfama');
+    expect(facts.find((f) => f.place === 'castle')?.status).toBe('done');
+    expect(facts.find((f) => f.place === 'Alfama')?.status).toBe('planned');
+    expect(facts.some((f) => /^(?:for|to)\b/i.test(f.place))).toBe(false);
+  });
+
+  it('r4: no place name starts with for/to/towards/from', () => {
+    for (const text of [
+      'ok we left for Sintra, train at 9:40',
+      'we did the castle, then left for Alfama',
+      'leaving for Belém now',
+      'left to Cascais at 9',
+      'just left towards Belém',
+      'just left from Rossio',
+    ])
+      for (const f of brief(text)) expect(f.place, text).not.toMatch(/^(?:for|to|towards|from)\b/i);
+  });
+
+  it('r4: "we left Belém at 5 after the tower" stays a Belém visit', () => {
+    expect(brief('we left Belém at 5 after the tower')).toEqual([
+      expect.objectContaining({ place: 'Belém', status: 'done' }),
+    ]);
+  });
+
+  // Round 4 #2
+  it.each([
+    'we are in line for Ramiro',
+    'we are in the queue for Ramiro',
+    'queueing for Ramiro',
+    'loved Ramiro on Netflix',
+    'saw Sintra from the plane',
+    'we saw the Pena Palace from the train',
+    'I loved Fado on the radio',
+  ])('r4: %s records nothing', (text) => {
+    expect(brief(text)).toEqual([]);
+  });
+
+  it('r4: "we stopped at Manteigaria on the way back" is a Manteigaria visit', () => {
+    expect(brief('we stopped at Manteigaria on the way back')).toEqual([
+      expect.objectContaining({ place: 'Manteigaria', status: 'done' }),
+    ]);
+  });
+
+  // Round 4 #3: a wait that ended well is still a visit.
+  it.each([
+    ['waited 10 min then got a table at Ramiro, amazing', 'Ramiro'],
+    ['ate at Cervejaria Ramiro, waited an hour but worth it', 'Cervejaria Ramiro'],
+    ['we went to Jerónimos this morning, worth the wait', 'Jerónimos'],
+    ['visited Alfama, waiting for dad at the bottom now', 'Alfama'],
+    ['saw the monastery, then we left', 'monastery'],
+    ['went to Feitoria, cant wait to go back', 'Feitoria'],
+    ['went to the Gulbenkian, no queue at all', 'Gulbenkian'],
+  ])('r4: %s is a visit to %s', (text, place) => {
+    expect(brief(text)).toEqual([expect.objectContaining({ place, status: 'done' })]);
+  });
+
+  it.each([
+    'Sarah waited then got a table at Ramiro',
+    'my friend waited then got a table at Ramiro',
+    'we waited for a table at Ramiro',
+    'we tried Ramiro but the wait was 2 hours',
+  ])("r4: %s is still not the group's visit", (text) => {
+    expect(brief(text).filter((f) => f.status === 'done')).toEqual([]);
+  });
+
   it('"skip X" is at most a cancellation, never a visit or a plan', () => {
     expect(brief('skip Belcanto').map((f) => f.status)).toEqual(['off']);
   });

@@ -36,8 +36,9 @@ const MAX_PLACE_WORDS = 5;
 const MAX_NOTE_CHARS = 40;
 
 /** Where a place name stops. */
-const STOP = String.raw`(?=\s+(?:tomorrow|tonight|today|yesterday|last night|last (?:year|week|month|summer|winter|spring|autumn|fall|time|trip)|next|this (?:morning|afternoon|evening|year|week|month)|finally|ago|once|later|earlier|now|with|and|then|but|because|cause|bc|so|was|were|is|it's|its|are|on (?:mon|tue|wed|thu|fri|sat|sun)\w*|at \d|around \d|by \d|for|to|towards|via|after|before|again|anymore|any more|lol|haha)\b|\s*[.,!?;:\n()]|\s+-\s|\s*$)`;
-const PLACE = String.raw`(?:the\s+)?([\p{L}\p{N}'’&][\p{L}\p{N}'’&\- ]*?)`;
+const STOP = String.raw`(?=\s+(?:tomorrow|tonight|today|yesterday|last night|last (?:year|week|month|summer|winter|spring|autumn|fall|time|trip)|next|this (?:morning|afternoon|evening|year|week|month)|finally|ago|once|later|earlier|now|with|and|then|but|because|cause|bc|so|was|were|is|it's|its|are|on (?:mon|tue|wed|thu|fri|sat|sun)\w*|on (?:the|our|my) way|at \d|around \d|by \d|for|to|towards|via|after|before|again|anymore|any more|lol|haha)\b|\s*[.,!?;:\n()]|\s+-\s|\s*$)`;
+// Round 4: a place name never starts with "for", "to", "from"... ("left for Sintra").
+const PLACE = String.raw`(?:the\s+)?(?!(?:for|to|towards|from|into|onto)\b)([\p{L}\p{N}'’&][\p{L}\p{N}'’&\- ]*?)`;
 
 const MEAL = String.raw`(breakfast|brunch|lunch|dinner|supper|coffee|coffees|drinks|cocktails|a drink|a beer|beers|pastries|pasteis|pastéis|pastel de nata|pasteis de nata|ice cream|gelato|tapas|wine)`;
 
@@ -69,7 +70,27 @@ const CLOSED =
  * live, the fast model reads the line with these as counter-examples.
  */
 const DID_NOT_GET_IN =
-  /\b(?:packed|rammed|heaving|mobbed|queue[sd]?|queuing|queueing|line (?:was|is|round|around|out)|lines? (?:were|are)|wait(?:ed|ing)?|gave up|give up|giving up|bail(?:ed)?|bust|instead|jk|j\/k|kidding|joking|lost our (?:booking|reservation|table)|no luck)\b|\b(?:so|and|then) (?:we|i) left\b|\bleft (?:early|right away|straight away|immediately)\b/i;
+  /\b(?:packed|rammed|heaving|mobbed|in line|in the (?:queue|line)|queuing|queueing|gave up|give up|giving up|bail(?:ed)?|bust|instead|went elsewhere|went somewhere else|jk|j\/k|kidding|joking|lost our (?:booking|reservation|table)|no luck)\b|\b(?:so|and) (?:we|i) left\b|\bleft (?:early|right away|straight away|immediately)\b|\b(?:tried|wanted)\b[^.!?;]*\b(?:queue|line|wait)/i;
+/**
+ * Round 4: a queue or a wait is doubt only when nothing says it ended well
+ * ("waited 10 min then got a table", "worth the wait"): see `GOT_IN`.
+ */
+const SOFT_DOUBT =
+  /\b(?:queue[sd]?|line (?:was|is|round|around|out)|lines? (?:were|are)|wait(?:ed|ing)?)\b/i;
+/**
+ * Phrases that say they did get in, or are about something else. They are
+ * taken out of the line before the doubt checks (so "no queue", "cant wait to
+ * go back" and "worth it" are not read as a negation or a hedge), and they
+ * cancel a soft doubt.
+ */
+const GOT_IN =
+  /\b(?:(?:then |finally |eventually )?got (?:a table|in|seated|our table)|worth (?:it|the wait)|no (?:queue|line|wait)(?: at all)?|can'?t wait to go back|cannot wait to go back|then (?:we|i) left|waiting (?:for|on) (?:dad|mum|mom|my (?:dad|mum|mom|wife|husband|brother|sister|son|daughter)|the (?:others|rest|kids|boys|girls)|everyone|him|her|them|you|us)\b(?: (?:at|outside|by|near|in) the \w+)?)/gi;
+/**
+ * Seen from somewhere, or on a screen: not a visit (round 4: "saw Sintra from
+ * the plane", "loved Ramiro on Netflix", "I loved Fado on the radio").
+ */
+const MEDIATED =
+  /\b(?:from|on|in|through) (?:the |a |our |my )?(?:plane|flight|train|bus|boat|ferry|car|taxi|uber|window|balcony|tv|telly|netflix|youtube|radio|instagram|insta|tiktok|internet|phone|screen|film|movie|documentary|show|podcast|map|photos?|pictures?|video)\b/i;
 /** A joke: never a fact, whoever reads it. */
 const JOKE = /\b(?:jk|j\/k|kidding|joking)\b/i;
 const OUT_OF_TRIP =
@@ -107,6 +128,13 @@ export function neverAVisit(text: string): boolean {
 const FIRST_PERSON_PREFIX =
   /^(?:(?:ok|okay|so|and|then|well|yeah|yep|yes|lol|omg|honestly|actually|also|ugh|wow|guys|update|alright|right)[,!:]?\s+)*(?:(?:we|i|we all|we both|both of us|all of us|the (?:two|three|four|five|six) of us|me and [\p{L}'’]+|[\p{L}'’]+ and (?:i|me))\s+)?(?:(?:just|finally|also|already|totally|really|then|first|now|all|both)\s+)*$/iu;
 
+/**
+ * A clause that opens with someone else: a determiner or third-person pronoun,
+ * or a capitalized name that is not "I"/"We", a filler or a past-tense verb.
+ */
+const THIRD_PARTY_START =
+  /^(?:(?:my|his|her|their|the|a|an|your|he|she|they|someone|somebody|people|everyone)\b|(?!(?:I|We|Ok|Okay|So|And|Then|Well|Yeah|Also|Just|Finally|Me)\b)[A-Z][\p{L}'’]*(?<!ed)\b)/u;
+
 function clauseBefore(line: string, start: number): string {
   const before = line.slice(0, start);
   const cut = Math.max(
@@ -116,7 +144,12 @@ function clauseBefore(line: string, start: number): string {
     before.lastIndexOf(', '),
     before.lastIndexOf('\n'),
   );
-  const clause = (cut >= 0 ? before.slice(cut + 2) : before).trim();
+  let clause = (cut >= 0 ? before.slice(cut + 2) : before).trim();
+  // "waited 10 min then got a table at X": "then" starts a new clause (round 4).
+  const then = ` ${clause} `.toLowerCase().lastIndexOf(' then ');
+  // Only when the part before "then" is the group's own ("Sarah waited then
+  // got a table" stays Sarah's).
+  if (then >= 0 && !THIRD_PARTY_START.test(clause)) clause = clause.slice(then + 4).trim();
   // Trailing space so FIRST_PERSON_PREFIX sees whole words ("we " before the verb).
   return clause.length === 0 ? '' : `${clause} `;
 }
@@ -272,7 +305,11 @@ const PATTERNS: readonly Pattern[] = [
     place: 1,
   },
   {
-    re: re(String.raw`\b(?:heading to|off to|on our way to|on the way to)\s+${PLACE}${STOP}`),
+    // Round 4: "left for X", "leaving for X", "left to X" are where they are
+    // going: at most a plan for today, never a visit.
+    re: re(
+      String.raw`\b(?:heading to|headed to|heading for|headed for|off to|on our way to|on the way to|(?:just\s+)?(?:left|leaving|set off|setting off) (?:for|to))\s+${PLACE}${STOP}`,
+    ),
     status: 'planned',
     place: 1,
   },
@@ -284,7 +321,7 @@ const PATTERNS: readonly Pattern[] = [
   },
   {
     re: re(
-      String.raw`\b(?:went (?:up |down |over |out |back )?to|been to|visited|got back from|back from|came back from|ended up at|stopped at|stopped by|walked around|walked through|(?:walked|climbed|hiked) (?:up |over |down )?to|walked up|toured|explored)\s+${PLACE}${STOP}`,
+      String.raw`\b(?:went (?:up |down |over |out |back )?to|been to|visited|ate at|dined at|got a table at|got in at|got into|got back from|back from|came back from|ended up at|stopped at|stopped by|walked around|walked through|(?:walked|climbed|hiked) (?:up |over |down )?to|walked up|toured|explored)\s+${PLACE}${STOP}`,
     ),
     status: 'done',
     place: 1,
@@ -323,13 +360,18 @@ export function readJournalLine(text: string, ctx: ReadContext): JournalFact[] {
   if (line.length === 0) return [];
   // A wrong memory is worse than a missing one: any doubt and no visit or plan
   // is read (live, the fast model reads such a line; offline, nothing).
+  // Round 4: "got a table", "worth the wait", "no queue" say they got in.
+  const gotIn = new RegExp(GOT_IN.source, 'i').test(whole);
+  const scrubbed = whole.replace(GOT_IN, ' ');
   const doubtful =
-    HEDGE.test(whole) ||
-    NEGATION.test(whole) ||
-    REPORTED.test(whole) ||
-    CLOSED.test(whole) ||
-    DID_NOT_GET_IN.test(whole) ||
-    OUT_OF_TRIP.test(whole);
+    HEDGE.test(scrubbed) ||
+    NEGATION.test(scrubbed) ||
+    REPORTED.test(scrubbed) ||
+    CLOSED.test(scrubbed) ||
+    DID_NOT_GET_IN.test(scrubbed) ||
+    (SOFT_DOUBT.test(scrubbed) && !gotIn) ||
+    MEDIATED.test(scrubbed) ||
+    OUT_OF_TRIP.test(scrubbed);
   const out: JournalFact[] = [];
   const taken: [number, number][] = [];
   for (const p of PATTERNS) {

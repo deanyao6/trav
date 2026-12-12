@@ -747,6 +747,29 @@ describe('T-234 r3: not getting in is not a visit', () => {
   });
 });
 
+describe('T-234 r4: leaving for a place is not having been there', () => {
+  it('"ok we left for Sintra, train at 9:40": next day Trav does not say they went', async () => {
+    const w = world();
+    await w.say('h_dad', 'ok we left for Sintra, train at 9:40', t(16, '09:00'));
+    await w.say('h_dean', 'we did the castle, then left for Alfama', t(16, '16:00'));
+    await w.say('h_dad', 'leaving for Belém now', t(16, '17:00'));
+    await w.say('h_dean', 'left to Cascais at 9', t(16, '08:00'));
+    const now = t(17, '10:00');
+    expect(visitedPlaces(w.stores.group, TRIP, { now }).map((v) => v.place)).toEqual(['Castle']);
+    const been = await w.say('h_dean', '@trav have we been to Sintra', now);
+    expect(texts(been)).toEqual(["you'd planned Sintra, not sure you went"]);
+    // An expense naming it the same day confirms it.
+    await w.say(
+      'h_dad',
+      '@trav I paid €40 for tickets at Sintra, split with everyone',
+      t(16, '11:00'),
+    );
+    expect(
+      visitedPlaces(w.stores.group, TRIP, { now: t(17, '10:05') }).map((v) => v.place),
+    ).toContain('Sintra');
+  });
+});
+
 describe('Morning After and Wrapped read the journal', () => {
   it('Morning After gets a "yesterday:" line with what the recap does not list', async () => {
     const w = world();
