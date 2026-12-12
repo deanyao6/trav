@@ -14,7 +14,7 @@ import { renderRecap } from '../render/recap.js';
 import { consentFor } from '../render/testkit.js';
 import { renderWrapped } from '../render/wrapped.js';
 import { myPositionText } from '../balances/ask.js';
-import { balancesFor, renderSettleUpFor, settleUpFor } from './ledger.js';
+import { balancesFor, getBalancesTool, renderSettleUpFor, settleUpFor } from './ledger.js';
 import type { TurnToolContext } from './shared.js';
 
 const G = BARCELONA.groupId;
@@ -618,7 +618,15 @@ describe('T-065: TCI family tab through the agent', () => {
     expect(b.needsGuardian?.dm).toEqual({
       to: 'mem_tci_mom',
       text: "quick one before i settle up: who's covering Lily's share?",
+      minors: ['mem_tci_lily'],
     });
+    // T-170 r3: the model's copy (the tool) never carries the question or who it's about.
+    const viaTool = await getBalancesTool.handler({}, ctx);
+    expect(viaTool.needsGuardian).toEqual({
+      minors: [],
+      askMemberIds: b.needsGuardian?.askMemberIds,
+    });
+    expect(JSON.stringify(viaTool)).not.toContain('Lily');
     const members = store.listByGroup(TG);
     const [group, ...rest] = renderSettleUpFor(ctx, 'final', tciRender(h, members));
     expect(group.to).toEqual({ kind: 'group' });

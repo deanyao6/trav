@@ -700,7 +700,12 @@ export interface GuardianAsk {
   /** What the group sees (the whole question, or a neutral line naming only the lead). */
   readonly group: string;
   /** T-170 r2: the question itself, in one lead's DM, for a self-attested minor. */
-  readonly dm?: { readonly to: MemberId; readonly text: string };
+  readonly dm?: {
+    readonly to: MemberId;
+    readonly text: string;
+    /** T-170 r3: who the question is about (the once-per-trip record and the answer). */
+    readonly minors: readonly MemberId[];
+  };
 }
 
 /**
@@ -739,6 +744,7 @@ export function guardianAsk(
     group: guardianDmSentText(nameOf(members, lead)),
     dm: {
       to: lead,
+      minors,
       text: `quick one before i settle up: who's covering ${kids}'s ${minors.length === 1 ? 'share' : 'shares'}?`,
     },
   };
@@ -752,11 +758,28 @@ export function guardianDmSentText(leadName: string): string {
 /** No adult to ask: the group hears only that it waits (no name, no reason). */
 export const GUARDIAN_PRIVATE_NO_LEAD_TEXT = "can't settle up yet, one share still needs sorting";
 
+/**
+ * T-170 r3: who a guardian DM draft asks and about whom. The agent's send path
+ * reads it (`guardianDmOf`) to send the DM at most once per minor per trip and
+ * to say "i sent" only when it went out. Keyed by the draft object itself.
+ */
+export interface GuardianDmMeta {
+  readonly lead: MemberId;
+  readonly minors: readonly MemberId[];
+}
+const GUARDIAN_DMS = new WeakMap<object, GuardianDmMeta>();
+
+/** The guardian-question metadata of a draft built by `guardianDmMessages`, if it is one. */
+export function guardianDmOf(draft: object): GuardianDmMeta | undefined {
+  return GUARDIAN_DMS.get(draft);
+}
+
 /** The guardian DM as an outbound message (none when the question stays in the group). */
 export function guardianDmMessages(rctx: RenderContext, ask: GuardianAsk): OutboundMessage[] {
-  return ask.dm === undefined
-    ? []
-    : [textMessage(rctx, { kind: 'member', memberId: ask.dm.to }, [ask.dm.text])];
+  if (ask.dm === undefined) return [];
+  const msg = textMessage(rctx, { kind: 'member', memberId: ask.dm.to }, [ask.dm.text]);
+  GUARDIAN_DMS.set(msg, { lead: ask.dm.to, minors: ask.dm.minors });
+  return [msg];
 }
 
 function andList(names: readonly string[]): string {
@@ -996,5 +1019,11 @@ export const getBalancesTool: ToolDefinition<GetBalancesInput, BalancesResult> =
     const view = optEnum(asRecord(raw), 'view', GET_BALANCES_VIEWS);
     return view === undefined ? {} : { view };
   },
-  handler: async (_input, ctx) => balancesFor(ctx),
+  handler: async (_input, ctx) => {
+    const b = balancesFor(ctx);
+    // T-170 r3 (D-055): a self-attested minor's question is the lead's DM; the
+    // model sees only the neutral group line, never who or why.
+    if (b.needsGuardian?.dm === undefined) return b;
+    return { ...b, needsGuardian: { minors: [], askMemberIds: b.needsGuardian.askMemberIds } };
+  },
 };

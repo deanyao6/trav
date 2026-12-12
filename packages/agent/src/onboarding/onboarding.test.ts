@@ -616,7 +616,7 @@ describe('T-170 r2 #1: a member of one Trav group being set up in another', () =
     expect(after.note.startsWith('onboarding')).toBe(false);
   });
 
-  it('two open setups: the latest setup DM wins', async () => {
+  it('two open setups: a name both could take gets "which chat?" (r3: never a guess), then goes where they say', async () => {
     const h = onboardingHarness();
     const s = h.runtime.stores.group;
     const other: Group = {
@@ -653,7 +653,10 @@ describe('T-170 r2 #1: a member of one Trav group being set up in another', () =
     await alreadyInChat(h, PHONE);
     await h.say(PHONE, 'hey all');
     const here = member(h, PHONE)!;
-    const t = await h.dm(PHONE, 'Sam');
+    const which = await h.dm(PHONE, 'Sam');
+    expect(which.note).toBe('route:which_group');
+    expect(readSetup(h.runtime.stores, here)?.step).toBe('name');
+    const t = await h.dm(PHONE, 'barcelona');
     expect(t.note).toBe('onboarding:name_saved');
     expect(msgs(t)[0]!.to).toEqual({ kind: 'member', memberId: here.memberId });
     expect(readSetup(h.runtime.stores, older)?.step).toBe('name');
