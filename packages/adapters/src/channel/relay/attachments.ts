@@ -28,15 +28,17 @@
  *   ignored the width) comes back `unreadable: 'too_large'`. A server that
  *   refuses the parameter itself (400) is asked once for the original;
  * - a 404 or 5xx (or a dropped connection) is retried after about 1, 2, 4, 8
- *   and 12 s (27 s of waits), inside a 30 s per-file budget: on a real server
- *   the webhook for an incoming photo can arrive before Messages has finished
- *   the transfer or the HEIC conversion, which for an iPhone photo can take
- *   10 s or more. The core holds back only that photo's own chat meanwhile.
- *   An image that still can't be fetched comes back
+ *   and 12 s (27 s of waits), inside one 30 s per-file budget that also
+ *   bounds each try's fetch timeout and the 400 fallback (T-229 r4): on a
+ *   real server the webhook for an incoming photo can arrive before Messages
+ *   has finished the transfer or the HEIC conversion, which for an iPhone
+ *   photo can take 10 s or more. The core holds back that photo's own chat
+ *   for about 3 s only, then lets later messages go ahead and delivers the
+ *   photo when it settles. An image that still can't be fetched comes back
  *   `unreadable: 'unavailable'`, so Trav tells the poster in one line rather
  *   than silently reading the message as text only; the core leaves it
  *   unread, so a later `updated-message` carrying it is still read once
- *   (T-229 r3);
+ *   (T-229 r3), from at most two such reports (r4);
  * - saved as `bb-<time>-<random>.<ext>` (never the sender's file name), mode
  *   0600, written to a `.part` file and renamed so the reader never sees half
  *   a file; then old downloads are pruned (age and count caps). Only files
@@ -65,8 +67,8 @@ export const INBOUND_MEDIA_RETRY_DELAYS_MS: readonly number[] = [
   1_000, 2_000, 4_000, 8_000, 12_000,
 ];
 /**
- * The whole download of one file, every try and wait included. Only that
- * photo's own chat waits on it; a retry that would end past it is not made.
+ * The whole download of one file, every try, wait and fetch timeout included
+ * (the 400 fallback too). A retry that would start past it is not made.
  */
 export const INBOUND_MEDIA_BUDGET_MS = 30_000;
 /** Downloads kept in the attachments directory (oldest pruned first). */
@@ -277,16 +279,22 @@ export function createBlueBubblesInboundMedia(
   const sleep = options.sleep ?? realSleep;
   const mono = options.monotonicMs ?? ((): number => performance.now());
 
-  /** One file: tries at `width`, retrying what a later try may fix, inside the budget. */
-  async function fetchWithRetries(guid: string, width: number | undefined) {
-    const deadline = mono() + budgetMs;
-    let got = await options.get(downloadUrl(guid, width));
+  /**
+   * One file: tries at `width`, retrying what a later try may fix, all before
+   * `deadline` (T-229 r4: each try's own timeout is what is left of the
+   * budget, so a hanging server can't stretch it, and the 400 fallback shares it).
+   */
+  async function fetchWithRetries(guid: string, width: number | undefined, deadline: number) {
+    const tryOnce = () =>
+      options.get(downloadUrl(guid, width), { timeoutMs: Math.max(1, deadline - mono()) });
+    let got = await tryOnce();
     for (const wait of retryDelays) {
       if (got.ok || !worthRetrying(got.reason, got.status)) break;
       if (mono() + wait >= deadline) break;
       diag('attachment_retry', `${failureLabel(got.reason, got.status)}; in ${String(wait)}ms`);
       await sleep(wait);
-      got = await options.get(downloadUrl(guid, width));
+      if (mono() >= deadline) break;
+      got = await tryOnce();
     }
     return got;
   }
@@ -326,10 +334,12 @@ export function createBlueBubblesInboundMedia(
       diag('attachment_refused', `not_an_image ${a.kind}`);
       return undefined;
     }
-    let got = await fetchWithRetries(guid, INBOUND_MEDIA_RESIZE_WIDTH);
-    if (!got.ok && got.reason === 'http_status' && got.status === 400) {
-      // A server that refuses the resize parameter: the original, once.
-      got = await fetchWithRetries(guid, undefined);
+    // One budget for this file, every try, wait and fetch timeout included.
+    const deadline = mono() + budgetMs;
+    let got = await fetchWithRetries(guid, INBOUND_MEDIA_RESIZE_WIDTH, deadline);
+    if (!got.ok && got.reason === 'http_status' && got.status === 400 && mono() < deadline) {
+      // A server that refuses the resize parameter: the original, inside the same budget.
+      got = await fetchWithRetries(guid, undefined, deadline);
     }
     if (!got.ok && got.reason === 'too_large') {
       const head = got.head !== undefined ? sniffInboundImage(got.head) : undefined;
