@@ -43,6 +43,7 @@ import type {
 } from '@trav/core';
 import {
   formatClockTime,
+  formatDate,
   formatMoney,
   ledger,
   localDate,
@@ -55,6 +56,7 @@ import { familyPotFor } from '../balances/pot.js';
 import { sanitizeInline } from '../context/groupContext.js';
 import { potSoFar } from '../render/expenseConfirm.js';
 import { commandText } from '../settings/parse.js';
+import { normalizeDecimal } from './expenseText.js';
 
 interface AmountFields {
   readonly amount: string;
@@ -83,7 +85,7 @@ const WORD: Readonly<Record<string, string>> = {
 };
 
 /** "€40", "40€", "40 euros", "$12.50", "40". Groups: symbol, number, word. */
-const AMT = String.raw`([€$£])?\s?(\d{1,6}(?:[.,]\d{1,2})?)\s?(€|eur|euros?|usd|dollars|gbp|pounds)?`;
+const AMT = String.raw`([€$£])?\s?(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d{1,6}(?:[.,]\d{1,2})?)\s?(€|eur|euros?|usd|dollars|gbp|pounds)?`;
 /** The thing: a few words, no amounts. */
 const SUBJ = String.raw`((?:[a-z][a-z'&-]*)(?:\s+[a-z][a-z'&-]*){0,4})`;
 const THE = String.raw`(?:(?:the|our|my|that|this)\s+)?`;
@@ -100,7 +102,9 @@ function amountOf(
   if (num === undefined) return undefined;
   const currency =
     sym !== undefined ? SYMBOL[sym] : word !== undefined ? WORD[word.toLowerCase()] : undefined;
-  return { amount: num.replace(',', '.'), ...(currency !== undefined ? { currency } : {}) };
+  const amount = normalizeDecimal(num);
+  if (amount === undefined) return undefined;
+  return { amount, ...(currency !== undefined ? { currency } : {}) };
 }
 
 const NOT_A_THING = new Set([
@@ -345,25 +349,49 @@ function tripDay(iso: IsoDateTime, tz: string): string {
 
 /** How long a "which one?" or "change or new?" question stays answerable. */
 export const CORRECTION_QUESTION_TTL_MS = 15 * 60 * 1000;
+/** An unaddressed, unquoted answer counts only right after the question (r5 #1). */
+export const CORRECTION_NEXT_MESSAGE_MS = 2 * 60 * 1000;
+/** The same message twice from the same person inside this is a double-send (r5 #2). */
+export const DOUBLE_SEND_MS = 60 * 1000;
 
-type Pending =
-  | {
-      readonly kind: 'which';
-      readonly intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>;
-      readonly expenseIds: readonly string[];
-      readonly askedAt: IsoDateTime;
-      readonly messageId: string;
-    }
-  | {
-      readonly kind: 'change_or_new';
-      readonly intent: Extract<CorrectionIntent, { kind: 'maybe' }>;
-      readonly expenseId: string;
-      readonly askedAt: IsoDateTime;
-      readonly messageId: string;
-      /** The original message, to log as new on "new". */
-      readonly text: string;
-      readonly at: IsoDateTime;
-    };
+/** What a "new one" answer logs: the original message, through the expense flow. */
+interface LogLater {
+  readonly text: string;
+  readonly messageId: string;
+  readonly at: IsoDateTime;
+}
+
+interface Asked {
+  readonly askedAt: IsoDateTime;
+  /** Trav's question line: a quote-reply to it is always an answer. */
+  readonly questionId: string;
+  /** The group's message count when it was asked (see `note`). */
+  readonly askSeq: number;
+}
+
+type Pending = Asked &
+  (
+    | {
+        readonly kind: 'which';
+        readonly intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>;
+        readonly expenseIds: readonly string[];
+        /** Set when "a new one" is also an answer ("change one of these, or a new one?"). */
+        readonly orNew?: LogLater;
+        /** Already asked again once after an answer that fit two. */
+        readonly again?: boolean;
+      }
+    | {
+        readonly kind: 'change_or_new';
+        readonly intent: Extract<CorrectionIntent, { kind: 'maybe' }>;
+        readonly expenseId: string;
+        readonly orNew: LogLater;
+      }
+    | {
+        /** "another one?" / "log that twice?": yes logs, no does nothing. */
+        readonly kind: 'another';
+        readonly orNew: LogLater;
+      }
+  );
 
 export interface CorrectionContext {
   readonly stores: Stores;
@@ -387,6 +415,14 @@ export interface CorrectionInput extends CorrectionContext {
   readonly text?: string;
 }
 
+/** How the possible answer reached Trav (r5 #1). */
+export interface AnswerVia {
+  /** "@trav yes", "trav, the first one". */
+  readonly addressed: boolean;
+  /** The message it quote-replies, if any. */
+  readonly replyToMessageId?: string;
+}
+
 export type CorrectionOutcome =
   | { readonly kind: 'say'; readonly text: string; readonly note: string }
   /** "new": log the original message as a new expense (the loop's expense flow). */
@@ -400,10 +436,16 @@ export type CorrectionOutcome =
 
 const say = (text: string, note: string): CorrectionOutcome => ({ kind: 'say', text, note });
 
+export const CORRECTION_STILL_TWO_TEXT = "still can't tell which, so i left them as they are";
+export const CORRECTION_NOTHING_ADDED_TEXT = 'ok, nothing added';
+export const DOUBLE_SEND_TEXT = 'log that twice?';
+
 const CHANGE =
-  /^(?:change(?: it)?|yes|yep|yeah|yup|y|edit(?: it)?|fix it|the same(?: one)?|same(?: one)?|that one)[.!]*$/;
-const NEW =
-  /^(?:new|a new one|new one|no|nope|another(?: one)?|a separate one|separate|add it)[.!]*$/;
+  /^(?:change(?: it)?|yes|yep|yeah|yup|y|edit(?: it)?|fix it|the same(?: one)?|same(?: one)?|that one)$/;
+/** "no" is not here: to "change it, or a new one?" it could mean either (r5 #1). */
+const NEW = /^(?:new|a new one|new one|another(?: one)?|a separate one|separate|add it)$/;
+const YES = /^(?:yes|yep|yeah|yup|y|sure|ok|okay|log it|add it|another(?: one)?|twice)$/;
+const NO = /^(?:no|nope|nah|n|don't|dont|no thanks|just the one|once)$/;
 const ORDINAL: Readonly<Record<string, number>> = {
   '1': 0,
   first: 0,
@@ -423,17 +465,47 @@ const ORDINAL: Readonly<Record<string, number>> = {
 };
 
 export interface CorrectionFlow {
+  /**
+   * Every group message passes here first, from anyone (r5 #1): an
+   * unaddressed answer counts only as the asker's very next message.
+   */
+  note(groupId: string): void;
   /** An open question to this member in this group. */
   awaiting(groupId: string, memberId: MemberId, now: IsoDateTime): boolean;
-  /** The answer to an open question, or undefined (not an answer: the turn carries on). */
-  answer(ctx: CorrectionContext, text: string): CorrectionOutcome | undefined;
+  /**
+   * The answer to an open question, or undefined (not an answer: the turn
+   * carries on and the question stays open until it expires).
+   */
+  answer(ctx: CorrectionContext, text: string, via: AnswerVia): CorrectionOutcome | undefined;
   /** A fresh correction. Undefined: not for this flow. */
   apply(input: CorrectionInput): CorrectionOutcome | undefined;
+  /**
+   * The same expense message again from the same person within a minute,
+   * after the first one logged: "log that twice?" (r5 #2). Undefined otherwise.
+   */
+  doubleSend(ctx: CorrectionContext, text: string): CorrectionOutcome | undefined;
+}
+
+/** "taxi €40 on Dean, 6pm", with the weekday when the list spans trip days. */
+function describeAll(list: readonly Expense[], members: readonly Member[], tz: string): string[] {
+  const days = new Set(list.map((e) => tripDay(e.occurredAt, tz)));
+  return list.map((e) =>
+    days.size > 1
+      ? `${label(e)} ${formatMoney(e.amount)} on ${payerName(members, e.paidBy[0]?.memberId)}, ${formatDate(e.occurredAt, tz).split(' ')[0]!} ${formatClockTime(e.occurredAt, tz)}`
+      : describe(e, members, tz),
+  );
+}
+
+function sameText(a: string): string {
+  return commandText(a).replace(/\s+/g, ' ').trim();
 }
 
 export function createCorrectionFlow(): CorrectionFlow {
   const pending = new Map<string, Pending>();
+  const seqs = new Map<string, number>();
+  const lastSaid = new Map<string, { text: string; messageId: string; at: IsoDateTime }>();
   const key = (g: string, m: MemberId): string => `${g}|${m}`;
+  const seqOf = (g: string): number => seqs.get(g) ?? 0;
   const open = (g: string, m: MemberId, now: IsoDateTime): Pending | undefined => {
     const p = pending.get(key(g, m));
     if (p === undefined) return undefined;
@@ -443,22 +515,34 @@ export function createCorrectionFlow(): CorrectionFlow {
     }
     return p;
   };
+  const asked = (ctx: CorrectionContext): Asked => ({
+    askedAt: ctx.now,
+    questionId: ctx.replyId,
+    askSeq: seqOf(ctx.trip.groupId),
+  });
+  const later = (ctx: CorrectionContext, text: string): LogLater => ({
+    text,
+    messageId: ctx.messageId,
+    at: ctx.now,
+  });
 
   function ask(
     ctx: CorrectionContext,
     intent: Extract<Pending, { kind: 'which' }>['intent'],
     list: readonly Expense[],
+    extra: { orNew?: LogLater; again?: boolean } = {},
   ): CorrectionOutcome {
     const shown = list.slice(0, 6);
     pending.set(key(ctx.trip.groupId, ctx.me.memberId), {
       kind: 'which',
       intent,
       expenseIds: shown.map((e) => e.expenseId),
-      askedAt: ctx.now,
-      messageId: ctx.messageId,
+      ...asked(ctx),
+      ...(extra.orNew !== undefined ? { orNew: extra.orNew } : {}),
+      ...(extra.again === true ? { again: true } : {}),
     });
-    const items = shown.map((e) => describe(e, ctx.members, ctx.trip.timeZone));
-    if (shown.length === 1) {
+    const items = describeAll(shown, ctx.members, ctx.trip.timeZone);
+    if (shown.length === 1 && extra.orNew === undefined) {
       // One near match (a word inside a longer name): confirm it, never act on a guess.
       const verb = intent.kind === 'delete' ? 'take off' : 'change';
       return say(
@@ -468,12 +552,17 @@ export function createCorrectionFlow(): CorrectionFlow {
     }
     const what = label(shown[0]!);
     const same = shown.every((e) => label(e) === what);
-    const head = same ? `which ${what}?` : 'which one?';
+    const head =
+      extra.orNew !== undefined
+        ? 'change one of these, or a new one?'
+        : same
+          ? `which ${what}?`
+          : 'which one?';
     return say(
       shown.length <= 3
         ? `${head} ${items.join(' · ')}`
         : `${head}\n${items.map((s, i) => `${String(i + 1)}. ${s}`).join('\n')}`,
-      'correction:which_list',
+      extra.orNew !== undefined ? 'correction:pick_or_new' : 'correction:which_list',
     );
   }
 
@@ -485,55 +574,108 @@ export function createCorrectionFlow(): CorrectionFlow {
     return applyTo(ctx, intent, target);
   }
 
+  const logNew = (l: LogLater): CorrectionOutcome => ({
+    kind: 'log_new',
+    text: l.text,
+    messageId: l.messageId,
+    at: l.at,
+    note: 'correction:log_new',
+  });
+
+  /** Which candidates an answer points at (r4 #2, r5 #6). */
+  function matches(ctx: CorrectionContext, candidates: readonly Expense[], t: string): Expense[] {
+    const tz = ctx.trip.timeZone;
+    const today = tripDay(ctx.now, tz);
+    const yesterday = tripDay(new Date(parseIso(ctx.now) - 86_400_000).toISOString(), tz);
+    const clock = (s: string): string => s.toLowerCase().replace(/[\s:.']/g, '');
+    const bare = (s: string): string => clock(s).replace(/(?:am|pm)$/, '');
+    const tt = t
+      .replace(/^(?:the |on |it's |its )/, '')
+      .replace(/(?:'s| one)+$/, '')
+      .trim();
+    const payerOf = (e: Expense): MemberId | undefined => e.paidBy[0]?.memberId;
+    return candidates.filter((e) => {
+      const payer = payerName(ctx.members, payerOf(e)).toLowerCase();
+      const time = clock(formatClockTime(e.occurredAt, tz));
+      if (tt === 'mine' || tt === 'my') return payerOf(e) === ctx.me.memberId;
+      if (tt === 'yours' || tt === 'your' || tt === 'theirs' || tt === 'not mine')
+        return payerOf(e) !== ctx.me.memberId;
+      if (tt === 'today' || tt === "today's") return tripDay(e.occurredAt, tz) === today;
+      if (tt === 'yesterday' || tt === "yesterday's")
+        return tripDay(e.occurredAt, tz) === yesterday;
+      if (/^\d{1,2}(?::\d{2})?\s*(?:am|pm)?$/.test(tt)) {
+        const said = clock(tt);
+        return /(?:am|pm)$/.test(said) ? said === time : bare(said) === bare(time);
+      }
+      return tt === payer || (tt.length >= 3 && label(e) !== tt && words(label(e)).includes(tt));
+    });
+  }
+
   return {
+    note(groupId) {
+      seqs.set(groupId, seqOf(groupId) + 1);
+    },
+
     awaiting(groupId, memberId, now) {
       return open(groupId, memberId, now) !== undefined;
     },
 
-    answer(ctx, text) {
-      const p = open(ctx.trip.groupId, ctx.me.memberId, ctx.now);
+    answer(ctx, text, via) {
+      const g = ctx.trip.groupId;
+      const p = open(g, ctx.me.memberId, ctx.now);
       if (p === undefined) return undefined;
+      // r5 #1: a quote-reply to the question, a message to Trav, or the asker's
+      // very next message in the chat (nobody else in between) within 2 minutes.
+      const quoted = via.replyToMessageId !== undefined && via.replyToMessageId === p.questionId;
+      const next =
+        via.replyToMessageId === undefined &&
+        seqOf(g) === p.askSeq + 1 &&
+        parseIso(ctx.now) - parseIso(p.askedAt) <= CORRECTION_NEXT_MESSAGE_MS;
+      if (!quoted && !via.addressed && !next) return undefined;
       const t = commandText(text)
         .replace(/[.!?]+$/, '')
         .trim();
       if (t.length === 0 || t.length > 40) return undefined;
+      const done = (): void => {
+        pending.delete(key(g, ctx.me.memberId));
+      };
       const logged = loggedOf(ctx.stores, ctx.trip);
-      if (p.kind === 'change_or_new') {
-        if (CHANGE.test(t)) {
-          pending.delete(key(ctx.trip.groupId, ctx.me.memberId));
-          const target = logged.find((e) => e.expenseId === p.expenseId);
-          if (target === undefined) return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:gone');
-          return run(
-            ctx,
-            {
-              kind: 'amount',
-              amount: p.intent.amount,
-              ...(p.intent.currency !== undefined ? { currency: p.intent.currency } : {}),
-              subject: p.intent.subject,
-            },
-            target,
-          );
+      if (p.kind === 'another') {
+        if (YES.test(t)) {
+          done();
+          return logNew(p.orNew);
         }
-        if (NEW.test(t)) {
-          pending.delete(key(ctx.trip.groupId, ctx.me.memberId));
-          return {
-            kind: 'log_new',
-            text: p.text,
-            messageId: p.messageId,
-            at: p.at,
-            note: 'correction:log_new',
-          };
+        if (NO.test(t)) {
+          done();
+          return say(CORRECTION_NOTHING_ADDED_TEXT, 'correction:not_added');
         }
         return undefined;
+      }
+      if (p.kind === 'change_or_new') {
+        if (CHANGE.test(t)) {
+          done();
+          const target = logged.find((e) => e.expenseId === p.expenseId);
+          if (target === undefined) return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:gone');
+          return run(ctx, amountIntent(p.intent), target);
+        }
+        if (NEW.test(t)) {
+          done();
+          return logNew(p.orNew);
+        }
+        return undefined;
+      }
+      if (p.orNew !== undefined && NEW.test(t)) {
+        done();
+        return logNew(p.orNew);
       }
       const candidates = p.expenseIds
         .map((id) => logged.find((e) => e.expenseId === id))
         .filter((e): e is Expense => e !== undefined);
       const choose = (e: Expense): CorrectionOutcome => {
-        pending.delete(key(ctx.trip.groupId, ctx.me.memberId));
+        done();
         return run(ctx, p.intent, e);
       };
-      if (p.expenseIds.length === 1 && CHANGE.test(t)) {
+      if (p.expenseIds.length === 1 && p.orNew === undefined && CHANGE.test(t)) {
         const only = candidates[0];
         return only === undefined ? undefined : choose(only);
       }
@@ -545,22 +687,38 @@ export function createCorrectionFlow(): CorrectionFlow {
             : candidates.find((c) => c.expenseId === p.expenseIds[ord]);
         return e === undefined ? undefined : choose(e);
       }
-      const tz = ctx.trip.timeZone;
-      const norm = (s: string): string => s.toLowerCase().replace(/[\s:.']/g, '');
-      const hits = candidates.filter((e) => {
-        const payer = payerName(ctx.members, e.paidBy[0]?.memberId).toLowerCase();
-        const time = norm(formatClockTime(e.occurredAt, tz));
-        const tt = t
-          .replace(/^(?:the |on )/, '')
-          .replace(/(?:'s| one)+$/, '')
-          .trim();
-        return (
-          tt === payer ||
-          norm(tt) === time ||
-          (tt.length >= 3 && label(e) !== tt && words(label(e)).includes(tt))
-        );
-      });
-      return hits.length === 1 ? choose(hits[0]!) : undefined;
+      const hits = matches(ctx, candidates, t);
+      if (hits.length === 1) return choose(hits[0]!);
+      if (hits.length > 1) {
+        // Still two: ask again once with just those, then drop it (r5 #6).
+        if (p.again === true) {
+          done();
+          return say(CORRECTION_STILL_TWO_TEXT, 'correction:still_two');
+        }
+        return ask(ctx, p.intent, hits, {
+          ...(p.orNew !== undefined ? { orNew: p.orNew } : {}),
+          again: true,
+        });
+      }
+      return undefined;
+    },
+
+    doubleSend(ctx, text) {
+      const k = key(ctx.trip.groupId, ctx.me.memberId);
+      const prev = lastSaid.get(k);
+      const said = sameText(text);
+      lastSaid.set(k, { text: said, messageId: ctx.messageId, at: ctx.now });
+      if (prev === undefined || prev.text !== said || said.length === 0) return undefined;
+      if (parseIso(ctx.now) - parseIso(prev.at) > DOUBLE_SEND_MS) return undefined;
+      if (!ledger.isFamilyPot(ctx.trip) || safety.isMinor(ctx.me, ctx.now)) return undefined;
+      const fromIt = loggedOf(ctx.stores, ctx.trip).some(
+        (e) =>
+          e.sourceRef.kind === 'message' &&
+          (e.sourceRef.id === prev.messageId || e.sourceRef.id.startsWith(`${prev.messageId}#`)),
+      );
+      if (!fromIt) return undefined;
+      pending.set(k, { kind: 'another', orNew: later(ctx, text), ...asked(ctx) });
+      return say(DOUBLE_SEND_TEXT, 'correction:double_send');
     },
 
     apply(input) {
@@ -573,27 +731,41 @@ export function createCorrectionFlow(): CorrectionFlow {
       if (intent.kind === 'maybe') {
         // Only when that thing was logged this trip day: else a new expense, as before.
         const today = tripDay(now, trip.timeZone);
-        const same = logged.filter(
-          (e) => rank(e, intent.subject) === 2 && tripDay(e.occurredAt, trip.timeZone) === today,
+        const same = newestFirst(
+          logged.filter(
+            (e) => rank(e, intent.subject) === 2 && tripDay(e.occurredAt, trip.timeZone) === today,
+          ),
         );
-        if (same.length !== 1) return undefined;
-        const e = same[0]!;
+        if (same.length === 0) return undefined;
+        if (intent.currency !== undefined && intent.currency !== trip.currency) return undefined;
         let to: Money;
         try {
           to = parseDecimal(intent.amount, trip.currency);
         } catch {
           return undefined;
         }
-        if (intent.currency !== undefined && intent.currency !== trip.currency) return undefined;
-        if (to.amountMinor === e.amount.amountMinor) return undefined;
+        const orNew = later(input, input.text ?? '');
+        // Two or more of that name today: which one, or a new one (r5 #2).
+        if (same.length > 1) return ask(input, amountIntent(intent), same, { orNew });
+        const e = same[0]!;
+        if (to.amountMinor === e.amount.amountMinor) {
+          // The same thing at the same price today: a second one, or a repeat? (r5 #2)
+          pending.set(key(trip.groupId, me.memberId), {
+            kind: 'another',
+            orNew,
+            ...asked(input),
+          });
+          return say(
+            `already have a ${formatMoney(e.amount)} ${label(e)} on ${payerName(input.members, e.paidBy[0]?.memberId)} from ${formatClockTime(e.occurredAt, trip.timeZone)}. another one?`,
+            'correction:another',
+          );
+        }
         pending.set(key(trip.groupId, me.memberId), {
           kind: 'change_or_new',
           intent,
           expenseId: e.expenseId,
-          askedAt: now,
-          messageId: input.messageId,
-          text: input.text ?? '',
-          at: now,
+          orNew,
+          ...asked(input),
         });
         return say(
           `change the ${formatMoney(e.amount)} ${label(e)} to ${formatMoney(to)}, or a new one?`,
@@ -621,6 +793,17 @@ export function createCorrectionFlow(): CorrectionFlow {
       if (picked.kind === 'many') return ask(input, intent, picked.expenses);
       return run(input, intent, picked.expense);
     },
+  };
+}
+
+function amountIntent(
+  i: Extract<CorrectionIntent, { kind: 'maybe' }>,
+): Extract<CorrectionIntent, { kind: 'amount' }> {
+  return {
+    kind: 'amount',
+    amount: i.amount,
+    ...(i.currency !== undefined ? { currency: i.currency } : {}),
+    subject: i.subject,
   };
 }
 
@@ -801,6 +984,15 @@ export function latestCorrection(stores: Stores, groupId: string): AuditEvent | 
   const events = stores.group.audit.listByGroup(groupId, { types: [...LEDGER_CHANGES] });
   const last = events.at(-1);
   return last !== undefined && isCorrection(last) && !reverted(events, last.id) ? last : undefined;
+}
+
+export const NOTHING_MORE_TO_UNDO_TEXT =
+  'nothing more to undo. reply undo on a logged line to take that one off';
+
+/** The group's latest ledger change put a correction back (r5 #5). */
+export function latestIsRevert(stores: Stores, groupId: string): boolean {
+  const last = stores.group.audit.listByGroup(groupId, { types: [...LEDGER_CHANGES] }).at(-1);
+  return last !== undefined && typeof last.payload['revertOf'] === 'string';
 }
 
 /**

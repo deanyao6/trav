@@ -162,7 +162,7 @@ Fixing money on the family pot (all in the chat, no model needed):
 | Say | What happens |
 |---|---|
 | "@trav actually the taxi was €40" (or "sorry, …", "… actually"), "@trav change the taxi to €40", or reply "€40" / "make that €40" to Trav's "logged:" line | The taxi is edited, not logged twice: "fixed: taxi €45 → €40 · €40 of €1,500 so far". With two taxis Trav asks "which taxi?" with the amount, payer and time of each; answer "Dad's", "the first" or the time |
-| "@trav taxi was €40" with no "actually", when a taxi is already on today's tab | One question: "change the €45 taxi to €40, or a new one?". Answer "change" or "new" |
+| "@trav taxi was €40" with no "actually", when a taxi is already on today's tab | One question: "change the €45 taxi to €40, or a new one?". Answer "change" or "new" as your very next message, or reply to the question, or "@trav change" later. A "yes" or "no" meant for someone else in the chat changes nothing. The same taxi at the same price asks "another one?" instead |
 | "@trav make that €40" not as a reply | Trav asks which one; nothing changes |
 | "@trav got a €20 refund for the dinner" | The dinner goes down by €20: "refund: dinner €84 → €64 · …" |
 | "@trav undo" right after a "logged:" line, or 👎 on it | That expense comes off |

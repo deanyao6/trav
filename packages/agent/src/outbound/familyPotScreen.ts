@@ -17,7 +17,7 @@
 const AMOUNT = String.raw`(?:[€$£]\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:€|eur\b|euros?\b|usd\b|dollars?\b|gbp\b|pounds?\b))`;
 const PRONOUN = String.raw`(?:you|me|him|her|them|us)\b`;
 const OWE = String.raw`\b(?:owes?|owed|owing)\b`;
-const PER = String.raw`(?:each|a head|per head|per person|apiece)\b`;
+const PER = String.raw`(?:each|a head|per head|per person|a person|apiece)\b`;
 
 /**
  * Debt framing, given the members' names. "owe" counts only with money or a
@@ -32,16 +32,25 @@ function debtPatterns(names: readonly string[]): RegExp[] {
   const person = escaped.length > 0 ? `(?:${PRONOUN}|(?:${escaped.join('|')})\\b)` : PRONOUN;
   return [
     new RegExp(`${OWE}\\s+${person}`, 'iu'),
-    new RegExp(`${OWE}\\s+(?:\\w+\\s+){0,3}?${AMOUNT}`, 'iu'),
+    // "owes €20", "Dad owes 20", "owes him like 20"
+    new RegExp(`${OWE}\\s+(?:\\w+\\s+){0,3}?(?:[€$£]\\s?)?\\d`, 'iu'),
+    // "€20 owed to Dad", "owed: Dad €12 to Dean"
+    new RegExp(`${OWE}\\s+to\\s+${person}`, 'iu'),
+    /\b(?:owes?|owed|owing)\s*:/iu,
     /\biou\b/iu,
     /\b(?:pay|pays|paid|paying) (?:\w+ )?back\b/iu,
     /\byour share\b/iu,
+    // "Dad should send Dean €40", "Dean should pay Dad €20", "pay Dean €20 back later"
+    new RegExp(
+      `\\b(?:send|sends|pay|pays|give|gives|transfer|transfers|venmo|zelle|repay|repays)\\s+${person}\\s+(?:\\w+\\s+)?${AMOUNT}`,
+      'iu',
+    ),
     // "Dean → Dad €20", "Dean -> Dad: €20"
     new RegExp(`[\\p{L}'-]+\\s*(?:→|->)\\s*[\\p{L}'-]+\\s*:?\\s*${AMOUNT}`, 'iu'),
-    // "€47 each", "that's €12 a head", "€30 per person for you two". A price
-    // quote ("tickets are $45 each", "from €9 per person") is not a share.
+    // "€47 each", "that's €12 a head", "it's €48 a person". A price quote
+    // ("tickets are $45 each", "from €9 per person") is not a share.
     new RegExp(
-      `(?:^\\s*|[·\\n]\\s*|\\b(?:that'?s|that is|which is|so|so it'?s|comes? to|came to|works? out (?:to|at)|making it|split)\\s+|=\\s*)${AMOUNT}\\s*${PER}`,
+      `(?:^\\s*|[·\\n]\\s*|[.!?]\\s+|\\b(?:that'?s|that is|which is|it'?s|it is|so|so it'?s|comes? to|came to|works? out (?:to|at)|making it|split|would be|that'?d be)\\s+|=\\s*)${AMOUNT}\\s*${PER}`,
       'iu',
     ),
     // "dinner €94, €47 each": a total then a share ("kayak, $40 each" is a price)
@@ -50,13 +59,19 @@ function debtPatterns(names: readonly string[]): RegExp[] {
       `${AMOUNT}\\s*${PER}\\s+(?:for|between|from)\\s+(?:the\\s+)?(?:\\w+\\s+)?(?:of\\s+)?(?:you|us|both)\\b`,
       'iu',
     ),
+    // "half each would be €48.25", "each is €47"
+    new RegExp(
+      `\\b(?:half each|half|each|apiece|per person|a head|a person)\\s+(?:would be|is|comes? to|works? out (?:to|at)|=)\\s*${AMOUNT}`,
+      'iu',
+    ),
+    /\bhalf each\b/iu,
     /\b(?:you|we) (?:each|both) (?:pay|paid|put in|chip in)\b/iu,
   ];
 }
 
 /** Saying nobody owes anything is the point of the pot ("you don't owe anything"): kept. */
 const NO_DEBT =
-  /\b(?:(?:don'?t|doesn'?t|do not|does not|nobody|no one|never)\s+owes?|owes?\s+(?:nothing|anything|nobody|no one))\b/i;
+  /\b(?:(?:don'?t|doesn'?t|do not|does not|nobody|no one|never)\s+owes?(?:\s+(?:\w+\s+)?(?:anything|anyone|anybody|a thing))?|owes?\s+(?:\w+\s+)?(?:nothing|anything|nobody|no one))\b/giu;
 
 export const FAMILY_POT_DEBT_FALLBACK =
   'it\'s all one family pot here, nobody keeps score. "@trav balances" has the totals';
@@ -117,8 +132,13 @@ export function screenFamilyPotDebt(
   memberNames: readonly string[] = [],
 ): FamilyPotScreen {
   const patterns = debtPatterns(memberNames);
-  const isDebt = (s: string): boolean => patterns.some((p) => p.test(s)) && !NO_DEBT.test(s);
-  if (!isDebt(text)) return { text, dropped: 0 };
+  // r5 #3: "nobody owes anything" clears only its own words, per segment; the
+  // whole-text check only skips when no pattern matches anywhere.
+  const isDebt = (s: string): boolean => {
+    const rest = s.replace(NO_DEBT, ' ');
+    return patterns.some((p) => p.test(rest));
+  };
+  if (!patterns.some((p) => p.test(text))) return { text, dropped: 0 };
   let dropped = 0;
   const lines = text.split('\n').map((line) => {
     const kept = segments(line).filter((s) => {

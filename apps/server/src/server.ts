@@ -55,10 +55,11 @@ import {
 import type { ModelClient, ProviderRegistry, TravRuntime, TurnResult } from '@trav/agent';
 import { createTravRuntime, defaultAttachmentsDir, sendTurn } from '@trav/agent';
 import type { Clock, Group, IdGenerator, Member, OutboundMessage, Stores } from '@trav/core';
-import { createUlidIdGenerator } from '@trav/core';
+import { createUlidIdGenerator, ledger } from '@trav/core';
 import { createSqliteStores } from '@trav/core/storage';
 import {
   ALREADY_DELETED_TEXT,
+  DELETED_FAMILY_TEXT,
   DELETED_TEXT,
   NOTHING_TO_DELETE_TEXT,
   START_TEXT,
@@ -519,7 +520,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
         rows.length === 0
           ? NOTHING_TO_DELETE_TEXT
           : deleted > 0
-            ? DELETED_TEXT
+            ? deletedTextFor(group.groupId)
             : ALREADY_DELETED_TEXT,
       );
     }
@@ -527,6 +528,14 @@ export function createTravServer(options: TravServerOptions): TravServer {
     // setup DM), after the reply so it still reaches them. Next time they
     // speak in the group they're new again, as after leaving the chat.
     for (const m of rows) runtime.agent.removePendingNewcomer(m.memberId);
+  }
+
+  // T-226 r5 #8: one family pot has no "share" (the outbound screen would cut it).
+  function deletedTextFor(groupId: string): string {
+    const trip = stores.group.trips.current(groupId, clock.now());
+    return trip !== undefined && trip !== null && ledger.isFamilyPot(trip)
+      ? DELETED_FAMILY_TEXT
+      : DELETED_TEXT;
   }
 
   async function processInbound(raw: InboundEvent): Promise<void> {

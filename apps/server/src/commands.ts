@@ -73,6 +73,9 @@ export const STOP_GROUP_TEXT =
 export const START_TEXT = "you're back in. i'll text you again when there's something for you";
 export const DELETED_TEXT =
   'done, i deleted your private data. your share of the group tab stays so the balances still add up';
+/** T-226 r5 #8: the same on one family pot, worded so the debt screen keeps it whole. */
+export const DELETED_FAMILY_TEXT =
+  'done, i deleted your private data. what you paid stays on the family tab so the total still adds up';
 /**
  * r1 #3: nothing to delete (every count 0, a repeat or an empty partition):
  * no "done", no audit. Worded so it fits a first request too.

@@ -57,6 +57,40 @@ describe('screenFamilyPotDebt (T-226 r4 #1)', () => {
     expect(screen('fado at 9. €25 each for the two of you')).toBe('fado at 9.');
   });
 
+  it('r5 #3: "nobody owes anything" clears only its own sentence', () => {
+    expect(
+      screen("nobody owes anything here, it's one pot. Dad owes you €20 for the fado though."),
+    ).toBe("nobody owes anything here, it's one pot.");
+    expect(screen("you don't owe me anything. Dean → Dad €40 would even it out.")).toBe(
+      "you don't owe me anything.",
+    );
+    // one sentence with both: the debt part still drops it
+    expect(screen("you don't owe anything, but Dad owes you €20")).toBe(FAMILY_POT_DEBT_FALLBACK);
+  });
+
+  it('r5 #4: the reviewer leaks are cut; "owes Dad nothing" stays', () => {
+    for (const t of [
+      'Dad should send Dean €40',
+      'Dean should pay Dad €20.',
+      'Dad, you could pay Dean €20 back later.',
+      "it's €48 a person",
+      'half each would be €48.25',
+      '€20 owed to Dad.',
+      'owed: Dad €12 to Dean',
+      'Dad owes 20.',
+    ]) {
+      expect(screen(`fado at 9. ${t}`), t).toBe('fado at 9.');
+      expect(screen(t), t).toBe(FAMILY_POT_DEBT_FALLBACK);
+    }
+    expect(screen('dinner €94.50. €47.25 each.')).toBe('dinner €94.50.');
+    const ok = "Dean owes Dad nothing, it's all one pot.";
+    expect(screenFamilyPotDebt(ok, NAMES)).toEqual({ text: ok, dropped: 0 });
+    // every output number was in the input
+    for (const t of ['lunch €12.50 · Dad should pay Dean €6.25 · total €94.70']) {
+      expect(screen(t)).toBe('lunch €12.50 · total €94.70');
+    }
+  });
+
   it('a price quote "each" is not a share', () => {
     for (const t of [
       'jet ski rental, 1 hour is $85 each, riders 16 and up',
