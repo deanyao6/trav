@@ -12,7 +12,10 @@
  * set, never what they contain.
  */
 import type { OutboundMessage } from '@trav/core';
+import type { Attachment } from '../../interfaces/channel.js';
 import type { Clock } from '../../interfaces/common.js';
+import type { InboundMediaDiagnostic } from './attachments.js';
+import { INBOUND_MEDIA_MAX_BYTES, createBlueBubblesInboundMedia } from './attachments.js';
 import type { RelayChannel, RelayChannelOptions } from './core.js';
 import { RELAY_PART_TRIES, createRelayChannel } from './core.js';
 import { DEFAULT_RELAY_PORT } from './http.js';
@@ -162,6 +165,8 @@ type FetchLike = (
     headers: Record<string, string>;
     body?: string | FormData;
     signal?: AbortSignal;
+    /** Always `manual`: a 3xx comes back as a failed reply, never followed off the origin. */
+    redirect?: 'manual';
   },
 ) => Promise<{
   status: number;
@@ -225,6 +230,7 @@ export function createLiveRelayTransport(options: LiveTransportOptions): RelayTr
       headers: { ...request.headers },
       ...(payload !== undefined ? { body: payload } : {}),
       signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'manual',
     });
     const headers: Record<string, string> = {};
     res.headers.forEach((value, key) => {
@@ -240,6 +246,187 @@ export function createLiveRelayTransport(options: LiveTransportOptions): RelayTr
     const out: RelayHttpResponse = { status: res.status, headers, body };
     return out;
   };
+}
+
+// ------------------------------------------------- live downloads (T-229)
+
+export type LiveGetFailure =
+  'outside_origin' | 'redirect' | 'http_status' | 'too_large' | 'timeout' | 'network';
+
+/** A capped GET. Failures carry a reason label only: never the URL, a header or the body. */
+export type LiveGetResult =
+  | { readonly ok: true; readonly bytes: Buffer }
+  | {
+      readonly ok: false;
+      readonly reason: LiveGetFailure;
+      readonly status?: number;
+      /** `too_large`: the first bytes, so the caller can still tell what the file was. */
+      readonly head?: Buffer;
+    };
+
+export type LiveGet = (url: string) => Promise<LiveGetResult>;
+
+/** The part of `fetch` a download uses (a streamed body). */
+export type DownloadFetchLike = (
+  url: string,
+  init: {
+    method: 'GET';
+    headers: Record<string, string>;
+    signal: AbortSignal;
+    redirect: 'manual';
+  },
+) => Promise<{
+  status: number;
+  headers: { get(name: string): string | null };
+  body: ReadableStream<Uint8Array> | null;
+}>;
+
+export interface LiveGetOptions {
+  /** Every URL must be on this origin. */
+  readonly origin: string;
+  /** Bytes past this abort the download (`too_large`). */
+  readonly maxBytes: number;
+  /** Default `globalThis.fetch`. */
+  readonly fetch?: DownloadFetchLike;
+  /** Whole download, headers and body. Default `LIVE_GET_TIMEOUT_MS`. */
+  readonly timeoutMs?: number;
+  /** Also accept an `http:` origin on loopback (BlueBubbles on the same Mac). Default false. */
+  readonly allowLoopbackHttp?: boolean;
+}
+
+export const LIVE_GET_TIMEOUT_MS = 20_000;
+/** Bytes kept for `head` on a `too_large` failure (enough for any magic number). */
+const HEAD_BYTES = 64;
+
+/**
+ * The only code that downloads from a relay vendor (an inbound attachment on
+ * a self-hosted server, or a read-only status call). The same rules as
+ * `createLiveRelayTransport`: the one origin, `http` only on loopback, no
+ * redirects followed, a timeout; plus a byte cap enforced while the body
+ * streams in. It never throws: every failure is a reason label.
+ */
+export function createLiveGet(options: LiveGetOptions): LiveGet {
+  const origin = new URL(options.origin).origin;
+  const httpOk = options.allowLoopbackHttp === true && isLoopbackHttpOrigin(origin);
+  if (!origin.startsWith('https://') && !httpOk) {
+    throw new Error('live download requires an https origin');
+  }
+  const maxBytes = Math.max(1, Math.floor(options.maxBytes));
+  const timeoutMs = options.timeoutMs ?? LIVE_GET_TIMEOUT_MS;
+  const f = options.fetch ?? (globalThis.fetch as unknown as DownloadFetchLike);
+  return async (raw) => {
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      return { ok: false, reason: 'outside_origin' };
+    }
+    if (url.origin !== origin || url.username !== '' || url.password !== '') {
+      return { ok: false, reason: 'outside_origin' };
+    }
+    const controller = new AbortController();
+    let timedOut = false;
+    // Every await races this, so the timeout holds even if a body ignores the signal.
+    let expire: (e: Error) => void = () => undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      expire = reject;
+    });
+    expired.catch(() => undefined);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      expire(new Error('timeout'));
+    }, timeoutMs);
+    timer.unref?.();
+    const within = <T>(p: Promise<T>): Promise<T> => Promise.race([p, expired]);
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      const res = await within(
+        f(url.toString(), {
+          method: 'GET',
+          headers: {},
+          signal: controller.signal,
+          redirect: 'manual',
+        }),
+      );
+      if (res.status !== 200) {
+        void res.body?.cancel().catch(() => undefined);
+        const redirect = res.status === 0 || (res.status >= 300 && res.status < 400);
+        return { ok: false, reason: redirect ? 'redirect' : 'http_status', status: res.status };
+      }
+      const declared = Number(res.headers.get('content-length') ?? Number.NaN);
+      const declaredTooBig = Number.isFinite(declared) && declared > maxBytes;
+      reader = res.body?.getReader();
+      const chunks: Buffer[] = [];
+      let size = 0;
+      while (reader !== undefined) {
+        const { done, value } = await within(reader.read());
+        if (done) break;
+        const chunk = Buffer.from(value);
+        chunks.push(chunk);
+        size += chunk.length;
+        if (size > maxBytes || (declaredTooBig && size >= HEAD_BYTES)) {
+          void reader.cancel().catch(() => undefined);
+          controller.abort();
+          const head = Buffer.concat(chunks).subarray(0, HEAD_BYTES);
+          return { ok: false, reason: 'too_large', head };
+        }
+      }
+      if (declaredTooBig) {
+        return {
+          ok: false,
+          reason: 'too_large',
+          head: Buffer.concat(chunks).subarray(0, HEAD_BYTES),
+        };
+      }
+      return { ok: true, bytes: Buffer.concat(chunks, size) };
+    } catch {
+      // Not awaited: a body that ignores cancel must not hang the caller.
+      void reader?.cancel().catch(() => undefined);
+      controller.abort();
+      return { ok: false, reason: timedOut ? 'timeout' : 'network' };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+export interface InboundMediaFromEnvOptions {
+  readonly env: RelayEnv;
+  /** The receipt reader's `.trav/attachments/`. */
+  readonly dir: string;
+  /** The server's clock (`clock.nowMs`): download names and pruning. */
+  readonly now: () => number;
+  /** Only read on a live BlueBubbles line. Default `globalThis.fetch`. */
+  readonly fetch?: DownloadFetchLike;
+  readonly onDiagnostic?: (d: InboundMediaDiagnostic) => void;
+}
+
+/**
+ * `resolveInboundMedia` for a live BlueBubbles line (downloads into `dir`), or
+ * undefined for every other line: the mock relay and the paid vendors keep
+ * their own behaviour.
+ */
+export function createInboundMediaFromEnv(
+  options: InboundMediaFromEnvOptions,
+): ((attachment: Attachment) => Promise<Attachment | undefined>) | undefined {
+  const config = resolveRelayConfig(options.env);
+  if (!config.enabled || !config.live || config.vendor !== 'bluebubbles') return undefined;
+  if (config.serverUrl === undefined) return undefined;
+  const get = createLiveGet({
+    origin: config.serverUrl,
+    maxBytes: INBOUND_MEDIA_MAX_BYTES,
+    allowLoopbackHttp: true,
+    ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+  });
+  return createBlueBubblesInboundMedia({
+    serverUrl: config.serverUrl,
+    password: options.env['TRAV_RELAY_API_KEY']!.trim(),
+    dir: options.dir,
+    now: options.now,
+    get,
+    ...(options.onDiagnostic !== undefined ? { onDiagnostic: options.onDiagnostic } : {}),
+  });
 }
 
 export interface RelayFromEnvOptions extends Omit<

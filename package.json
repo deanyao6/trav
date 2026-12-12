@@ -19,6 +19,8 @@
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "demo:barcelona": "pnpm --filter @trav/simulator demo:barcelona",
     "relay:dev": "pnpm --filter @trav/simulator relay:dev",
+    "relay:record": "node --import tsx scripts/relay-record.ts",
+    "relay:check-capture": "node --import tsx scripts/relay-check-capture.ts",
     "server": "pnpm --filter @trav/server start",
     "server:demo": "pnpm --filter @trav/server demo",
     "sim": "pnpm --filter @trav/simulator sim",

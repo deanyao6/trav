@@ -30,6 +30,7 @@ import { createServer } from 'node:http';
 import type {
   ChannelAdapter,
   ChannelTimers,
+  DownloadFetchLike,
   InboundEvent,
   InboundMessage,
   MockRelay,
@@ -39,6 +40,7 @@ import type {
   RelayEnvConfig,
 } from '@trav/adapters';
 import {
+  createInboundMediaFromEnv,
   createMemoryMediaHost,
   createMockRelay,
   createRelayFromEnv,
@@ -50,7 +52,7 @@ import {
   withOutboundPacing,
 } from '@trav/adapters';
 import type { ModelClient, ProviderRegistry, TravRuntime, TurnResult } from '@trav/agent';
-import { createTravRuntime, sendTurn } from '@trav/agent';
+import { createTravRuntime, defaultAttachmentsDir, sendTurn } from '@trav/agent';
 import type { Clock, Group, IdGenerator, Member, OutboundMessage, Stores } from '@trav/core';
 import { createUlidIdGenerator } from '@trav/core';
 import { createSqliteStores } from '@trav/core/storage';
@@ -111,6 +113,9 @@ export interface TravServerOptions {
   readonly voice?: 'strict' | 'log';
   /** How long `close()` drains the pacing queue (default `CLOSE_DRAIN_MS`). */
   readonly closeDrainMs?: number;
+  /** T-229 test seams: where a live BlueBubbles line saves photos, and its download `fetch`. */
+  readonly attachmentsDir?: string;
+  readonly downloadFetch?: DownloadFetchLike;
 }
 
 export interface ServerHealth {
@@ -223,11 +228,22 @@ export function createTravServer(options: TravServerOptions): TravServer {
     chats: relayState.chats(),
     resolveContact: (handle, memberId) => relayState.resolveContact(handle, memberId),
     seen: stores.group.runtime.seenKeys('relay', RELAY_SEEN_CAP),
+    // Outbound images: a live BlueBubbles line uploads the bytes and never
+    // touches this host (T-229); the fake relay and the paid lines publish here.
     media: mock.media,
     ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
-    // The fake relay maps a member upload back to its file; a live line hands
-    // the agent the vendor URL, which the receipt reader never opens.
-    resolveInboundMedia: async (a) => mock.uploadedOriginal(a.uri) ?? a,
+    // T-229: a live BlueBubbles line downloads a member's photo into
+    // .trav/attachments/ for the receipt reader. The fake relay maps a member
+    // upload back to its file; a paid live line hands the agent the vendor
+    // URL, which the receipt reader never opens.
+    resolveInboundMedia:
+      createInboundMediaFromEnv({
+        env: relayEnv,
+        dir: options.attachmentsDir ?? defaultAttachmentsDir(),
+        now: () => clock.nowMs(),
+        ...(options.downloadFetch !== undefined ? { fetch: options.downloadFetch } : {}),
+        onDiagnostic: (d) => log.info('relay.diagnostic', { type: d.type, detail: d.detail }),
+      }) ?? (async (a) => mock.uploadedOriginal(a.uri) ?? a),
     // A send failure's detail is the vendor's own error text (live: not ours to
     // vouch for), so only its type is logged.
     onDiagnostic: (d) =>
