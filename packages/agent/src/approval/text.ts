@@ -42,6 +42,13 @@ export const BOOKINGS_OFF_CARD_TEXT =
 export const SUGGEST_OFF_TEXT =
   "i can't look up places, hours or prices from this chat yet, so no list from me. tell me what you pick and what it cost after, i'll split it";
 
+/**
+ * T-227 r2 #5: the offline "not sure" line with bookings off. It never asks
+ * for "the thing you want booked".
+ */
+export const OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT =
+  "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab";
+
 /** The auto-approve path could not hand the proposal to the approval handler; nothing was bought. */
 export const AUTO_APPROVE_FAILED_TEXT =
   "couldn't complete that one. no charge went through\n@ me again in a minute and i'll retry";

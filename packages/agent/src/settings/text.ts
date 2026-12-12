@@ -173,6 +173,11 @@ export const ADULTS_HAS_MINOR_TEXT = "can't mark that, someone here is under 18"
 export const LEAD_ONLY_TEXT = "that's a lead call. ask one of them";
 export const MINOR_SETTINGS_TEXT = "that's for the adults on the trip";
 export const CONFIRM_DECLINED_TEXT = 'ok, left it as is';
+/**
+ * T-227 r2 #1: a debounce-merged burst ("do" + "it", "yes" + "please") never
+ * confirms a settings change. The question stays open for one clear "yes".
+ */
+export const MERGED_CONFIRM_TEXT = 'nothing changed yet. send "yes" on its own to confirm';
 export const ALREADY_SET_TEXT = 'already set that way';
 export const NO_TRIP_TEXT = 'no trip running right now, so there is nothing to change that on';
 export const UNREADABLE_CAP_TEXT =

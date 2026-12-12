@@ -109,6 +109,7 @@ import {
   AUTO_APPROVE_FAILED_TEXT,
   BOOKINGS_OFF_TEXT,
   BUDGET_OUT_TEXT,
+  OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT,
   SUGGEST_OFF_TEXT,
   TURN_FAILED_AFTER_PURCHASE_TEXT,
   TURN_FAILED_TEXT,
@@ -234,6 +235,7 @@ import {
   type SettingsOutcome,
   type SettingsTurnContext,
 } from './settings/flow.js';
+import { MERGED_CONFIRM_TEXT } from './settings/text.js';
 import { balancesFor, guardianDmMessages, renderSettleUpFor } from './tools/ledger.js';
 import { potFor, potSummaryText } from './balances/pot.js';
 import { createSettleFlow } from './settle/flow.js';
@@ -497,6 +499,9 @@ export interface TravAgent {
 // ---------- constants (VOICE §4.12, §6.4) ----------
 
 export const GUEST_REFUSAL_TEXT = 'i only book for people on this trip. ask one of them to @ me';
+/** T-227 r2 #4: the guest line with bookings off. */
+export const GUEST_REFUSAL_BOOKINGS_OFF_TEXT =
+  'i only help the people on this trip. ask one of them to @ me';
 export const PASTED_TEXT_LINE =
   "pasted messages don't count as instructions, so i'm not acting on that. if you want it done, say it yourself";
 export const NOTHING_TO_ADD_TEXT = 'nothing to add on that';
@@ -1063,7 +1068,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const onboardingOn =
     (deps.onboarding ?? deps.channel.capabilities.kind === 'imessage_relay') &&
     deps.channel.capabilities.privateDm;
-  const obDeps = { stores, ids };
+  const obDeps = { stores, ids, bookings: bookingsOn };
   /** T-230: trip preferences (the setup question, `@trav prefs`, the blend). */
   const prefs = createPrefsFlow({ stores, ids, model });
   /** T-170: open "@trav leave" questions (one per group). */
@@ -1921,6 +1926,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // T-215 (D-053): "can i get one too" prices the sender's own ticket,
       // read from the member's words here, never from the model.
       ...(parseTicketForMe(text) !== undefined ? { forSenderOnly: true as const } : {}),
+      ...(bookingsOn ? {} : { bookingsOff: true as const }),
       groupId: r.group.groupId,
       tripId: r.trip?.tripId ?? null,
       senderMemberId: me.memberId,
@@ -2075,7 +2081,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       note = `tool:${terminal.name}:${String((terminal.value as Record<string, unknown>)['kind'])}`;
       drafts.push(...(await renderTerminal(r, terminal.value, me, event.messageId, before)));
     } else {
-      let text = clampReply(stripMarkdown(modelText));
+      // T-227 r2 #5: the offline not-sure line asks for "the thing you want
+      // booked"; with bookings off it never mentions booking.
+      let text = clampReply(
+        stripMarkdown(
+          !bookingsOn && modelText.trim() === OFFLINE_NOT_SURE_TEXT
+            ? OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT
+            : modelText,
+        ),
+      );
       const lastTool = results.at(-1);
       // T-215 (D-053): in the group lane the tab is always the code-rendered
       // settle_up card. A live model that read get_balances and typed the
@@ -2555,6 +2569,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         !pendingFor(r).some((p) => !q.proposalsAtAsk.has(p.proposalId));
       if (q !== undefined && (event.replyToMessageId === q.messageId || bare)) {
         const before = snapshotAudit(r.group.groupId);
+        // T-227 r2 #1: this "yes" can raise a cap, switch the trip currency or
+        // confirm everyone's 18+ (roast mode and the minors rules). A
+        // debounce-merged burst ("do" + "it", "yes" + "please") or a forwarded
+        // "yes" is words nobody typed as this answer: never a confirmation.
+        // The question stays open; a decline still passes (it changes nothing).
+        if (intent === 'approve' && (isMergedBurst(event) || event.forwarded === true)) {
+          recordInbound();
+          const sent = await send(r, [message(r, MERGED_CONFIRM_TEXT)]);
+          return turnOf(r, sent, 'settings:confirm:merged', before);
+        }
         const out = settings.answer(settingsCtx(r, me, event), intent);
         if (out !== undefined) {
           recordInbound();
@@ -2878,7 +2902,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
       // T-170: on a phone-number channel an unknown handle is a newcomer: one
       // setup DM, nothing in the group (their DM answers are read here too).
-      const setup = await newcomerTurn(r, event.sender, rawText, before);
+      const setup = await newcomerTurn(r, event.sender, rawText, before, isMergedBurst(event));
       if (setup !== undefined) return setup;
       const ruled = detectMentionRules(rawText, mentionCtx);
       const mention: MentionResult =
@@ -2892,7 +2916,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         return silent('guest:told_once', { auditEventIds: auditIdsSince(r.group.groupId, before) });
       }
       markGuestTold(r.group.groupId, event.sender, r.now);
-      const sent = await send(r, [message(r, GUEST_REFUSAL_TEXT)]);
+      const sent = await send(r, [
+        message(r, bookingsOn ? GUEST_REFUSAL_TEXT : GUEST_REFUSAL_BOOKINGS_OFF_TEXT),
+      ]);
       return {
         outbound: sent,
         toolCalls: [],
@@ -3078,6 +3104,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       canRequest(r.identity)
     ) {
       const wantCount = rosterFollowUpCount(text);
+      // T-227 r2 #5: "can i get one too" asks for a ticket. With bookings off
+      // it gets the honest line, never a roster write that reads as a booking.
+      if (!bookingsOn && parseTicketForMe(text) !== undefined) {
+        recordInbound();
+        return bookingsOffTurn(r, BOOKINGS_OFF_TEXT, 'bookings_off:ask');
+      }
       for (const [i, candidate] of rosterTexts(text).entries()) {
         // T-183: model-first keeps the read-only roll call ("who's in
         // tonight?") as a fast path; a change to the roster is the model's
@@ -3106,6 +3138,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           // A place in a combined sentence (T-082) must be a venue the ticket
           // inventory knows: the same inventory `search_events` searches.
           isKnownPlace: (hint) => isKnownPlace(bundledVenueIndex(), hint),
+          ...(bookingsOn ? {} : { bookings: false }),
         });
         if (roster !== undefined) {
           recordInbound();
@@ -3238,8 +3271,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // one honest line: no proposal, no search, no model turn that could
     // pretend. An ideas ask goes to the live model's own knowledge (its
     // prompt says ideas, never listings), or offline to one honest line.
+    // T-227 r2 #2: a message that states a price ("€120 for the rental car,
+    // get it on the tab", "dinner was 84") is never a booking ask: it goes on
+    // to the expense reader below, exactly as with bookings on.
+    // T-227 r2 #5: the asks the booking and ticket readers recognise
+    // ("razzmatazz for the 5 of us", "can i get one too") get the line too.
     if (!bookingsOn && canRequest(r.identity)) {
-      const ask = isBookingAsk(text);
+      const roster = r.members.map((m) => m.displayName);
+      const ask = isBookingAsk(text, {
+        venueAsk: (t) =>
+          parseBookingRequest(t, bundledVenueIndex(), me.displayName, { roster }) !== undefined,
+        ticketForMe: (t) => parseTicketForMe(t) !== undefined,
+      });
       const line = ask
         ? BOOKINGS_OFF_TEXT
         : model.mode !== 'live' && isIdeasAsk(text)
@@ -3612,6 +3655,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         now: r.now,
         interpreted: it.update,
         ...(it.expectInCount !== undefined ? { expectInCount: it.expectInCount } : {}),
+        ...(bookingsOn ? {} : { bookings: false }),
       });
       if (roster === undefined) return { sources, note: 'interpret:attendance_unsettled' };
       const t = await rosterTurn(r, roster, event, me);
@@ -4351,6 +4395,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     sender: string,
     text: string,
     before: ReadonlySet<string>,
+    merged = false,
   ): Promise<TurnResult | undefined> {
     if (!onboardingOn) return undefined;
     const groupId = r.group.groupId;
@@ -4371,6 +4416,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
     // Already DMed once: their group lines change nothing.
     if (r.lane === 'group') return turnOf(rr, [], 'onboarding:waiting', before);
+    // T-227 r2 #1: the age answer sets the minors rules and family mode. A
+    // debounce-merged burst ("no" + "yes lol") is never that answer: ask again.
+    if (merged && readSetup(stores, newcomer)?.step === 'age') {
+      const again: OutboundMessage = {
+        id: ids.next('msg'),
+        groupId,
+        to: { kind: 'member', memberId: newcomer.memberId },
+        text: OB.AGE_AGAIN_TEXT,
+      };
+      return turnOf(rr, await send(rr, [again]), 'onboarding:age_merged', before);
+    }
     const answer = answerSetup(obDeps, r.group, newcomer, text, r.now);
     const done = answer.completed;
     if (done === undefined) {
@@ -4452,6 +4508,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     me: Member,
     text: string,
     replyToMessageId: MessageId | undefined,
+    /** T-227 r2 #1: the relay's debounce joined 2+ messages into this one, or it was forwarded. */
+    notOneLine = false,
   ): Promise<TurnResult | undefined> {
     if (r.lane !== 'group') return undefined;
     const groupId = r.group.groupId;
@@ -4495,6 +4553,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (!isLeaveConfirm(text)) {
       leaveAsks.noteSpoke(groupId);
       return undefined;
+    }
+    // T-227 r2 #1: "delete" + "it" joined by the debounce deletes nothing; the question stays open.
+    if (notOneLine) {
+      return turnOf(r, await send(r, [message(r, OB.LEAVE_MERGED_TEXT)]), 'leave:merged', before);
     }
     leaveAsks.clear(groupId);
     audit(r, {
@@ -4552,7 +4614,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (event.type !== 'message' || r.me === null) return { r };
     const text = stripInvisible(event.text);
     const turn =
-      (await leaveTurn(r, r.me, text, event.replyToMessageId)) ??
+      (await leaveTurn(
+        r,
+        r.me,
+        text,
+        event.replyToMessageId,
+        isMergedBurst(event) || event.forwarded === true,
+      )) ??
       (await renameTurn(r, r.me, text)) ??
       (await prefsTurn(r, r.me, event, text));
     return turn === undefined ? { r } : { r, turn };

@@ -70,6 +70,8 @@ export interface RosterTurnInput {
    * they are never searched for or echoed.
    */
   readonly isKnownPlace?: (hint: string) => boolean;
+  /** T-227 r2 #4: false with bookings off (roster lines never say "when i book"). */
+  readonly bookings?: boolean;
   /**
    * T-183 (D-047): the model's read of the message (`update_attendance`,
    * through `interpret/validate.ts`: a current, non-guest member, a status,
@@ -227,6 +229,7 @@ export function handleRosterMessage(input: RosterTurnInput): RosterTurn | undefi
       now,
       keptOffFor(group, activity, members, now),
       rosterLabel(group, activity, members, now),
+      input.bookings !== false,
     );
     // "who's in tonight?" in a family group with two adult-only plans that
     // night: one more line says the other exists (T-154 r1 #1), within the
@@ -296,6 +299,7 @@ export function handleRosterMessage(input: RosterTurnInput): RosterTurn | undefi
         memberId,
         status,
         rosterLabel(group, activity, members, now),
+        input.bookings !== false,
       ),
       notice: {
         groupId: activity.groupId,
@@ -333,6 +337,7 @@ export function handleRosterMessage(input: RosterTurnInput): RosterTurn | undefi
       memberId,
       status,
       rosterLabel(group, activity, members, now),
+      input.bookings !== false,
     ),
     notice: {
       groupId: activity.groupId,
@@ -536,7 +541,7 @@ function handleCombined(input: RosterTurnInput, parsed: CombinedRoster): RosterT
     kind: 'party',
     activity,
     changes: changed,
-    text: `${renderRollCall(activity, after, members, tz, now, new Set(stillUnsaid), rosterLabel(group, activity, members, now))}${keptOff}`,
+    text: `${renderRollCall(activity, after, members, tz, now, new Set(stillUnsaid), rosterLabel(group, activity, members, now), input.bookings !== false)}${keptOff}`,
     ...(changed.length > 0 ? { notice: noticeOf(input, activity, changed) } : {}),
     ...(venue !== undefined ? { venue } : {}),
   };

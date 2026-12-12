@@ -16,11 +16,21 @@ export const DEFAULT_CONTACT_NAME = 'Trav';
 export const CONTACT_NOTE =
   'your group\'s travel agent: plans, bookings and the tab. add me to the group chat and say "@trav" to start. i can read the group chat, and only reply when someone @\'s me.';
 
+/** T-227 r2 #3: the note on a line with bookings off: nothing about booking. */
+export const CONTACT_NOTE_BOOKINGS_OFF =
+  'your group\'s travel agent: plans, ideas and the tab. add me to the group chat and say "@trav" to start. i can read the group chat, and only reply when someone @\'s me.';
+
 export interface ContactCardInput {
   /** The relay line members text: E.164 (`+15555550100`) or an Apple ID email. */
   readonly line: string;
   /** What members should save it as (TRAV_RELAY_CONTACT_NAME); default "Trav". */
   readonly contactName?: string;
+  /**
+   * T-227 r2 #3: `off` (a live line, `TRAV_BOOKINGS=off`) makes the note say
+   * "plans, ideas and the tab", never bookings. Default `on` (the shipped
+   * placeholder card).
+   */
+  readonly bookings?: 'on' | 'off';
 }
 
 const E164 = /^\+[1-9]\d{6,14}$/;
@@ -52,7 +62,7 @@ export function travContactCard(input: ContactCardInput): string {
     `N:;${escapeText(name)};;;`,
     `FN:${escapeText(name)}`,
     isPhone ? `TEL;TYPE=CELL:${line}` : `EMAIL;TYPE=INTERNET:${line.toLowerCase()}`,
-    `NOTE:${escapeText(CONTACT_NOTE)}`,
+    `NOTE:${escapeText(input.bookings === 'off' ? CONTACT_NOTE_BOOKINGS_OFF : CONTACT_NOTE)}`,
     'END:VCARD',
   ];
   return `${lines.join('\r\n')}\r\n`;
