@@ -167,6 +167,7 @@ import {
   withExtra,
 } from './context/groupContext.js';
 import { createChatExpenseFlow } from './ingest/chatExpense.js';
+import { applyCorrection, parseCorrection } from './ingest/correction.js';
 import { foreignOriginal } from './render/expenseConfirm.js';
 import {
   createReceiptFlow,
@@ -3812,6 +3813,54 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         modelSources: [],
         note: 'mention:thanks',
       };
+    }
+
+    // 5b·. T-226 r3: on a family pot, a correction, refund or delete of a
+    // logged expense edits it in place (`ingest/correction.ts`), before any
+    // model call and before the expense parser, so "actually the taxi was
+    // €40" is never a second expense. An open expense question is answered first.
+    if (
+      r.lane === 'group' &&
+      r.trip !== null &&
+      ledger.isFamilyPot(r.trip) &&
+      canRequest(r.identity) &&
+      !chatExpenses.awaiting(r.group.groupId, me.memberId)
+    ) {
+      const repliedLogged = boundRef !== undefined && isLoggedExpenseCard(boundRef);
+      const intent = parseCorrection(text, { replyToLogged: repliedLogged });
+      if (intent !== undefined) {
+        const replied =
+          repliedLogged && boundRef.card.type === 'expense_confirm'
+            ? (boundRef.card.digestItems ?? []).length > 1
+              ? ''
+              : boundRef.card.expenseId
+            : event.replyToMessageId !== undefined
+              ? ''
+              : undefined;
+        const before = snapshotAudit(r.group.groupId);
+        const out = applyCorrection({
+          stores,
+          trip: r.trip,
+          members: r.members,
+          me,
+          now: r.now,
+          messageId: event.messageId,
+          intent,
+          ...(replied !== undefined ? { repliedExpenseId: replied } : {}),
+          recentMs: REPLY_WINDOW_MS,
+        });
+        if (out !== undefined) {
+          const sent = await send(r, [message(r, out.text)]);
+          return {
+            outbound: sent,
+            toolCalls: [],
+            auditEventIds: auditIdsSince(r.group.groupId, before),
+            silent: sent.length === 0,
+            modelSources: [],
+            note: out.note,
+          };
+        }
+      }
     }
 
     // ---- T-234 (D-064): "@trav forget <place>" (both modes) and, offline, journal

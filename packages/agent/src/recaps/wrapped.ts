@@ -389,6 +389,7 @@ export async function buildWrappedInput(
     })),
     optedOut: group.settings.awardsOptOut ?? [],
     familyMode,
+    ...(familyPot ? { familyPot: true } : {}),
   });
   const highlights = core.scoreHighlights(candidates, {
     limit: MAX_PHOTOS,

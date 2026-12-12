@@ -106,8 +106,18 @@ export const RECEIPT_UNREADABLE_TEXT =
 export const RECEIPT_NO_TRIP_TEXT =
   "there's no trip on right now, so there's no tab to put that receipt on";
 export const RECEIPT_DROPPED_TEXT = 'dropped it, nothing went on the tab';
-export function receiptCurrencyText(receipt: string, trip: string): string {
-  return `that receipt is in ${receipt} and the tab is in ${trip}. tell me the ${trip} total and who's in and i'll log it`;
+export function receiptCurrencyText(receipt: string, trip: string, familyPot = false): string {
+  return familyPot
+    ? `that receipt is in ${receipt} and the tab is in ${trip}. tell me the ${trip} total and i'll log it`
+    : `that receipt is in ${receipt} and the tab is in ${trip}. tell me the ${trip} total and who's in and i'll log it`;
+}
+
+/**
+ * T-226 r3 #6: on a family pot there is no "who's in" to ask (everything is
+ * on the one tab), so the photo fallbacks ask for the total only.
+ */
+export function forFamilyPot(text: string, familyPot: boolean): string {
+  return familyPot ? text.replace(" and who's in", '') : text;
 }
 
 /** How long a posted receipt card takes a 👍, a reply on it, or an addressed fix. */
@@ -570,7 +580,13 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       input.lane === 'dm' ? { kind: 'member', memberId: me.memberId } : { kind: 'group' };
     const unreadable = (note: string): ReceiptOutcome => ({
       // VOICE §4.10 D: a DM to the poster, two lines max, no money moved.
-      drafts: [text(input, { kind: 'member', memberId: me.memberId }, RECEIPT_UNREADABLE_TEXT)],
+      drafts: [
+        text(
+          input,
+          { kind: 'member', memberId: me.memberId },
+          forFamilyPot(RECEIPT_UNREADABLE_TEXT, ledger.isFamilyPot(trip)),
+        ),
+      ],
       note,
       modelSources: sources,
     });
@@ -590,7 +606,13 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       !receipty && !bare
         ? undefined
         : {
-            drafts: [text(input, { kind: 'member', memberId: me.memberId }, CANNOT_OPEN_TEXT[why])],
+            drafts: [
+              text(
+                input,
+                { kind: 'member', memberId: me.memberId },
+                forFamilyPot(CANNOT_OPEN_TEXT[why], ledger.isFamilyPot(trip)),
+              ),
+            ],
             note: `receipt:unreadable:${why}`,
             modelSources: [],
           };
@@ -722,7 +744,13 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     const checked = checkReceipt(parsed, ocrText, { injection });
     if (checked.total.currency !== trip.currency) {
       return {
-        drafts: [text(input, back, receiptCurrencyText(checked.total.currency, trip.currency))],
+        drafts: [
+          text(
+            input,
+            back,
+            receiptCurrencyText(checked.total.currency, trip.currency, ledger.isFamilyPot(trip)),
+          ),
+        ],
         note: 'receipt:currency',
         modelSources: sources,
       };

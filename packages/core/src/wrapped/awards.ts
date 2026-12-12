@@ -90,6 +90,18 @@ const AWARD_BASIS: Readonly<Record<AwardId, AwardBasis>> = {
 /** Awards whose stat is about nights out; never for a minor (they get none of these anyway). */
 const NIGHTLIFE_ADJACENT: ReadonlySet<AwardId> = new Set<AwardId>(['night_owl']);
 
+/** Awards that read as who covered whom: never on one family pot (T-226 r3 #5). */
+const DEBT_FLAVOURED: ReadonlySet<AwardId> = new Set<AwardId>(['most_fronted']);
+
+/** Awards shown as "N things": dropped below 2 (VOICE §6, "a count worth celebrating"). */
+const COUNT_AWARDS: ReadonlySet<AwardId> = new Set<AwardId>([
+  'planner',
+  'uber_captain',
+  'early_bird',
+  'photographer',
+  'most_fronted',
+]);
+
 /** Ride expenses (fixture rule): transport category and a ride word in the description or merchant. */
 export const RIDE_RE = /\b(uber|lyft|taxi|cab|bolt|cabify)\b/i;
 
@@ -133,6 +145,8 @@ export interface WrappedAwardsInput {
   readonly optedOut: readonly MemberId[];
   /** Family mode (VOICE §8): no nightlife-adjacent award for anyone, no "night out" framing. */
   readonly familyMode?: boolean;
+  /** One family pot (T-226, D-060): no award about who covered whom. */
+  readonly familyPot?: boolean;
 }
 
 export interface WrappedAward {
@@ -387,9 +401,18 @@ export function computeAwards(input: WrappedAwardsInput): WrappedAwardsResult {
       stats,
       topHolders: ranked.filter((m) => tally.get(m)!.value === top),
     });
+    // No debt-flavoured award on one family pot: nobody "fronted" anything
+    // (T-226 r3 #5). Standings still list it, for evals.
+    if (input.familyPot === true && DEBT_FLAVOURED.has(id)) continue;
     const fresh = ranked.find((m) => !given.has(m));
     const winner = fresh ?? ranked[0];
     if (winner === undefined) continue;
+    // VOICE Wrapped notes: a count award needs a count worth celebrating (at
+    // least 2): "Uber Captain: Dad (1 ride)" is a non-award and is dropped.
+    // Applied on a family pot (T-226 r3 #5); friends trips keep the T-016
+    // fixture's winners until VOICE VC-9 is taken up on its own.
+    if (input.familyPot === true && COUNT_AWARDS.has(id) && (tally.get(winner)?.value ?? 0) < 2)
+      continue;
     given.add(winner);
     const w = tally.get(winner)!;
     awards.push({

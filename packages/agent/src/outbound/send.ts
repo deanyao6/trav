@@ -49,9 +49,10 @@ import type {
   OutboundReaction,
   Trip,
 } from '@trav/core';
-import { TravError, isReaction, isSystemNotice, safety } from '@trav/core';
+import { TravError, isReaction, isSystemNotice, ledger, safety } from '@trav/core';
 import type { ChannelAdapter, ChannelHandle, SentMessage } from '@trav/adapters';
 import { dmConversationId } from '@trav/adapters';
+import { screenFamilyPotDebt } from './familyPotScreen.js';
 import type { LintKind } from '../render/lint.js';
 import { voiceViolations } from '../render/lint.js';
 import { listNames } from '../render/common.js';
@@ -336,8 +337,24 @@ export async function sendOutbound(
   const screened = screen.outbound;
   if (isReaction(screened)) return sendReaction(screened, deps, screen.suppressed);
 
+  // 1a. T-226 r3: on one family pot, a plain-text sentence about who owes
+  // whom (the live model's words) is taken out before anything else sees it.
+  let message: OutboundMessage = screened;
+  if (message.card === undefined && ledger.isFamilyPot(deps.trip)) {
+    const pot = screenFamilyPotDebt(message.text);
+    if (pot.dropped > 0) {
+      deps.audit.append(
+        auditInput(deps, message, 'content.suppressed', {
+          cause: 'family_pot_debt',
+          messageDraftId: message.id,
+          sentences: pot.dropped,
+        }),
+      );
+      message = { ...message, text: pot.text };
+    }
+  }
+
   // 1b. privacy/lane invariants: suppressed in every voice mode, the channel is never called
-  const message: OutboundMessage = screened;
   const lane = laneViolations(message);
   if (lane.length > 0) {
     const laneSuppressions = suppressLane(deps, message, lane);

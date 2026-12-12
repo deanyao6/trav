@@ -147,9 +147,11 @@ describe('potSummary (T-226)', () => {
       { memberId: DAD, amount: money(4583, 'EUR') },
     ]);
     expect(s.tripDays).toBe(5);
-    expect(s.daysCounted).toBe(2);
+    // r3 #1: one day has ended (the 14th); today is not in the average
+    expect(s.daysCounted).toBe(1);
     expect(s.daysLeft).toBe(4);
-    expect(s.dailyAverage).toEqual(money(6500, 'EUR')); // €129.83 over 2 days = €64.92, whole units → €65
+    expect(s.onTrip).toBe(true);
+    expect(s.dailyAverage).toEqual(money(8400, 'EUR')); // the €84 spent before today's 06:00, over 1 day
     expect(s.budget).toBeUndefined();
   });
 
@@ -233,6 +235,69 @@ describe('potSummary (T-226)', () => {
     expect(before.total).toEqual(money(8000, 'EUR'));
   });
 
+  it('r3 #1: one divisor, the days that ended, for the recap and a live ask alike', () => {
+    const trip = { ...LISBON, startDate: '2026-04-15', endDate: '2026-04-21' };
+    const all = [
+      exp(10000, DEAN, '2026-04-15T13:00:00+01:00'),
+      exp(6000, DAD, '2026-04-16T20:00:00+01:00'),
+    ];
+    const now = '2026-04-17T10:00:00+01:00';
+    const recap = potSummary({ trip, expenses: all, now, asOf: 'yesterday' });
+    const live = potSummary({ trip, expenses: all, now });
+    expect(recap.dailyAverage).toEqual(money(8000, 'EUR'));
+    expect(live.dailyAverage).toEqual(money(8000, 'EUR'));
+    expect(live.daysCounted).toBe(2);
+    // spending today doesn't move the average of the days that ended
+    const later = potSummary({
+      trip,
+      expenses: [...all, exp(20000, DEAN, '2026-04-17T13:00:00+01:00')],
+      now: '2026-04-17T22:00:00+01:00',
+    });
+    expect(later.dailyAverage).toEqual(money(8000, 'EUR'));
+    expect(later.onDay).toEqual(money(20000, 'EUR'));
+    // at 05:59 on the 18th the 17th hasn't ended yet
+    expect(
+      potSummary({
+        trip,
+        expenses: [...all, exp(20000, DEAN, '2026-04-17T13:00:00+01:00')],
+        now: '2026-04-18T05:59:00+01:00',
+      }).dailyAverage,
+    ).toEqual(money(8000, 'EUR'));
+  });
+
+  it('r3 #2: "today" starts at 06:00, so yesterday + today = so far', () => {
+    const trip = { ...LISBON, startDate: '2026-04-15', endDate: '2026-04-21' };
+    const all = [
+      exp(2010, DEAN, '2026-04-15T13:00:00+01:00'),
+      exp(3333, DAD, '2026-04-15T23:59:00+01:00'),
+      exp(1500, DEAN, '2026-04-16T00:20:00+01:00'),
+      exp(777, DAD, '2026-04-16T05:59:00+01:00'),
+      exp(350, DEAN, '2026-04-16T06:01:00+01:00'),
+    ];
+    const now = '2026-04-16T10:00:00+01:00';
+    const recap = potSummary({
+      trip,
+      expenses: all,
+      now,
+      asOf: 'yesterday',
+      dayWindow: { from: '2026-04-15T06:00:00+01:00', to: '2026-04-16T06:00:00+01:00' },
+    });
+    const live = potSummary({ trip, expenses: all, now });
+    expect(recap.onDay).toEqual(money(7620, 'EUR'));
+    expect(recap.total).toEqual(money(7970, 'EUR'));
+    expect(live.onDay).toEqual(money(350, 'EUR'));
+    expect(recap.onDay.amountMinor + live.onDay.amountMinor).toBe(live.total.amountMinor);
+    // without a window the recap's "yesterday" is the same 06:00 → 06:00
+    expect(potSummary({ trip, expenses: all, now, asOf: 'yesterday' }).onDay).toEqual(
+      money(7620, 'EUR'),
+    );
+    // at 05:59 it's still the 15th: everything so far is "today"
+    const late = potSummary({ trip, expenses: all, now: '2026-04-16T05:59:30+01:00' });
+    expect(late.day).toBe('2026-04-15');
+    expect(late.onDay).toEqual(money(7620, 'EUR'));
+    expect(late.daysCounted).toBe(0);
+  });
+
   it('review #6: per-day figures that round to nothing are left out, never "about €0 a day"', () => {
     const trip = { ...LISBON, budget: { total: money(10300, 'EUR') } };
     // €0.40 over 2 days → €0.20 a day → rounds to €0: no average
@@ -258,15 +323,15 @@ describe('potSummary (T-226)', () => {
       trip: tokyo,
       expenses: [
         {
-          ...exp(0, DEAN, '2026-12-15T09:00:00+00:00'),
+          ...exp(0, DEAN, '2026-12-14T09:00:00+00:00'),
           amount: money(3001, 'JPY'),
           paidBy: [{ memberId: DEAN, amount: money(3001, 'JPY') }],
         },
       ],
-      now: day2Noon,
+      now: '2026-12-16T12:00:00+00:00',
     });
-    expect(s.dailyAverage).toEqual(money(1501, 'JPY')); // 1500.5 → 1501
-    expect(s.budget?.perDayLeft).toEqual(money(24249, 'JPY')); // floor(96999 / 4)
+    expect(s.dailyAverage).toEqual(money(1501, 'JPY')); // 3001 over 2 ended days: 1500.5 → 1501
+    expect(s.budget?.perDayLeft).toEqual(money(32333, 'JPY')); // floor(96999 / 3)
   });
 
   it('an empty pot is all zeros, nobody listed', () => {

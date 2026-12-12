@@ -711,3 +711,63 @@ describe('system_notice through the send path (T-165)', () => {
     expect(auditTypes(h)).not.toContain('message.sent');
   });
 });
+
+describe('T-226 r3: a family pot never hears who owes whom (send path)', () => {
+  const said = (text: string): OutboundMessage => ({
+    id: 'msg_model_1',
+    groupId: GROUP_ID,
+    to: { kind: 'group' },
+    text,
+  });
+  const familyPot = () =>
+    harness({
+      overrides: { trip: { ...barcelonaTrip(), splitStyle: 'family', familyTab: true } },
+    });
+
+  it('the debt sentence goes, the rest is sent, and the cut is audited (ids and counts only)', async () => {
+    const h = familyPot();
+    const out = await sendOutbound(said('nice dinner. Dad owes you €20. tapas tomorrow?'), h.deps);
+    expect(out.sent).not.toBeNull();
+    expect((out.outbound as OutboundMessage).text).toBe('nice dinner. tapas tomorrow?');
+    const cut = h.stores.group.audit
+      .listByGroup(GROUP_ID)
+      .find((e) => e.type === 'content.suppressed');
+    expect(cut?.payload).toEqual({
+      cause: 'family_pot_debt',
+      messageDraftId: 'msg_model_1',
+      sentences: 1,
+    });
+  });
+
+  it('a message that was only that becomes one line pointing at the totals', async () => {
+    const h = familyPot();
+    const out = await sendOutbound(said('Dad owes you €20'), h.deps);
+    expect((out.outbound as OutboundMessage).text).toBe(
+      'it\'s all one family pot here, nobody keeps score. "@trav balances" has the totals',
+    );
+    for (const t of ['Chase owed Dean €5', 'you can pay him back later', "Henry's IOU"]) {
+      const o = await sendOutbound(said(t), familyPot().deps);
+      expect((o.outbound as OutboundMessage).text).not.toMatch(/owe|pay him back|iou/i);
+    }
+  });
+
+  it('saying nobody owes anything is kept as is', async () => {
+    const h = familyPot();
+    const out = await sendOutbound(
+      said("you don't owe anything. it's all on the family tab"),
+      h.deps,
+    );
+    expect((out.outbound as OutboundMessage).text).toBe(
+      "you don't owe anything. it's all on the family tab",
+    );
+    expect(auditTypes(h)).not.toContain('content.suppressed');
+  });
+
+  it('a friends trip is untouched', async () => {
+    // (the friends voice lint has its own say about the wording: logged, not thrown)
+    const h = harness({ overrides: { voice: 'log' } });
+    const out = await sendOutbound(said('Dad owes you €20'), h.deps);
+    expect((out.outbound as OutboundMessage).text).toBe('Dad owes you €20');
+    expect(auditTypes(h)).not.toContain('content.suppressed');
+  });
+});
