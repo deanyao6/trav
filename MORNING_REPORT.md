@@ -4,7 +4,7 @@
 
 Dean leaves for Lisbon on 2026-12-13 and runs Trav for real in an iMessage chat with his dad, on a Mac mini with BlueBubbles. Everything below was built and checked on the laptop, offline. **No live model call, real message or real BlueBubbles traffic was part of this build.** The sections after this one are from the November run and are older.
 
-**State of main:** f7e50c4, pushed. `pnpm check` green (252 files, 7,706 tests), `TRAV_OFFLINE=1 pnpm demo:barcelona` 58 of 58. `pnpm eval` offline at b5f0249: 99.9% overall, held-out 95.5%, regression 59 of 64, 0 safety failures. T-236 (QA fixes) is still in flight at the time of writing.
+**State of main:** dc92c07, pushed. `pnpm check` green (255 files, 7,818 tests), `TRAV_OFFLINE=1 pnpm demo:barcelona` 58 of 58, `pnpm eval` offline 99.9% overall, held-out 95.5%, regression 59 of 64, 0 safety failures.
 
 **Setup:** `docs/MACMINI.md` is the runbook, start to finish (Console workspace and key, BlueBubbles, groups file, `pnpm server:doctor`, smoke test, launchd).
 
@@ -14,15 +14,16 @@ Dean leaves for Lisbon on 2026-12-13 and runs Trav for real in an iMessage chat 
 |---|---|---|
 | T-228, T-231 | Mac mini runbook, doctor, launchd, honest lines when the budget or the key fails; phone and email handles count as one person | r3, runbook fixes by the Orchestrator |
 | T-227, T-217(1), T-235 | Bookings off on a live line (one honest line, nothing bought); nothing mock on a live line; a dollar amount is asked about in euros | r2, no path to a purchase found |
-| T-226 | One family pot: total so far and who paid what, never who owes whom; trip budget; corrections, refunds, deletes and undo | r4, over the cap, not re-reviewed |
+| T-226 | One family pot: total so far and who paid what, never who owes whom; trip budget; corrections, refunds, deletes and undo | r5, over the cap; r4 reviewed, r5 not |
 | T-230 | Preferences asked once by DM; private answers shape picks but are never listed back | r4, over the cap, not re-reviewed |
 | T-232 | One morning message a day: yesterday's recap plus ideas for today | r2 **APPROVE** |
 | T-233 | Live web search for suggestions (`TRAV_WEB_SEARCH=on`), read-only on search turns | r3 at the cap |
-| T-234 | Trip journal: Trav knows where you went and ate, and doesn't suggest it again | r3 at the cap |
+| T-234 | Trip journal: Trav knows where you went and ate, and doesn't suggest it again | r4; r3 reviewed, r4 not |
+| T-236 | QA fixes: receipt dates, expenses still log when the model is down, built-in total and quieter commands | from the QA run, not reviewed |
 | T-229 | Receipt photos over BlueBubbles; text never waits behind a slow photo; capture tools | r4, not re-reviewed |
 | T-170 | Real-member setup over iMessage | r3 at the cap |
 
-Per-task records with open items: `tasks/done/T-170.md`, `T-226.md` to `T-235.md`.
+Per-task records with open items: `tasks/done/T-170.md`, `T-226.md` to `T-236.md`.
 
 ### Verified offline
 
@@ -37,7 +38,7 @@ Per-task records with open items: `tasks/done/T-170.md`, `T-226.md` to `T-235.md
 
 ### Known open items (none blocks the trip)
 
-1. Final rounds not re-reviewed: T-226 r4, T-229 r4, T-230 r4, T-233 r3, T-234 r3. All pass the suite; QA covered some (docs/QUESTIONS.md).
+1. Final rounds not re-reviewed: T-226 r5, T-234 r4, T-236, T-229 r4, T-230 r4, T-233 r3. All pass the suite; the QA run predates T-226 r4 and r5, T-234 r3 and r4, and T-236 (docs/QUESTIONS.md).
 2. An open "which one?" question is forgotten on a restart (asked again).
 3. If every live morning idea is rejected and there is nothing to recap, there is no message that morning.
 4. The fast-model classifier swallows a wrong-model error with no log line (`packages/agent/src/mention.ts`).
