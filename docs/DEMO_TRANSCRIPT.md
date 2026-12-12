@@ -329,6 +329,7 @@ _tue mar 17 · 10:30am · day 6_
       2 rides
       3 nights on the tab · latest receipt 2:14am
       €126 on the biggest meal (dinner)
+      places: Camp Nou · Razzmatazz
       awards 🏆 MVP Spender: Dean (€1,986) · Uber Captain: Crowley (1 ride) · Night Owl: Arjun
       final settle is in the card, 4 transfers and you're done 💸
       next trip? add trav to the new group chat, i'll take it from there

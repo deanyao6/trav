@@ -40,6 +40,7 @@ import type { AuditEvent, AuditEventInput, AuditEventType } from './domain/audit
 import type { ConsentFlags } from './domain/consent.js';
 import type { PaymentProfile } from './domain/payments.js';
 import type { GroupMemoryFact, MemberMemoryFact } from './domain/memory.js';
+import type { JournalEntry } from './domain/journal.js';
 import type {
   CardTransaction,
   EmailReceipt,
@@ -198,6 +199,22 @@ export interface GroupMemoryRepository {
 }
 
 /**
+ * T-234 (D-064): the trip journal's stored rows (what members said, plus
+ * "forget" tombstones). Expense-derived entries are not stored here; see
+ * `domain/journal.ts`.
+ */
+export interface JournalRepository {
+  upsert(entry: JournalEntry): void;
+  get(entryId: string): JournalEntry | undefined;
+  /** Every row of the trip (tombstones included), in first-write order. */
+  listByTrip(tripId: TripId): readonly JournalEntry[];
+  /** Every row of the group, any trip. */
+  listByGroup(groupId: GroupId): readonly JournalEntry[];
+  /** Returns whether a row was deleted. */
+  delete(entryId: string): boolean;
+}
+
+/**
  * T-185 (D-054): one entry of the agent runtime's own state (the pending card
  * index, recent group lines, who was asked what, dedupe keys…), so a restart
  * keeps it. `value` is any JSON value; it is stored as JSON (undefined fields
@@ -262,6 +279,8 @@ export interface GroupStore {
   readonly bookings: BookingRepository;
   readonly audit: AuditRepository;
   readonly groupMemory: GroupMemoryRepository;
+  /** T-234 (D-064): the trip journal's stored rows. */
+  readonly journal: JournalRepository;
   /** T-185: the agent runtime's state, dedupe keys and scheduled jobs. */
   readonly runtime: RuntimeStateRepository;
 }

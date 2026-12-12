@@ -79,6 +79,8 @@ export const GROUP_TABLES = [
   'runtime_state',
   'seen_keys',
   'scheduled_jobs',
+  // T-234 (D-064): the trip journal (what members said; expense entries are read from the ledger).
+  'trip_journal',
 ] as const;
 
 export const PRIVATE_TABLES = [

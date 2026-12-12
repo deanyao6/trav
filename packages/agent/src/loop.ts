@@ -73,6 +73,7 @@ import {
   localDate,
   isReaction,
   isSettlementPending,
+  journal,
   ledger,
   money,
   parseIso,
@@ -298,6 +299,23 @@ import {
   savedText as prefsSavedTextOf,
   SKIPPED_TEXT as PREFS_SKIPPED_TEXT,
 } from './prefs/text.js';
+// T-234 (D-064): the trip journal.
+import { createJournalService } from './journal/service.js';
+import {
+  forgetMemberJournal,
+  forgetPlace,
+  journalForDay,
+  journalNamer,
+  journalView,
+  visitedPlaces,
+  withoutUnnamed,
+} from './journal/index.js';
+import {
+  answerJournalAsk,
+  forgetText,
+  parseForgetPlace,
+  parseJournalAsk,
+} from './journal/answer.js';
 import { settleReplyAction, type SettleAction } from './settle/actions.js';
 import { WHICH_ROW_TEXT, type PendingAsk } from './settle/profiles.js';
 import {
@@ -1141,6 +1159,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const prefs = createPrefsFlow({ stores, ids, model });
   /** T-170: open "@trav leave" questions (one per group). */
   const leaveAsks = createLeaveAsks();
+  /** T-234 (D-064): the trip journal (passive reads, batched live extraction, the prompt block). */
+  const tripJournal = createJournalService({ stores, model, clock });
 
   /**
    * T-170 r3: the guardian question went out to this lead about this minor on
@@ -2087,9 +2107,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     );
     // T-230: what the people going like, blended and naming nobody (SAFETY §2.3).
     const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now, r.lane);
-    const ctx = blendIsEmpty(tastes)
+    const withTastes = blendIsEmpty(tastes)
       ? built
       : withExtra(built, 'group_tastes', blendForModel(tastes));
+    // T-234 (D-064): where they went and what they planned (member words are data).
+    if (r.trip !== null) await tripJournal.flush(r.group.groupId);
+    const journalExtra =
+      r.trip === null ? undefined : tripJournal.promptExtra(r.trip, r.members, built.familyMode);
+    const ctx =
+      journalExtra === undefined ? withTastes : withExtra(withTastes, 'trip_journal', journalExtra);
     const prompt = renderGroupPrompt(ctx, template, {
       lane: r.lane === 'dm' ? 'dm' : 'group',
       ...(bookingsOn ? {} : { bookings: false }),
@@ -2870,6 +2896,29 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const split = splitQuoted(rawText);
     const quotedMatches = split.quoted.length > 0 ? detectInjection(split.quoted) : [];
 
+    // ---- T-234 (D-064): the trip journal reads every member's own group line ----
+    // (addressed or not). It only writes journal rows: never a reply, a DM or an
+    // audit event. DMs, guests, forwarded or pasted text never feed it.
+    if (r.lane === 'group' && me !== null && r.trip !== null && quotedMatches.length === 0) {
+      await tripJournal.observe({
+        lane: r.lane,
+        trip: r.trip,
+        me,
+        members: r.members,
+        text: split.remainder,
+        messageId: event.messageId,
+        at: event.receivedAt,
+        forwarded: event.forwarded === true,
+        attachmentFollowUp: followUp,
+        // STOP: the server drops an opted-out number before the agent; this is the backstop.
+        optedOut: deps.dmHold?.(me.memberId) === true,
+        travLines: (recent.get(groupKey) ?? [])
+          .filter((m) => m.fromTrav && parseIso(r.now) - parseIso(m.at) <= 6 * 60 * 60_000)
+          .map((m) => m.text),
+      });
+    }
+    // ---- end T-234 ----
+
     /**
      * What the next tool-enabled prompt may see of this message: a member's
      * own words (quoted lines replaced by a marker; only the marker when the
@@ -3642,6 +3691,25 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       };
     }
 
+    // ---- T-234 (D-064): "@trav forget <place>" (both modes) and, offline, journal
+    // questions ("where did we eat last night", "have we been to X"). Live, the
+    // model answers from the `trip_journal` block (modelTurn).
+    if (r.trip !== null && canRequest(r.identity)) {
+      const journalLine = journalTurnText(r, text);
+      if (journalLine !== undefined) {
+        const sent = await send(r, [message(r, journalLine.text)]);
+        return {
+          outbound: sent,
+          toolCalls: [],
+          auditEventIds: [],
+          silent: sent.length === 0,
+          modelSources: [],
+          note: journalLine.note,
+        };
+      }
+    }
+    // ---- end T-234 ----
+
     // 5a·. T-227 (D-058): bookings are off on this line. A booking ask gets
     // one honest line: no proposal, no search, no model turn that could
     // pretend. An ideas ask goes to the live model's own knowledge (its
@@ -3731,6 +3799,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         messageId: event.messageId,
         now: r.now,
         groupLines: groupLinesFor(r),
+        // T-234: places they already went to are not suggested again.
+        visited: visitedMatcher(r.trip.tripId, r.now),
       };
       const answered = await suggestions.answer(sin, text, {
         addressed: true,
@@ -3780,6 +3850,51 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
     // 6. the model.
     return withResumed(await modelTurn(r, event, text, mention.reason));
+  }
+
+  /** T-234: one journal read per turn, matched per catalog place. */
+  function visitedMatcher(tripId: TripId, now: IsoDateTime): (name: string) => boolean {
+    let places: readonly string[] | undefined;
+    return (name) => {
+      places ??= visitedPlaces(stores.group, tripId, { now }).map((v) => v.place);
+      return places.some((p) => journal.samePlace(p, name));
+    };
+  }
+
+  /**
+   * T-234 (D-064): the journal's rule-made line for an addressed message, or
+   * undefined. "@trav forget <place>" in both modes; questions offline only.
+   */
+  function journalTurnText(
+    r: Resolved,
+    text: string,
+  ): { readonly text: string; readonly note: string } | undefined {
+    const trip = r.trip;
+    if (trip === null) return undefined;
+    const forget = parseForgetPlace(text);
+    if (forget !== undefined) {
+      const out = forgetPlace(stores.group, trip.tripId, forget, r.now);
+      return {
+        text: forgetText(forget, out),
+        note: out.places.length > 0 ? 'journal:forgot' : 'journal:forget_none',
+      };
+    }
+    if (model.mode === 'live') return undefined;
+    const ask = parseJournalAsk(text);
+    if (ask === undefined) return undefined;
+    const items = withoutUnnamed(
+      journalView(stores.group, trip.tripId, { now: r.now }),
+      r.members,
+      r.now,
+    );
+    const line = answerJournalAsk(ask, items, {
+      now: r.now,
+      timeZone: trip.timeZone,
+      tripStart: trip.startDate,
+      name: journalNamer(r.members, r.now),
+      familyMode: safety.isFamilyMode(r.group, r.members, r.now),
+    });
+    return { text: line, note: `journal:${ask.kind}` };
   }
 
   /** T-227: one honest line with bookings off; nothing else happens this turn. */
@@ -5525,6 +5640,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const trip = job.tripId === null ? undefined : stores.group.trips.get(job.tripId);
     if (group === undefined || trip === undefined) return silent('scheduled:wrapped:no_trip');
     const before = snapshotAudit(group.groupId);
+    await tripJournal.flush(group.groupId); // T-234
     const composed = await composeWrapped(
       { stores, clock, ids, ...(deps.album !== undefined ? { album: deps.album } : {}) },
       group.groupId,
@@ -5582,6 +5698,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       return silent('scheduled:morning_after:already_sent');
     const wantIdeas = ideasMod.ideasWanted(group, trip, date);
     const before = snapshotAudit(group.groupId);
+    // T-234: lines still waiting for the live journal read go first.
+    await tripJournal.flush(group.groupId);
     if (wantIdeas && date === trip.startDate)
       return morningIdeasOnlyTurn(group, trip, date, now, before, true);
     // ---- end T-232
@@ -5695,8 +5813,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         at: m.at,
       })),
     );
-    // SEAM(T-234): the trip journal (default empty).
-    const journal = deps.morningIdeas?.journal ?? ideasMod.EMPTY_JOURNAL;
+    // T-234 wired: the trip journal, place names only (no member names or
+    // quotes reach the ideas call). A caller-supplied reader still wins.
+    const journal: ideasMod.TripJournalReader = deps.morningIdeas?.journal ?? {
+      visitedPlaces: (tripId) =>
+        visitedPlaces(stores.group, tripId as TripId, { now }).map((v) => v.place),
+      journalForDay: (tripId, localDay) =>
+        journalForDay(stores.group, tripId as TripId, localDay, { now })
+          .filter((i) => i.status === 'done')
+          .map((i) => i.place),
+    };
     const t = parseIso(now);
     const bookedToday = stores.group.trips
       .listActivities(trip.tripId)
@@ -6164,6 +6290,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         for (const g of stores.group.groups.list())
           laneText.forgetMember(g.groupId, target.memberId);
         stateRegistry.evictOwner(target.memberId);
+        // T-234 (D-064): "delete my data" takes the member's words out of the trip journal.
+        const self = stores.group.members.get(target.memberId);
+        if (self !== undefined) forgetMemberJournal(stores.group, self.groupId, target.memberId);
       } else {
         stateRegistry.evictTrip(target.tripId);
       }

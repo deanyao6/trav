@@ -572,6 +572,35 @@ describe('T-188: STOP, START and "delete my data"', () => {
     expect(last.text).toBe(STOP_GROUP_TEXT);
   }, 30_000);
 
+  it("T-234: an opted-out member's group lines never reach the trip journal; another member's do", async () => {
+    const w = world();
+    const server = boot(w, 'a');
+    const mock = w.mock!;
+    await (
+      await server.relay.handleWebhook(await say(mock, ARJUN, 'STOP'))
+    ).delivered;
+    await server.idle();
+    expect(server.optOuts.has(ARJUN)).toBe(true);
+    // Not addressed: the journal would read it from anyone else.
+    await (
+      await server.relay.handleWebhook(
+        await say(mock, ARJUN, 'just left the Picasso Museum, so good'),
+      )
+    ).delivered;
+    await server.idle();
+    expect(server.stores.group.journal.listByTrip(BARCELONA.tripId)).toEqual([]);
+    expect(w.logs.some((l) => l.includes('"reason":"opted_out"'))).toBe(true);
+    await (
+      await server.relay.handleWebhook(
+        await say(mock, DEAN, 'just left the Picasso Museum, so good'),
+      )
+    ).delivered;
+    await server.idle();
+    const rows = server.stores.group.journal.listByTrip(BARCELONA.tripId);
+    expect(rows.map((r) => [r.place, r.saidBy])).toEqual([['Picasso Museum', ['mem_dean']]]);
+    expect(JSON.stringify(rows)).not.toContain('mem_arjun');
+  }, 30_000);
+
   it('"@trav delete my data" deletes the sender\'s private partition and runtime state, audits it, and keeps the group tab', async () => {
     const w = world();
     const server = boot(w, 'a');

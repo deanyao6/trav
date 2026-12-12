@@ -48,6 +48,8 @@ export interface WrappedRenderInput {
   readonly finalSettle: Omit<SettleUpRenderInput, 'mode'>;
   /** The closing "next trip?" line (IDEAS idea 8), last in the text and on the card. */
   readonly closing?: string;
+  /** T-234 (D-064): "places: ..." from the trip journal (left out on a roast-marked Wrapped). */
+  readonly places?: string;
 }
 
 const MAX_STAT_LINES = 5;
@@ -133,6 +135,8 @@ export function renderWrappedForSend(
   const roastLines = gatedRoastLines(input.roastLines ?? [], ctx, sc)
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
+  // T-234: member-written names never ride on a roast-marked message (T-138).
+  if (input.places !== undefined && roastLines.length === 0) lines.push(input.places);
   lines.push(...roastLines);
 
   const cardAwards = input.awards

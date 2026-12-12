@@ -33,6 +33,7 @@ import {
   scheduledJobsSpec,
   settlementsSpec,
   ticketArtifactsSpec,
+  tripJournalSpec,
   tripsSpec,
 } from './schema.js';
 import { createGroupStore } from './groupRepositories.js';
@@ -77,6 +78,7 @@ export function createStoresOnBackend(backend: Backend, deps: StoreDeps): Stores
   const jobs = backend.table(scheduledJobsSpec);
   const runtimeState = backend.table(runtimeStateSpec);
   const privateRuntimeState = backend.table(privateRuntimeStateSpec);
+  const tripJournal = backend.table(tripJournalSpec);
 
   /**
    * Rewrites payloads to `{ redacted: true, payloadHash }` (SAFETY §2.9, D-016).
@@ -116,6 +118,7 @@ export function createStoresOnBackend(backend: Backend, deps: StoreDeps): Stores
     counts.proposals = proposals.deleteWhere(byTrip);
     counts.activities = activities.deleteWhere(byTrip);
     counts.group_memory = groupMemory.deleteWhere({ source_trip_id: tripId });
+    counts.trip_journal = tripJournal.deleteWhere(byTrip);
     counts.trips = trips.deleteKey(tripId) ? 1 : 0;
     // T-185: the trip's queued jobs (recaps, expiries) never run on a forgotten trip.
     counts.scheduled_jobs = jobs.deleteWhere(byTrip);
@@ -176,6 +179,7 @@ export function createStoresOnBackend(backend: Backend, deps: StoreDeps): Stores
       proposals: proposals.deleteWhere(byGroup),
       activities: activities.deleteWhere(byGroup),
       group_memory: groupMemory.deleteWhere(byGroup),
+      trip_journal: tripJournal.deleteWhere(byGroup),
       scheduled_jobs: jobs.deleteWhere(byGroup),
       runtime_state: runtimeState.deleteWhere(byGroup),
       private_runtime_state: privateRuntimeState.deleteWhere(byGroup),

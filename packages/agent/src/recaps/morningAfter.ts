@@ -78,6 +78,8 @@ import { guardianDmMessages, settleUpFor } from '../tools/ledger.js';
 import { potFor } from '../balances/pot.js';
 import type { ToolContext } from '../tools/registry.js';
 import { neutralDescription } from './wrapped.js';
+// T-234 (D-064): the trip journal's "yesterday: ..." line.
+import { withJournalLine } from '../journal/recap.js';
 
 /** VOICE §3.8: max 3 photos per recap (IDEAS says 3–6; VOICE governs what is sent). */
 export const MAX_RECAP_PHOTOS = 3;
@@ -617,7 +619,15 @@ export async function composeMorningAfter(
     return {
       kind: 'ok',
       mode,
-      message: { ...message, proactive: true },
+      message: withJournalLine(
+        { ...message, proactive: true },
+        stores,
+        tripId,
+        date,
+        now,
+        familyMode,
+        [],
+      ),
       roastLines: [],
       suppressedRoast: [],
       facts,
@@ -722,7 +732,7 @@ export async function composeMorningAfter(
   return {
     kind: 'ok',
     mode,
-    message,
+    message: withJournalLine(message, stores, tripId, date, now, familyMode, facts.expenseIds),
     roastLines: kept,
     suppressedRoast: candidates
       .filter((l) => !kept.includes(l))

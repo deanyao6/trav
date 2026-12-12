@@ -171,7 +171,13 @@ describe('sqlite specifics', () => {
     v3.close();
     // Roll the file back to schema 3 (drop the V4 tables), as a pre-T-185 database.
     const db = new DatabaseSync(path);
-    for (const t of ['runtime_state', 'seen_keys', 'scheduled_jobs', 'private_runtime_state']) {
+    for (const t of [
+      'runtime_state',
+      'seen_keys',
+      'scheduled_jobs',
+      'private_runtime_state',
+      'trip_journal', // V6 (T-234)
+    ]) {
       db.exec(`DROP TABLE ${t}`);
     }
     db.exec('PRAGMA user_version = 3');
@@ -209,6 +215,7 @@ describe('sqlite specifics', () => {
     // Recreate the two tables exactly as V4 shipped them (no trip_id), with rows.
     const db = new DatabaseSync(path);
     db.exec(`
+      DROP TABLE trip_journal;
       DROP TABLE runtime_state;
       DROP TABLE private_runtime_state;
       CREATE TABLE runtime_state (seq INTEGER PRIMARY KEY AUTOINCREMENT, pk TEXT NOT NULL UNIQUE,
@@ -278,7 +285,7 @@ describe('sqlite specifics', () => {
     const version = Number(check.prepare('PRAGMA user_version').get()?.user_version);
     check.close();
     expect(cols).toEqual(['seq', 'pk', 'state_ns', 'group_id', 'trip_id', 'json']);
-    expect(version).toBe(5);
+    expect(version).toBe(LATEST_SCHEMA_VERSION);
   });
 
   it('refuses a database whose schema is newer than this build', () => {
