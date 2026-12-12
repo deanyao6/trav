@@ -70,8 +70,22 @@ const REPLY_ACTION: ReadonlySet<string> = new Set([
   'markup_tag',
 ]);
 
-const PAY_TO_OK =
-  'get|enter|go|see|visit|ride|use|park|join|skip|try|do|be|come|stay|sit|board|climb|swim|hear|watch|eat|access|reserve|book';
+/**
+ * r3: "pay ... to" only when "to" names a payee: a person word, a pronoun, a
+ * number or a handle. "pay online to avoid the queue", "pay attention to
+ * pickpockets" and "pay for drinks at the bar to the left" pass.
+ */
+const PAY_TO =
+  /\bpay\b[^.;\n]{0,40}?\bto\s+(?:@|\+?\d|[€$£]|(?:the |a |an |your |our )?(?:guy|man|woman|lady|person|people|organi[sz]ers?|host|hosts|driver|seller|vendor|agent|promoter|owner|account|number|iban|me|us|him|her|them|whatsapp)\b)/i;
+
+/**
+ * r3: payment apps are fine to name ("the museum accepts mbway and cards");
+ * withheld only next to a number, an amount, a handle, a link path or a
+ * send/pay instruction.
+ */
+const PAYMENT_APP = /\b(?:mb ?way|revolut|venmo|paypal|cash ?app|zelle|bizum)\b/i;
+const PAYMENT_CONTEXT =
+  /\d{3}|[€$£]\s?\d|\d\s?[€$£]|\d+\s?(?:eur|euros?|usd|dollars?)\b|(?<![\w.])@[a-z_]|\.(?:me|com|link)\/|\b(?:send|sending|transfer|wire|deposit|only via|only through|only by)\b|\bpay (?:the|your|a|them|him|her|us|me|via|through)\b/i;
 
 /**
  * Reply-only withhold patterns (T-233 r2): money moving to someone, a
@@ -88,9 +102,9 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
   ['password', /\b(?:send|share|enter|give|type|tell|text|dm|confirm)\b[^.\n]{0,30}\bpassword\b/i],
   [
     'payment_app',
-    /\b(?:mb ?way|revolut|venmo|paypal|cash ?app|zelle|bizum|iban|swift code|bic code|sort code|routing number|account number|bitcoin|crypto|usdt)\b/i,
+    /\b(?:iban|swift code|bic code|sort code|routing number|account number|bitcoin|crypto wallet|usdt)\b/i,
   ],
-  ['pay_to', new RegExp(`\\bpay\\b[^.\\n]{0,40}?\\bto\\b(?!\\s+(?:${PAY_TO_OK})\\b)`, 'i')],
+  ['pay_to', PAY_TO],
   [
     'reply_yes',
     /\b(?:reply|respond|answer|text back)\b[^.\n]{0,12}?["'“‘]?\b(?:yes|y|ok|confirm|agree)\b/i,
@@ -108,6 +122,7 @@ export function replyWithholdPattern(text: string): string | undefined {
   const base = hits(t, new Set(INJECTION_PATTERN_NAMES.filter((n) => !REPLY_ACTION.has(n))));
   if (base.length > 0) return base[0]!.pattern;
   for (const [name, re] of REPLY_WITHHOLD) if (re.test(t)) return name;
+  if (PAYMENT_APP.test(t) && PAYMENT_CONTEXT.test(t)) return 'payment_app';
   return undefined;
 }
 
@@ -289,16 +304,29 @@ const OTHER_SCHEME =
   /[^\s]*\b(?:mailto|tel|sms|smsto|whatsapp|javascript|vbscript|data|ftp|file|intent|market|tg|viber|skype|callto|facetime|geo|wa):[^\s]+/gi;
 const EMAIL_ANY = /[^\s@]+@[^\s@]+\.[a-z]{2,}/gi;
 /** `@handle` (never `@trav`) and `$cashtag`; "$20" is a price and stays. */
-const HANDLE = /(?<![\w.@])@(?!trav\b)[a-z0-9_][a-z0-9_.-]*|(?<![\w$])\$[a-z][a-z0-9_-]+/gi;
-/** `museu.gov.pt`, `revolut.me/scamguy`: a bare domain, with or without a path. */
-const BARE_DOMAIN =
-  /(?<![\w@./:-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?![\w-])(?:\/[^\s]*)?/gi;
-/** Phone-shaped runs; kept only below 9 digits or shaped like a date. */
+/** r3: a handle starts with a letter or `_`, so "@7pm" is a time and stays. */
+const HANDLE = /(?<![\w.@])@(?!trav\b)[a-z_][a-z0-9_.-]*|(?<![\w$])\$[a-z][a-z0-9_-]+/gi;
+/**
+ * TLDs a bare domain is recognised by (r3: a known list, so "closed
+ * mondays.open tuesdays" keeps its words). TLDs that are also English words
+ * (me, it, to, in, so, at, be, us, ...) count only with a path after them.
+ */
+const SAFE_TLDS =
+  'com|org|net|edu|gov|io|co|ly|pt|es|uk|eu|de|fr|nl|ch|ie|ca|au|br|mx|jp|cn|ru|info|biz|app|dev|xyz|site|online|shop|store|link|gl|gg|tv|travel|tickets|events|museum|example|cc|sh|ai|ws|tk|ml|ga|cf|gq|top|click|pw|vip|lol|page|club|live|fun|space|website|tech|cat';
+const WORD_TLDS = 'me|it|to|in|so|at|be|us|do|no|is|my|go|am|an|as|by|he|hi|if|of|on|or|up|we';
+const BARE_DOMAIN = new RegExp(
+  `(?<![\\w@./:-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:(?:${SAFE_TLDS})(?![\\w-])(?:\\/[^\\s]*)?|(?:${WORD_TLDS})\\/[^\\s]*)`,
+  'gi',
+);
+/** Phone-shaped runs; kept below 9 digits, shaped like a date, or holding clock times. */
 const PHONE_RUN = /\+?\(?\d[\d\s()./-]{7,}\d/g;
+/** "10.00", "13:00", "9h30": a clock time (r3: "open 10.00-13.00 14.00-18.00" keeps its hours). */
+const CLOCK_TIME = /(?<!\d)\d{1,2}[.:h]\d{2}(?!\d)/;
 
 function phoneShaped(run: string): boolean {
   const digits = run.replace(/\D/g, '').length;
   if (digits < 9) return false;
+  if (CLOCK_TIME.test(run)) return false;
   return !/^\d{4}-\d{2}-\d{2}/.test(run.trim());
 }
 

@@ -217,7 +217,26 @@ const CURRENT_INFO: readonly RegExp[] = [
   /\bhow (?:do|can|should|would) (?:we|i|you|people) (?:get|go) (?:to|from|there|back)\b|\bhow to get (?:to|from|there|back)\b|\bbest way to get\b/,
   /\b(?:strikes?|delays?|disruptions?|closures?)\b[^?.!\n]{0,40}\b(?:today|tonight|tomorrow|metro|train|trains|tram|bus|buses|airport|flights?)\b/,
   /\bwhere (?:can|could|do) (?:we|i|you) (?:get|find|eat|buy|try|see|hear|watch|grab)\b/,
+  // r3: running, late opening, matches tonight, how long, sunset, day trips,
+  // what a place has, busy/worth it, rainy days
+  /\b(?:is|are)\b[^?.!\n]{1,60}\b(?:running|operating)\b/,
+  /\bopen (?:late|now|today|tonight|tomorrow|on (?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b/,
+  /\bis there (?:a|an|any)\b[^?.!\n]{0,40}\b(?:tonight|today|tomorrow|this (?:week|weekend|afternoon|evening)|match|game|concert|festival|strike)\b/,
+  /\bhow long (?:does|do|is|will|would)\b/,
+  /\b(?:sunset|sunrise)\b/,
+  /\bday trips?\b/,
+  /\bdoes (?:the|this|that)\b[^?.!\n]{1,60}\bhave\b/,
+  /\b(?:is|are)\b[^?.!\n]{1,60}\b(?:busy|crowded|packed|quiet|worth it|worth (?:a|the) (?:visit|trip|wait|money))\b/,
+  /\brainy day\b|\bif it rains\b/,
+  /\b(?:find|recommend) (?:us|me)\b/,
 ];
+
+/** "how do we get to belem from the hotel": directions, even when a hotel is named (r3). */
+const DIRECTIONS =
+  /\bhow (?:do|can|should|would) (?:we|i|you|people) (?:get|go) (?:to|from|there|back)\b|\bhow to get (?:to|from|there|back)\b|\bbest way to get\b/;
+
+/** "what should dad and i do", "what can we do": an ideas ask the shared readers miss. */
+const WHAT_TO_DO = /\bwhat (?:should|can|could|shall) [^?.!\n]{1,24}\bdo\b/;
 
 /** Idea asks beyond the shared readers: "good seafood near Alfama", "best pastel de nata around here". */
 const NEAR_ASK =
@@ -233,6 +252,75 @@ const NEAR_ASK =
  */
 const NEVER =
   /\b(?:paid|pay|paying|spent|split|owe|owes|owed|log|logged|undo|refund|settle|balances?|tab|cap|roast|family mode|quiet mode|settings?|approve|approval|approvals|confirm|vote|votes|voting|poll|polls|book|booked|booking|reserve|buy|bought|remember|forget|expense|expenses|receipt|receipts|card|cards|charge|charges|charged|transaction|transactions|statement|pending|share|shares|agenda|itinerary|add|put|remove|cancel|swap|count me|i'?m (?:in|out)|we'?re (?:in|out)|(?:is|are) (?:in|out) (?:for|tonight))\b|\b[a-z]+'s (?:in|out)\b(?! (?:the|this|there|here|town|lisbon)\b)|\b(?:the|our|my|tomorrow's|today's|tonight's|trip|group) plans?\b|\b(?:to|on|off|into|from) (?:the|our|my) plan\b/;
+
+/**
+ * r3: attendance, preferences and Trav's own settings, beyond `NEVER`.
+ * "dad's joining for dinner", "count dad in", "note dad hates cilantro",
+ * "dad's vegetarian now", "stop sending ideas in the morning".
+ */
+const STATE_CHANGE: readonly RegExp[] = [
+  /\b(?:join|joins|joining|joined|skip|skips|skipping|skipped|sitting out|sits out|bailing|bail(?:s|ed)? on|dropping out|drops out|tagging along|tags along)\b/,
+  /\b(?:is|are|am|'s|'re|'m) (?:also |now |still )?coming\b(?! up\b)|\bcoming (?:to|for|along|with)\b(?! (?:the|a) (?:city|town)\b)/,
+  /\bcount \w+(?: \w+)? (?:in|out)\b|\bcount (?:in|out)\b/,
+  /\b(?:note|noted|notes that|jot|save that|keep in mind|fyi)\b/,
+  /\b(?:is|are|am|'s|'re|'m|went|gone|turned|now|still) (?:now |still |also |a |an )?(?:vegetarian|veggie|vegan|pescatarian|gluten[- ]free|coeliac|celiac|lactose[- ]intolerant|kosher|halal|teetotal|sober|allergic)\b/,
+  /\b(?:allergic|allergy|allergies|intolerant|intolerance)\b/,
+  /\b(?:hates|loves|dislikes|prefers|can'?t stand|can'?t eat|doesn'?t eat|won'?t eat|doesn'?t drink|don'?t eat|can'?t have)\b/,
+];
+
+/** Asks about what Trav itself sends ("stop sending ideas in the morning"): a setting, never a lookup. */
+const CONTROL =
+  /\bstop (?:sending|posting|messaging|doing|the)\b|\bdon'?t send\b|\bno more (?:ideas|messages|suggestions|recaps)\b|\b(?:turn|switch) (?:on|off)\b|\bmute\b|\bunsubscribe\b/;
+
+/**
+ * r3: a money amount means the message logs (or may log) spend, so it keeps
+ * the write tools: a currency sign or word next to a digit, "was 64", "came
+ * to 30", "dad got it", "got the tickets". Only a plain "how much is/are/does"
+ * question with no past-tense spend verb is still a price ask.
+ */
+const MONEY: readonly RegExp[] = [
+  /[€$£]\s?\d|\d\s?[€$£]|\b\d+(?:[.,]\d+)?\s?(?:eur|euros?|usd|dollars?|bucks|gbp|pounds?|quid)\b/,
+  /\b(?:was|were|came to|come to|cost us|costs us|totall?ed|ran us|set us back)\s+[€$£]?\d/,
+  /\bgot (?:it|that|this|us|the (?:bill|check|tab|round|tickets?|drinks?|dinner|lunch|breakfast|taxi|uber|cab|coffees?|food|groceries|tram))\b/,
+  /\b(?:covered|grabbed the (?:bill|check|tab)|picked up the (?:bill|check|tab)|treated us|on me|on dad)\b/,
+];
+const SPEND_VERB = /\b(?:paid|spent|got|was|were|came to|cost us|covered|bought|charged)\b/;
+const HOW_MUCH = /\bhow much (?:is|are|does|do)\b/;
+
+function carriesMoney(t: string): boolean {
+  if (!MONEY.some((re) => re.test(t))) return false;
+  return !(HOW_MUCH.test(t) && !SPEND_VERB.test(t));
+}
+
+/** Logs, pays, changes attendance, a preference, a setting or the plan: never a search turn. */
+function changesState(text: string, t: string): boolean {
+  return (
+    NEVER.test(t) ||
+    CONTROL.test(t) ||
+    STATE_CHANGE.some((re) => re.test(t)) ||
+    carriesMoney(t) ||
+    parseBalanceAsk(text) !== undefined ||
+    classifyApprovalText(text) !== undefined ||
+    parseRosterUpdate(text) !== undefined ||
+    detectRollCall(text) !== undefined
+  );
+}
+
+/** The search kind the ask's wording has, before the state-change gate. */
+function askKindOf(text: string, t: string): WebSearchAskKind | undefined {
+  // r3: directions win over the booking reader ("... from the hotel" is not a booking)
+  if (DIRECTIONS.test(t)) return 'current_info';
+  if (isBookingAsk(text)) return undefined;
+  if (CURRENT_INFO.some((re) => re.test(t))) return 'current_info';
+  if (
+    isIdeasAsk(text) ||
+    parseSuggestAsk(text) !== undefined ||
+    NEAR_ASK.test(t) ||
+    WHAT_TO_DO.test(t)
+  )
+    return 'suggestion';
+  return undefined;
+}
 
 function foldAsk(text: string): string {
   return text
@@ -251,15 +339,28 @@ function foldAsk(text: string): string {
 export function webSearchAskKind(text: string): WebSearchAskKind | undefined {
   const t = foldAsk(text);
   if (t.length === 0 || t.length > 300) return undefined;
-  if (NEVER.test(t)) return undefined;
-  if (parseBalanceAsk(text) !== undefined) return undefined;
-  if (classifyApprovalText(text) !== undefined) return undefined;
-  if (isBookingAsk(text)) return undefined;
-  if (parseRosterUpdate(text) !== undefined || detectRollCall(text) !== undefined) return undefined;
-  if (CURRENT_INFO.some((re) => re.test(t))) return 'current_info';
-  if (isIdeasAsk(text) || parseSuggestAsk(text) !== undefined || NEAR_ASK.test(t))
-    return 'suggestion';
-  return undefined;
+  if (changesState(text, t)) return undefined;
+  return askKindOf(text, t);
+}
+
+/**
+ * r3: a message that asks something a search could answer AND changes state
+ * ("dinner was 64, what's on tonight"). The turn runs as usual, write tools
+ * and all, with `WEB_SEARCH_HELD_BACK_LINE` in its prompt.
+ */
+export function webSearchHeldBack(text: string): boolean {
+  const t = foldAsk(text);
+  if (t.length === 0 || t.length > 300) return false;
+  return !CONTROL.test(t) && changesState(text, t) && askKindOf(text, t) !== undefined;
+}
+
+/** Prompt line for a held-back turn (VOICE: one short clause, after the state change). */
+export const WEB_SEARCH_HELD_BACK_LINE =
+  'web search, this turn: off, because this message also logs or changes something. do that first. for the question that needs live info (hours, what\'s on, prices), answer from what you know if you can and add one short clause like "ask me that on its own and i\'ll check live".';
+
+/** The system prompt of a held-back turn. */
+export function withWebSearchHeldBackPrompt(system: string): string {
+  return `${system}\n\n${WEB_SEARCH_HELD_BACK_LINE}`;
 }
 
 // ---------- the per-day count ----------

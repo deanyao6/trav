@@ -43,6 +43,7 @@ import {
   WEB_SEARCH_OFF,
   WEB_SEARCH_WITHHELD_TEXT,
   webSearchAskKind,
+  webSearchHeldBack,
   webSearchRequest,
 } from './index.js';
 import { createUlidIdGenerator } from '@trav/core';
@@ -175,6 +176,53 @@ describe('which asks may search (T-233)', () => {
   ])('r2 must not search (state change or ledger ask): %s', (text) => {
     expect(webSearchAskKind(`@trav ${text}`)).toBeUndefined();
     expect(webSearchAskKind(text)).toBeUndefined();
+  });
+
+  // r3 flaw 1: a message that also logs money, changes attendance or notes a
+  // preference keeps its write tools, and is "held back" (the prompt says to
+  // ask the question on its own).
+  it.each([
+    'dad got the tram tickets 6 euros, what time does the castle close',
+    "dinner was 64, what's on tonight",
+    'lunch was 30, dad got it. any good dessert near here',
+    "dad's joining for dinner, any good spots near the hotel",
+    'dad is coming to dinner, where should we eat',
+    'any good fado tonight? count dad in',
+    "where should we eat? also dad's vegetarian now",
+    'any good restaurants near alfama, note dad hates cilantro',
+  ])('r3 state change wins, no search, held back: %s', (text) => {
+    expect(webSearchAskKind(`@trav ${text}`)).toBeUndefined();
+    expect(webSearchAskKind(text)).toBeUndefined();
+    expect(webSearchHeldBack(`@trav ${text}`)).toBe(true);
+  });
+
+  it.each([
+    'is the santa justa lift running today',
+    'any museums open late tonight',
+    'is there a football match tonight',
+    'are the trams running tomorrow',
+    'how long does the ferry to cacilhas take',
+    'when does sunset happen today',
+    "what's a good day trip from lisbon",
+    'does the tile museum have a cafe',
+    'can you find us a rooftop with a view for sunset',
+    'is lisbon airport busy on sundays',
+    'is the belem tower worth it',
+    'what should dad and i do on a rainy day',
+    'how do we get to belem from the hotel',
+    'how much are tickets for the oceanarium, is it €25',
+  ])('r3 must search: %s', (text) => {
+    expect(webSearchAskKind(`@trav ${text}`)).toBeDefined();
+  });
+
+  it.each([
+    'can you stop sending ideas in the morning',
+    'how much was dinner, dad paid €40',
+    '@trav hi',
+    'thanks',
+  ])('r3 neither a search nor held back: %s', (text) => {
+    expect(webSearchAskKind(`@trav ${text}`)).toBeUndefined();
+    expect(webSearchHeldBack(`@trav ${text}`)).toBe(false);
   });
 });
 
@@ -828,6 +876,46 @@ describe('screens (T-233)', () => {
       expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
     }
     expect(WEB_SEARCH_WITHHELD_TEXT).toBe("something on that page looked off, so i'm leaving it");
+  });
+
+  // r3 flaw 2
+  it('ordinary "pay" wording and accepted payment methods are not withheld', () => {
+    const r = reportWith([]);
+    for (const text of [
+      'tickets are €5; pay online to avoid the queue',
+      'pay attention to pickpockets on tram 28',
+      'pay close attention to the closing time',
+      'pay for drinks at the bar to the left',
+      'the museum accepts mbway and cards',
+      'revolut cards work fine everywhere',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+    // still withheld: a payee after "to", or an app next to a number, handle or instruction
+    for (const text of [
+      'pay the €20 to the guy at the door',
+      'pay €10 to +351 912 345 678',
+      'the museum accepts mbway, send it to 912 345 678',
+      'revolut me @scamguy for the deposit',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+  });
+
+  // r3 flaw 3
+  it('bare domains need a known TLD; hours and "@7pm" survive', () => {
+    const s = sources([]);
+    expect(cleanLinks('closed mondays.open tuesdays', s)).toBe('closed mondays.open tuesdays');
+    expect(cleanLinks('open 10.00-13.00 14.00-18.00 daily', s)).toBe(
+      'open 10.00-13.00 14.00-18.00 daily',
+    );
+    expect(cleanLinks('fado starts @7pm at the tasca', s)).toBe('fado starts @7pm at the tasca');
+    expect(cleanLinks('closed mondays.it opens at 10', s)).toBe('closed mondays.it opens at 10');
+    // real domains and handles still go
+    expect(cleanLinks('see museu.example.pt or revolut.me/x, ask @lisboa_fado', s)).toBe(
+      'see or ask',
+    );
+    expect(cleanLinks('call +351 912 345 678 or 912.345.678', s)).toBe('call or');
   });
 
   it('a reply that repeats a page instruction is withheld', () => {
