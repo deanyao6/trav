@@ -98,6 +98,51 @@ describe('readJournalLine: not facts', () => {
   });
 });
 
+// T-234 r2 #2: a wrong memory is worse than a missing one. None of these may
+// record a visit or a plan (the reviewer's strings, verbatim).
+describe('readJournalLine: things that did not happen (T-234 r2)', () => {
+  it.each([
+    'dad wants dinner at Ramiro tonight, I said no',
+    'the guy at the hotel said dinner at Ramiro is a must',
+    'my friend had dinner at Belcanto last year',
+    'Sarah went to Belcanto last week',
+    'no way we are doing dinner at Ramiro',
+    'nah, dinner at Ramiro is a no',
+    'went to Belcanto but it was closed',
+    'we should NOT go to Belcanto',
+    'maybe Belcanto tomorrow?',
+    'Belcanto was closed',
+    'we went to Ramiro? no',
+    'heard dinner at Ramiro is great',
+    'the concierge recommended dinner at Ramiro',
+    'Ramiro was fully booked',
+    'we went to Belcanto back in 2019',
+  ])('%s', (text) => {
+    expect(brief(text).filter((f) => f.status !== 'off')).toEqual([]);
+  });
+
+  it('"skip X" is at most a cancellation, never a visit or a plan', () => {
+    expect(brief('skip Belcanto').map((f) => f.status)).toEqual(['off']);
+  });
+
+  it('place names stop at time phrases', () => {
+    expect(brief('we went to Ramiro last night, so good')[0]?.place).toBe('Ramiro');
+    expect(brief('finally had dinner at Ramiro')[0]?.place).toBe('Ramiro');
+  });
+
+  it('clear first-person past still records', () => {
+    expect(brief('we went to Belcanto, unreal')[0]).toMatchObject({
+      place: 'Belcanto',
+      status: 'done',
+    });
+    expect(brief('I had dinner at Ramiro')[0]).toMatchObject({ place: 'Ramiro', status: 'done' });
+    expect(brief('dad and i just left the tile museum')[0]).toMatchObject({
+      place: 'tile museum',
+      status: 'done',
+    });
+  });
+});
+
 describe('journal asks', () => {
   it.each([
     ['@trav where did we eat last night', { kind: 'day', filter: 'eat' }],
@@ -106,6 +151,7 @@ describe('journal asks', () => {
     ['@trav have we been to time out market', { kind: 'been', query: 'time out market' }],
     ['@trav did we already go to Belém Tower?', { kind: 'been', query: 'belém tower' }],
     ['@trav where have we been so far', { kind: 'so_far' }],
+    ['@trav what was that place with the octopus', { kind: 'describe', words: ['octopus'] }],
   ])('%s', (text, want) => {
     expect(parseJournalAsk(text)).toMatchObject(want);
   });

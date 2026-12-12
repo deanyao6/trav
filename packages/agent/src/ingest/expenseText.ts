@@ -1408,7 +1408,11 @@ function phraseAt(text: string): string | undefined {
     phrase = trimmed;
   }
   if (phrase.length === 0 || !/[a-z]/.test(phrase) || NOT_DESC.test(phrase)) return undefined;
-  const words = phrase.split(/\s+/).slice(0, 4);
+  // At most 4 words, but "dinner at zé da mouraria" keeps the whole place name
+  // after its "at" (T-234 r2: "zé da" is not a place): up to 4 words past it.
+  const all = phrase.split(/\s+/);
+  const atIdx = all.indexOf('at');
+  const words = all.slice(0, atIdx >= 1 && atIdx <= 2 ? Math.min(all.length, atIdx + 5) : 4);
   if (words.length === 0 || /^\d/.test(words[0]!)) return undefined;
   return `${count !== null ? `${count[1]!} ` : ''}${words.join(' ')}`;
 }

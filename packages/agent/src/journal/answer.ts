@@ -18,7 +18,90 @@ import type { JournalItem } from './index.js';
 export type JournalAsk =
   | { readonly kind: 'day'; readonly filter: 'eat' | 'drinks' | 'all'; readonly text: string }
   | { readonly kind: 'been'; readonly query: string }
-  | { readonly kind: 'so_far' };
+  | { readonly kind: 'so_far' }
+  /** "what was that place with the octopus": words to find in a place name or a quote. */
+  | { readonly kind: 'describe'; readonly words: readonly string[]; readonly text: string };
+
+const DESCRIBE_FILLER = new Set([
+  'with',
+  'the',
+  'a',
+  'an',
+  'that',
+  'had',
+  'has',
+  'have',
+  'where',
+  'which',
+  'we',
+  'i',
+  'you',
+  'went',
+  'go',
+  'gone',
+  'to',
+  'at',
+  'in',
+  'on',
+  'ate',
+  'eat',
+  'did',
+  'was',
+  'were',
+  'is',
+  'it',
+  'they',
+  'them',
+  'place',
+  'spot',
+  'restaurant',
+  'bar',
+  'cafe',
+  'café',
+  'again',
+  'called',
+  'name',
+  'of',
+  'for',
+  'and',
+  'great',
+  'good',
+  'nice',
+  'yesterday',
+  'today',
+  'tonight',
+  'last',
+  'night',
+  'morning',
+  'afternoon',
+  'evening',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+  'mon',
+  'tue',
+  'wed',
+  'thu',
+  'fri',
+  'sat',
+  'sun',
+  'day',
+  'lunch',
+  'dinner',
+  'breakfast',
+  'brunch',
+  'drinks',
+  'coffee',
+  'so',
+  'really',
+  'from',
+  'before',
+  'after',
+]);
 
 const strip = (t: string): string =>
   t
@@ -50,6 +133,16 @@ export function parseJournalAsk(raw: string): JournalAsk | undefined {
     // "did we go out last night" / "did we do anything tuesday" are day questions.
     if (!/^(?:out|anything|something|there)\b/.test(q) && journal.isDistinctive(q))
       return { kind: 'been', query: q };
+  }
+  // "what was that place with the octopus": a description, not a day.
+  const describe =
+    /\bwhat (?:was|is|were) (?:the|that) (?:place|spot|restaurant|bar|cafe|café)\b(.*)$/u.exec(t);
+  if (describe !== null) {
+    const words = describe[1]!
+      .split(/[^\p{L}\p{N}']+/u)
+      .map((w) => w.trim())
+      .filter((w) => w.length >= 3 && !DESCRIBE_FILLER.has(w));
+    if (words.length > 0) return { kind: 'describe', words, text: t };
   }
   if (
     /\bwhere (?:did|have) we (?:eat|eaten|have (?:dinner|lunch|breakfast|brunch)|go for (?:dinner|lunch|breakfast|brunch|food))\b/.test(
@@ -165,10 +258,27 @@ export function answerJournalAsk(
       const occ = occasion(last);
       return `yes, ${last.place} ${whenText(last.localDate, today, evening)}${occ !== undefined ? ` for ${occ}` : ''}${notesText(last, ctx.name)}`;
     }
-    const plan = hits.find((i) => i.status === 'planned');
-    if (plan !== undefined)
-      return `not yet. ${plan.place} is down for ${whenText(plan.localDate, today, false).replace(/^on /, '')}`;
+    const plans = hits.filter((i) => i.status === 'planned');
+    const ahead = plans.find((i) => i.localDate >= today);
+    if (ahead !== undefined)
+      return `not yet. ${ahead.place} is down for ${whenText(ahead.localDate, today, false).replace(/^on /, '')}`;
+    // A plan whose day passed with nothing to show for it: never a "yes".
+    const past = plans.at(-1);
+    if (past !== undefined) return unconfirmedText([past]);
     return 'not that i have down';
+  }
+  if (ask.kind === 'describe') {
+    // Only a place whose name or a member's words carry the description.
+    const hit = shown
+      .filter((i) => i.status === 'done')
+      .filter((i) => {
+        const hay = [i.place, ...i.notes.map((n) => n.text)].join(' ').toLowerCase();
+        return ask.words.some((w) => new RegExp(`\\b${escapeRe(w)}`, 'iu').test(hay));
+      })
+      .at(-1);
+    if (hit === undefined) return "i don't have a place like that down";
+    const evening = hit.timeOfDay === 'evening' || hit.timeOfDay === 'late';
+    return `${itemText(hit, ctx)}, ${whenText(hit.localDate, today, evening).replace(/^on /, '')}`;
   }
   const day = journal.resolveDay(ask.text, {
     now: ctx.now,
@@ -186,9 +296,13 @@ export function answerJournalAsk(
     date = day.date;
     label = day.label;
   } else {
-    // No day said: the latest day that has something of that kind, up to today.
+    // No day said: the latest day that has something of that kind done, up to today.
     const dates = [
-      ...new Set(shown.filter((i) => wanted(i) && i.localDate <= today).map((i) => i.localDate)),
+      ...new Set(
+        shown
+          .filter((i) => wanted(i) && i.localDate <= today && i.status === 'done')
+          .map((i) => i.localDate),
+      ),
     ].sort();
     date = dates.at(-1) ?? today;
     label = whenText(date, today, false).replace(/^on /, '');
@@ -200,9 +314,26 @@ export function answerJournalAsk(
       (i) => i.timeOfDay === 'evening' || i.timeOfDay === 'late' || i.timeOfDay === null,
     );
   }
-  if (of.length === 0) return `i don't have anything down for ${label}`;
-  const parts = of.slice(0, MAX_ITEMS).map((i) => itemText(i, ctx));
-  return `${label}: ${parts.join(' · ')}`;
+  // A plan for a day already gone is not something they did (D-064 r2).
+  const unconfirmed = of.filter((i) => journal.isUnconfirmedPlan(i, today));
+  const listed = of.filter((i) => !journal.isUnconfirmedPlan(i, today));
+  const maybe = unconfirmed.length > 0 ? unconfirmedText(unconfirmed) : undefined;
+  if (listed.length === 0)
+    return maybe !== undefined
+      ? `i don't have anything confirmed for ${label}. ${maybe}`
+      : `i don't have anything down for ${label}`;
+  const parts = listed.slice(0, MAX_ITEMS).map((i) => itemText(i, ctx));
+  return `${label}: ${parts.join(' · ')}${maybe !== undefined ? `. ${maybe}` : ''}`;
+}
+
+/** "you'd planned Sintra, not sure you went": the only way a past plan is ever said. */
+function unconfirmedText(plans: readonly JournalItem[]): string {
+  const names = [...new Set(plans.map((p) => p.place))].slice(0, 3).join(' and ');
+  return `you'd planned ${names}, not sure you went`;
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function forgetText(

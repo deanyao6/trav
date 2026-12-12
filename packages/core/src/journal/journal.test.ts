@@ -227,7 +227,7 @@ describe('buildJournal', () => {
     expect(place({ description: 'cava', merchantDisplay: 'Can Paixano' })).toBe('Can Paixano');
   });
 
-  it('a plan turns done when its day passes or an expense matches; an off plan is not visited', () => {
+  it('a plan never turns done by its day passing; only an expense naming it does (T-234 r2)', () => {
     const plan = entry({
       entryId: 'p',
       place: 'Sintra',
@@ -251,9 +251,29 @@ describe('buildJournal', () => {
       expenses: [],
       members,
       timeZone: TZ,
-      now: '2026-04-18T09:00:00+01:00',
+      now: '2026-04-19T09:00:00+01:00',
     });
-    expect(journal.visited(after).map((v) => v.place)).toEqual(['Sintra']);
+    const sintra = after.find((i) => i.place === 'Sintra')!;
+    expect(sintra.status).toBe('planned');
+    expect(journal.isUnconfirmedPlan(sintra, '2026-04-19')).toBe(true);
+    expect(journal.isUnconfirmedPlan(sintra, '2026-04-17')).toBe(false);
+    expect(journal.visited(after)).toEqual([]);
+    // A placeless dinner on the plan's day proves nothing.
+    const dinner = journal.buildJournal({
+      entries: [{ ...plan, place: 'Ramiro', kind: 'meal' }],
+      expenses: [
+        expense({
+          expenseId: 'd',
+          category: 'food',
+          description: 'dinner',
+          occurredAt: '2026-04-17T21:00:00+01:00',
+        }),
+      ],
+      members,
+      timeZone: TZ,
+      now: '2026-04-19T09:00:00+01:00',
+    });
+    expect(journal.visited(dinner).map((v) => v.place)).not.toContain('Ramiro');
     const paid = journal.buildJournal({
       entries: [plan],
       expenses: [
@@ -269,6 +289,42 @@ describe('buildJournal', () => {
       now: '2026-04-17T12:00:00+01:00',
     });
     expect(paid[0]).toMatchObject({ status: 'done', expenseIds: ['tk'] });
+  });
+
+  it('the trip city and country, transit hubs and medical places are never visited places', () => {
+    const dest = { city: 'Lisbon', countryCode: 'PT' };
+    for (const place of ['Lisbon', 'lisbon', 'Portugal']) {
+      expect(journal.excludedPlace(place, dest)).toBe(true);
+    }
+    for (const place of [
+      'Lisbon Airport',
+      'Santa Apolónia station',
+      'Hospital da Luz',
+      'Farmácia Estácio',
+      'the clinic',
+    ]) {
+      expect(journal.excludedPlace(place, dest)).toBe(true);
+    }
+    for (const place of ['Ramiro', 'Belém Tower', 'Sintra', 'Time Out Market', 'Park Bar']) {
+      expect(journal.excludedPlace(place, dest)).toBe(false);
+    }
+    // An expense at a pharmacy is on the tab, never in the journal.
+    const items = journal.buildJournal({
+      entries: [],
+      expenses: [
+        expense({
+          expenseId: 'ph',
+          category: 'other',
+          merchantDisplay: 'Farmácia Estácio',
+          occurredAt: '2026-04-17T11:00:00+01:00',
+        }),
+      ],
+      members,
+      timeZone: TZ,
+      now: '2026-04-17T12:00:00+01:00',
+      destination: dest,
+    });
+    expect(items).toEqual([]);
   });
 });
 
@@ -325,5 +381,59 @@ describe('renderJournalBlock', () => {
     });
     expect(capped).toHaveLength(1);
     expect(capped[0]).toMatch(/^yesterday:/);
+  });
+
+  it('a past plan is labelled "planned, not confirmed" and is not in the visited names', () => {
+    const plan = journal.buildJournal({
+      entries: [
+        entry({
+          entryId: 'p',
+          place: 'Sintra',
+          localDate: '2026-04-16',
+          status: 'planned',
+          kind: 'activity',
+          timeOfDay: null,
+        }),
+      ],
+      expenses: [],
+      members,
+      timeZone: TZ,
+    });
+    const lines = journal.renderJournalBlock(plan, {
+      now: '2026-04-17T10:00:00+01:00',
+      timeZone: TZ,
+      name,
+    });
+    expect(lines.join('\n')).toContain('planned, not confirmed');
+    expect(journal.visitedNamesLine(plan)).toBe('');
+  });
+
+  it('visitedNamesLine keeps every visited name even when the day lines are trimmed', () => {
+    const many = journal.buildJournal({
+      entries: Array.from({ length: 30 }, (_, n) =>
+        entry({
+          entryId: `e${String(n)}`,
+          place: `Tasca Number ${String(n + 1)}`,
+          localDate: `2026-04-${String(1 + Math.floor(n / 2)).padStart(2, '0')}`,
+        }),
+      ),
+      expenses: [],
+      members,
+      timeZone: TZ,
+    });
+    const days = journal.renderJournalBlock(many, {
+      now: '2026-04-17T10:00:00+01:00',
+      timeZone: TZ,
+      name,
+      maxChars: 200,
+    });
+    expect(days.join('\n')).not.toContain('Tasca Number 1 ');
+    const names = journal.visitedNamesLine(many);
+    expect(names.startsWith('Tasca Number 1 · Tasca Number 2 · ')).toBe(true);
+    expect(names).toContain('Tasca Number 30');
+    const short = journal.visitedNamesLine(many, { maxChars: 80 });
+    expect(short.length).toBeLessThanOrEqual(80);
+    expect(short).toMatch(/\+\d+ more$/);
+    expect(journal.visitedNamesLine(items, { familyMode: true })).not.toContain('Park Bar');
   });
 });

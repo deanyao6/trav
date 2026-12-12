@@ -939,6 +939,13 @@ describe('descriptions: a duration is never the thing paid for (T-181)', () => {
     expect(e!.category).toBe(category);
   });
 
+  it('T-234 r2: "dinner at <place>" keeps the whole place name, never "zé da"', () => {
+    const [e] = ready('@trav i paid €40 for dinner at Zé da Mouraria, everyone', BCN('mem_dean'));
+    expect(e!.description).toBe('dinner at zé da mouraria');
+    const [f] = ready('@trav i paid €60 for lunch at cervejaria ramiro, everyone', BCN('mem_dean'));
+    expect(f!.description).toBe('lunch at cervejaria ramiro');
+  });
+
   it('a duration alone falls back to the filler, never "evening"', () => {
     const [e] = ready('@trav i paid €60 for the evening, me and chase', BCN('mem_dean'));
     expect(e!.description).toBe('expense');

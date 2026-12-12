@@ -36,7 +36,7 @@ const MAX_PLACE_WORDS = 5;
 const MAX_NOTE_CHARS = 40;
 
 /** Where a place name stops. */
-const STOP = String.raw`(?=\s+(?:tomorrow|tonight|today|yesterday|last night|this (?:morning|afternoon|evening)|later|earlier|now|with|and|then|but|because|cause|bc|so|was|were|is|it's|its|are|on (?:mon|tue|wed|thu|fri|sat|sun)\w*|at \d|around \d|by \d|for (?:lunch|dinner|breakfast|brunch|drinks|coffee)|after|before|again|anymore|any more|lol|haha)\b|\s*[.,!?;:\n()]|\s+-\s|\s*$)`;
+const STOP = String.raw`(?=\s+(?:tomorrow|tonight|today|yesterday|last night|last (?:year|week|month|summer|winter|spring|autumn|fall|time|trip)|next|this (?:morning|afternoon|evening|year|week|month)|finally|ago|once|later|earlier|now|with|and|then|but|because|cause|bc|so|was|were|is|it's|its|are|on (?:mon|tue|wed|thu|fri|sat|sun)\w*|at \d|around \d|by \d|for (?:lunch|dinner|breakfast|brunch|drinks|coffee)|after|before|again|anymore|any more|lol|haha)\b|\s*[.,!?;:\n()]|\s+-\s|\s*$)`;
 const PLACE = String.raw`(?:the\s+)?([\p{L}\p{N}'’&][\p{L}\p{N}'’&\- ]*?)`;
 
 const MEAL = String.raw`(breakfast|brunch|lunch|dinner|supper|coffee|coffees|drinks|cocktails|a drink|a beer|beers|pastries|pasteis|pastéis|pastel de nata|pasteis de nata|ice cream|gelato|tapas|wine)`;
@@ -44,7 +44,53 @@ const MEAL = String.raw`(breakfast|brunch|lunch|dinner|supper|coffee|coffees|dri
 const QUESTION =
   /\?|^\s*(?:should|could|can|shall|where|what|which|who|how|any|anyone)\b|^\s*(?:do|does|did|have|has|is|are|were|was)\s+(?:we|you|u|they|y'?all|anyone|it|he|she|i)\b/i;
 const HEDGE =
-  /\b(?:if|maybe|might|could|should|would|want to|wanna|thinking (?:about|of)|how about|what about|not sure|probably not|anyone|someone|never|didn'?t|did not|haven'?t|have not|hasn'?t|can'?t|cannot|wish)\b/i;
+  /\b(?:if|maybe|perhaps|might|could|should|would|want|wants|wanted|want to|wanna|hope|hoping|supposed to|meant to|thinking (?:about|of)|how about|what about|not sure|probably not|anyone|someone|wish|idea|must|worth|consider(?:ing)?)\b/i;
+
+/**
+ * Anything that makes a line not a plain "we did / we will": a negation, a
+ * report of someone else's words, a place that was shut, or a time outside
+ * the trip. A visit or plan in such a line is never recorded by the rules
+ * (live, the fast model reads it with the same rules; offline, nothing).
+ */
+const NEGATION =
+  /\b(?:no|not|nah|nope|never|no way|don'?t|didn'?t|doesn'?t|won'?t|wouldn'?t|can'?t|cannot|couldn'?t|isn'?t|wasn'?t|aren'?t|weren'?t|haven'?t|hasn'?t|without|instead of|rather than)\b|n['’]t\b/i;
+const REPORTED =
+  /\b(?:said|says|saying|told|tells|telling|recommend\w*|suggest\w*|heard|hears|according|reckons?|insists?|swears?|apparently|supposedly|reviews?|rated|tripadvisor|google|article|blog|guidebook)\b/i;
+const CLOSED =
+  /\b(?:closed|shut|full|fully booked|booked up|sold out|no tables?|couldn'?t get in|turned away|no (?:room|space|seats?)|too (?:long|busy|crowded))\b/i;
+const OUT_OF_TRIP =
+  /\b(?:last (?:year|month|summer|winter|spring|autumn|fall|time|trip|week)|years? ago|months? ago|weeks? ago|back in|in (?:19|20)\d\d|once|when i was|as a kid|before the trip)\b/i;
+
+/** A line that can never be a visit or plan, whoever reads it (rules or the fast model). */
+export function neverAVisit(text: string): boolean {
+  return QUESTION.test(text) || CLOSED.test(text) || OUT_OF_TRIP.test(text);
+}
+
+/**
+ * What may stand before a visit or plan in its clause: nothing, fillers, and a
+ * first-person subject ("we", "i", "dad and i"). "Sarah went", "my friend
+ * had", "the guy at the hotel said" are someone else's, never the group's.
+ */
+const FIRST_PERSON_PREFIX =
+  /^(?:(?:ok|okay|so|and|then|well|yeah|yep|yes|lol|omg|honestly|actually|also|ugh|wow|guys|update|alright|right)[,!:]?\s+)*(?:(?:we|i|we all|we both|both of us|all of us|the (?:two|three|four|five|six) of us|me and [\p{L}'’]+|[\p{L}'’]+ and (?:i|me))\s+)?(?:(?:just|finally|also|already|totally|really|then|first|now|all|both)\s+)*$/iu;
+
+function clauseBefore(line: string, start: number): string {
+  const before = line.slice(0, start);
+  const cut = Math.max(
+    before.lastIndexOf('. '),
+    before.lastIndexOf('! '),
+    before.lastIndexOf('; '),
+    before.lastIndexOf(', '),
+    before.lastIndexOf('\n'),
+  );
+  const clause = (cut >= 0 ? before.slice(cut + 2) : before).trim();
+  // Trailing space so FIRST_PERSON_PREFIX sees whole words ("we " before the verb).
+  return clause.length === 0 ? '' : `${clause} `;
+}
+
+/** Time words a place name never contains ("Belcanto last year", "Portugal finally"). */
+const TIME_IN_NAME =
+  /\b(?:last|next|this|tomorrow|tonight|today|yesterday|finally|ago|week|month|year|morning|evening|afternoon)\b/i;
 
 const FUTURE =
   /\b(?:tomorrow|tonight|later|this (?:afternoon|evening)|on (?:mon|tue|wed|thu|fri|sat|sun)\w*|gonna|going to|we'?ll|we will|let'?s|lets|plan(?:ning)?|booked|reserved|reservation|heading|we'?re (?:doing|going|having|eating|hitting|seeing|visiting|trying)|at \d)\b/i;
@@ -79,7 +125,7 @@ const NOT_A_PLACE =
 function cleanName(raw: string): string | undefined {
   const name = journal.cleanPlace(raw.replace(/^(?:the|some)\s+/i, ''));
   if (name === undefined) return undefined;
-  if (NOT_A_PLACE.test(name)) return undefined;
+  if (NOT_A_PLACE.test(name) || TIME_IN_NAME.test(name)) return undefined;
   const words = name.split(/\s+/);
   if (words.length > MAX_PLACE_WORDS) return undefined;
   if (!journal.isDistinctive(name)) return undefined;
@@ -224,6 +270,13 @@ export function readJournalLine(text: string, ctx: ReadContext): JournalFact[] {
     .trim();
   if (line.length === 0 || line.length > 400) return [];
   if (QUESTION.test(line)) return [];
+  // A wrong memory is worse than a missing one: any doubt and no visit or plan is read.
+  const doubtful =
+    HEDGE.test(line) ||
+    NEGATION.test(line) ||
+    REPORTED.test(line) ||
+    CLOSED.test(line) ||
+    OUT_OF_TRIP.test(line);
   const out: JournalFact[] = [];
   const taken: [number, number][] = [];
   for (const p of PATTERNS) {
@@ -234,16 +287,23 @@ export function readJournalLine(text: string, ctx: ReadContext): JournalFact[] {
     if (taken.some(([s, e]) => start < e && end > s)) continue;
     const name = cleanName(m[p.place] ?? '');
     if (name === undefined) continue;
-    const before = line.slice(0, start);
     const meal = p.meal !== undefined ? m[p.meal]?.toLowerCase() : undefined;
     let status: 'done' | 'planned' | 'off';
-    if (p.status === 'by_tense') {
-      if (HEDGE.test(line)) continue;
-      const past = PAST.test(line);
-      status = past ? 'done' : FUTURE.test(line) ? 'planned' : 'done';
+    if (p.status === 'off') {
+      // Calling a plan off only ever closes an open plan; it never records a visit.
+      status = 'off';
     } else {
-      if (p.status !== 'off' && HEDGE.test(before)) continue;
-      status = p.status;
+      if (doubtful) continue;
+      // Only the group's own words: nothing but fillers and "we"/"i" before it.
+      if (!FIRST_PERSON_PREFIX.test(clauseBefore(line, start))) continue;
+      if (p.status === 'by_tense') {
+        // "dinner at X" with no tense said is no fact either way.
+        const tense = PAST.test(line) ? 'done' : FUTURE.test(line) ? 'planned' : undefined;
+        if (tense === undefined) continue;
+        status = tense;
+      } else {
+        status = p.status;
+      }
     }
     const dir = status === 'planned' ? 'future' : 'past';
     const day = journal.resolveDay(line, {
