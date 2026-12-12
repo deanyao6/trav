@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadFixture } from '../../mock/fixtures.js';
-import { startFakeBlueBubblesServer } from '../fakeBlueBubblesServer.js';
+import { startFakeBlueBubblesServer } from '../../testing/fakeBlueBubblesServer.js';
 import { manualClock } from '../testing.js';
 import {
   SERVER_INFO_FILE,
@@ -20,6 +20,7 @@ import {
   checkCaptureDir,
   createCaptureRedactor,
   fetchServerInfo,
+  isNeverRecorded,
   saveCapture,
 } from './capture.js';
 import { createLiveGet } from './config.js';
@@ -145,6 +146,7 @@ describe('the BlueBubbles parser on real traffic: tolerant where it can be, clos
         {
           url: `${BLUEBUBBLES_MOCK_SERVER_URL}/api/v1/attachment/at_0_5B7A0F3C-1D2E-4F60-9A1B-2C3D4E5F6A7B/download`,
           mimeType: 'image/heic',
+          vendorId: 'at_0_5B7A0F3C-1D2E-4F60-9A1B-2C3D4E5F6A7B',
           fileName: 'IMG_7781.HEIC',
         },
       ],
@@ -195,7 +197,6 @@ describe('the BlueBubbles parser on real traffic: tolerant where it can be, clos
 
   it('every other event type is acked and ignored by name, whatever its data looks like', () => {
     for (const type of [
-      'updated-message',
       'message-send-error',
       'typing-indicator',
       'chat-read-status-changed',
@@ -216,6 +217,28 @@ describe('the BlueBubbles parser on real traffic: tolerant where it can be, clos
         ]);
       }
     }
+    // updated-message is read (late attachments, T-229 r2), but never a 400.
+    for (const data of [null, [], 'x']) {
+      expect(bluebubblesVendor.parseWebhook({ type: 'updated-message', data })).toEqual([
+        { kind: 'ignored', reason: 'bluebubbles updated-message' },
+      ]);
+    }
+    for (const data of [{}, { guid: 1 }]) {
+      expect(bluebubblesVendor.parseWebhook({ type: 'updated-message', data })).toEqual([
+        { kind: 'ignored', reason: 'bluebubbles updated-message unreadable' },
+      ]);
+    }
+    // Trav's own row updated (delivered, read) is never read.
+    expect(
+      bluebubblesVendor.parseWebhook({
+        ...realShaped({ isFromMe: true }),
+        type: 'updated-message',
+      }),
+    ).toEqual([{ kind: 'ignored', reason: 'bluebubbles updated-message' }]);
+    // A member's row is read as an update of that message.
+    expect(
+      bluebubblesVendor.parseWebhook({ ...realShaped(), type: 'updated-message' })[0],
+    ).toMatchObject({ kind: 'message', update: true, media: [{ mimeType: 'image/heic' }] });
   });
 
   it('fails closed on the type, the message guid, the chat guid and the sender handle', () => {
@@ -224,14 +247,19 @@ describe('the BlueBubbles parser on real traffic: tolerant where it can be, clos
       ['numeric type', { type: 7, data: {} }],
       ['type with spaces', { type: 'NEW MESSAGE; rm', data: {} }],
       ['no guid', realShaped({ guid: null })],
-      ['no handle', realShaped({ handle: null })],
-      ['handle without address', realShaped({ handle: { address: null } })],
+      // (A member row whose handle is null is acked and ignored: see below.)
       ['chat without guid', realShaped({ chats: [{ guid: null, style: 43 }] })],
       ['chat guid neither kind', realShaped({ chats: [{ guid: 'weird', style: 45 }] })],
       ['no data', { type: 'new-message', data: null }],
     ];
     for (const [name, body] of bad) {
       expect(() => bluebubblesVendor.parseWebhook(body), name).toThrow(RelayPayloadError);
+    }
+    // T-229 r2: no sender (null, or a handle without an address): nobody to answer, ack and ignore.
+    for (const handle of [null, { address: null }]) {
+      expect(bluebubblesVendor.parseWebhook(realShaped({ handle }))).toEqual([
+        { kind: 'ignored', reason: 'bluebubbles message without a sender handle' },
+      ]);
     }
   });
 
@@ -261,8 +289,14 @@ describe('the BlueBubbles parser on real traffic: tolerant where it can be, clos
       'bluebubbles updated-message',
     ]);
     expect((await post({ type: 'updated-message', data: {} }, 'wrong')).status).toBe(401);
-    expect((await post(realShaped({ handle: null }))).status).toBe(400);
-    expect(diags.at(-1)).toEqual({ type: 'webhook_rejected', detail: 'message.handle is missing' });
+    // A member's row with `handle: null`: a 200 and a diagnostic, never a 400.
+    expect((await post(realShaped({ handle: null }))).status).toBe(200);
+    expect(diags.at(-1)).toEqual({
+      type: 'ignored',
+      detail: 'bluebubbles message without a sender handle',
+    });
+    // A member's row without its chat is still refused.
+    expect((await post(realShaped({ chats: [] }))).status).toBe(400);
   });
 });
 
@@ -282,7 +316,7 @@ interface WebhookFixture {
   readonly cases: readonly { name: string; body: unknown; expect: { kind: string }[] }[];
 }
 
-describe('capture redaction: same structure, field names and types; no people', () => {
+describe('capture redaction: an allowlist, same structure, field names and types; no people', () => {
   it('replaces numbers, emails, text and names with same-shape placeholders, consistently across files', () => {
     const r = createCaptureRedactor();
     const body = realShaped({
@@ -291,7 +325,7 @@ describe('capture redaction: same structure, field names and types; no people', 
       handle: { address: CHASE, service: 'iMessage', country: 'us' },
       chats: [
         {
-          guid: `iMessage;-;${CHASE}`,
+          guid: `any;-;${CHASE}`,
           style: 45,
           chatIdentifier: CHASE,
           displayName: 'Chase Wu',
@@ -307,7 +341,7 @@ describe('capture redaction: same structure, field names and types; no people', 
         },
       ],
     });
-    const out = r.redact(body) as { data: Record<string, unknown> };
+    const out = r.redactWebhook(body) as { data: Record<string, unknown> };
     expect(shape(out)).toEqual(shape(body));
     const raw = JSON.stringify(out);
     for (const personal of [
@@ -321,6 +355,7 @@ describe('capture redaction: same structure, field names and types; no people', 
       'lisbon',
       'trav.line',
       'icloud',
+      '"us"',
     ]) {
       expect(raw.toLowerCase(), personal).not.toContain(personal.toLowerCase());
     }
@@ -333,16 +368,21 @@ describe('capture redaction: same structure, field names and types; no people', 
       (body as { data: { text: string } }).data.text.length,
     );
     const handle = d['handle'] as Record<string, unknown>;
-    // The first number met, mapped once (an E.164 placeholder is never re-mapped as a bare number).
     expect(handle['address']).toBe('+15550000001');
-    expect(r.redact({ address: '6175550101', other: '+16175550101' })).toEqual({
+    // Structural tokens kept: the parser and the check still see what the server sent.
+    expect(handle['service']).toBe('iMessage');
+    expect(handle['country']).toBe('xx');
+    // Formatted or bare, the same number is the same placeholder.
+    expect(r.redact({ address: '+1 (617) 555-0102' })).toEqual({ address: '+15550000001' });
+    expect(r.redact({ address: '6175550101', handle: '+16175550101' })).toEqual({
       address: '1555000002', // same length as the 10-digit original
-      other: '+15550000003',
+      handle: '+15550000003',
     });
     const chat = (d['chats'] as Record<string, unknown>[])[0]!;
-    // The DM guid's address is the same placeholder as the handle (the DM-sender check still lines up).
-    expect(chat['guid']).toBe(`iMessage;-;${String(handle['address'])}`);
+    // The DM guid keeps its prefix (`any;-;` on newer macOS); its address is the handle's placeholder.
+    expect(chat['guid']).toBe(`any;-;${String(handle['address'])}`);
     expect(chat['chatIdentifier']).toBe(handle['address']);
+    expect(chat['style']).toBe(45);
     expect(chat['displayName']).toBe('Xxxxx Xx');
     // Numbered in the order met: the mention (attributedBody comes first) is user1.
     expect((chat['participants'] as Record<string, unknown>[])[0]!['address']).toBe(
@@ -351,7 +391,10 @@ describe('capture redaction: same structure, field names and types; no people', 
     const att = (d['attachments'] as Record<string, unknown>[])[0]!;
     expect(att['transferName']).toBe('attachment.HEIC');
     expect(att['mimeType']).toBe('image/heic');
+    expect(att['uti']).toBe('public.heic');
     expect(att['guid']).toBe('at_0_5B7A0F3C-1D2E-4F60-9A1B-2C3D4E5F6A7B');
+    // Attachment metadata: its shape only.
+    expect(att['metadata']).toEqual({ size: { width: 0, height: 0 } });
     const run = (
       (d['attributedBody'] as Record<string, unknown>[])[0]!['runs'] as Record<string, unknown>[]
     )[0]!;
@@ -362,15 +405,197 @@ describe('capture redaction: same structure, field names and types; no people', 
     expect((d['attributedBody'] as Record<string, unknown>[])[0]!['string']).toBe('xxx Trav Xxx');
     // Numbers and booleans untouched; the same person in a second file is the same placeholder.
     expect(d['originalROWID']).toBe(52011);
-    const again = r.redact(realShaped()) as { data: { handle: { address: string } } };
+    expect(d['isDelivered']).toBe(true);
+    const again = r.redactWebhook(realShaped()) as { data: { handle: { address: string } } };
     expect(again.data.handle.address).toBe(handle['address']);
+    // The group chat's guid and the message guid are plain tokens: kept.
+    expect((again.data as unknown as { chats: { guid: string }[] }).chats[0]!.guid).toBe(CHAT);
+  });
+
+  it('"trav" is kept only as a whole word: Travis and travel are masked', () => {
+    const r = createCaptureRedactor();
+    expect(r.redact({ text: 'Travis loves travel, @trav knows. trav, Trav!' })).toEqual({
+      text: 'Xxxxxx xxxxx xxxxxx, @trav xxxxx. trav, Trav!',
+    });
+    expect(r.redact({ text: 'travtrav trav_x xtrav' })).toEqual({
+      text: 'xxxxxxxx xxxx_x xxxxx',
+    });
+  });
+
+  it('a link preview, an edit history and link attributes: shapes and masks only, no names or URLs', () => {
+    const r = createCaptureRedactor();
+    const body = realShaped({
+      text: 'https://www.airbnb.com/rooms/48213?guest=Dad',
+      balloonBundleId: 'com.apple.messages.URLBalloonProvider',
+      hasPayloadData: true,
+      payloadData: [
+        {
+          $archiver: 'NSKeyedArchiver',
+          $objects: [
+            '$null',
+            'Dean’s place in Lisbon · Hosted by Maria Silva',
+            'https://www.airbnb.com/rooms/48213?guest=Dad',
+            { 'NS.keys': [1, 2], 'NS.objects': [3, 4], $class: { CF$UID: 7 } },
+          ],
+          $top: { root: { CF$UID: 1 } },
+          $version: 100000,
+        },
+      ],
+      messageSummaryInfo: [
+        {
+          ec: { '0': [{ d: 1773520801.88, t: 'old text about Dad and Mom' }] },
+          editedParts: [0],
+          otr: { '0': { le: 12, lo: 0 } },
+        },
+      ],
+      attributedBody: [
+        {
+          string: 'see you at Rua das Flores 12',
+          runs: [
+            {
+              range: [0, 28],
+              attributes: {
+                __kIMLinkAttributeName: 'https://maps.apple.com/?address=Rua%20das%20Flores%2012',
+                __kIMDataDetectedAttributeName: { address: 'Rua das Flores 12, Lisboa' },
+                __kIMMessagePartAttributeName: 0,
+              },
+            },
+          ],
+        },
+      ],
+      chats: [
+        {
+          guid: 'any;+;chat640219872311',
+          style: 43,
+          chatIdentifier: 'chat640219872311',
+          displayName: 'Dad + me',
+          participants: [{ address: '+1 (617) 555-0123' }],
+        },
+      ],
+    });
+    const out = r.redactWebhook(body) as { data: Record<string, unknown> };
+    const raw = JSON.stringify(out);
+    for (const leak of [
+      'airbnb',
+      'Maria',
+      'Silva',
+      'Lisbon',
+      'Lisboa',
+      'Flores',
+      'maps.apple',
+      'Dad',
+      'Mom',
+      '48213',
+      '617',
+      '0123',
+      'Hosted',
+    ]) {
+      expect(raw, leak).not.toContain(leak);
+    }
+    const d = out.data;
+    // payloadData and messageSummaryInfo: key names and types only.
+    expect(d['payloadData']).toEqual([
+      {
+        $archiver: '',
+        $objects: ['', '', '', { 'NS.keys': [0, 0], 'NS.objects': [0, 0], $class: { CF$UID: 0 } }],
+        $top: { root: { CF$UID: 0 } },
+        $version: 0,
+      },
+    ]);
+    expect(d['messageSummaryInfo']).toEqual([
+      { ec: { '0': [{ d: 0, t: '' }] }, editedParts: [0], otr: { '0': { le: 0, lo: 0 } } },
+    ]);
+    // A link attribute's URL and a detected address are masked like any text.
+    const attrs = (d['attributedBody'] as { runs: { attributes: Record<string, unknown> }[] }[])[0]!
+      .runs[0]!.attributes;
+    expect(attrs['__kIMLinkAttributeName']).toBe(
+      'xxxxx://xxxx.xxxxx.xxx/?xxxxxxx=Xxx%00xxx%00Xxxxxx%0000',
+    );
+    expect(attrs['__kIMDataDetectedAttributeName']).toEqual({
+      address: 'Xxx xxx Xxxxxx 00, Xxxxxx',
+    });
+    expect(attrs['__kIMMessagePartAttributeName']).toBe(0);
+    // Kept: the balloon's bundle id (it says "link preview"), the group guid's prefix.
+    expect(d['balloonBundleId']).toBe('com.apple.messages.URLBalloonProvider');
+    const chat = (d['chats'] as Record<string, unknown>[])[0]!;
+    expect(chat['guid']).toBe('any;+;chat640219872311');
+    expect((chat['participants'] as Record<string, unknown>[])[0]!['address']).toBe('+15550000002');
+    // Still the same event to the parser.
+    expect(bluebubblesVendor.parseWebhook(out)[0]).toMatchObject({ kind: 'message' });
+  });
+
+  it('numbers: coordinates and phone-like integers in unknown fields become 0; times, row ids and sizes stay', () => {
+    const r = createCaptureRedactor();
+    expect(
+      r.redact({
+        dateCreated: 1773520801880,
+        originalROWID: 52011,
+        totalBytes: 2481152,
+        latitude: 38.7139,
+        lng: -9.1394,
+        callerNumber: 16175550102,
+        someRatio: 0.123456,
+        partCount: 1,
+        error: 0,
+      }),
+    ).toEqual({
+      dateCreated: 1773520801880,
+      originalROWID: 52011,
+      totalBytes: 2481152,
+      latitude: 0,
+      lng: 0,
+      callerNumber: 0,
+      someRatio: 0,
+      partCount: 1,
+      error: 0,
+    });
+  });
+
+  it('Find My and FaceTime events are never recorded; any other event keeps its shape only', () => {
+    const r = createCaptureRedactor();
+    const findmy = {
+      type: 'new-findmy-location',
+      data: [
+        {
+          handle: 'dad@icloud.com',
+          coordinates: [38.7139, -9.1394],
+          long_address: 'Rua das Flores 12, 1200-195 Lisboa, Portugal',
+          short_address: 'Lisboa',
+          last_updated: 1773520801880,
+        },
+      ],
+    };
+    const facetime = {
+      type: 'incoming-facetime',
+      data: JSON.stringify({ caller: 'Dad', handle: { address: '+16175550123' } }),
+    };
+    expect(r.redactWebhook(findmy)).toBeUndefined();
+    expect(r.redactWebhook(facetime)).toBeUndefined();
+    expect(
+      r.redactWebhook({ type: 'ft-call-status-changed', data: { handle: 'x' } }),
+    ).toBeUndefined();
+    expect(isNeverRecorded(findmy)).toBe(true);
+    expect(isNeverRecorded({ type: 'new-message' })).toBe(false);
+    // Any other event: shape only, its type kept so the check can name it.
+    const typing = r.redactWebhook({
+      type: 'group-name-change',
+      data: { guid: CHAT, newName: 'Dad’s 60th 🎉', participants: ['+16175550123'] },
+    });
+    expect(typing).toEqual({
+      type: 'group-name-change',
+      data: { guid: '', newName: '', participants: [''] },
+    });
+    expect(r.redactWebhook({ type: 'a b; rm', data: { x: 'Dad' } })).toEqual({
+      type: '',
+      data: { x: '' },
+    });
   });
 
   it('every fixture case still parses to the same kind of event after redaction, with no original number left', () => {
     const hooks = loadFixture(['relay', 'bluebubbles'], 'webhooks') as WebhookFixture;
     const r = createCaptureRedactor();
     for (const c of hooks.cases) {
-      const red = r.redact(c.body);
+      const red = r.redactWebhook(c.body);
       expect(shape(red), c.name).toEqual(shape(c.body));
       expect(
         bluebubblesVendor.parseWebhook(red).map((i) => i.kind),
@@ -396,15 +621,15 @@ describe('capture redaction: same structure, field names and types; no people', 
       },
     }) as { data: Record<string, unknown> };
     expect(out.data).toEqual({
-      // "trav" is kept wherever it appears in text (mention checks); the rest is masked.
-      computer_id: 'trav@Travx-Xxx-xxxx',
+      // "trav" is kept as a whole word only (mention checks); "Travs" is masked.
+      computer_id: 'trav@Xxxxx-Xxx-xxxx',
       os_version: '15.4',
       server_version: '1.9.9',
       private_api: false,
       detected_icloud: 'user1@example.com',
       detected_imessage: 'user1@example.com',
-      local_ipv4s: ['192.0.2.1', '127.0.0.1'],
-      local_ipv6s: ['2001:db8::1'],
+      local_ipv4s: ['000.000.0.00', '000.0.0.0'],
+      local_ipv6s: ['xx00::0x0x:0x0x'],
     });
   });
 });
@@ -522,15 +747,20 @@ describe('pnpm relay:check-capture: what the real parser makes of each file', ()
 
   it('prints parsed-as-what per file, or exactly which field failed', () => {
     const r = createCaptureRedactor();
-    saveCapture(dir, r.redact(realShaped({ text: 'hi @trav' })), { nowMs: 1, seq: 1 });
+    saveCapture(dir, r.redactWebhook(realShaped({ text: 'hi @trav' })), { nowMs: 1, seq: 1 });
     saveCapture(
       dir,
-      r.redact(realShaped({ associatedMessageGuid: 'p:0/T', associatedMessageType: 'like' })),
+      r.redactWebhook(
+        realShaped({ associatedMessageGuid: 'p:0/T', associatedMessageType: 'like' }),
+      ),
       { nowMs: 1, seq: 2 },
     );
-    saveCapture(dir, r.redact(realShaped({ handle: null })), { nowMs: 1, seq: 3 });
-    saveCapture(dir, r.redact({ type: 'updated-message', data: {} }), { nowMs: 1, seq: 4 });
-    saveCapture(dir, r.redact(realShaped({ isFromMe: true, handle: null })), { nowMs: 1, seq: 5 });
+    saveCapture(dir, r.redactWebhook(realShaped({ handle: null })), { nowMs: 1, seq: 3 });
+    saveCapture(dir, r.redactWebhook({ type: 'updated-message', data: {} }), { nowMs: 1, seq: 4 });
+    saveCapture(dir, r.redactWebhook(realShaped({ isFromMe: true, handle: null })), {
+      nowMs: 1,
+      seq: 5,
+    });
     writeFileSync(join(dir, '1-0006-unknown.json'), '{oops');
     writeFileSync(
       join(dir, SERVER_INFO_FILE),
@@ -551,11 +781,15 @@ describe('pnpm relay:check-capture: what the real parser makes of each file', ()
         'new-message → message (group), text 8 chars, media: image/heic, service iMessage, no dateCreated (note: 1 attachment(s) not kept)',
       ],
       ['1-0002-new-message.json', true, 'new-message → tapback like (group)'],
-      ['1-0003-new-message.json', false, 'new-message → FAILED: message.handle is missing'],
+      [
+        '1-0003-new-message.json',
+        true,
+        'new-message → ignored: bluebubbles message without a sender handle',
+      ],
       [
         '1-0004-updated-message.json',
         true,
-        'updated-message → ignored: bluebubbles updated-message',
+        'updated-message → ignored: bluebubbles updated-message unreadable',
       ],
       [
         '1-0005-new-message.json',

@@ -269,3 +269,17 @@ Signs: messages from Trav stop arriving, show "Not Delivered", or Messages on th
 3. Don't create a new Apple ID on the same Mac right away. A ban costs only this dedicated ID, which is why it must never be a personal one.
 4. The trip's data is safe in `.trav/trav.sqlite`. Back it up with `cp .trav/trav.sqlite ~/trav-backup.sqlite` while Trav is stopped.
 5. Afterwards, the way back for real groups is a paid relay line (Photon or Sendblue, RELAY.md), not a second home-made one.
+
+## 17. Photos and the webhook: three checks before the first receipt (T-229)
+
+These are the BlueBubbles-specific checks for receipt photos. Do them once, after step 10.
+
+1. **The webhook address, exactly as written.** Register it as `http://127.0.0.1:5181/relay/webhook?token=<TRAV_RELAY_WEBHOOK_SECRET>` (the port is `TRAV_RELAY_PORT`, 5181 unless you changed it). Not `localhost`, not the Mac's `.local` name, not its LAN address: Trav listens on 127.0.0.1 only and refuses any other host name, so those deliveries never arrive. Besides the four events in step 6, also tick **Message Updated**: a photo whose transfer finishes after its message arrives may only show up in an update, and Trav reads that photo once.
+2. **Signed in to Trav's Apple ID, never yours.** Messages on the mini must be signed in to the dedicated Trav Apple ID from step 2, never to your own. BlueBubbles marks everything the signed-in account sends as "from me", and Trav drops those as its own echo: signed in as you, every message you send would be silently ignored. Check that Messages → Settings → iMessage shows the Trav account, and that `TRAV_RELAY_LINE` is that address.
+3. **One-time HEIC check.** With Trav stopped, run `pnpm relay:record`. From your iPhone, send one ordinary camera photo (not a screenshot) to the group, then press Ctrl-C and run `pnpm relay:check-capture`. Then start Trav and send another camera photo with `@trav receipt`. What each outcome means:
+   - The check shows the photo's `new-message` with `media: image/heic` (or `image/jpeg`) and no FAILED, and Trav answers with a receipt card (or, for a photo that isn't a receipt, the logs show `attachment_saved jpg …`): the server converts HEIC to JPEG on download. Nothing more to do.
+   - Trav DMs you "couldn't open that photo, it's a format i can't read" and the logs show `attachment_unreadable` `unsupported heic`: this server version did not convert. Send receipts as screenshots for now, and pass the check's output on.
+   - Trav DMs you "your photo didn't come through on my end" and the logs show `attachment_retry` lines, then `attachment_unreadable` `unavailable http_status 404`: the server never had the file ready. Open the photo once in Messages on the mini, check BlueBubbles still has Full Disk Access, and try again.
+   - The check line has no `media:`, or says `(note: 1 attachment(s) not kept)`, or a line says FAILED: the server sent the photo in a shape the parser doesn't read yet. Pass the check's output on.
+
+   Share only what `pnpm relay:check-capture` prints. Never copy files out of `.trav/relay-capture/` into the repo; delete the folder when you're done.

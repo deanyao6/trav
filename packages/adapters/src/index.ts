@@ -45,14 +45,7 @@ export type {
   SignedWebhook,
 } from './mock/relay/index.js';
 export { createRelayLoopback, fictionalAddress } from './mock/relay/loopback.js';
-// T-229: a fake BlueBubbles server on 127.0.0.1 (tests of the live wire path).
-export { startFakeBlueBubblesServer } from './channel/fakeBlueBubblesServer.js';
-export type {
-  FakeAttachment,
-  FakeBlueBubblesHit,
-  FakeBlueBubblesServer,
-  FakeBlueBubblesServerOptions,
-} from './channel/fakeBlueBubblesServer.js';
+// T-229: the fake BlueBubbles server for tests is in `@trav/adapters/testing`.
 export type { RelayLoopback, RelayLoopbackOptions } from './mock/relay/loopback.js';
 // T-167: read-only places for suggestions.
 export { createMockVenues, parseVenueCatalog } from './mock/places/index.js';

@@ -16,8 +16,8 @@
  */
 import type { IncomingMessage, Server } from 'node:http';
 import { createServer } from 'node:http';
-import { BLUEBUBBLES_MOCK_SERVER_URL } from './relay/vendors/bluebubbles.js';
-import type { RelayHttpRequest } from './relay/types.js';
+import { BLUEBUBBLES_MOCK_SERVER_URL } from '../channel/relay/vendors/bluebubbles.js';
+import type { RelayHttpRequest } from '../channel/relay/types.js';
 import type { MockRelay } from '../mock/relay/index.js';
 
 export interface FakeAttachment {
@@ -29,6 +29,13 @@ export interface FakeAttachment {
   readonly location?: string;
   /** Answer with this status (and no bytes). */
   readonly status?: number;
+  /**
+   * Not ready yet: the first `times` downloads answer `status` (default 404),
+   * as a real server can while Messages finishes a transfer.
+   */
+  readonly notReady?: { readonly times: number; readonly status?: number };
+  /** Answer 400 to a request that asks for a `width` (a server without resizing). */
+  readonly refusesWidth?: boolean;
 }
 
 export interface FakeBlueBubblesHit {
@@ -69,6 +76,7 @@ export async function startFakeBlueBubblesServer(
   options: FakeBlueBubblesServerOptions,
 ): Promise<FakeBlueBubblesServer> {
   const files = new Map<string, FakeAttachment>();
+  const downloads = new Map<string, number>();
   const hits: FakeBlueBubblesHit[] = [];
   const mockOrigin = new URL(options.mockServerUrl ?? BLUEBUBBLES_MOCK_SERVER_URL).origin;
   const server = createServer((req, res) => {
@@ -92,8 +100,18 @@ export async function startFakeBlueBubblesServer(
       if (!passwordOk) return json(401, { status: 401, message: 'Unauthorized' });
       const download = /^\/api\/v1\/attachment\/([^/]+)\/download$/.exec(url.pathname);
       if (req.method === 'GET' && download) {
-        const file = files.get(decodeURIComponent(download[1]!));
+        const guid = decodeURIComponent(download[1]!);
+        const file = files.get(guid);
         if (!file) return json(404, { status: 404, message: 'Attachment does not exist' });
+        const tries = (downloads.get(guid) ?? 0) + 1;
+        downloads.set(guid, tries);
+        if (file.notReady !== undefined && tries <= file.notReady.times) {
+          const status = file.notReady.status ?? 404;
+          return json(status, { status, message: 'Attachment does not exist' });
+        }
+        if (file.refusesWidth === true && url.searchParams.has('width')) {
+          return json(400, { status: 400, message: 'Bad request' });
+        }
         if (file.location !== undefined) {
           res.statusCode = 302;
           res.setHeader('location', file.location);
