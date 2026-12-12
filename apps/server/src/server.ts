@@ -301,6 +301,20 @@ export function createTravServer(options: TravServerOptions): TravServer {
     ...(options.providers !== undefined ? { providers: options.providers } : {}),
     voice: options.voice ?? 'log',
     onLintViolation: (_o, violations) => log.warn('voice.violation', { count: violations.length }),
+    // T-233 (D-062): web search events. Hosts, pattern names, kinds and
+    // counts only; a page's text and a query never reach the log.
+    onWebSearchEvent: (e) => {
+      const fields = {
+        groupId: e.groupId,
+        count: e.count,
+        host: e.host,
+        kind: e.kind,
+        reason: e.pattern ?? e.reason,
+      };
+      if (e.type === 'websearch.injection' || e.type === 'websearch.query_flagged')
+        log.warn(e.type, fields);
+      else log.info(e.type, fields);
+    },
     // r1 #1: an opted-out member has no DM lane for the agent. Their DMs drop
     // with the send path's honest count line, and their tickets are held
     // (the receipt says so) until START. The guard below stays as a backstop.

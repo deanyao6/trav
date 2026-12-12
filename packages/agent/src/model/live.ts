@@ -10,11 +10,13 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import type {
+  ContentBlock as SdkContentBlock,
   ContentBlockParam,
   Message,
   MessageCreateParamsNonStreaming,
   MessageParam,
   Tool,
+  ToolUnion,
 } from '@anthropic-ai/sdk/resources/messages/messages';
 import { TravError } from '@trav/core';
 import type {
@@ -30,8 +32,17 @@ import type {
   SpendGuard,
   TokenUsage,
   ToolCall,
+  WebSearchReport,
 } from './client.js';
 import { assertClassifyUntrustedRules, assertUntrustedRules } from './invariants.js';
+import {
+  answerBlocks,
+  assertWebSearchToolsReadOnly,
+  isServerBlock,
+  WEB_SEARCH_MAX_CONTINUATIONS,
+  webSearchReportOf,
+  webSearchToolParam,
+} from './webSearch.js';
 import { deriveScriptKey } from './offline/scripts.js';
 import { assertSendableSchema } from './schemaCheck.js';
 
@@ -73,37 +84,54 @@ export function createSdkTransport(opts: {
 export const DEFAULT_MAX_TOKENS = 1024;
 export const CLASSIFY_MAX_TOKENS = 256;
 
-function toSdkBlock(block: ContentBlock): ContentBlockParam {
+function toSdkBlocks(block: ContentBlock): ContentBlockParam[] {
   switch (block.type) {
     case 'text':
-      return { type: 'text', text: block.text };
+      return [{ type: 'text', text: block.text }];
     case 'image':
-      return {
-        type: 'image',
-        source: { type: 'base64', media_type: block.mediaType, data: block.dataBase64 },
-      };
+      return [
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: block.mediaType, data: block.dataBase64 },
+        },
+      ];
     case 'tool_use':
-      return { type: 'tool_use', id: block.id, name: block.name, input: block.input ?? {} };
+      return [{ type: 'tool_use', id: block.id, name: block.name, input: block.input ?? {} }];
     case 'tool_result':
-      return { type: 'tool_result', tool_use_id: block.toolUseId, content: block.content };
+      return [{ type: 'tool_result', tool_use_id: block.toolUseId, content: block.content }];
+    // T-233: the API's own assistant blocks, sent back as they came.
+    case 'provider_content':
+      return block.blocks as ContentBlockParam[];
   }
 }
 
 function toSdkMessage(m: ModelMessage): MessageParam {
   return {
     role: m.role,
-    content: typeof m.content === 'string' ? m.content : m.content.map(toSdkBlock),
+    content: typeof m.content === 'string' ? m.content : m.content.flatMap(toSdkBlocks),
   };
 }
 
 function usageOf(msg: Message): TokenUsage {
   const u = msg.usage;
+  // T-233: searches billed on this call; the field is left off when there were none.
+  const searches = u.server_tool_use?.web_search_requests ?? 0;
   return {
     inputTokens:
       (u.input_tokens ?? 0) +
       (u.cache_creation_input_tokens ?? 0) +
       (u.cache_read_input_tokens ?? 0),
     outputTokens: u.output_tokens ?? 0,
+    ...(searches > 0 ? { webSearchRequests: searches } : {}),
+  };
+}
+
+function addUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
+  const searches = (a.webSearchRequests ?? 0) + (b.webSearchRequests ?? 0);
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    ...(searches > 0 ? { webSearchRequests: searches } : {}),
   };
 }
 
@@ -161,27 +189,65 @@ export function createLiveModelClient(opts: LiveModelClientOptions): ModelClient
         assertSendableSchema(req.jsonSchema, req.systemPromptId, 'output');
       for (const t of req.tools)
         assertSendableSchema(t.inputSchema, `${req.systemPromptId} tool ${t.name}`, 'tool');
+      // T-233: web results never share a turn with a tool that writes or sends.
+      assertWebSearchToolsReadOnly(req);
+      const clientTools = req.tools.map((t): Tool => ({
+        name: t.name,
+        description: t.description,
+        input_schema: { type: 'object', ...t.inputSchema } as Tool['input_schema'],
+      }));
+      const ws = req.webSearch;
+      const toolsFor = (maxUses: number): ToolUnion[] =>
+        ws === undefined ? clientTools : [...clientTools, webSearchToolParam(ws, maxUses)];
       const params: MessageCreateParamsNonStreaming = {
         model: env.models[req.model],
         max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
         system: req.system,
         messages: req.messages.map(toSdkMessage),
-        ...(req.tools.length === 0
+        ...(req.tools.length === 0 && ws === undefined
           ? {}
-          : {
-              tools: req.tools.map((t): Tool => ({
-                name: t.name,
-                description: t.description,
-                input_schema: { type: 'object', ...t.inputSchema } as Tool['input_schema'],
-              })),
-            }),
+          : { tools: toolsFor(ws?.maxUses ?? 0) }),
         ...(req.jsonSchema === undefined
           ? {}
           : { output_config: { format: { type: 'json_schema', schema: { ...req.jsonSchema } } } }),
       };
-      const { msg, usage } = await call(params);
-      const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
-      const toolCalls: ToolCall[] = msg.content.flatMap((b) =>
+      const first = await call(params);
+      let msg = first.msg;
+      let usage = first.usage;
+      let content: SdkContentBlock[] = [...msg.content];
+      let report: WebSearchReport | undefined;
+      if (ws !== undefined) {
+        // T-233: `pause_turn` means the server paused a long turn; the
+        // assistant content goes back as-is and the model carries on. Capped,
+        // and never past the turn's own search budget.
+        const cap = Math.max(0, ws.maxContinuations ?? WEB_SEARCH_MAX_CONTINUATIONS);
+        let continuations = 0;
+        while (msg.stop_reason === 'pause_turn' && continuations < cap) {
+          const left = ws.maxUses - (usage.webSearchRequests ?? 0);
+          if (left < 1) break;
+          continuations += 1;
+          const next = await call({
+            ...params,
+            tools: toolsFor(left),
+            messages: [
+              ...params.messages,
+              { role: 'assistant', content: content as unknown as ContentBlockParam[] },
+            ],
+          });
+          msg = next.msg;
+          usage = addUsage(usage, next.usage);
+          content = [...content, ...msg.content];
+        }
+        report = webSearchReportOf(
+          content,
+          usage.webSearchRequests ?? 0,
+          continuations,
+          msg.stop_reason === 'pause_turn',
+        );
+      }
+      const textBlocks = ws === undefined ? content : answerBlocks(content);
+      const text = textBlocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
+      const toolCalls: ToolCall[] = content.flatMap((b) =>
         b.type === 'tool_use' ? [{ id: b.id, name: b.name, input: b.input }] : [],
       );
       const offered = new Set(req.tools.map((t) => t.name));
@@ -210,6 +276,10 @@ export function createLiveModelClient(opts: LiveModelClientOptions): ModelClient
         usage,
         source: 'live',
         scriptKey: deriveScriptKey(req),
+        ...(report === undefined ? {} : { webSearch: report }),
+        ...(toolCalls.length > 0 && content.some(isServerBlock)
+          ? { providerContent: content }
+          : {}),
       };
     },
 

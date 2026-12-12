@@ -74,6 +74,7 @@ Set these and leave everything else as it is:
 | `TRAV_RELAY_CONTACT_NAME` | Only if you saved the contact under a name other than "Trav" |
 | `TRAV_SERVER_GROUPS` | `deploy/groups.lisbon.json` (relative paths are read from the repo root) |
 | `TRAV_BOOKINGS` | `off`. Set it by default on a live line: Trav plans and splits but never buys anything (T-227) |
+| `TRAV_WEB_SEARCH` | `on` if you want ideas and "is it open" answers checked on the web (T-233). About 1 cent per search on top of tokens, at most 3 per answer and 40 per chat per day; it all counts toward `TRAV_LIVE_BUDGET_USD`. Leave empty for answers from the model's own knowledge |
 
 The server reads `~/trav/.env` itself at startup. A variable that is already set in the shell wins over the file, so `TRAV_OFFLINE=1 ./scripts/trav-start.sh` is still offline. `--demo` never reads `.env`.
 
