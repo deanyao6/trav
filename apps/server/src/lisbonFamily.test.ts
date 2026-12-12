@@ -350,6 +350,39 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     w.runtime.close();
   });
 
+  it('r3 #3: a booking expense is never edited from chat', async () => {
+    const w = world();
+    const amount = { amountMinor: 6000, currency: 'EUR' };
+    const expense = {
+      expenseId: 'exp_lis_fado_booking',
+      groupId: GROUP,
+      tripId: TRIP,
+      description: 'fado tickets',
+      category: 'tickets' as const,
+      amount,
+      paidBy: [{ memberId: 'mem_dean', amount }],
+      split: { method: 'exclude' as const, excluded: [] },
+      source: 'booking' as const,
+      sourceRef: { kind: 'booking' as const, id: 'bkg_lis_fado' },
+      occurredAt: '2026-04-15T09:00:00+01:00',
+      createdAt: '2026-04-15T09:00:00+01:00',
+      createdBy: 'mem_dean',
+      status: 'logged' as const,
+    };
+    const ctx = {
+      memberOrder: ['mem_dean', 'mem_dad'],
+      participantsUniverse: ['mem_dean', 'mem_dad'],
+    };
+    w.runtime.stores.group.expenses.create(expense, ledger.buildLedgerEntries(expense, ctx));
+    // (the first @trav also sends Dean's one preferences DM: the group line is first)
+    const fix = await w.say(DEAN, '@trav actually the fado tickets were €40');
+    expect(textOf(fix).split('\n')[0]).toBe(
+      "that one came from a booking, so its price follows the receipt. i can't change it here",
+    );
+    expect(w.runtime.stores.group.expenses.listByTrip(TRIP)[0]?.amount.amountMinor).toBe(6000);
+    w.runtime.close();
+  });
+
   it('r3 #4: a one-day trip asked before it starts says "for the day"', async () => {
     const w = world();
     w.runtime.stores.group.trips.update({

@@ -44,7 +44,9 @@ export type CorrectionIntent =
       readonly currency?: string;
       readonly subject?: string;
     }
-  | { readonly kind: 'delete'; readonly subject: string };
+  | { readonly kind: 'delete'; readonly subject: string }
+  /** A correction whose amount or thing couldn't be read: asked, never logged. */
+  | { readonly kind: 'unclear' };
 
 const SYMBOL: Readonly<Record<string, string>> = { '€': 'EUR', $: 'USD', '£': 'GBP' };
 const WORD: Readonly<Record<string, string>> = {
@@ -111,7 +113,7 @@ const RULES: readonly Rule[] = [
   // "actually the taxi was €40" / "actually the taxi was €40 not €45"
   {
     re: new RegExp(
-      String.raw`^actually,?\s+${THE}${SUBJ}\s+(?:was|is|cost|came to|should be|should have been)\s+${AMT}(?:,?\s+not\s+.*)?$`,
+      String.raw`^(?:(?:no|oops|sorry|wait),?\s+)?actually,?\s+${THE}${SUBJ}\s+(?:was|were|is|are|cost|costs|came to|should be|should have been)\s+${AMT}(?:,?\s+not\s+.*)?$`,
     ),
     kind: 'amount',
     subj: 1,
@@ -213,8 +215,14 @@ export function parseCorrection(
   const d = DELETE.exec(t);
   const subject = d === null ? undefined : subjectOf(d[1]);
   if (subject !== undefined) return { kind: 'delete', subject };
+  // "actually ... was/were €40" that no rule above could pin down: still a
+  // correction, never a new expense. One question.
+  if (UNCLEAR.test(t) && /\d/.test(t)) return { kind: 'unclear' };
   return undefined;
 }
+
+const UNCLEAR =
+  /^(?:(?:no|oops|sorry|wait),?\s+)?actually\b.*\b(?:was|were|is|are|cost|costs|came to|should be|should have been)\b/;
 
 // ---------- texts ----------
 
@@ -226,6 +234,8 @@ export function correctionCurrencyText(tripCurrency: string): string {
 export function refundTooBigText(what: string, amount: Money): string {
   return `${what} was only ${formatMoney(amount)}. how much came back?`;
 }
+export const CORRECTION_BOOKING_TEXT =
+  "that one came from a booking, so its price follows the receipt. i can't change it here";
 export const CORRECTION_SPLIT_TEXT =
   "that one was paid by more than one person, so i can't change it in one go. 👎 it and log it again";
 
@@ -279,7 +289,7 @@ function pick(input: CorrectionInput): Expense | 'which' {
     id === undefined ? undefined : logged.find((e) => e.expenseId === id);
   const replied = byId(input.repliedExpenseId);
   if (replied !== undefined) return replied;
-  const subject = intent.subject;
+  const subject = 'subject' in intent ? intent.subject : undefined;
   // A reply to anything but one logged line ('' from the loop) names no expense.
   if (subject === undefined && input.repliedExpenseId !== undefined) return 'which';
   if (subject === undefined) {
@@ -312,6 +322,7 @@ export function applyCorrection(input: CorrectionInput): CorrectionOutcome | und
   const { stores, trip, members, me, now, intent } = input;
   if (!ledger.isFamilyPot(trip)) return undefined;
   if (safety.isMinor(me, now)) return undefined;
+  if (intent.kind === 'unclear') return { text: CORRECTION_WHICH_TEXT, note: 'correction:unclear' };
   const target = pick(input);
   if (target === 'which') return { text: CORRECTION_WHICH_TEXT, note: 'correction:which' };
   const order = members.map((m) => m.memberId);
@@ -349,6 +360,9 @@ export function applyCorrection(input: CorrectionInput): CorrectionOutcome | und
     };
   };
 
+  // A booking's expense follows its receipt (refunds go through the booking).
+  if (target.sourceRef.kind === 'booking')
+    return { text: CORRECTION_BOOKING_TEXT, note: 'correction:booking' };
   if (intent.kind === 'delete') return remove('deleted');
 
   if (intent.currency !== undefined && intent.currency !== trip.currency) {

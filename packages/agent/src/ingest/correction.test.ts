@@ -14,6 +14,12 @@ describe('parseCorrection', () => {
     ['@trav it was €40', { kind: 'amount', amount: '40', currency: 'EUR' }],
     ['@trav no, it was 40 euros', { kind: 'amount', amount: '40', currency: 'EUR' }],
     ['@trav actually it was €40', { kind: 'amount', amount: '40' }],
+    ['@trav actually the fado tickets were €40', { kind: 'amount', subject: 'fado tickets' }],
+    [
+      '@trav actually the dinner was 84 not 48 lol',
+      { kind: 'amount', amount: '84', subject: 'dinner' },
+    ],
+    ['@trav actually the dinner and the taxi were 84 and 12', { kind: 'unclear' }],
     ['@trav make that €35.50', { kind: 'amount', amount: '35.50' }],
     [
       '@trav change the museum tickets to €42',
