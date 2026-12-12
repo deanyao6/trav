@@ -816,6 +816,14 @@ One entry per significant decision. Format: context, decision, alternatives, con
      - **Cancelling a plan.** "X was cancelled", "X got cancelled" and a plain "forget X" mark the plan off.
      - **Unreadable journal.** If the journal can't be read, `promptExtra` returns a constant block: the note plus "the journal couldn't be read just now".
      - **Expense descriptions.** A kept description never ends on de/da/do/in/at/near/the/a/of. It extends within a 6-word cap, else the dangling word is dropped.
+  10. **Round 4: leaving for a place is not having been there.**
+      - **Leaving for X.** A place name never starts with for/to/towards/from/into/onto. "left for / leaving for / left to / set off for / heading to X" is at most a plan for today, which a later line or a matching expense may confirm. "we left Belém at 5" is still a visit.
+      - **Not a visit (yet).** "in line", "in the queue" and "queueing" are doubt words. So is a place seen from or on something: a plane, a train, a window, Netflix, the radio.
+      - **Name endings.** A name also stops at "on the/our way".
+      - **Doubt split.** Queue, line and wait are soft doubts. They void a visit only when nothing says it ended well: got a table, got in, worth it, worth the wait, no queue, can't wait to go back, then we left, or waiting for dad/the others. Those phrases are also taken out of the line before the negation and hedge checks.
+      - **Always doubt.** "tried/wanted ... queue/wait", "so/and we left", gave up, went elsewhere and the round-3 words void a visit whatever else the line says.
+      - **"then".** It starts a new clause, unless the part before it opens with someone else ("Sarah waited then got a table").
+      - **New visit verbs:** "ate at", "got a table at".
 - **Consequences / residuals:** deterministic rows are stored as they are read; a restart loses nothing. The rule reader is English-first and, after round 2, deliberately conservative: lines like "worth it, we went to X" or "my dad and I went to X" may be missed offline (live, the fast model reads them). A Morning After is still silent on a day with no spend (the journal doesn't change the recap's mode). Members can't edit a row except by forgetting it. Migration 6 was free on main at 17c2fa7.
 
 ## D-065: The shared `Attachment` interface says when a channel could not hand a photo over (`unreadable`), and `InboundMessage` can carry a message's late photos alone (`attachmentFollowUp`) (2026-12-12, builder T-229)
