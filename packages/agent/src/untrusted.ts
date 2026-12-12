@@ -13,7 +13,9 @@ export type UntrustedSource =
   | 'forwarded_message'
   | 'guest_message'
   | 'photo_caption'
-  | 'card_descriptor';
+  | 'card_descriptor'
+  /** T-230: a member's own answer to "what do you like on a trip?" (read by the fast model only). */
+  | 'member_prefs';
 
 /** The fixed sentence the system prompt must contain whenever an `<untrusted>` block is present. */
 export const UNTRUSTED_SYSTEM_SENTENCE =

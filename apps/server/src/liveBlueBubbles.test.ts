@@ -38,8 +38,23 @@ const GROUP: ProvisionedGroup = {
   chatId: CHAT,
   currency: 'EUR',
   members: [
-    { memberId: 'mem_t_ana', name: 'Ana', address: ANA, birthDate: '1990-01-01', role: 'lead' },
-    { memberId: 'mem_t_bo', name: 'Bo', address: BO, birthDate: '1991-02-02' },
+    // Preset preferences: T-230 then never sends these two its one prefs DM,
+    // so the sends below are only what the photo caused.
+    {
+      memberId: 'mem_t_ana',
+      name: 'Ana',
+      address: ANA,
+      birthDate: '1990-01-01',
+      role: 'lead',
+      preferences: 'slow mornings, seafood',
+    },
+    {
+      memberId: 'mem_t_bo',
+      name: 'Bo',
+      address: BO,
+      birthDate: '1991-02-02',
+      preferences: 'old streets, no clubs',
+    },
   ],
   trip: {
     tripId: 'trip_t229',

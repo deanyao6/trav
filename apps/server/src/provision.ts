@@ -20,7 +20,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { fictionalAddress } from '@trav/adapters';
-import { BARCELONA, seedBarcelona } from '@trav/agent';
+import { BARCELONA, prefs, seedBarcelona } from '@trav/agent';
 import type { Group, IsoDateTime, Member, MemberRole, SplitStyle, Stores, Trip } from '@trav/core';
 import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, ledger, money, safety } from '@trav/core';
 import { looksLikeAddress } from './relayState.js';
@@ -55,6 +55,12 @@ export interface ProvisionedMember {
   readonly role?: 'lead' | 'member';
   /** YYYY-MM-DD. Without it the member's age is unknown (no roast mode, family-safe plans). */
   readonly birthDate?: string;
+  /**
+   * T-230: what they like on a trip, free text ("history, scenic views, no
+   * clubs"). Stored as their own private preferences instead of asking them.
+   * Without it, Trav asks once in DM at the group's first "@trav hi".
+   */
+  readonly preferences?: string;
 }
 
 export interface ProvisionedTrip {
@@ -121,6 +127,16 @@ function optStr(
   return o[key] === undefined ? undefined : str(o, key, path, re);
 }
 
+/** Free text up to 500 characters (T-230 `preferences`). */
+function optLongStr(o: Record<string, unknown>, key: string, path: string): string | undefined {
+  const v = o[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || v.trim().length === 0 || v.length > 500) {
+    throw new ProvisionError(`${path}.${key} must be a non-empty string of at most 500 characters`);
+  }
+  return v.trim();
+}
+
 function normalizeAddress(a: string): string {
   return a.includes('@') ? a.toLowerCase() : a;
 }
@@ -168,12 +184,14 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
         throw new ProvisionError(`${mp}.role must be lead or member`);
       }
       const birthDate = optStr(m, 'birthDate', mp, DATE);
+      const preferences = optLongStr(m, 'preferences', mp);
       return {
         memberId,
         name: str(m, 'name', mp),
         address,
         ...(role !== undefined ? { role } : {}),
         ...(birthDate !== undefined ? { birthDate } : {}),
+        ...(preferences !== undefined ? { preferences } : {}),
       };
     });
     let trip: ProvisionedTrip | undefined;
@@ -280,6 +298,17 @@ export function provisionGroups(
       const ageBand =
         pm.birthDate === undefined ? 'unknown' : safety.isMinor(base, now) ? 'under18' : 'adult';
       stores.group.members.upsert({ ...base, ageBand });
+    }
+    // T-230: each listed member gets the one "what do you like on a trip?" DM
+    // (or their preset preferences). Idempotent per member, also for members
+    // stored before this field existed.
+    for (const pm of spec.members) {
+      prefs.queuePrefsAsk(stores, {
+        groupId: spec.groupId,
+        memberId: pm.memberId,
+        now,
+        ...(pm.preferences !== undefined ? { seed: pm.preferences } : {}),
+      });
     }
     const stored = spec.trip === undefined ? undefined : stores.group.trips.get(spec.trip.tripId);
     if (spec.trip !== undefined && stored !== undefined && stored.groupId === spec.groupId) {

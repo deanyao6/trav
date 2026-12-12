@@ -155,7 +155,12 @@ import {
 } from './state/persisted.js';
 import { parseProposeInput } from './tools/proposeBooking.js';
 import type { BookingExecutor, ProviderRegistry } from './booking/executor.js';
-import { buildGroupContext, renderGroupPrompt, sanitizeInline } from './context/groupContext.js';
+import {
+  buildGroupContext,
+  renderGroupPrompt,
+  sanitizeInline,
+  withExtra,
+} from './context/groupContext.js';
 import { createChatExpenseFlow } from './ingest/chatExpense.js';
 import { foreignOriginal } from './render/expenseConfirm.js';
 import {
@@ -251,6 +256,16 @@ import {
 } from './onboarding/leave.js';
 import { isLeaveCancel, isLeaveCommand, isLeaveConfirm, parseRename } from './onboarding/parse.js';
 import * as OB from './onboarding/text.js';
+import { createPrefsFlow, type PrefsTurnOutcome } from './prefs/flow.js';
+import { blendForModel, blendIsEmpty, soleSource } from './prefs/blend.js';
+import { appsAskPointless, goingNow } from './prefs/going.js';
+import { getPrefs } from './prefs/store.js';
+import {
+  offlineSuggestText,
+  readSummary,
+  savedText as prefsSavedTextOf,
+  SKIPPED_TEXT as PREFS_SKIPPED_TEXT,
+} from './prefs/text.js';
 import { settleReplyAction, type SettleAction } from './settle/actions.js';
 import { WHICH_ROW_TEXT, type PendingAsk } from './settle/profiles.js';
 import {
@@ -1049,6 +1064,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     (deps.onboarding ?? deps.channel.capabilities.kind === 'imessage_relay') &&
     deps.channel.capabilities.privateDm;
   const obDeps = { stores, ids };
+  /** T-230: trip preferences (the setup question, `@trav prefs`, the blend). */
+  const prefs = createPrefsFlow({ stores, ids, model });
   /** T-170: open "@trav leave" questions (one per group). */
   const leaveAsks = createLeaveAsks();
 
@@ -1821,12 +1838,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const key = laneKey(r.group.groupId, r.lane, me.memberId);
     const template = r.lane === 'dm' ? prompts.dm : prompts.group;
 
-    const ctx = buildGroupContext(
+    const built = buildGroupContext(
       { group: stores.group, clock },
       r.group.groupId,
       r.trip?.tripId ?? null,
       { recentMessages: recent.get(key) ?? [], recentMessageLimit: recentLimit },
     );
+    // T-230: what the people going like, blended and naming nobody (SAFETY §2.3).
+    const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now);
+    const ctx = blendIsEmpty(tastes)
+      ? built
+      : withExtra(built, 'group_tastes', blendForModel(tastes));
     const prompt = renderGroupPrompt(ctx, template, {
       lane: r.lane === 'dm' ? 'dm' : 'group',
       ...(bookingsOn ? {} : { bookings: false }),
@@ -1857,6 +1879,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
       if (pendingCount > 0)
         lines.push(`${pendingCount} of their charges are waiting for a 👍 (get_my_pending_items)`);
+      const mine = getPrefs(stores, me.memberId, r.group.groupId);
+      if (mine !== undefined && readSummary(mine.read).length > 0)
+        lines.push(`what they like on a trip: ${sanitizeInline(readSummary(mine.read), 300)}`);
       system = `${system}\n\n${lines.join('\n')}`;
     }
 
@@ -3310,6 +3335,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (ask !== undefined) {
         const out = await suggestions.ask(sin, ask);
         if (out !== undefined) return withResumed(await suggestTurn(r, sin, out));
+        // T-230: no catalog for this city. Offline there is no model to read
+        // the blend, so the line is the blend itself (live: the model's turn).
+        // Never one person's private answers listed back to a group (`soleSource`).
+        if (model.mode === 'offline') {
+          const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now);
+          if (
+            !soleSource(tastes) &&
+            !blendIsEmpty(tastes) &&
+            tastes.likes.length + tastes.dislikes.length > 0
+          )
+            return withResumed(
+              await suggestTurn(r, sin, {
+                text: offlineSuggestText(tastes),
+                note: 'prefs:suggest',
+              }),
+            );
+        }
       }
     }
 
@@ -4341,17 +4383,26 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       identity: { kind: 'member', member: done },
       me: done,
     };
-    const ask = settleFlow.askOnJoin({ groupId, trip: r.trip, member: done, now: r.now })[0];
+    // T-230: an adult's last setup DM asks what they like on a trip; the
+    // payment-apps ask then rides on the reply to their answer.
+    const prefsAsk = prefs.newcomerAsk(r.group, done, r.now);
+    const ask =
+      prefsAsk !== undefined || appsAskPointless(r.trip)
+        ? undefined
+        : settleFlow.askOnJoin({ groupId, trip: r.trip, member: done, now: r.now })[0];
     const last: OutboundMessage =
-      ask !== undefined
-        ? { ...ask.message, text: OB.doneWithAppsAskText(done.displayName) }
-        : {
-            id: ids.next('msg'),
-            groupId,
-            to: { kind: 'member', memberId: done.memberId },
-            text: OB.doneText(done.displayName),
-          };
+      prefsAsk !== undefined
+        ? prefsAsk.message
+        : ask !== undefined
+          ? { ...ask.message, text: OB.doneWithAppsAskText(done.displayName) }
+          : {
+              id: ids.next('msg'),
+              groupId,
+              to: { kind: 'member', memberId: done.memberId },
+              text: OB.doneText(done.displayName),
+            };
     const sent = await send(asMember, [last]);
+    if (prefsAsk !== undefined && wentOut(sent, last.id)) prefsAsk.commit();
     if (ask !== undefined && wentOut(sent, last.id)) ask.commit();
     // A self-attested minor starts family mode: VOICE §8 notice, once, naming nobody.
     const notice = await familyNotice({ ...asMember, lane: 'group' });
@@ -4501,8 +4552,79 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (event.type !== 'message' || r.me === null) return { r };
     const text = stripInvisible(event.text);
     const turn =
-      (await leaveTurn(r, r.me, text, event.replyToMessageId)) ?? (await renameTurn(r, r.me, text));
+      (await leaveTurn(r, r.me, text, event.replyToMessageId)) ??
+      (await renameTurn(r, r.me, text)) ??
+      (await prefsTurn(r, r.me, event, text));
     return turn === undefined ? { r } : { r, turn };
+  }
+
+  /** Addressed to Trav by its words or the platform ("@trav", "trav, …"). */
+  const addressedText = (event: InboundMessage, text: string): boolean =>
+    event.platformMention === true || hasAtTrav(text) || TRAV_VOCATIVE_PREFIX.test(text);
+
+  /**
+   * T-230: "@trav prefs" and friends, and the answer to Trav's one "what do
+   * you like on a trip?" DM. Before the turn's own flows, so an answer in the
+   * DM is never a model turn and never filed as DM-only wording (it was given
+   * to shape group plans, and only its structured read ever reaches a prompt).
+   */
+  async function prefsTurn(
+    r: Resolved,
+    me: Member,
+    event: InboundMessage,
+    text: string,
+  ): Promise<TurnResult | undefined> {
+    if (me.role === 'guest' || !prefs.mayHandle(me, r.lane, text)) return undefined;
+    const before = snapshotAudit(r.group.groupId);
+    const out: PrefsTurnOutcome | undefined = await prefs.turn({
+      group: r.group,
+      trip: r.trip,
+      members: r.members,
+      me,
+      lane: r.lane,
+      text,
+      now: r.now,
+      forwarded: event.forwarded === true,
+      messageId: event.messageId,
+      addressed: r.lane === 'dm' || addressedText(event, text),
+      going: () =>
+        goingNow({ stores, trip: r.trip, members: r.members, me, lane: r.lane, now: r.now }),
+    });
+    if (out === undefined) return undefined;
+    if (r.lane === 'group') laneText.notePublic(r.group.groupId, text);
+    let drafts: Outbound[] = [...out.drafts];
+    // Newcomer setup: T-166's one apps ask rides on the reply to their answer.
+    const appsAsk =
+      out.thenApps !== undefined && !appsAskPointless(r.trip)
+        ? settleFlow.askOnJoin({
+            groupId: r.group.groupId,
+            trip: r.trip,
+            member: me,
+            now: r.now,
+          })[0]
+        : undefined;
+    if (out.thenApps !== undefined && appsAsk === undefined && drafts[0] !== undefined) {
+      // Nothing to ask (a family pot, or asked before): the plain ack instead.
+      const first = drafts[0] as OutboundMessage;
+      const read = out.thenApps.savedRead;
+      drafts = [
+        { ...first, text: read === undefined ? PREFS_SKIPPED_TEXT : prefsSavedTextOf(read, true) },
+        ...drafts.slice(1),
+      ];
+    }
+    if (out.thumbsUp === true)
+      drafts.push({
+        id: ids.next('msg'),
+        groupId: r.group.groupId,
+        kind: 'reaction',
+        to: { kind: 'group' },
+        targetMessageId: event.messageId,
+        emoji: '👍',
+      });
+    const sent = await send(r, drafts);
+    const first = drafts[0];
+    if (appsAsk !== undefined && first !== undefined && wentOut(sent, first.id)) appsAsk.commit();
+    return { ...turnOf(r, sent, out.note, before), modelSources: [...out.modelSources] };
   }
 
   // ---------- public ----------
@@ -4617,6 +4739,49 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
 
   /**
+   * T-230: the one "what do you like on a trip?" DM to members the server
+   * provisioned, after a member's turn: all of them on a line addressed to
+   * Trav (the group's first "@trav hi"), else the speaker. Recorded only once
+   * delivered; never to someone opted out. A failure never undoes the turn.
+   */
+  async function withPrefsAsks(
+    r: Resolved,
+    event: InboundEvent,
+    res: TurnResult,
+  ): Promise<TurnResult> {
+    if (event.type !== 'message' || r.me === null || r.me.role === 'guest') return res;
+    try {
+      const groupId = r.group.groupId;
+      const members = stores.group.members.listByGroup(groupId);
+      const me = members.find((m) => m.memberId === r.me!.memberId) ?? r.me;
+      const asks = prefs.dueAsks({
+        group: stores.group.groups.get(groupId) ?? r.group,
+        trip: r.trip,
+        members,
+        speaker: me,
+        addressed: r.lane === 'group' && addressedText(event, stripInvisible(event.text)),
+        now: clock.now(),
+        held: (m) => deps.dmHold?.(m.memberId) === true,
+      });
+      if (asks.length === 0) return res;
+      const before = snapshotAudit(groupId);
+      const sent = await send(
+        r,
+        asks.map((a) => a.message),
+      );
+      for (const a of asks) if (wentOut(sent, a.message.id)) a.commit();
+      return {
+        ...res,
+        outbound: [...res.outbound, ...sent],
+        auditEventIds: [...new Set([...res.auditEventIds, ...auditIdsSince(groupId, before)])],
+        silent: res.silent && sent.length === 0,
+      };
+    } catch {
+      return res;
+    }
+  }
+
+  /**
    * T-166: the one "which apps do you use?" DM, after the turn: to a member
    * who just joined (sign-up), and to anyone who now owes or is owed money and
    * was never asked. Never twice, never to a guest or a minor
@@ -4633,6 +4798,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const groupId = r.group.groupId;
       const before = snapshotAudit(groupId);
       const trip = stores.group.trips.current(groupId, now) ?? null;
+      // T-230: nobody settles up on a family pot, so nobody is asked for apps.
+      if (appsAskPointless(trip)) return res;
       const asks: PendingAsk[] = [];
       if (event.type === 'member_joined' && r.me !== null)
         asks.push(...settleFlow.askOnJoin({ groupId, trip, member: r.me, now }));
@@ -4670,7 +4837,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const pre = await beforeDispatch(r, event);
       if (pre.turn !== undefined) return pre.turn;
       r = pre.r;
-      return await withProfileAsks(r, event, await dispatch(r, event));
+      return await withPrefsAsks(
+        r,
+        event,
+        await withProfileAsks(r, event, await dispatch(r, event)),
+      );
     } catch (e) {
       return failTurn(r, e, 'messageId' in event ? event.messageId : undefined, before);
     } finally {

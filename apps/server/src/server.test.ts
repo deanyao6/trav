@@ -33,6 +33,7 @@ import {
   HELD_TICKET_NAMESPACE,
   heldTicketsFor,
   onboarding,
+  prefs,
 } from '@trav/agent';
 import type { SimulatedClock } from '@trav/core';
 import { createDeterministicIdGenerator, createSimulatedClock, ledger } from '@trav/core';
@@ -734,7 +735,9 @@ describe('T-188: who the server answers', () => {
     const server = boot(w, 'a', { demo: false, groups: [PROVISIONED] });
     const mock = w.mock!;
     const deliver = async (hook: Promise<SignedWebhook>): Promise<void> => {
-      await (await server.relay.handleWebhook(await hook)).delivered;
+      await (
+        await server.relay.handleWebhook(await hook)
+      ).delivered;
       await server.idle();
     };
 
@@ -772,14 +775,21 @@ describe('T-188: who the server answers', () => {
     // Now a member: an @trav in the group gets an answer in the group.
     const before = mock.sends().length;
     await deliver(groupLine(mock, NEWCOMER, '@trav what do i owe'));
-    expect(mock.sends().slice(before).some((x) => x.chat.kind === 'group')).toBe(true);
+    expect(
+      mock
+        .sends()
+        .slice(before)
+        .some((x) => x.chat.kind === 'group'),
+    ).toBe(true);
   }, 30_000);
 
   it("a pending newcomer's address resolves only for their own row; another member's address never does", async () => {
     const w = world();
     const server = boot(w, 'a', { demo: false, groups: [PROVISIONED] });
     const mock = w.mock!;
-    await (await server.relay.handleWebhook(await groupLine(mock, NEWCOMER, 'hi all'))).delivered;
+    await (
+      await server.relay.handleWebhook(await groupLine(mock, NEWCOMER, 'hi all'))
+    ).delivered;
     await server.idle();
     const pending = server.stores.group.members.getBySenderId('grp_test', NEWCOMER)!;
     const msg = (memberId: string) => ({
@@ -805,5 +815,137 @@ describe('T-188: who the server answers', () => {
     expect((await server.relay.sendDirect('+12135550111', msg('mem_t_ana'))).ok).toBe(true);
     expect((await server.relay.sendDirect('+12135550111', msg('mem_t_bo'))).ok).toBe(false);
     expect((await server.relay.sendDirect('+13125550150', msg('mem_t_ana'))).ok).toBe(false);
+  }, 30_000);
+});
+
+describe('T-230: preferences on a provisioned line (Lisbon, Dean and Dad)', () => {
+  const DEAN_L = '+12135550121';
+  const DAD_L = '+12135550122';
+  const LISBON: ProvisionedGroup = {
+    groupId: 'grp_lisbon',
+    name: 'Lisbon',
+    chatId: 'chat_lisbon',
+    currency: 'EUR',
+    members: [
+      { memberId: 'mem_l_dean', name: 'Dean', address: DEAN_L, birthDate: '2000-01-01' },
+      { memberId: 'mem_l_dad', name: 'Dad', address: DAD_L, birthDate: '1965-05-05' },
+    ],
+    trip: {
+      tripId: 'trip_lisbon',
+      name: 'Lisbon',
+      city: 'Lisbon',
+      countryCode: 'PT',
+      timeZone: 'Europe/Lisbon',
+      startDate: '2026-03-12',
+      endDate: '2026-03-18',
+    },
+  };
+  const inGroup = (mock: MockRelay, from: string, text: string) =>
+    mock.memberMessage({ chat: { kind: 'group', chatId: 'chat_lisbon' }, from, text });
+  const inDm = (mock: MockRelay, from: string, text: string) =>
+    mock.memberMessage({ chat: { kind: 'dm', address: from }, from, text });
+  const askTo = (mock: MockRelay, address: string) =>
+    mock
+      .sends()
+      .filter(
+        (s) =>
+          s.chat.kind === 'dm' && s.chat.address === address && s.text === prefs.PREFS_ASK_TEXT,
+      );
+  const deliver = async (s: TravServer, hook: Promise<SignedWebhook>): Promise<void> => {
+    await (
+      await s.relay.handleWebhook(await hook)
+    ).delivered;
+    await s.idle();
+  };
+
+  it('both say "@trav hi": one prefs DM each, never again (also after a restart); answers shape a later suggestion for both, naming nobody', async () => {
+    const w = world();
+    const first = boot(w, 'a', { demo: false, groups: [LISBON] });
+    const mock = w.mock!;
+
+    await deliver(first, inGroup(mock, DEAN_L, '@trav hi'));
+    expect(askTo(mock, DEAN_L)).toHaveLength(1);
+    expect(askTo(mock, DAD_L)).toHaveLength(1);
+    await deliver(first, inGroup(mock, DAD_L, '@trav hi'));
+    expect(askTo(mock, DEAN_L)).toHaveLength(1);
+    expect(askTo(mock, DAD_L)).toHaveLength(1);
+    // The question never reached the group.
+    const groupTexts = (): string[] =>
+      mock
+        .sends()
+        .filter((s) => s.chat.kind === 'group')
+        .map((s) => s.text);
+    expect(groupTexts().some((t) => t.includes('like on a trip'))).toBe(false);
+    await first.close();
+
+    // A restart re-reads the groups file: nobody is asked again.
+    const second = boot(w, 'b', { demo: false, groups: [LISBON] });
+    await deliver(second, inGroup(mock, DEAN_L, '@trav hi again'));
+    expect(askTo(mock, DEAN_L)).toHaveLength(1);
+    expect(askTo(mock, DAD_L)).toHaveLength(1);
+
+    await deliver(
+      second,
+      inDm(mock, DAD_L, 'remote spots, scenic views, history. no clubs but chill bars ok'),
+    );
+    await deliver(second, inDm(mock, DEAN_L, 'cities and unique things, good food'));
+    const acks = mock.sends().filter((s) => s.chat.kind === 'dm' && s.text.startsWith('got it:'));
+    expect(acks.map((s) => (s.chat.kind === 'dm' ? s.chat.address : ''))).toEqual([DAD_L, DEAN_L]);
+
+    const n = mock.sends().length;
+    await deliver(second, inGroup(mock, DEAN_L, '@trav what should we do this afternoon?'));
+    const reply = mock
+      .sends()
+      .slice(n)
+      .filter((s) => s.chat.kind === 'group');
+    expect(reply).toHaveLength(1);
+    const text = reply[0]!.text;
+    expect(text).toContain('the two of you');
+    expect(['scenic views', 'history', 'remote spots'].some((x) => text.includes(x))).toBe(true);
+    expect(['cities', 'unique things', 'food'].some((x) => text.includes(x))).toBe(true);
+    expect(text).toContain('skip clubs');
+    expect(text.includes('Dad') || text.includes('Dean')).toBe(false);
+    // Stored in each one's own partition.
+    expect(
+      second.stores.private.listRuntimeState('mem_l_dad', 'trip_prefs').map((e) => e.key),
+    ).toEqual(['prefs']);
+    await second.close();
+  }, 45_000);
+
+  it('STOP before the first hi: the opted-out number is never asked; the other member is', async () => {
+    const w = world();
+    const server = boot(w, 'a', { demo: false, groups: [LISBON] });
+    const mock = w.mock!;
+    await deliver(server, inDm(mock, DAD_L, 'STOP'));
+    await deliver(server, inGroup(mock, DEAN_L, '@trav hi'));
+    expect(askTo(mock, DEAN_L)).toHaveLength(1);
+    expect(askTo(mock, DAD_L)).toHaveLength(0);
+    expect(
+      mock
+        .sends()
+        .filter((s) => s.chat.kind === 'dm' && s.chat.address === DAD_L)
+        .map((s) => s.text),
+    ).toEqual([STOP_DM_TEXT]);
+  }, 30_000);
+
+  it("preset preferences in the groups file are stored as the member's own and replace the question", async () => {
+    const w = world();
+    const withSeed: ProvisionedGroup = {
+      ...LISBON,
+      members: [
+        LISBON.members[0]!,
+        { ...LISBON.members[1]!, preferences: 'history, scenic views, no clubs, slow' },
+      ],
+    };
+    const server = boot(w, 'a', { demo: false, groups: [withSeed] });
+    const mock = w.mock!;
+    await deliver(server, inGroup(mock, DEAN_L, '@trav hi'));
+    expect(askTo(mock, DEAN_L)).toHaveLength(1);
+    expect(askTo(mock, DAD_L)).toHaveLength(0);
+    expect(prefs.getPrefs(server.stores, 'mem_l_dad', 'grp_lisbon')?.read).toMatchObject({
+      likes: ['history', 'scenic views'],
+      dislikes: ['clubs'],
+      pace: 'slow',
+    });
   }, 30_000);
 });
