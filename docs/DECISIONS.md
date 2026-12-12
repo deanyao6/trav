@@ -635,7 +635,7 @@ One entry per significant decision. Format: context, decision, alternatives, con
   3. **The pot in words** (`core ledger/pot.ts` `potSummary`, pure, integer minor units; `agent balances/pot.ts`):
      - The summary has the trip total and today's total, per-category totals, and who has paid what (information only; a minor's payment is credited to their guardian).
      - It also has the daily average, and the budget's spent, remaining and pace. Per-day figures are whole units.
-     - "So far" counts what was logged or happened by the end of the as-of day. That keeps this morning's breakfast out of yesterday's recap and still counts a booking logged early.
+     - "So far" counts what happened or was logged by one instant, the moment of the message (round 2). The Morning After's "so far", average and budget are therefore what "@trav balances" says at that moment; only its "yesterday" figure has its own window (06:00 to 06:00).
      - In family mode (minors), drinks read as "other".
   4. **Every money surface on a family trip uses the pot:**
      - "logged:" lines carry the running total ("· €312 of €1,500 so far") and never a split.
@@ -647,9 +647,18 @@ One entry per significant decision. Format: context, decision, alternatives, con
   6. **Family style is not family mode.** Family mode (`safety.isFamilyMode`: a minor, or forced) drives the all-ages rules. Two adults on a family pot get none of them.
 - **Consequences / deviations:**
   - The backlog line's "ask once on the first expense" is not built. The default stays `friends`, so existing groups and the Barcelona demo are unchanged. A lead sets the style in the groups file or with one line.
-  - A friends → family switch mid-trip confirms instead of asking about existing balances. It is lossless both ways, and the confirm says the money so far goes in the pot.
-  - An amount in another currency ("$40" on a euro trip) uses the existing FX path (T-084): it is converted with the rate shown ("$40 museum (≈€36.40)"), or Trav asks when there's no rate. It is never recorded as €40.
+  - A friends → family switch mid-trip with nothing open is one line. With a balance or a payment sent and not confirmed, Trav asks once (round 2, below). It is lossless both ways.
+  - An amount in another currency ("$40" on a euro trip) uses the existing FX path (T-084). Trav converts it at the mock reference-rate table (`fixtures/fx/rates.json`) when that table has a rate for the day, which is the simulator, the tests and the demo ("$40 museum (≈€36.40)"). Otherwise it asks for the euro amount, and T-235 makes a live line always ask. It is never recorded as €40.
   - The D-number was assigned by the Orchestrator at merge time (D-058 is T-227, D-059 is T-230).
+- **Round 2 (review fixes, 2026-12-12):**
+  1. **One cutoff.** `potSummary` filters by the instant `now`, never by a local date. A 00:20 taxi is in the 10:00 recap's "so far", average and budget, and in "@trav balances" at 10:00 (`ledger/pot.test.ts`, `lisbonFamily.test.ts`). The recap's average is "so far" over the trip days that have ended. Per-day figures that round to 0 are left out (no "about €0 a day"). The unused `onPace` flag is removed, because the budget line's "about €X a day for N days" already gives the pace.
+  2. **Provisioning never undoes a chat choice.** `provisionGroups` fills the split style or budget only if the audit log has no member `settings.changed` for that setting on the trip, so "@trav budget off" stays off after a restart (`server.test.ts`). The group's caps and members were already written only when created. Preferences are seeded once per member (T-230).
+  3. **Switching to one pot with money open.** A lead's "@trav one pot" on a splitting trip lists what is open in one message: the largest two transfers ("Chase → Dean €16.80 · +2 more") and any payment sent and not confirmed. It ends on "fold it into the pot, or settle first?". The answers are "fold it in", "put it in the pot" or "yes" to switch (audited with `folded: true`), and "settle first" or "no" to stay splitting. The question lives in the settings flow's 15-minute pending slot, like every settings confirmation, so a restart in between means asking again.
+  4. On a family trip the private "looks shared?" DM asks "👍 to put it on the family tab" (email: "on the family tab?") and never "split with" or "who rode". Ride receipts there don't ask who rode.
+  5. Over the budget the running total reads "€2,095 so far, €595 over the €1,500 budget".
+  6. The live-model group prompt on a family trip leaves out each expense's split. It carries the pot: the total, today, the daily average, categories, who paid (information only), and the budget as set (a per-day budget is named as one) with what is left and the per-day pace.
+  7. The no-rate question agrees with its noun ("what were the books in euros?"; nothing named reads "it").
+
 
 ## D-061: One member, several handles: the groups file lists every address a person texts from, and the server maps each one to that member before anything else sees the event (2026-12-12, builder T-231)
 

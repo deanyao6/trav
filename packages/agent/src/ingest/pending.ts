@@ -766,7 +766,11 @@ export function answerShare(
   } else if (item.namedRiders !== undefined && match.onCard !== true) {
     // A yes to "log it N ways anyway?" (typed, or a tapback or quote on that question).
     namedSplit = item.namedRiders;
-  } else if (item.ridersToName !== undefined) {
+  } else if (
+    item.ridersToName !== undefined &&
+    // T-226 r2: a family trip is one pot, so who rode doesn't matter; its card never asked.
+    !ledger.isFamilyPot(item.tripId !== null ? stores.group.trips.get(item.tripId) : undefined)
+  ) {
     if (item.namedRiders !== undefined) {
       // A tap on the asking card after the mismatch question: names sent since no longer stand.
       const { namedRiders: _n, mismatchMessageId: _m, ...rest } = item;

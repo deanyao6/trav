@@ -33,12 +33,18 @@ const MAX_CATEGORIES = 3;
 /** Payers named in one line before "+N more". */
 const MAX_PAYERS = 3;
 
-/** The pot summary for `trip` from the group ledger at `now`. */
+/**
+ * The pot summary for `trip` from the group ledger at the instant `now`: the
+ * totals are the same whatever `asOf` (T-226 r2), so the morning recap's "so
+ * far" is what "@trav balances" says at that moment. `dayWindow` is the
+ * recap's "yesterday" (06:00 → 06:00) for `onDay`.
+ */
 export function potFor(
   stores: Pick<Stores, 'group'>,
   trip: Trip,
   now: IsoDateTime,
   asOf: 'today' | 'yesterday' = 'today',
+  dayWindow?: { readonly from: IsoDateTime; readonly to: IsoDateTime },
 ): PotSummary {
   const members = stores.group.members.listByGroup(trip.groupId);
   const folding = ledger.minorFolding(members, now);
@@ -47,6 +53,7 @@ export function potFor(
     expenses: stores.group.expenses.listByTrip(trip.tripId),
     now,
     asOf,
+    ...(dayWindow !== undefined ? { dayWindow: { from: dayWindow.from, to: dayWindow.to } } : {}),
     memberOrder: members.map((m) => m.memberId),
     creditTo: (id) => (folding.guardianOf.has(id) ? (folding.guardianOf.get(id) ?? null) : id),
   });

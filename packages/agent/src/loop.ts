@@ -231,6 +231,7 @@ import { createInterpreter } from './interpret/interpreter.js';
 import {
   announceFamilyMode,
   createSettingsFlow,
+  foldAnswerIntent,
   type SettingsOutcome,
   type SettingsTurnContext,
 } from './settings/flow.js';
@@ -2901,8 +2902,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // change (T-017, `settings/flow.ts`): a reply to that question, or a bare
     // answer while it is still Trav's latest question in this lane, inside the
     // reply window, with no proposal requested since. Anything else is not it.
-    if (me !== null && canRequest(r.identity) && (intent === 'approve' || intent === 'decline')) {
-      const q = settings.pendingQuestion(r.group.groupId, me.memberId);
+    // T-226 r2: "fold it in" / "settle first" answer the fold question too.
+    const pendingSettings =
+      me !== null ? settings.pendingQuestion(r.group.groupId, me.memberId) : undefined;
+    const settingsIntent =
+      pendingSettings?.fold === true ? (foldAnswerIntent(rawText) ?? intent) : intent;
+    if (
+      me !== null &&
+      canRequest(r.identity) &&
+      (settingsIntent === 'approve' || settingsIntent === 'decline')
+    ) {
+      const q = pendingSettings;
       const bare =
         q !== undefined &&
         event.replyToMessageId === undefined &&
@@ -2911,7 +2921,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         !pendingFor(r).some((p) => !q.proposalsAtAsk.has(p.proposalId));
       if (q !== undefined && (event.replyToMessageId === q.messageId || bare)) {
         const before = snapshotAudit(r.group.groupId);
-        const out = settings.answer(settingsCtx(r, me, event), intent);
+        const out = settings.answer(settingsCtx(r, me, event), settingsIntent);
         if (out !== undefined) {
           recordInbound();
           return settingsTurn(r, out, before);

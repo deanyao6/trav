@@ -2265,7 +2265,8 @@ const CURRENCY_NAMES: Readonly<Record<string, string>> = {
  * The one question when an amount is in another currency and there is no
  * reference rate for it (T-084; the `log_expense` tool asks the same, T-156):
  * "what was the museum in euros? the tab's in EUR and i can't convert $40 yet".
- * `description` is already display-safe; "expense" (nothing named) reads "it".
+ * `description` is already display-safe; "expense" or nothing named reads
+ * "it", and a plural agrees ("what were the books in euros?", T-226 r2).
  * `reason` replaces the default why (the tool's "¥1 comes to under €0.01 each
  * split 3 ways", T-156 r2).
  */
@@ -2276,9 +2277,23 @@ export function noRateQuestion(
   reason?: string,
 ): string {
   const word = CURRENCY_NAMES[tripCurrency] ?? tripCurrency;
-  const thing = description === 'expense' ? 'it' : `the ${description}`;
+  const d = description.trim();
+  const unnamed = d.length === 0 || d === 'expense';
+  const thing = unnamed ? 'it' : `the ${d}`;
+  const verb = !unnamed && looksPlural(d) ? 'were' : 'was';
   const why = reason ?? `the tab's in ${tripCurrency} and i can't convert ${said} yet`;
-  return `what was ${thing} in ${word}? ${why}`;
+  return `what ${verb} ${thing} in ${word}? ${why}`;
+}
+
+/** Words ending in "s" that are singular ("bus", "gas", "pass", "class"). */
+const SINGULAR_S = new Set(['gas', 'bus', 'this', 'chaos', 'news', 'series', 'atlas', 'canvas']);
+
+/** "books", "drinks", "tickets", "groceries", "taxis": the last word is a plural. */
+export function looksPlural(description: string): boolean {
+  const last = (description.toLowerCase().match(/[a-z]+$/u) ?? [''])[0];
+  if (last.length < 3 || !last.endsWith('s')) return false;
+  if (SINGULAR_S.has(last)) return false;
+  return !/(?:ss|us)$/u.test(last);
 }
 
 function questionFor(

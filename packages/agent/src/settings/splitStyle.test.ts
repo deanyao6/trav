@@ -12,6 +12,7 @@ import { isReaction, ledger, money } from '@trav/core';
 import { BARCELONA } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import { harness, type Harness } from '../runtime.testkit.js';
+import { foldAnswerIntent } from './flow.js';
 import { parseSettingsCommand } from './parse.js';
 import * as T from './text.js';
 
@@ -144,7 +145,9 @@ describe("@trav we're one pot / split evenly (a lead call)", () => {
       entries: h.runtime.stores.group.expenses.listEntries(BARCELONA.tripId),
       now: h.clock.now(),
     });
-    await h.say('h_dean', '@trav one pot');
+    // money is open between members: Trav asks once, "fold it in" switches
+    expect((await h.say('h_dean', '@trav one pot')).note).toBe('settings:split_style:ask_fold');
+    expect((await h.say('h_dean', 'fold it in')).note).toBe('settings:split_style:family');
     const back = only(await h.say('h_dean', '@trav split evenly'));
     expect(back.text).toBe(T.splitEvenlyText(true));
     expect(trip(h)).toMatchObject({ splitStyle: 'friends', familyTab: false });
@@ -159,6 +162,103 @@ describe("@trav we're one pot / split evenly (a lead call)", () => {
     expect(after.transfers.length).toBeGreaterThan(0);
     // a no-op "split evenly" is not a settings command (it may answer an expense question)
     expect((await h.say('h_dean', '@trav split evenly')).note).not.toMatch(/^settings:/);
+  });
+});
+
+describe('T-226 r2: friends → family mid-trip with money open (review #3)', () => {
+  it('foldAnswerIntent reads "fold it in" as yes and "settle first" as no, nothing else', () => {
+    for (const t of [
+      'fold it in',
+      '@trav fold it in',
+      'yes, fold it in',
+      'fold it into the pot',
+      'just fold it in',
+      'put it in the pot',
+      'fold everything in',
+    ]) {
+      expect(foldAnswerIntent(t), t).toBe('approve');
+    }
+    for (const t of [
+      'settle first',
+      "let's settle up first",
+      'no, settle first',
+      '@trav settle up first',
+    ]) {
+      expect(foldAnswerIntent(t), t).toBe('decline');
+    }
+    for (const t of [
+      'settle up',
+      '@trav balances',
+      'yes',
+      'what does fold mean',
+      'folding chairs',
+    ]) {
+      expect(foldAnswerIntent(t), t).toBeUndefined();
+    }
+  });
+
+  it('a balance open: one short message says what is open and asks once; "fold it in" switches', async () => {
+    const h = harness();
+    await h.say('h_dean', '@trav I paid €84 for dinner, split with everyone but Henry');
+    const ask = await h.say('h_dean', "@trav we're one pot");
+    expect(ask.note).toBe('settings:split_style:ask_fold');
+    const q = only(ask).text.split('\n');
+    expect(q).toHaveLength(2);
+    expect(q[0]).toMatch(/^still open: \w+ → Dean €16\.80 · \w+ → Dean €16\.80 · \+2 more$/);
+    expect(q[1]).toBe('fold it into the pot, or settle first?');
+    // nothing changed yet, nothing audited
+    expect(ledger.splitStyleOf(trip(h))).toBe('friends');
+    expect(changes(h)).toEqual([]);
+    const yes = only(await h.say('h_dean', 'fold it in'));
+    expect(yes.text).toBe(T.onePotText('€84'));
+    expect(trip(h)).toMatchObject({ splitStyle: 'family', familyTab: true });
+    expect(changes(h)).toEqual([
+      expect.objectContaining({ setting: 'splitStyle', after: 'family', folded: true }),
+    ]);
+  });
+
+  it('"yes" also folds it in; "settle first" (or no) keeps splitting evenly', async () => {
+    const h = harness();
+    await h.say('h_dean', '@trav I paid €84 for dinner, split with everyone but Henry');
+    await h.say('h_dean', '@trav one pot');
+    const no = only(await h.say('h_dean', 'settle first'));
+    expect(no.text).toBe(T.FOLD_DECLINED_TEXT);
+    expect(ledger.splitStyleOf(trip(h))).toBe('friends');
+    expect(changes(h)).toEqual([]);
+    // asked again, a plain "yes" folds it in
+    expect((await h.say('h_dean', '@trav one pot')).note).toBe('settings:split_style:ask_fold');
+    expect((await h.say('h_dean', 'yes')).note).toBe('settings:split_style:family');
+    expect(ledger.splitStyleOf(trip(h))).toBe('family');
+  });
+
+  it('a payment sent and not confirmed is named in the question too', async () => {
+    const h = harness();
+    await h.say('h_dean', '@trav I paid €84 for dinner, split with everyone but Henry');
+    const t = trip(h);
+    h.runtime.stores.group.settlements.record({
+      paymentId: 'pay_1',
+      groupId: t.groupId,
+      tripId: t.tripId,
+      from: 'mem_chase',
+      to: 'mem_dean',
+      amount: money(1680, 'EUR'),
+      markedBy: 'mem_chase',
+      markedAt: h.clock.now(),
+      via: 'text',
+      cardMessageId: 'msg_card',
+      status: 'sent',
+      sentAt: h.clock.now(),
+    });
+    const q = only(await h.say('h_dean', '@trav one pot')).text;
+    expect(q).toMatch(/Chase's €16\.80 to Dean is sent, not confirmed yet/);
+    expect(q.split('\n')).toHaveLength(2);
+  });
+
+  it('nothing open: still one line, no question', async () => {
+    const h = harness();
+    const r = await h.say('h_dean', '@trav one pot');
+    expect(r.note).toBe('settings:split_style:family');
+    expect(only(r).text.split('\n')).toHaveLength(1);
   });
 });
 
