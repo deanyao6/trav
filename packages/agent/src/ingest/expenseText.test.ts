@@ -946,6 +946,20 @@ describe('descriptions: a duration is never the thing paid for (T-181)', () => {
     expect(f!.description).toBe('lunch at cervejaria ramiro');
   });
 
+  it.each([
+    [
+      '@trav i paid €30 for lunch at mercado de campo de ourique, everyone',
+      'lunch at mercado de campo',
+    ],
+    ['@trav i paid €50 for dinner at a fado house in alfama, everyone', 'dinner at a fado house'],
+    ['@trav i paid €44 for the restaurant near the castle, everyone', 'restaurant near the castle'],
+    ['@trav i paid €40 for dinner at Zé da Mouraria, everyone', 'dinner at zé da mouraria'],
+  ])('T-234 r3: %s never ends on a dangling word', (text, description) => {
+    const [e] = ready(text, BCN('mem_dean'));
+    expect(e!.description).toBe(description);
+    expect(e!.description).not.toMatch(/\s(?:de|da|do|in|at|near|the|a|of)$/);
+  });
+
   it('a duration alone falls back to the filler, never "evening"', () => {
     const [e] = ready('@trav i paid €60 for the evening, me and chase', BCN('mem_dean'));
     expect(e!.description).toBe('expense');

@@ -291,6 +291,41 @@ describe('buildJournal', () => {
     expect(paid[0]).toMatchObject({ status: 'done', expenseIds: ['tk'] });
   });
 
+  it('round 3: an expense confirms a plan only by its whole name, never one shared word', () => {
+    expect(journal.confirmsPlan('Ramiro', 'Cervejaria Ramiro')).toBe(true);
+    expect(journal.confirmsPlan('Time Out Market', 'Time Out Market Lisboa')).toBe(true);
+    expect(journal.confirmsPlan('Time Out Market', 'Out Market Bar')).toBe(false);
+    expect(journal.confirmsPlan('Cervejaria Ramiro', 'Ramiro Bar')).toBe(false);
+    const plan = entry({
+      entryId: 'p',
+      place: 'Time Out Market',
+      localDate: '2026-04-17',
+      status: 'planned',
+      timeOfDay: null,
+    });
+    const build = (merchant: string) =>
+      journal.buildJournal({
+        entries: [plan],
+        expenses: [
+          expense({
+            expenseId: 'x',
+            category: 'food',
+            merchantDisplay: merchant,
+            occurredAt: '2026-04-17T13:00:00+01:00',
+          }),
+        ],
+        members,
+        timeZone: TZ,
+        now: '2026-04-19T09:00:00+01:00',
+      });
+    const wrong = build('Out Market Bar');
+    expect(wrong.find((i) => i.place === 'Time Out Market')?.status).toBe('planned');
+    expect(journal.visited(wrong).map((v) => v.place)).toEqual(['Out Market Bar']);
+    const right = build('Time Out Market');
+    expect(right).toHaveLength(1);
+    expect(right[0]).toMatchObject({ status: 'done', expenseIds: ['x'] });
+  });
+
   it('the trip city and country, transit hubs and medical places are never visited places', () => {
     const dest = { city: 'Lisbon', countryCode: 'PT' };
     for (const place of ['Lisbon', 'lisbon', 'Portugal']) {
@@ -307,6 +342,34 @@ describe('buildJournal', () => {
     }
     for (const place of ['Ramiro', 'Belém Tower', 'Sintra', 'Time Out Market', 'Park Bar']) {
       expect(journal.excludedPlace(place, dest)).toBe(false);
+    }
+    // Round 3: local spellings, gates, pickups, lodging and supermarkets.
+    for (const place of [
+      'Lisboa',
+      'LISBOA',
+      'Portugal',
+      'gate 14',
+      'Gate B22',
+      'the Uber pickup',
+      'pick-up point',
+      'hotel',
+      'the airbnb',
+      'Hotel Avenida Palace',
+      'our apartment',
+      'hostel',
+      'Pingo Doce',
+      'Continente',
+      'Lidl',
+      'Aldi',
+      'minimercado',
+    ]) {
+      expect(journal.excludedPlace(place, dest), place).toBe(true);
+    }
+    expect(journal.excludedPlace('Barna', { city: 'Barcelona', countryCode: 'ES' })).toBe(true);
+    expect(journal.excludedPlace('España', { city: 'Barcelona', countryCode: 'ES' })).toBe(true);
+    expect(journal.excludedPlace('Sagrada Família', { city: 'Barcelona' })).toBe(false);
+    for (const place of ['Cabo da Roca', 'Flat White Café', 'Villa Borghese', 'Pena Palace']) {
+      expect(journal.excludedPlace(place, dest), place).toBe(false);
     }
     // An expense at a pharmacy is on the tab, never in the journal.
     const items = journal.buildJournal({

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseForgetPlace, parseJournalAsk } from './answer.js';
-import { readJournalLine } from './reader.js';
+import { neverAVisit, readJournalLine } from './reader.js';
 
 const TZ = 'Europe/Lisbon';
 // Thursday 2026-04-16, trip day 2.
@@ -119,6 +119,74 @@ describe('readJournalLine: things that did not happen (T-234 r2)', () => {
     'we went to Belcanto back in 2019',
   ])('%s', (text) => {
     expect(brief(text).filter((f) => f.status !== 'off')).toEqual([]);
+  });
+
+  // Round 3 #1: they did not get in, or are joking. No visit to the named place.
+  it.each([
+    ['dinner at Ramiro was booked out so we ate at the hotel', 'Ramiro'],
+    ['we tried the castle but the queue was mental', 'castle'],
+    ['just left the hotel for Belém', 'Belém'],
+    ['dinner at Ramiro was a bust, they lost our booking', 'Ramiro'],
+    ['we tried Ramiro, queue round the block', 'Ramiro'],
+    ['lunch at Time Out Market was packed so we left', 'Time Out Market'],
+    ['we tried getting into Pena but it was rammed', 'Pena'],
+    ['we went to Sintra! jk its pouring', 'Sintra'],
+    ['we tried Ramiro', 'Ramiro'],
+    ['Ramiro was full', 'Ramiro'],
+    ['heading to Belém for lunch, the hotel was fine', 'hotel'],
+  ])('r3: %s records no visit to %s', (text, place) => {
+    const facts = brief(text);
+    expect(facts.filter((f) => f.status === 'done')).toEqual([]);
+    expect(
+      facts.some((f) => f.place.toLowerCase().includes(place.toLowerCase()) && f.status !== 'off'),
+    ).toBe(place === 'Belém' && text.startsWith('heading'));
+  });
+
+  it('r3: "just left the hotel for Belém" names neither place', () => {
+    expect(brief('just left the hotel for Belém')).toEqual([]);
+  });
+
+  // Round 3 #2: true first-person visits the rules now catch.
+  it.each([
+    ['we walked up to the castle this morning', 'castle'],
+    ['me and dad did the tile museum', 'tile museum'],
+    ['coffee at A Brasileira this morning', 'A Brasileira'],
+    ['we went up to the Castelo de São Jorge', 'Castelo de São Jorge'],
+    ['went to the fado show at Clube de Fado last night', 'Clube de Fado'],
+    ['we went to Belém, so full now lol', 'Belém'],
+    ['loved Belém Tower. what is next?', 'Belém Tower'],
+  ])('r3: %s is a visit to %s', (text, place) => {
+    expect(brief(text)[0]).toMatchObject({ place, status: 'done' });
+  });
+
+  it('r3: "dad loved the Oceanário" is left to the fast model', () => {
+    expect(brief('dad loved the Oceanário')).toEqual([]);
+  });
+
+  it('r3: "coffee at X this morning" said in the morning is not yet a visit', () => {
+    expect(brief('coffee at A Brasileira this morning', ctx('09:00'))).toEqual([]);
+  });
+
+  it('r3: a "?" voids only its own clause', () => {
+    expect(brief('we went to Ramiro? no')).toEqual([]);
+    expect(brief('maybe Belcanto tomorrow?')).toEqual([]);
+  });
+
+  // Round 3 #3: plain-chat cancellations.
+  it.each(['sintra was cancelled', 'sintra got cancelled', 'forget sintra', 'forget about Sintra'])(
+    'r3: %s marks the plan off',
+    (text) => {
+      expect(brief(text)).toMatchObject([{ status: 'off' }]);
+      expect(brief(text)[0]!.place.toLowerCase()).toBe('sintra');
+    },
+  );
+
+  it('r3: the never-a-visit backstop for the fast model', () => {
+    expect(neverAVisit('we went to Sintra! jk its pouring')).toBe(true);
+    expect(neverAVisit('Ramiro was fully booked')).toBe(true);
+    expect(neverAVisit('maybe Belcanto tomorrow?')).toBe(true);
+    expect(neverAVisit('we went to Belém, so full now lol')).toBe(false);
+    expect(neverAVisit('loved Belém Tower. what is next?')).toBe(false);
   });
 
   it('"skip X" is at most a cancellation, never a visit or a plan', () => {

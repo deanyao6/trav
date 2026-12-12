@@ -36,7 +36,7 @@ const MAX_PLACE_WORDS = 5;
 const MAX_NOTE_CHARS = 40;
 
 /** Where a place name stops. */
-const STOP = String.raw`(?=\s+(?:tomorrow|tonight|today|yesterday|last night|last (?:year|week|month|summer|winter|spring|autumn|fall|time|trip)|next|this (?:morning|afternoon|evening|year|week|month)|finally|ago|once|later|earlier|now|with|and|then|but|because|cause|bc|so|was|were|is|it's|its|are|on (?:mon|tue|wed|thu|fri|sat|sun)\w*|at \d|around \d|by \d|for (?:lunch|dinner|breakfast|brunch|drinks|coffee)|after|before|again|anymore|any more|lol|haha)\b|\s*[.,!?;:\n()]|\s+-\s|\s*$)`;
+const STOP = String.raw`(?=\s+(?:tomorrow|tonight|today|yesterday|last night|last (?:year|week|month|summer|winter|spring|autumn|fall|time|trip)|next|this (?:morning|afternoon|evening|year|week|month)|finally|ago|once|later|earlier|now|with|and|then|but|because|cause|bc|so|was|were|is|it's|its|are|on (?:mon|tue|wed|thu|fri|sat|sun)\w*|at \d|around \d|by \d|for|to|towards|via|after|before|again|anymore|any more|lol|haha)\b|\s*[.,!?;:\n()]|\s+-\s|\s*$)`;
 const PLACE = String.raw`(?:the\s+)?([\p{L}\p{N}'’&][\p{L}\p{N}'’&\- ]*?)`;
 
 const MEAL = String.raw`(breakfast|brunch|lunch|dinner|supper|coffee|coffees|drinks|cocktails|a drink|a beer|beers|pastries|pasteis|pastéis|pastel de nata|pasteis de nata|ice cream|gelato|tapas|wine)`;
@@ -56,14 +56,47 @@ const NEGATION =
   /\b(?:no|not|nah|nope|never|no way|don'?t|didn'?t|doesn'?t|won'?t|wouldn'?t|can'?t|cannot|couldn'?t|isn'?t|wasn'?t|aren'?t|weren'?t|haven'?t|hasn'?t|without|instead of|rather than)\b|n['’]t\b/i;
 const REPORTED =
   /\b(?:said|says|saying|told|tells|telling|recommend\w*|suggest\w*|heard|hears|according|reckons?|insists?|swears?|apparently|supposedly|reviews?|rated|tripadvisor|google|article|blog|guidebook)\b/i;
+/**
+ * The place was shut or full. "full" alone is not: "we went to Belém, so full
+ * now lol" is about them (round 3); only "was/is/were full", "full up" and
+ * "fully booked" are the place.
+ */
 const CLOSED =
-  /\b(?:closed|shut|full|fully booked|booked up|sold out|no tables?|couldn'?t get in|turned away|no (?:room|space|seats?)|too (?:long|busy|crowded))\b/i;
+  /\b(?:closed|shut|(?:was|is|were|are|it'?s|totally|completely) full|full up|fully booked|booked (?:up|out)|sold out|no tables?|couldn'?t get (?:in|a table)|could not get (?:in|a table)|turned away|no (?:room|space|seats?)|too (?:long|busy|crowded))\b/i;
+/**
+ * They didn't get in, gave up, or are joking (round 3): "was packed so we
+ * left", "the queue was mental", "a bust", "jk". The rules record nothing;
+ * live, the fast model reads the line with these as counter-examples.
+ */
+const DID_NOT_GET_IN =
+  /\b(?:packed|rammed|heaving|mobbed|queue[sd]?|queuing|queueing|line (?:was|is|round|around|out)|lines? (?:were|are)|wait(?:ed|ing)?|gave up|give up|giving up|bail(?:ed)?|bust|instead|jk|j\/k|kidding|joking|lost our (?:booking|reservation|table)|no luck)\b|\b(?:so|and|then) (?:we|i) left\b|\bleft (?:early|right away|straight away|immediately)\b/i;
+/** A joke: never a fact, whoever reads it. */
+const JOKE = /\b(?:jk|j\/k|kidding|joking)\b/i;
 const OUT_OF_TRIP =
   /\b(?:last (?:year|month|summer|winter|spring|autumn|fall|time|trip|week)|years? ago|months? ago|weeks? ago|back in|in (?:19|20)\d\d|once|when i was|as a kid|before the trip)\b/i;
 
+/**
+ * The line with its questions taken out: a "?" voids only the clause it
+ * ends ("we went to Ramiro? no" → "no"; "loved Belém. what's next?" →
+ * "loved Belém."), as does a clause opening with a question word.
+ */
+export function withoutQuestions(text: string): string {
+  const parts = text.match(/[^.!?\n]+[.!?\n]*|[.!?\n]+/g) ?? [];
+  return parts
+    .filter((p) => !p.includes('?') && !QUESTION.test(p.trim()))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** A line that can never be a visit or plan, whoever reads it (rules or the fast model). */
 export function neverAVisit(text: string): boolean {
-  return QUESTION.test(text) || CLOSED.test(text) || OUT_OF_TRIP.test(text);
+  return (
+    withoutQuestions(text).length === 0 ||
+    CLOSED.test(text) ||
+    OUT_OF_TRIP.test(text) ||
+    JOKE.test(text)
+  );
 }
 
 /**
@@ -200,6 +233,21 @@ const PATTERNS: readonly Pattern[] = [
     status: 'off',
     place: 1,
   },
+  // round 3: "sintra was cancelled", "sintra got cancelled", "forget sintra"
+  {
+    re: re(
+      String.raw`^(?:(?:ok|okay|so|actually|nvm|update|ugh|well|guys)[,:]?\s+)*${PLACE}\s+(?:was|got|has been|is being|been)\s+(?:cancelled|canceled|called off|scrapped|off)\b`,
+    ),
+    status: 'off',
+    place: 1,
+  },
+  {
+    re: re(
+      String.raw`^(?:(?:ok|okay|so|actually|nvm|well|guys)[,:]?\s+)*(?:let'?s\s+|just\s+)?forget(?:\s+about)?\s+${PLACE}${STOP}`,
+    ),
+    status: 'off',
+    place: 1,
+  },
   // a meal or drinks at a place
   {
     re: re(
@@ -236,16 +284,17 @@ const PATTERNS: readonly Pattern[] = [
   },
   {
     re: re(
-      String.raw`\b(?:went to|been to|visited|got back from|back from|came back from|ended up at|stopped at|stopped by|walked around|walked through|toured|explored)\s+${PLACE}${STOP}`,
+      String.raw`\b(?:went (?:up |down |over |out |back )?to|been to|visited|got back from|back from|came back from|ended up at|stopped at|stopped by|walked around|walked through|(?:walked|climbed|hiked) (?:up |over |down )?to|walked up|toured|explored)\s+${PLACE}${STOP}`,
     ),
     status: 'done',
     place: 1,
     kind: 'sight',
   },
+  // "we did X", "me and dad did X", "loved X": the subject is checked by
+  // FIRST_PERSON_PREFIX. "tried X" is never a visit on its own (round 3:
+  // "we tried Ramiro, queue round the block").
   {
-    re: re(
-      String.raw`\b(?:we|i)\s+(?:just\s+)?(?:did|saw|loved|liked|checked out|tried)\s+${PLACE}${STOP}`,
-    ),
+    re: re(String.raw`\b(?:did|saw|loved|liked|checked out)\s+${PLACE}${STOP}`),
     status: 'done',
     place: 1,
   },
@@ -264,19 +313,23 @@ const VERB_NOTE = /\b(loved|liked|hated)\b/i;
  * evening before) and a plan is today.
  */
 export function readJournalLine(text: string, ctx: ReadContext): JournalFact[] {
-  const line = text
+  const whole = text
     .replace(/^\s*@trav\b[\s,:]*/i, '')
     .replace(/\s+/g, ' ')
     .trim();
-  if (line.length === 0 || line.length > 400) return [];
-  if (QUESTION.test(line)) return [];
-  // A wrong memory is worse than a missing one: any doubt and no visit or plan is read.
+  if (whole.length === 0 || whole.length > 400) return [];
+  // A "?" voids only its own clause (round 3).
+  const line = withoutQuestions(whole);
+  if (line.length === 0) return [];
+  // A wrong memory is worse than a missing one: any doubt and no visit or plan
+  // is read (live, the fast model reads such a line; offline, nothing).
   const doubtful =
-    HEDGE.test(line) ||
-    NEGATION.test(line) ||
-    REPORTED.test(line) ||
-    CLOSED.test(line) ||
-    OUT_OF_TRIP.test(line);
+    HEDGE.test(whole) ||
+    NEGATION.test(whole) ||
+    REPORTED.test(whole) ||
+    CLOSED.test(whole) ||
+    DID_NOT_GET_IN.test(whole) ||
+    OUT_OF_TRIP.test(whole);
   const out: JournalFact[] = [];
   const taken: [number, number][] = [];
   for (const p of PATTERNS) {
@@ -285,7 +338,8 @@ export function readJournalLine(text: string, ctx: ReadContext): JournalFact[] {
     const start = m.index;
     const end = start + m[0].length;
     if (taken.some(([s, e]) => start < e && end > s)) continue;
-    const name = cleanName(m[p.place] ?? '');
+    // "the fado show at Clube de Fado": the place is what follows the last "at".
+    const name = cleanName((m[p.place] ?? '').replace(/^.*\s(?:at|@)\s+(?=\S)/iu, ''));
     if (name === undefined) continue;
     const meal = p.meal !== undefined ? m[p.meal]?.toLowerCase() : undefined;
     let status: 'done' | 'planned' | 'off';
@@ -298,7 +352,12 @@ export function readJournalLine(text: string, ctx: ReadContext): JournalFact[] {
       if (!FIRST_PERSON_PREFIX.test(clauseBefore(line, start))) continue;
       if (p.status === 'by_tense') {
         // "dinner at X" with no tense said is no fact either way.
-        const tense = PAST.test(line) ? 'done' : FUTURE.test(line) ? 'planned' : undefined;
+        // "coffee at A Brasileira this morning", said after the morning: done.
+        const morningGone =
+          /\bthis morning\b/i.test(line) &&
+          !['morning', 'late'].includes(journal.timeOfDayOf(ctx.at, ctx.timeZone));
+        const tense =
+          PAST.test(line) || morningGone ? 'done' : FUTURE.test(line) ? 'planned' : undefined;
         if (tense === undefined) continue;
         status = tense;
       } else {
