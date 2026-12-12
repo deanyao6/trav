@@ -27,9 +27,9 @@ const GROUP = 'grp_lisbon';
 const TURN_FAILED =
   "something went wrong on my end. no charge went through\n@ me again in a minute and i'll retry";
 const MISCONFIGURED =
-  "i can't reach my model because of a setup problem on my end, so i'm going quiet for now. no charge went through\neverything logged so far is saved. i'll be back once it's fixed";
+  "i can't reach my model because of a setup problem on my end, so i can't chat or suggest for now. i can still log expenses and show the tab. no charge went through\neverything logged so far is saved. i'll be back once it's fixed";
 const BUDGET_OUT =
-  "i've hit my usage limit, so i'm going quiet for now. no charge went through\neverything logged so far is saved. i'll be back once the limit is raised";
+  "i've hit my usage limit, so i can't chat or suggest for now. i can still log expenses and show the tab. no charge went through\neverything logged so far is saved. i'll be back once the limit is raised";
 
 const FILE = {
   groups: [

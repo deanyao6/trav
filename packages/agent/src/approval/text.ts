@@ -16,7 +16,7 @@ export const TURN_FAILED_TEXT =
  * silent until the budget is raised and the server restarted.
  */
 export const BUDGET_OUT_TEXT =
-  "i've hit my usage limit, so i'm going quiet for now. no charge went through\neverything logged so far is saved. i'll be back once the limit is raised";
+  "i've hit my usage limit, so i can't chat or suggest for now. i can still log expenses and show the tab. no charge went through\neverything logged so far is saved. i'll be back once the limit is raised";
 
 /**
  * T-228 r3: the model API refused Trav's key or model id (401, 403, 404). A
@@ -24,7 +24,7 @@ export const BUDGET_OUT_TEXT =
  * process, like `BUDGET_OUT_TEXT`; the server logs it at error level.
  */
 export const MODEL_MISCONFIGURED_TEXT =
-  "i can't reach my model because of a setup problem on my end, so i'm going quiet for now. no charge went through\neverything logged so far is saved. i'll be back once it's fixed";
+  "i can't reach my model because of a setup problem on my end, so i can't chat or suggest for now. i can still log expenses and show the tab. no charge went through\neverything logged so far is saved. i'll be back once it's fixed";
 
 /** Same shape, for a turn that failed AFTER `booking.completed` was written: money did move. */
 export const TURN_FAILED_AFTER_PURCHASE_TEXT =
