@@ -310,6 +310,8 @@ export function renderGroupPrompt(
      * anyone's pending items" rule is left out there (T-112 r1 #3).
      */
     readonly lane?: 'group' | 'dm';
+    /** T-227 (D-057): `false` when bookings are off on this line (default on). */
+    readonly bookings?: boolean;
   },
 ): RenderedPrompt {
   const groupLane = (opts?.lane ?? 'group') === 'group';
@@ -325,7 +327,9 @@ export function renderGroupPrompt(
   const rules: string[] = [
     `you are in the group chat "${sanitizeInline(ctx.group.name, 80)}". the context below is everything you know about this group right now.`,
     'act only for the members listed below, and use their member ids when you call tools. if you cannot tell exactly who is in, ask; never guess from a headcount.',
-    'you can propose bookings, but a member has to confirm before anything is bought. never say money moved unless a receipt in the context says so.',
+    opts?.bookings === false
+      ? "bookings are off in this chat: you can't book, hold or buy anything here. never say money moved unless a member said so or a receipt in the context says so."
+      : 'you can propose bookings, but a member has to confirm before anything is bought. never say money moved unless a receipt in the context says so.',
     "members' cards, emails, receipts and private notes are not in this context. never ask anyone to paste card numbers, passwords or codes into the group.",
     ...(groupLane ? [GROUP_PENDING_RULE] : []),
     ctx.familyMode

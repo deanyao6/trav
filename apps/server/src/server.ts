@@ -69,6 +69,7 @@ import {
 } from './commands.js';
 import type { ServerConfig } from './config.js';
 import { LOOPBACK } from './config.js';
+import { resolveServerBookings } from './bookings.js';
 import { monotonicMs } from './clock.js';
 import type { Logger } from './log.js';
 import { errorKind } from './log.js';
@@ -118,6 +119,8 @@ export interface ServerHealth {
   readonly mode: 'live' | 'mock';
   readonly vendor: string;
   readonly model: 'live' | 'offline';
+  /** T-227: whether Trav books on this line (off by default when live). */
+  readonly bookings: 'on' | 'off';
   readonly groups: number;
   readonly jobs: number;
   readonly queued: number;
@@ -127,6 +130,8 @@ export interface ServerHealth {
 export interface TravServer {
   readonly config: ServerConfig;
   readonly relayConfig: RelayEnvConfig;
+  /** T-227 (D-057): `off` on a live line unless the env says otherwise (and `on` there is refused). */
+  readonly bookings: 'on' | 'off';
   readonly runtime: TravRuntime;
   readonly stores: Stores;
   readonly relay: RelayChannel;
@@ -190,6 +195,10 @@ export function createTravServer(options: TravServerOptions): TravServer {
   const closeDrainMs = Math.max(0, options.closeDrainMs ?? CLOSE_DRAIN_MS);
   const demo = config.demo !== undefined;
   const bootMs = clock.nowMs();
+  // T-227 (D-057): off by default on a live line; `on` there is refused (the
+  // providers are mocks), before anything is opened or provisioned.
+  const liveLine = resolveRelayConfig(serverRelayEnv(options.env, demo)).live;
+  const bookings = resolveServerBookings(options.env['TRAV_BOOKINGS'], { live: liveLine });
   const ids = options.ids ?? createUlidIdGenerator(clock);
   const stores =
     options.stores ??
@@ -270,6 +279,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
     // T-170 (D-055): an unknown number in a provisioned chat gets one setup
     // DM at its own address (`resolveContact` admits a pending row), then is a member.
     onboarding: true,
+    bookings,
     env: options.env,
     ...(options.model !== undefined ? { model: options.model } : {}),
     ...(options.providers !== undefined ? { providers: options.providers } : {}),
@@ -504,6 +514,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
       mode: relayConfig.live ? 'live' : 'mock',
       vendor: relayConfig.vendor,
       model: runtime.model.mode,
+      bookings: runtime.bookings,
       groups: Math.max(0, groups),
       jobs: groups >= 0 ? runtime.scheduler.list().length : 0,
       queued: paced.queue().length,
@@ -597,6 +608,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
   return {
     config,
     relayConfig,
+    bookings,
     runtime,
     stores,
     relay,

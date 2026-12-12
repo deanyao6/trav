@@ -35,12 +35,23 @@ The server reads its env from the shell (like `pnpm sim`). Nothing loads `.env` 
 | Path | What |
 |---|---|
 | `POST /relay/webhook` | The vendor's signed delivery → `RelayChannel.handleWebhook` (size cap, signature, dedupe). Unsigned or tampered: `401`; wrong method: `405` |
-| `GET /healthz` | `{ ok, mode, vendor, model, groups, jobs, queued, uptimeS }`, with counts only and no personal data. `503` if the database can't be read |
+| `GET /healthz` | `{ ok, mode, vendor, model, bookings, groups, jobs, queued, uptimeS }`, with counts only and no personal data. `503` if the database can't be read |
 | `POST /dev/say` | **Demo and loopback only** (`404` otherwise). `content-type: application/json` is required (`415` otherwise). Body: `{ from: <memberId>, text, dm? }` → the fake relay signs it as that member → the webhook path |
 
 The `Host` header must be loopback or one of `TRAV_SERVER_PUBLIC_HOSTS`. Anything else gets `403`. Any request with an `Origin` header gets `403`, except `GET /healthz`. Browsers send `Origin`; vendor webhooks and curl don't. So a web page open in a browser on the same Mac can't drive Trav, and the JSON requirement means no CORS "simple request" (text/plain, a form) reaches `/dev/say`.
 
 **Shutdown.** On SIGINT / SIGTERM the server stops the scheduler and the listener, finishes the turn in progress, then ticks the pacing queue for up to 5 s so queued ticket DMs and recaps can go out. Anything still queued after that is lost (the queue isn't stored), and it's logged as `send.lost_on_close` with a count.
+
+## Bookings: off on a live line (T-227, D-057)
+
+Every booking provider behind Trav (tickets, flights, lodging, payments) is still a mock with fixture inventory. On a real line Trav must never pretend, so the server decides `bookings` at startup:
+
+| Line | `TRAV_BOOKINGS` unset | `off` | `on` |
+|---|---|---|---|
+| live (`relayConfig.live`) | **off** | off | **refused at startup** (`server.failed`, the reason names the variable) |
+| fake relay, `--demo` | on | off | on |
+
+With bookings off: a booking ask ("@trav get us tickets", "book a table", "find flights") gets one honest line (can't book from this chat yet; ideas, the tab, and logging what the group books itself). A 👍, "yes", Approve or "not me" on a card from before the switch closes that card with one line, nothing bought. "Where should we eat / what should we do" goes to the live model's own knowledge as ideas (offline: one honest line). The model is offered no booking or search tool, the mock places catalog is never shown, no ticket or QR DM goes out, and the runtime's executor, proposal service, approval handler and providers are refusing ones (`packages/agent/src/booking/disabled.ts`): even a path the loop missed writes `booking.refused_disabled` and buys nothing. Expenses (chat and receipt photo), balances, settle-up, recaps, memory and onboarding are unchanged. `/healthz` and the `server.started` log line both show `bookings: on|off`.
 
 ## Who it answers
 
@@ -76,6 +87,7 @@ Everything in the SQLite file: groups, members, trips, the ledger, bookings, aud
 | `TRAV_SERVER_TICK_MS` | Scheduler tick (default 30000, minimum 1000) |
 | `TRAV_SERVER_PUBLIC_HOSTS` | Extra accepted `Host` names (the tunnel's or platform's hostname), comma-separated |
 | `TRAV_SERVER_DEPLOY` + `TRAV_SERVER_HOST` | Containers only: `TRAV_SERVER_DEPLOY=1 TRAV_SERVER_HOST=0.0.0.0`. Without both, the server binds 127.0.0.1 and refuses any other host |
+| `TRAV_BOOKINGS` | `on` or `off` (T-227). Unset: off on a live line, on otherwise. `on` on a live line is refused (see "Bookings" above) |
 
 Plus the relay's own variables (docs/RELAY.md) and the model's (`.env.example`). The startup log names which are set, never their values.
 

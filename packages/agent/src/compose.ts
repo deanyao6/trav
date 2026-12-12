@@ -65,7 +65,17 @@ import {
   type BookingExecutor,
   type ProviderRegistry,
 } from './booking/executor.js';
+import {
+  BOOKING_TOOL_NAMES,
+  createRefusingExecutor,
+  createRefusingProposals,
+  parseBookingsEnv,
+  refuseProviderBookings,
+  withBookingsOff,
+  type BookingsMode,
+} from './booking/disabled.js';
 import { createFlightPlanStore } from './booking/flights.js';
+import { DM_CHAT_PROMPT_BOOKINGS_OFF, GROUP_CHAT_PROMPT_BOOKINGS_OFF } from './prompts/index.js';
 import { createProposalService, type ProposalService } from './booking/proposals.js';
 import {
   createTravAgent,
@@ -146,6 +156,16 @@ export interface TravRuntimeOptions {
   /** Default: `createApprovalHandler` over the stores, executor, proposals and scheduler (T-030). */
   readonly approvalHandler?: ApprovalHandler;
   readonly maxToolRounds?: number;
+  /**
+   * T-227 (D-057): `off` = Trav never books, holds, prices or shows provider
+   * inventory: the executor, proposals, approval handler and providers are
+   * the refusing ones (`booking/disabled.ts`, whatever `executor` /
+   * `approvalHandler` was passed), the booking and search tools are not
+   * registered, the mock places catalog is not used, and the prompts say so.
+   * Default: `TRAV_BOOKINGS` from `env`, else `on` (simulator, demo, tests,
+   * evals). `apps/server` decides it from the relay line (off when live).
+   */
+  readonly bookings?: BookingsMode;
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
   /** Subscribe `agent.handleInbound` to `channel.onEvent` (default false: the caller feeds events). */
@@ -167,6 +187,8 @@ export interface TravRuntime {
   readonly groupMemory: GroupMemory;
   readonly memberMemory: MemberMemory;
   readonly proposals: ProposalService;
+  /** T-227: whether this runtime books at all. */
+  readonly bookings: BookingsMode;
   /** The linked-card provider scheduled imports sync from (undefined when turned off). */
   readonly transactions?: TransactionsAdapter;
   /** Turns produced by the channel subscription and `drain()`, in order. */
@@ -207,12 +229,16 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
   const seed = options.seed ?? (options.stores === undefined ? 'barcelona' : 'none');
   const seeded = seed === 'barcelona' && stores.group.groups.get(BARCELONA.groupId) === undefined;
   if (seeded) seedBarcelona(stores);
+  const rawEnv = options.env ?? process.env;
   const env = readModelEnv({
-    ...(options.env ?? process.env),
+    ...rawEnv,
     ...(options.offline === true ? { TRAV_OFFLINE: '1' } : {}),
   });
+  const bookings: BookingsMode =
+    options.bookings ?? parseBookingsEnv(rawEnv['TRAV_BOOKINGS']) ?? 'on';
+  const off = bookings === 'off';
   const model = options.model ?? createModelClient({ env, clock });
-  const providers: ProviderRegistry = {
+  const mockProviders: ProviderRegistry = {
     tickets:
       options.providers?.tickets ??
       // Every bundled trip's inventory (T-093): search filters by the trip's
@@ -222,6 +248,8 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     lodging: options.providers?.lodging ?? createMockLodging({ clock }),
     payments: options.providers?.payments ?? createMockBookingPayments({ clock }),
   };
+  // T-227: with bookings off no search, quote, hold, order or charge reaches a provider.
+  const providers = off ? refuseProviderBookings(mockProviders) : mockProviders;
   // T-185 (D-054): the queue is in the stores (`GroupStore.runtime`), so a
   // pending proposal's expiry and a held notice still run after a restart.
   const scheduler = options.scheduler ?? createStoredScheduler(stores.group.runtime);
@@ -230,7 +258,9 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
       ? undefined
       : (options.transactions ?? createMockTransactions({ clock }));
   const fx = options.fx === false ? undefined : (options.fx ?? createMockFxRates({ clock }));
-  const places = options.places === false ? undefined : (options.places ?? createMockVenues());
+  // T-227: the places catalog is fixture data; with bookings off it is never shown as real options.
+  const places =
+    off || options.places === false ? undefined : (options.places ?? createMockVenues());
   // Every planned or active trip's Morning Afters (T-015, 10am each morning
   // after a trip night) and end-of-trip Wrapped (T-016/T-142, 10am the day
   // after) still ahead, whoever seeded the stores (the demo seed, the evals,
@@ -241,7 +271,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
   const memberMemory = createMemberMemory({ store: stores.private, ids });
   // The latest group flight options per group (T-074): what "book option N" picks from.
   const flightPlans = createFlightPlanStore();
-  const proposals = createProposalService({
+  const realProposals = createProposalService({
     stores,
     tickets: providers.tickets,
     lodging: providers.lodging,
@@ -250,17 +280,26 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     clock,
     ids,
   });
-  const tools = createV0ToolRegistry({
-    proposals,
-    tickets: providers.tickets,
-    flights: providers.flights,
-    flightPlans,
-    lodging: providers.lodging,
-    groupMemory,
-    memberMemory,
-  });
-  const executor = options.executor ?? createLazyExecutor({ stores, providers, clock, ids });
-  const approvalHandler =
+  // T-227 (D-057): with bookings off nothing is proposed, picked or re-quoted.
+  const proposals = off ? createRefusingProposals(realProposals, { stores }) : realProposals;
+  const tools = createV0ToolRegistry(
+    {
+      proposals,
+      tickets: providers.tickets,
+      flights: providers.flights,
+      flightPlans,
+      lodging: providers.lodging,
+      groupMemory,
+      memberMemory,
+    },
+    off ? { without: BOOKING_TOOL_NAMES } : {},
+  );
+  // T-227: with bookings off the executor refuses, whatever was passed in;
+  // the real one is never constructed.
+  const executor = off
+    ? createRefusingExecutor({ stores })
+    : (options.executor ?? createLazyExecutor({ stores, providers, clock, ids }));
+  const baseApprovalHandler =
     options.approvalHandler ??
     createApprovalHandler({
       stores,
@@ -271,6 +310,9 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
       ids,
       ...(options.dmHold !== undefined ? { dmHold: options.dmHold } : {}),
     });
+  const approvalHandler = off
+    ? withBookingsOff(baseApprovalHandler, { stores, clock, ids, scheduler, proposals })
+    : baseApprovalHandler;
   const sendTurn =
     options.sendTurn ??
     createSendPathSender(options.channel, stores, clock, {
@@ -296,6 +338,12 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     proposals,
     sendTurn,
     approval: { normalize: normalizeApprovalEvent, handler: approvalHandler },
+    ...(off
+      ? {
+          bookings: 'off' as const,
+          prompts: { group: GROUP_CHAT_PROMPT_BOOKINGS_OFF, dm: DM_CHAT_PROMPT_BOOKINGS_OFF },
+        }
+      : {}),
     ...(options.album !== undefined ? { album: options.album } : {}),
     ...(options.maxToolRounds !== undefined ? { maxToolRounds: options.maxToolRounds } : {}),
     ...(transactions !== undefined ? { transactions } : {}),
@@ -333,6 +381,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     groupMemory,
     memberMemory,
     proposals,
+    bookings,
     ...(transactions !== undefined ? { transactions } : {}),
     turns,
     async drain(drainOptions) {

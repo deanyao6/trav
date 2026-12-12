@@ -13,6 +13,26 @@ export const TURN_FAILED_TEXT =
 export const TURN_FAILED_AFTER_PURCHASE_TEXT =
   "something went wrong on my end after the purchase. the charge went through and the booking stands\n@ me in a minute and i'll sort out the receipt and tickets";
 
+/**
+ * T-227 (D-057): bookings are off on this line (`TRAV_BOOKINGS=off`, the
+ * default on a live relay). Every booking ask, pick, 👍 or purchase gets this
+ * one honest line: nothing is held or bought, and what Trav can do instead.
+ */
+export const BOOKINGS_OFF_TEXT =
+  "i can't book from this chat yet, so nothing's held or bought. i can throw out ideas, keep the tab, and log anything you book yourselves";
+
+/** T-227: a 👍 (or "yes") on a card from before bookings went off. The card is closed; nothing was bought. */
+export const BOOKINGS_OFF_CARD_TEXT =
+  "i can't book from this chat anymore, so that card's closed and nothing was bought. if you book it yourselves, tell me the price and i'll split it";
+
+/**
+ * T-227: a "where should we eat / what should we do" ask with bookings off
+ * and no live model to answer from its own knowledge (TRAV_OFFLINE=1). No
+ * places, prices or availability Trav can't know; nothing adults-only.
+ */
+export const SUGGEST_OFF_TEXT =
+  "i can't look up places, hours or prices from this chat yet, so no list from me. tell me what you pick and what it cost after, i'll split it";
+
 /** The auto-approve path could not hand the proposal to the approval handler; nothing was bought. */
 export const AUTO_APPROVE_FAILED_TEXT =
   "couldn't complete that one. no charge went through\n@ me again in a minute and i'll retry";

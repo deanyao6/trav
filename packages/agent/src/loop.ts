@@ -106,9 +106,12 @@ import {
 } from './approval/whitelist.js';
 import {
   AUTO_APPROVE_FAILED_TEXT,
+  BOOKINGS_OFF_TEXT,
+  SUGGEST_OFF_TEXT,
   TURN_FAILED_AFTER_PURCHASE_TEXT,
   TURN_FAILED_TEXT,
 } from './approval/text.js';
+import { isBookingAsk, isIdeasAsk } from './booking/disabled.js';
 import { autoBuyVerdict } from './booking/autoBuy.js';
 import { pickTextIndex, planLive } from './booking/choice.js';
 import type { ProposalService, ProposeInput, ProposeResult } from './booking/proposals.js';
@@ -359,6 +362,15 @@ export interface AgentDeps {
    * its honest count line, and their ticket DMs are held for `deliverHeld`.
    */
   readonly dmHold?: DmHold;
+  /**
+   * T-227 (D-057): `off` = no booking on this line. A booking ask, a pick or
+   * a 👍 on an older card gets one honest line; ideas asks go to the model's
+   * own knowledge (offline: one honest line); no venue checks, no held-ticket
+   * DMs. `createTravRuntime` also wires the refusing executor, proposals,
+   * approval handler and providers, so a path missed here still cannot buy.
+   * Default `on`.
+   */
+  readonly bookings?: 'on' | 'off';
 }
 
 export interface TurnResult {
@@ -908,6 +920,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const deps: AgentDeps = { ...input, sendTurn: notices.sendTurn };
   const { stores, model, tools, clock, ids, scheduler } = deps;
   const prompts = deps.prompts ?? { group: GROUP_CHAT_PROMPT, dm: DM_CHAT_PROMPT };
+  const bookingsOn = deps.bookings !== 'off';
   const maxRounds = Math.max(1, deps.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS);
   const recentLimit = deps.recentMessageLimit ?? DEFAULT_RECENT_LIMIT;
 
@@ -1520,7 +1533,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           claimKind: claim?.kind ?? null,
           addressed,
         });
-        if (!addressed || proposalId === undefined) {
+        // T-227: with bookings off nobody is asked for a 👍 that can't book.
+        if (!addressed || proposalId === undefined || !bookingsOn) {
           return finish([], 'approval:claimed_for_other');
         }
         // Trav only ever tags someone whose 👍 would count (T-066): the
@@ -1581,6 +1595,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
     if (gate.kind === 'ambiguous') {
       invalid('ambiguous', undefined, { candidates: gate.candidates.map((p) => p.proposalId) });
+      // T-227: with bookings off there is no card to pick between.
+      if (!bookingsOn)
+        return finish(await send(r, [message(r, BOOKINGS_OFF_TEXT)]), 'approval:bookings_off');
       // VOICE §3.1: an ordinary reply is at most 4 lines, so two candidates are listed.
       const shown = gate.candidates.slice(0, 2);
       const rest = gate.candidates.length - shown.length;
@@ -1593,6 +1610,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       ];
       const sent = await send(r, [message(r, lines.join('\n'))]);
       return finish(sent, 'approval:ambiguous');
+    }
+
+    // T-227: with bookings off, any yes-shaped answer bound to a card (exact,
+    // near miss or "not me") closes it through the bookings-off approval
+    // handler with one honest line; nothing is ever asked for again.
+    if (!bookingsOn && intent !== 'decline' && deps.approval !== undefined) {
+      const closed = await deps.approval.handler.handle({
+        kind: intent,
+        senderId: 'sender' in event ? event.sender : '',
+        via,
+        messageId,
+        at: r.now,
+        proposalId: gate.proposal.proposalId,
+      });
+      return finish(await send(r, closed), 'approval:bookings_off');
     }
 
     // T-182: only a whitelisted reply approves by text (`approval/whitelist.ts`).
@@ -1777,7 +1809,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       r.trip?.tripId ?? null,
       { recentMessages: recent.get(key) ?? [], recentMessageLimit: recentLimit },
     );
-    const prompt = renderGroupPrompt(ctx, template, { lane: r.lane === 'dm' ? 'dm' : 'group' });
+    const prompt = renderGroupPrompt(ctx, template, {
+      lane: r.lane === 'dm' ? 'dm' : 'group',
+      ...(bookingsOn ? {} : { bookings: false }),
+    });
     // T-213: the group lane never sees a member's DM wording, whatever wrote
     // it into the GroupStore or the transcript; the template is code.
     const groupLane = r.lane === 'group';
@@ -1882,6 +1917,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // ended the turn there, so no card ever reached the chat. The proposal
     // service and `ApprovalPolicy` still decide everything about the buy.
     const bookingReader =
+      bookingsOn &&
       model.mode === 'live' &&
       parseBookingRequest(text, bundledVenueIndex(), me.displayName, {
         roster: rosterMembers.map((m) => m.displayName),
@@ -2244,8 +2280,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     optionsNudged.add(ref.cardId);
     // How the card itself says to pick (r2 #4): number aliases ⇒ tap or a
     // bare number; none (group flights, T-074) ⇒ "@trav book option N".
+    // T-227: with bookings off an options card from before is never picked from.
     const sent = await send(r, [
-      message(r, whichOptionText(optionsPickStyle(ref.card), ref.card.options.length)),
+      message(
+        r,
+        bookingsOn
+          ? whichOptionText(optionsPickStyle(ref.card), ref.card.options.length)
+          : BOOKINGS_OFF_TEXT,
+      ),
     ]);
     return {
       outbound: sent,
@@ -2485,6 +2527,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       r.lane === 'group' && me !== null && canRequest(r.identity) && event.forwarded !== true
         ? pickTextIndex(rawText)
         : undefined;
+    if (pickIndex !== undefined && !bookingsOn) {
+      // T-227: a pick on an options card from before bookings went off (its
+      // plan may be gone with the restart): the honest line, never a pick.
+      const newest = newestGroupCard.get(r.group.groupId);
+      const onOptions =
+        boundRef?.card.type === 'options' ||
+        (event.replyToMessageId === undefined &&
+          newest?.card.type === 'options' &&
+          (recent.get(groupKey) ?? []).at(-1)?.messageId === newest.messageId);
+      if (onOptions) {
+        recordInbound();
+        return bookingsOffTurn(r, BOOKINGS_OFF_TEXT, 'bookings_off:pick');
+      }
+    }
     if (pickIndex !== undefined) {
       // T-168 r1 #1-2: a quote-reply to the options card itself, or a bare pick
       // while that options card is Trav's newest card in the group (any later
@@ -3128,6 +3184,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       };
     }
 
+    // 5a·. T-227 (D-057): bookings are off on this line. A booking ask gets
+    // one honest line: no proposal, no search, no model turn that could
+    // pretend. An ideas ask goes to the live model's own knowledge (its
+    // prompt says ideas, never listings), or offline to one honest line.
+    if (!bookingsOn && canRequest(r.identity)) {
+      const ask = isBookingAsk(text);
+      const line = ask
+        ? BOOKINGS_OFF_TEXT
+        : model.mode !== 'live' && isIdeasAsk(text)
+          ? SUGGEST_OFF_TEXT
+          : undefined;
+      if (line !== undefined)
+        return bookingsOffTurn(r, line, ask ? 'bookings_off:ask' : 'bookings_off:ideas');
+    }
+
     // 5b. a purchase whose receipt or tickets never landed: the "after the
     // purchase" failure line promised the next @ sorts it out (T-009 r2). The
     // repair goes out first, then the turn carries on with what the message
@@ -3191,7 +3262,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       boundRef?.card.type === 'booking_proposal' ||
       boundRef?.card.type === 'receipt' ||
       askedRef?.proposalId !== undefined;
-    if (r.trip !== null && canRequest(r.identity) && !boundToBooking) {
+    // T-227: with bookings off the catalog (fixture venues) is never offered.
+    if (bookingsOn && r.trip !== null && canRequest(r.identity) && !boundToBooking) {
       const sin: SuggestTurnInput = {
         group: r.group,
         trip: r.trip,
@@ -3233,6 +3305,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
     // 6. the model.
     return withResumed(await modelTurn(r, event, text, mention.reason));
+  }
+
+  /** T-227: one honest line with bookings off; nothing else happens this turn. */
+  async function bookingsOffTurn(r: Resolved, line: string, note: string): Promise<TurnResult> {
+    const sent = await send(r, [message(r, line)]);
+    return {
+      outbound: sent,
+      toolCalls: [],
+      auditEventIds: [],
+      silent: sent.length === 0,
+      modelSources: [],
+      note,
+    };
   }
 
   /** Members' own group-thread lines from the last 6 hours (stated wants, T-167). */
@@ -3497,7 +3582,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const toolCalls: string[] = [];
     // "all 6, henry's back. razzmatazz" with Razzmatazz not on tonight's plan
     // (T-082): one read-only search, one more line on the same message.
-    if (result.kind === 'party' && result.venue !== undefined && r.trip !== null) {
+    // T-227: with bookings off there is no inventory to check against.
+    if (bookingsOn && result.kind === 'party' && result.venue !== undefined && r.trip !== null) {
       const v = result.venue;
       let found: VenueSearchResult | undefined;
       if (tools.get('search_events') !== undefined) {
@@ -4155,7 +4241,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (event.participant.isTrav) return r;
       const out = memberLeft(obDeps, r.group, event.participant.handle, r.now);
       if (out.kind === 'pending_removed') forgetMemberState(out.memberId);
-      if (out.kind !== 'none' && leaveAsks.openFor(r.group.groupId, r.now)?.memberId === out.memberId)
+      if (
+        out.kind !== 'none' &&
+        leaveAsks.openFor(r.group.groupId, r.now)?.memberId === out.memberId
+      )
         leaveAsks.clear(r.group.groupId);
       return reresolve(r, event);
     }
@@ -4370,8 +4459,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (event.type !== 'message' || r.me === null) return { r };
     const text = stripInvisible(event.text);
     const turn =
-      (await leaveTurn(r, r.me, text, event.replyToMessageId)) ??
-      (await renameTurn(r, r.me, text));
+      (await leaveTurn(r, r.me, text, event.replyToMessageId)) ?? (await renameTurn(r, r.me, text));
     return turn === undefined ? { r } : { r, turn };
   }
 
@@ -4857,7 +4945,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const sent = await send(r, [
       message(
         r,
-        `${bookingHeadline(proposal)} proposal expired, no charge. @ me if you still want it`,
+        // T-227: with bookings off there is nothing to @ for.
+        bookingsOn
+          ? `${bookingHeadline(proposal)} proposal expired, no charge. @ me if you still want it`
+          : `${bookingHeadline(proposal)} proposal expired, no charge`,
       ),
     ]);
     return {
@@ -5126,6 +5217,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   async function deliverHeld(memberId: MemberId): Promise<readonly TurnResult[]> {
     if (deps.dmHold?.(memberId) === true) return [];
+    // T-227: with bookings off no ticket or QR DM goes out (a mock ticket is no ticket).
+    if (!bookingsOn) return [];
     const byGroup = new Map<GroupId, HeldTicket[]>();
     for (const h of heldTicketsFor(stores, memberId)) {
       byGroup.set(h.groupId, [...(byGroup.get(h.groupId) ?? []), h]);

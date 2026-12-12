@@ -276,7 +276,9 @@ export type ProposeResult =
         | 'provider_unavailable'
         | 'unsupported_kind'
         | 'no_trip'
-        | 'already_picked';
+        | 'already_picked'
+        /** T-227 (D-057): bookings are off on this line; nothing was held or bought. */
+        | 'bookings_disabled';
       readonly text: string;
     };
 

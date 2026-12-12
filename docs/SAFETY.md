@@ -288,6 +288,7 @@ The hash commits to the payload only through its digest (D-016), so a §2.9 tomb
 | `booking.duplicate_suppressed` | `existingBookingId` |
 | `booking.duplicate_override` | `originalBookingId, newIdempotencyKey, confirmedBy` |
 | `booking.cancelled` / `booking.refunded` | `providerRef, refundMinor, requestedBy` |
+| `booking.refused_disabled` | `stage: 'propose' \| 'pick' \| 'repropose' \| 'approval' \| 'auto_approved' \| 'execute'`, plus `via` / `grantId` / `kind` when known (T-227, D-057: `TRAV_BOOKINGS=off`; nothing was held, bought or charged, and no provider was called) |
 | `ledger.entry_created` | `expenseId, bookingId?, splitMethod, participants, amounts` |
 | `ledger.entry_edited` / `ledger.entry_deleted` | `expenseId, memberId, before, after` (T-067: a shared card charge that posted at another amount adds `cause: 'card_posted'`, actor `system`) |
 | `settlement.marked_paid` | `paymentId, from, to, amountMinor, currency, via: 'reaction' \| 'button', cardMessageId, messageId, moneyMoved: false` (T-141, D-034: the payer said they paid a settle-up transfer; actor is the payer; nothing moved through Trav) |

@@ -32,6 +32,8 @@ export type AuditEventType =
   | 'booking.duplicate_override'
   | 'booking.cancelled'
   | 'booking.refunded'
+  /** T-227 (D-057): bookings are off on this line; a propose, pick, approval or purchase was refused before any provider call. */
+  | 'booking.refused_disabled'
   | 'ledger.entry_created'
   | 'ledger.entry_edited'
   | 'ledger.entry_deleted'
