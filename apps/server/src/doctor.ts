@@ -37,8 +37,8 @@ import {
   normalizeRelayAddress,
   resolveRelayConfig,
 } from '@trav/adapters';
-import type { BookingsMode } from '@trav/agent';
-import { readModelEnv } from '@trav/agent';
+import type { BookingsMode, WebSearchConfig } from '@trav/agent';
+import { parseWebSearchSwitch, readModelEnv, readWebSearchConfig } from '@trav/agent';
 import { defaultSqlitePath } from '@trav/core/storage';
 import { LOOPBACK, resolveServerConfig } from './config.js';
 import type { ServerConfig } from './config.js';
@@ -431,10 +431,52 @@ function modelChecks(env: RelayEnv): DoctorCheck[] {
   ];
 }
 
+/**
+ * T-233 (D-062): whether live web search is on, with its caps, read by the
+ * agent's own reader (what `composeTrav` uses at boot). Off is a pass: it is
+ * the default. On but without a key or with TRAV_OFFLINE set is a warn (it
+ * would quietly stay off). A setting the reader refuses is a fail; its
+ * message names the variable, never the value.
+ */
+export function webSearchCheck(env: RelayEnv): DoctorCheck {
+  let config: WebSearchConfig;
+  let switchOn: boolean;
+  try {
+    switchOn = parseWebSearchSwitch(env['TRAV_WEB_SEARCH']) === 'on';
+    config = readWebSearchConfig(env, readModelEnv(env));
+  } catch (e) {
+    return fail(
+      'web search',
+      e instanceof Error && e.message.startsWith('TRAV_')
+        ? e.message
+        : 'the web search settings could not be read',
+    );
+  }
+  const caps = `up to ${String(config.maxPerTurn)} searches a turn, ${String(config.maxPerDay)} per group per day`;
+  if (config.enabled) return pass('web search', `on: ${caps}`);
+  return switchOn
+    ? warn(
+        'web search',
+        'TRAV_WEB_SEARCH=on but off in practice: no API key, or TRAV_OFFLINE is set',
+      )
+    : pass('web search', 'off (TRAV_WEB_SEARCH=on turns it on for suggestions and current info)');
+}
+
 const usd = (n: number): string => `$${n.toFixed(2)}`;
 
 function spendCheck(env: RelayEnv): DoctorCheck {
-  const model = readModelEnv(env);
+  let model: ReturnType<typeof readModelEnv>;
+  try {
+    model = readModelEnv(env);
+  } catch (e) {
+    // r2: readModelEnv refuses a bad TRAV_WEB_SEARCH_USD_PER_SEARCH; the doctor never throws.
+    return fail(
+      'spend',
+      e instanceof Error && e.message.startsWith('TRAV_')
+        ? e.message
+        : 'model settings could not be read',
+    );
+  }
   const budget = model.liveBudgetUsd;
   const file = join(model.stateDir, 'spend.json');
   let used = 0;
@@ -521,6 +563,7 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   }
   checks.push(await blueBubblesCheck(env, mode.vendor, options));
   checks.push(...modelChecks(env));
+  checks.push(webSearchCheck(env));
   checks.push(spendCheck(env));
   if (config !== undefined) checks.push(await portCheck(config));
   return checks;

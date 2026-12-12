@@ -38,8 +38,11 @@ import { assertClassifyUntrustedRules, assertUntrustedRules } from './invariants
 import {
   answerBlocks,
   assertWebSearchToolsReadOnly,
+  flattenProviderContent,
   isServerBlock,
+  notePartialWebSearches,
   WEB_SEARCH_MAX_CONTINUATIONS,
+  webSearchCallsIn,
   webSearchReportOf,
   webSearchToolParam,
 } from './webSearch.js';
@@ -84,7 +87,7 @@ export function createSdkTransport(opts: {
 export const DEFAULT_MAX_TOKENS = 1024;
 export const CLASSIFY_MAX_TOKENS = 256;
 
-function toSdkBlocks(block: ContentBlock): ContentBlockParam[] {
+function toSdkBlocks(block: ContentBlock, withWebSearch: boolean): ContentBlockParam[] {
   switch (block.type) {
     case 'text':
       return [{ type: 'text', text: block.text }];
@@ -99,23 +102,37 @@ function toSdkBlocks(block: ContentBlock): ContentBlockParam[] {
       return [{ type: 'tool_use', id: block.id, name: block.name, input: block.input ?? {} }];
     case 'tool_result':
       return [{ type: 'tool_result', tool_use_id: block.toolUseId, content: block.content }];
-    // T-233: the API's own assistant blocks, sent back as they came.
+    // T-233: the API's own assistant blocks, sent back as they came when the
+    // request offers web search again. A request without the tool (the
+    // turn's searches used up, the day's cap reached, a retry after a failed
+    // search) gets them as plain text plus the tool calls: server blocks
+    // without the tool definition are a 400 (r2 flaw 4).
     case 'provider_content':
-      return block.blocks as ContentBlockParam[];
+      return withWebSearch
+        ? (block.blocks as ContentBlockParam[])
+        : (flattenProviderContent(block.blocks) as ContentBlockParam[]);
   }
 }
 
-function toSdkMessage(m: ModelMessage): MessageParam {
+function toSdkMessage(m: ModelMessage, withWebSearch: boolean): MessageParam {
   return {
     role: m.role,
-    content: typeof m.content === 'string' ? m.content : m.content.flatMap(toSdkBlocks),
+    content:
+      typeof m.content === 'string'
+        ? m.content
+        : m.content.flatMap((b) => toSdkBlocks(b, withWebSearch)),
   };
 }
 
 function usageOf(msg: Message): TokenUsage {
   const u = msg.usage;
-  // T-233: searches billed on this call; the field is left off when there were none.
-  const searches = u.server_tool_use?.web_search_requests ?? 0;
+  // T-233: searches billed on this call; the field is left off when there
+  // were none. r2: never fewer than the `web_search` calls in the content,
+  // so a missing or short usage count can't under-record spend or the cap.
+  const searches = Math.max(
+    u.server_tool_use?.web_search_requests ?? 0,
+    webSearchCallsIn(msg.content),
+  );
   return {
     inputTokens:
       (u.input_tokens ?? 0) +
@@ -272,7 +289,7 @@ export function createLiveModelClient(opts: LiveModelClientOptions): ModelClient
         model: env.models[req.model],
         max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
         system: req.system,
-        messages: req.messages.map(toSdkMessage),
+        messages: req.messages.map((m) => toSdkMessage(m, ws !== undefined)),
         ...(req.tools.length === 0 && ws === undefined
           ? {}
           : { tools: toolsFor(ws?.maxUses ?? 0) }),
@@ -281,75 +298,86 @@ export function createLiveModelClient(opts: LiveModelClientOptions): ModelClient
           : { output_config: { format: { type: 'json_schema', schema: { ...req.jsonSchema } } } }),
       };
       const first = await call(params);
-      let msg = first.msg;
       let usage = first.usage;
-      let content: SdkContentBlock[] = [...msg.content];
-      let report: WebSearchReport | undefined;
-      if (ws !== undefined) {
-        // T-233: `pause_turn` means the server paused a long turn; the
-        // assistant content goes back as-is and the model carries on. Capped,
-        // and never past the turn's own search budget.
-        const cap = Math.max(0, ws.maxContinuations ?? WEB_SEARCH_MAX_CONTINUATIONS);
-        let continuations = 0;
-        while (msg.stop_reason === 'pause_turn' && continuations < cap) {
-          const left = ws.maxUses - (usage.webSearchRequests ?? 0);
-          if (left < 1) break;
-          continuations += 1;
-          const next = await call({
-            ...params,
-            tools: toolsFor(left),
-            messages: [
-              ...params.messages,
-              { role: 'assistant', content: content as unknown as ContentBlockParam[] },
-            ],
-          });
-          msg = next.msg;
-          usage = addUsage(usage, next.usage);
-          content = [...content, ...msg.content];
-        }
-        report = webSearchReportOf(
-          content,
-          usage.webSearchRequests ?? 0,
-          continuations,
-          msg.stop_reason === 'pause_turn',
-        );
+      try {
+        return await finish(first.msg);
+      } catch (e) {
+        // r2 flaw 6: searches already billed on this call (a continuation
+        // threw, or the answer was refused) still count against the group's
+        // day; the caller reads them off the error.
+        throw notePartialWebSearches(e, usage.webSearchRequests ?? 0);
       }
-      const textBlocks = ws === undefined ? content : answerBlocks(content);
-      const text = textBlocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
-      const toolCalls: ToolCall[] = content.flatMap((b) =>
-        b.type === 'tool_use' ? [{ id: b.id, name: b.name, input: b.input }] : [],
-      );
-      const offered = new Set(req.tools.map((t) => t.name));
-      const unknown = toolCalls.find((c) => !offered.has(c.name));
-      if (unknown !== undefined) {
-        throw new TravError(
-          'invariant_violation',
-          `model called tool "${unknown.name}" which was not offered`,
-        );
-      }
-      let json: unknown;
-      if (req.jsonSchema !== undefined) {
-        try {
-          json = JSON.parse(text);
-        } catch {
-          throw new TravError(
-            'invariant_violation',
-            `model returned non-JSON for ${req.systemPromptId}`,
+
+      async function finish(firstMsg: Message): Promise<CompletionResponse> {
+        let msg = firstMsg;
+        let content: SdkContentBlock[] = [...msg.content];
+        let report: WebSearchReport | undefined;
+        if (ws !== undefined) {
+          // T-233: `pause_turn` means the server paused a long turn; the
+          // assistant content goes back as-is and the model carries on. Capped,
+          // and never past the turn's own search budget.
+          const cap = Math.max(0, ws.maxContinuations ?? WEB_SEARCH_MAX_CONTINUATIONS);
+          let continuations = 0;
+          while (msg.stop_reason === 'pause_turn' && continuations < cap) {
+            const left = ws.maxUses - (usage.webSearchRequests ?? 0);
+            if (left < 1) break;
+            continuations += 1;
+            const next = await call({
+              ...params,
+              tools: toolsFor(left),
+              messages: [
+                ...params.messages,
+                { role: 'assistant', content: content as unknown as ContentBlockParam[] },
+              ],
+            });
+            msg = next.msg;
+            usage = addUsage(usage, next.usage);
+            content = [...content, ...msg.content];
+          }
+          report = webSearchReportOf(
+            content,
+            usage.webSearchRequests ?? 0,
+            continuations,
+            msg.stop_reason === 'pause_turn',
           );
         }
+        const textBlocks = ws === undefined ? content : answerBlocks(content);
+        const text = textBlocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
+        const toolCalls: ToolCall[] = content.flatMap((b) =>
+          b.type === 'tool_use' ? [{ id: b.id, name: b.name, input: b.input }] : [],
+        );
+        const offered = new Set(req.tools.map((t) => t.name));
+        const unknown = toolCalls.find((c) => !offered.has(c.name));
+        if (unknown !== undefined) {
+          throw new TravError(
+            'invariant_violation',
+            `model called tool "${unknown.name}" which was not offered`,
+          );
+        }
+        let json: unknown;
+        if (req.jsonSchema !== undefined) {
+          try {
+            json = JSON.parse(text);
+          } catch {
+            throw new TravError(
+              'invariant_violation',
+              `model returned non-JSON for ${req.systemPromptId}`,
+            );
+          }
+        }
+        return {
+          text,
+          toolCalls,
+          ...(json === undefined ? {} : { json }),
+          usage,
+          source: 'live',
+          scriptKey: deriveScriptKey(req),
+          ...(report === undefined ? {} : { webSearch: report }),
+          ...(toolCalls.length > 0 && content.some(isServerBlock)
+            ? { providerContent: content }
+            : {}),
+        };
       }
-      return {
-        text,
-        toolCalls,
-        ...(json === undefined ? {} : { json }),
-        usage,
-        source: 'live',
-        scriptKey: deriveScriptKey(req),
-        ...(report === undefined ? {} : { webSearch: report }),
-        ...(toolCalls.length > 0 && content.some(isServerBlock)
-          ? { providerContent: content }
-          : {}),
-      };
     },
 
     async classify<L extends string>(req: ClassifyRequest<L>): Promise<ClassifyResponse<L>> {

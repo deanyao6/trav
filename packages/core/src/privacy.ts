@@ -542,6 +542,8 @@ export interface GroupMessageSummary {
   readonly text: string;
   readonly at: IsoDateTime;
   readonly fromTrav: boolean;
+  /** T-233 (D-062): Trav's reply on a live web-search turn; later prompts mark it as web-sourced. */
+  readonly fromWebSearch?: boolean;
 }
 
 /**
