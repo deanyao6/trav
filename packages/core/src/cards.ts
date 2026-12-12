@@ -336,7 +336,8 @@ export interface WrappedCard extends CardBase {
   };
   readonly totals: {
     readonly spent: Money;
-    readonly perPerson: Money;
+    /** Absent on one family pot (T-226 r4 #8): nobody's "share" of a pot. */
+    readonly perPerson?: Money;
     readonly byCategory: readonly { readonly category: string; readonly amount: Money }[];
   };
   readonly stats: readonly { readonly label: string; readonly value: string }[];

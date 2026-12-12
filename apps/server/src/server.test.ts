@@ -1080,3 +1080,181 @@ describe('T-230: preferences on a provisioned line (Lisbon, Dean and Dad)', () =
     await second.close();
   }, 30_000);
 });
+
+describe('T-226 r4: fixing the family tab over the relay (Lisbon, one pot)', () => {
+  const DEAN_F = '+12135550131';
+  const DAD_F = '+12135550132';
+  const FAMILY: ProvisionedGroup = {
+    groupId: 'grp_fam',
+    name: 'Lisbon',
+    chatId: 'chat_fam',
+    currency: 'EUR',
+    members: [
+      {
+        memberId: 'mem_f_dean',
+        name: 'Dean',
+        address: DEAN_F,
+        birthDate: '2000-01-01',
+        preferences: 'good food',
+      },
+      {
+        memberId: 'mem_f_dad',
+        name: 'Dad',
+        address: DAD_F,
+        birthDate: '1965-05-05',
+        preferences: 'history',
+      },
+    ],
+    trip: {
+      tripId: 'trip_fam',
+      name: 'Lisbon',
+      city: 'Lisbon',
+      countryCode: 'PT',
+      timeZone: 'Europe/Lisbon',
+      startDate: '2026-03-12',
+      endDate: '2026-03-18',
+      splitStyle: 'family',
+    },
+  };
+  const inGroup = (mock: MockRelay, from: string, text: string, replyToVendorId?: string) =>
+    mock.memberMessage({
+      chat: { kind: 'group', chatId: 'chat_fam' },
+      from,
+      text,
+      ...(replyToVendorId !== undefined ? { replyToVendorId } : {}),
+    });
+  const deliver = async (s: TravServer, hook: Promise<SignedWebhook> | SignedWebhook) => {
+    await (
+      await s.relay.handleWebhook(await hook)
+    ).delivered;
+    await s.idle();
+  };
+  // The group lines Trav sent for one message.
+  const said = async (
+    s: TravServer,
+    mock: MockRelay,
+    hook: Promise<SignedWebhook> | SignedWebhook,
+  ) => {
+    const n = mock.sends().length;
+    await deliver(s, hook);
+    return sendsSince(mock, n).filter((x) => x.chat.kind === 'group');
+  };
+  const tab = (s: TravServer) =>
+    Object.fromEntries(
+      s.stores.group.expenses
+        .listByTrip('trip_fam')
+        .filter((e) => e.status === 'logged')
+        .map((e) => [e.description, e.amount.amountMinor]),
+    );
+
+  it('the MACMINI step 11 cleanup lines work as written, after a restart', async () => {
+    const w = world();
+    const first = boot(w, 'a', { demo: false, groups: [FAMILY] });
+    const mock = w.mock!;
+    const lines = async (s: TravServer, from: string, text: string) =>
+      (await said(s, mock, inGroup(mock, from, text))).map((x) => x.text.split('\n')[0]);
+    expect(await lines(first, DEAN_F, '@trav I paid €40 for dinner')).toEqual([
+      'logged: €40 dinner on Dean · €40 so far',
+    ]);
+    expect((await lines(first, DEAN_F, '@trav €37 for the museum'))[0]).toMatch(
+      /^logged: €37 museum on Dean/,
+    );
+    expect(
+      (await lines(first, DEAN_F, '@trav €25 for the fado tickets, we booked them'))[0],
+    ).toMatch(/^logged: €25 fado tickets on Dean/);
+    expect(tab(first)).toEqual({ dinner: 4000, museum: 3700, 'fado tickets': 2500 });
+    await first.close();
+
+    const second = boot(w, 'b', { demo: false, groups: [FAMILY] });
+    expect(await lines(second, DEAN_F, '@trav delete the dinner')).toEqual([
+      "undone: €40 dinner on Dean, it's off the tab · €62 so far",
+    ]);
+    expect(await lines(second, DEAN_F, '@trav delete the museum')).toEqual([
+      "undone: €37 museum on Dean, it's off the tab · €25 so far",
+    ]);
+    expect(await lines(second, DEAN_F, '@trav delete the fado tickets')).toEqual([
+      "undone: €25 fado tickets on Dean, it's off the tab · €0 so far",
+    ]);
+    expect(tab(second)).toEqual({});
+    const spent = (await lines(second, DAD_F, '@trav how much have we spent?')).join('\n');
+    expect(spent).not.toMatch(/€[1-9]/);
+  }, 45_000);
+
+  it('"@trav delete my data" with an "esim data" expense on the tab runs the delete-my-data flow; the expense is untouched', async () => {
+    const w = world();
+    const server = boot(w, 'a', { demo: false, groups: [FAMILY] });
+    const mock = w.mock!;
+    await deliver(server, inGroup(mock, DEAN_F, '@trav I paid €15 for esim data'));
+    expect(tab(server)).toEqual({ 'esim data': 1500 });
+    const n = mock.sends().length;
+    await deliver(server, inGroup(mock, DAD_F, '@trav delete my data'));
+    // the delete-my-data reply (on one pot the "your share" clause is screened out)
+    expect(sendsSince(mock, n).map((s) => s.text)).toEqual(['done, i deleted your private data.']);
+    expect(DELETED_TEXT.startsWith('done, i deleted your private data.')).toBe(true);
+    expect(tab(server)).toEqual({ 'esim data': 1500 });
+    const touched = server.stores.group.audit
+      .listByGroup('grp_fam')
+      .filter((e) => e.type === 'data.deleted' || e.type === 'ledger.entry_deleted');
+    expect(touched.map((e) => e.type)).toEqual(['data.deleted']);
+    // the other privacy and leave words never get the expense question
+    for (const t of ['@trav remove me', '@trav remove my card', '@trav delete the album']) {
+      const out = await said(server, mock, inGroup(mock, DEAN_F, t));
+      for (const o of out) expect(o.text, t).not.toMatch(/which one|esim data/);
+    }
+    expect(tab(server)).toEqual({ 'esim data': 1500 });
+  }, 45_000);
+
+  it('an edit is undone after a restart: a reply "undo" to its "fixed:" line, 👎 on it, "@trav undo"', async () => {
+    const w = world();
+    const first = boot(w, 'a', { demo: false, groups: [FAMILY] });
+    const mock = w.mock!;
+    await deliver(first, inGroup(mock, DAD_F, '@trav I paid €12 for the museum'));
+    const [fixed] = await said(
+      first,
+      mock,
+      inGroup(mock, DEAN_F, '@trav actually the museum was €18'),
+    );
+    expect(fixed!.text).toBe('fixed: museum €12 → €18 · €18 so far');
+    await first.close();
+
+    // life 2: the reply "undo" to the "fixed:" line still finds it
+    const second = boot(w, 'b', { demo: false, groups: [FAMILY] });
+    expect(
+      (await said(second, mock, inGroup(mock, DEAN_F, 'undo', fixed!.vendorMessageId))).map(
+        (s) => s.text,
+      ),
+    ).toEqual(['put back: museum €12 · €12 so far']);
+    expect(tab(second)).toEqual({ museum: 1200 });
+    const [again] = await said(
+      second,
+      mock,
+      inGroup(mock, DEAN_F, '@trav actually the museum was €18'),
+    );
+    await second.close();
+
+    // life 3: 👎 on that line
+    const third = boot(w, 'c', { demo: false, groups: [FAMILY] });
+    const thumbs = mock.memberTapback({
+      chat: { kind: 'group', chatId: 'chat_fam' },
+      from: DAD_F,
+      targetVendorId: again!.vendorMessageId,
+      tapback: 'dislike',
+    });
+    expect((await said(third, mock, thumbs)).map((s) => s.text)).toEqual([
+      'put back: museum €12 · €12 so far',
+    ]);
+    // a delete, a restart, then "@trav undo"
+    await deliver(third, inGroup(mock, DEAN_F, '@trav delete the museum'));
+    expect(tab(third)).toEqual({});
+    await third.close();
+    const fourth = boot(w, 'd', { demo: false, groups: [FAMILY] });
+    expect(
+      (await said(fourth, mock, inGroup(mock, DEAN_F, '@trav undo'))).map((s) => s.text),
+    ).toEqual(['put back: €12 museum on Dad · €12 so far']);
+    expect(tab(fourth)).toEqual({ museum: 1200 });
+    const undos = fourth.stores.group.audit
+      .listByGroup('grp_fam')
+      .filter((e) => e.payload['cause'] === 'undo');
+    expect(undos).toHaveLength(3);
+  }, 60_000);
+});

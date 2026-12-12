@@ -457,6 +457,30 @@ describe('parseExpenseText rules', () => {
     }
   });
 
+  it('T-226 r4 #6: a bare number with a unit word is no expense', () => {
+    const ctx = BCN();
+    for (const t of [
+      '@trav it was 30 degrees today',
+      '@trav that is 2 km away',
+      '@trav it was 25 °C',
+      '@trav the beach is 3 m deep',
+      '@trav the walk was 40 minutes',
+      '@trav lunch took 2 hrs',
+      '@trav we were 6 people',
+      '@trav dinner at 8 pm',
+      '@trav the hotel is 4 stops away',
+      '@trav we walked 3 days straight',
+      '@trav we stayed 2 nights',
+      '@trav the room is 5 floors up',
+      '@trav battery at 20 percent',
+      '@trav battery at 20 %',
+    ]) {
+      expect(parseExpenseText(t, ctx).kind, t).toBe('none');
+    }
+    // a currency sign or a spend verb still makes it money
+    expect(parseExpenseText('@trav i paid €30 for the degrees bar', ctx).kind).not.toBe('none');
+  });
+
   it('a booking ask or a suggestion with a price is never an expense', () => {
     const ctx = BCN('mem_chase', {
       rosters: [

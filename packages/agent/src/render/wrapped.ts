@@ -208,7 +208,8 @@ export function renderWrappedForSend(
       },
       totals: {
         spent: totals.spent,
-        perPerson: totals.perPerson,
+        // T-226 r4 #8: one family pot has no per-person figure anywhere.
+        ...(trip.familyTab === true || pot !== undefined ? {} : { perPerson: totals.perPerson }),
         byCategory: totals.byCategory.map((c) => ({ ...c })),
       },
       stats: input.stats.map((s) => ({ ...s })),

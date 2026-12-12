@@ -341,7 +341,10 @@ export async function sendOutbound(
   // whom (the live model's words) is taken out before anything else sees it.
   let message: OutboundMessage = screened;
   if (message.card === undefined && ledger.isFamilyPot(deps.trip)) {
-    const pot = screenFamilyPotDebt(message.text);
+    const pot = screenFamilyPotDebt(
+      message.text,
+      deps.members.map((m) => m.displayName),
+    );
     if (pot.dropped > 0) {
       deps.audit.append(
         auditInput(deps, message, 'content.suppressed', {

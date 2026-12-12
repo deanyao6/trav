@@ -315,6 +315,20 @@ function extrasOf(ctx: GroupContext): Readonly<Record<string, unknown>> {
  * (information only), and the budget as set (a per-day budget says so) with
  * what is left and the per-day pace.
  */
+/**
+ * T-226 r4: on one family pot the voice's money examples carry no debt
+ * format ("Chase → Dean €20") and no per-head split ("€18 each").
+ */
+export function familyPotPersona(persona: string): string {
+  return persona
+    .replace(', debts debtor first ("Chase → Dean €20")', '')
+    .replace('"€90 total, €18 each" beats', '"€90 so far, €30 today" beats')
+    .replace(
+      '"got it, €84 dinner on Dean, €16.80 each for the five of you"',
+      '"got it, €84 dinner on Dean"',
+    );
+}
+
 function potPromptLines(
   pot: ledger.PotSummary | undefined,
   set: Trip['budget'],
@@ -407,7 +421,8 @@ export function renderGroupPrompt(
       ? "roast mode is on, but roast lines come from code, never from you, and only about members who said '@trav roast me'. your own humor stays the usual: dry, about the group or the situation, never one person."
       : 'roast mode is off: no roasts or teasing.',
   ];
-  const system = `${voice.persona.trim()}\n\n${rules.map((r) => `- ${r}`).join('\n')}`;
+  const persona = ctx.pot !== undefined ? familyPotPersona(voice.persona) : voice.persona;
+  const system = `${persona.trim()}\n\n${rules.map((r) => `- ${r}`).join('\n')}`;
 
   const lines: string[] = [];
   lines.push(

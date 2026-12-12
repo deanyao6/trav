@@ -161,10 +161,13 @@ Fixing money on the family pot (all in the chat, no model needed):
 
 | Say | What happens |
 |---|---|
-| "@trav actually the taxi was €40", "@trav change the taxi to €40", "@trav make that €40", or reply "€40" to Trav's "logged:" line | The taxi is edited, not logged twice: "fixed: taxi €45 → €40 · €40 of €1,500 so far" |
+| "@trav actually the taxi was €40" (or "sorry, …", "… actually"), "@trav change the taxi to €40", or reply "€40" / "make that €40" to Trav's "logged:" line | The taxi is edited, not logged twice: "fixed: taxi €45 → €40 · €40 of €1,500 so far". With two taxis Trav asks "which taxi?" with the amount, payer and time of each; answer "Dad's", "the first" or the time |
+| "@trav taxi was €40" with no "actually", when a taxi is already on today's tab | One question: "change the €45 taxi to €40, or a new one?". Answer "change" or "new" |
+| "@trav make that €40" not as a reply | Trav asks which one; nothing changes |
 | "@trav got a €20 refund for the dinner" | The dinner goes down by €20: "refund: dinner €84 → €64 · …" |
 | "@trav undo" right after a "logged:" line, or 👎 on it | That expense comes off |
-| "@trav delete the taxi" | The latest taxi comes off |
+| "@trav delete the taxi" | The taxi comes off ("undone: …"). Only an exact name: "delete the data" with an "esim data" on the tab asks first, and "delete my data", "remove me" or "delete the album" are never read as an expense |
+| 👎 or a reply "undo" on a "fixed:", "refund:" or "undone:" line, or "@trav undo" while it's the latest change | The change is put back: "put back: taxi €45 · …". Works after a restart too |
 | "@trav budget off" | No budget. A restart doesn't bring the file's budget back |
 
 `deploy/groups.*.json` is gitignored (only `*.example.json` is tracked), and so is `.trav/`. Don't commit the real file: it holds your addresses. Someone who isn't in the file gets one setup DM and becomes a member once they answer (T-170); until then they can't book, approve or pay.

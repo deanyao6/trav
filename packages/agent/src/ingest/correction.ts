@@ -1,49 +1,72 @@
 /**
- * T-226 r3 (D-060): corrections, refunds and deletes on a family pot, read by
- * rules before any model call, so a fix never lands as a second expense.
+ * T-226 r3/r4 (D-060): corrections, refunds and deletes on a family pot, read
+ * by rules before any model call, so a fix never lands as a second expense.
+ * The guiding rule: when in doubt, ask and change nothing.
  *
- *  - A correction ("@trav actually the taxi was €40", "it was €40", "the taxi
- *    should be €40", "make that €40", "change the taxi to €40", or a reply to
- *    a "logged:" line with a bare amount) edits the matching expense in place
- *    (`expenses.replace`, `ledger.entry_edited` with before/after, the same
- *    edit path as T-067's posted card charges), confirmed in one line:
- *    "fixed: taxi €45 → €40 · €40 of €1,500 so far". "@trav undo" on the
- *    logged line still removes it.
- *  - A refund ("@trav got a €20 refund for the dinner", "got €20 back on the
- *    taxi", "the museum refunded €10") takes the amount off that expense (the
- *    ledger has no negative entries; the expense is edited down, so totals,
- *    categories and who paid still sum). A refund of the whole amount removes
- *    it; more than the amount is asked about.
- *  - A delete ("@trav delete the taxi", "remove the taxi") removes it the same
- *    way 👎 does (`status: 'undone'`, `ledger.entry_deleted`).
+ *  - A correction ("@trav actually the taxi was €40", "dinner was 46 actually",
+ *    "sorry, dinner was 46", "the taxi should be €40", "change the taxi to
+ *    €40", "make the taxi €40", or a reply to a "logged:" line with "it was
+ *    €40", "make it €40" or a bare amount) edits the matching expense in place
+ *    (`expenses.replace`, `ledger.entry_edited` with before/after and what it
+ *    takes to put it back). Trav answers "fixed: taxi €45 → €40 · €40 of
+ *    €1,500 so far".
+ *  - "<thing> was N" with no correction word, when an expense of that name
+ *    was logged the same trip day: one question, "change the €64 dinner to
+ *    €46, or a new one?". With no such expense it is a new expense as before.
+ *  - A refund ("got a €20 refund for the dinner", "got €20 back on the taxi")
+ *    takes the amount off that expense; the whole amount removes it; more is
+ *    asked about.
+ *  - A delete ("@trav delete the taxi") removes the one expense of exactly
+ *    that name. A delete naming no expense is not ours (the privacy, leave and
+ *    album commands keep "delete my data", "remove me", "delete the album").
+ *  - Every edit, refund and delete is undoable: 👎 or "undo" on Trav's
+ *    "fixed:" / "refund:" / "undone:" line, or a bare "@trav undo" while it is
+ *    the group's latest ledger change, puts the expense back as it was. The
+ *    binding lives in the audit log, so it survives a restart.
  *
- * Which expense: the one the message replies to, else the most recent logged
- * expense whose description names the thing, else (no thing named) the
- * newest expense if it was logged inside the reply window. Nothing clear: one
- * question, nothing changes.
- * Only the family pot uses this today: a friends trip keeps its existing
- * flows (an edit there would move shares, which wants its own review).
+ * Which expense: the one the message replies to, else the one whose name
+ * matches exactly (after folding), else the one whose name contains the
+ * words. Two or more of the same rank, or nothing named and no reply: one
+ * question listing them ("which taxi? taxi €40 on Dean, 6pm · taxi €40 on
+ * Dad, 9:10am"), and the reply picks one. Only the family pot uses this
+ * today: a friends trip keeps its existing flows.
  */
-import type { Expense, IsoDateTime, Member, MemberId, Money, Stores, Trip } from '@trav/core';
-import { formatMoney, ledger, money, parseDecimal, parseIso, safety } from '@trav/core';
+import type {
+  AuditEvent,
+  Expense,
+  IsoDateTime,
+  Member,
+  MemberId,
+  Money,
+  Stores,
+  Trip,
+} from '@trav/core';
+import {
+  formatClockTime,
+  formatMoney,
+  ledger,
+  localDate,
+  money,
+  parseDecimal,
+  parseIso,
+  safety,
+} from '@trav/core';
 import { familyPotFor } from '../balances/pot.js';
 import { sanitizeInline } from '../context/groupContext.js';
 import { potSoFar } from '../render/expenseConfirm.js';
 import { commandText } from '../settings/parse.js';
 
+interface AmountFields {
+  readonly amount: string;
+  readonly currency?: string;
+  readonly subject?: string;
+}
+
 export type CorrectionIntent =
-  | {
-      readonly kind: 'amount';
-      readonly amount: string;
-      readonly currency?: string;
-      readonly subject?: string;
-    }
-  | {
-      readonly kind: 'refund';
-      readonly amount: string;
-      readonly currency?: string;
-      readonly subject?: string;
-    }
+  | ({ readonly kind: 'amount' } & AmountFields)
+  | ({ readonly kind: 'refund' } & AmountFields)
+  /** "<thing> was N" with no correction word: a correction only if that thing was logged today. */
+  | ({ readonly kind: 'maybe'; readonly subject: string } & AmountFields)
   | { readonly kind: 'delete'; readonly subject: string }
   /** A correction whose amount or thing couldn't be read: asked, never logged. */
   | { readonly kind: 'unclear' };
@@ -64,6 +87,8 @@ const AMT = String.raw`([€$£])?\s?(\d{1,6}(?:[.,]\d{1,2})?)\s?(€|eur|euros?
 /** The thing: a few words, no amounts. */
 const SUBJ = String.raw`((?:[a-z][a-z'&-]*)(?:\s+[a-z][a-z'&-]*){0,4})`;
 const THE = String.raw`(?:(?:the|our|my|that|this)\s+)?`;
+const WAS = String.raw`(was|were|is|are|cost|costs|came to|should be|should have been)`;
+const NOT_TAIL = String.raw`(?:,?\s+not\s+[€$£]?\s?\d[\d.,]*\s?(?:€|eur|euros?)?)?`;
 
 function amountOf(
   m: RegExpExecArray,
@@ -89,7 +114,18 @@ const NOT_A_THING = new Set([
   'per-person cap',
   'daily cap',
   'trip cap',
+  'weather',
+  'walk',
+  'it all',
+  'all',
 ]);
+
+/**
+ * What "delete …" / "remove …" never means here: the privacy, leave, card,
+ * email, preferences and album commands own these (T-226 r4 #5).
+ */
+const NOT_AN_EXPENSE_TO_DELETE =
+  /^(?:me|myself|us|everything|all|it|that|this|my (?:data|info|information|stuff|details|card|cards|email|emails|inbox|prefs|preferences|account|number|photos?|pics?|pictures?)|(?:the |our |my )?(?:album|photos?|pics?|pictures?|trip|this trip|group|chat|budget|cap))$/;
 
 function subjectOf(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
@@ -98,96 +134,19 @@ function subjectOf(raw: string | undefined): string | undefined {
   return s;
 }
 
-interface Rule {
-  readonly re: RegExp;
-  readonly kind: 'amount' | 'refund';
-  /** Index of the subject group, if any. */
-  readonly subj?: number;
-  /** Index of the first amount group (symbol). */
-  readonly amt: number;
-  /** Only as a reply to a logged expense line. */
-  readonly replyOnly?: boolean;
+/** Correction words at either end: "actually", "sorry", "oops", "i mean", "my bad", "correction". */
+const MARK = String.raw`(?:actually|sorry|oops|whoops|i mean|my bad|correction|wait|no)`;
+const LEAD = new RegExp(String.raw`^(?:${MARK}\b[,:.!]*\s*)+`);
+const TRAIL = new RegExp(
+  String.raw`(?:[,.]?\s*\b(?:actually|sorry|oops|whoops|i mean|my bad)\b[.!]*)+$`,
+);
+
+/** Strip correction words from both ends; `marked` if there were any. */
+function unmark(t: string): { core: string; marked: boolean } {
+  const a = t.replace(LEAD, '');
+  const b = a.replace(TRAIL, '').trim();
+  return { core: b, marked: b !== t };
 }
-
-const RULES: readonly Rule[] = [
-  // "actually the taxi was €40" / "actually the taxi was €40 not €45"
-  {
-    re: new RegExp(
-      String.raw`^(?:(?:no|oops|sorry|wait),?\s+)?actually,?\s+${THE}${SUBJ}\s+(?:was|were|is|are|cost|costs|came to|should be|should have been)\s+${AMT}(?:,?\s+not\s+.*)?$`,
-    ),
-    kind: 'amount',
-    subj: 1,
-    amt: 2,
-  },
-  // "the taxi should be €40" / "the taxi should have been €40"
-  {
-    re: new RegExp(
-      String.raw`^${THE}${SUBJ}\s+should (?:be|have been)\s+${AMT}(?:,?\s+not\s+.*)?$`,
-    ),
-    kind: 'amount',
-    subj: 1,
-    amt: 2,
-  },
-  // "it was €40", "actually it was €40", "that should be €40", "no, it was €40"
-  {
-    re: new RegExp(
-      String.raw`^(?:(?:no|oops|sorry|wait),?\s+)?(?:actually,?\s+)?(?:it|that)\s+(?:was|is|should be|should have been|came to)\s+(?:actually\s+)?${AMT}(?:,?\s+not\s+.*)?$`,
-    ),
-    kind: 'amount',
-    amt: 1,
-  },
-  // "make that €40" / "make it €40" / "make the taxi €40"
-  {
-    re: new RegExp(String.raw`^make (?:that|it)\s+${AMT}$`),
-    kind: 'amount',
-    amt: 1,
-  },
-  {
-    re: new RegExp(String.raw`^make\s+(?:the|our|my)\s+${SUBJ}\s+${AMT}$`),
-    kind: 'amount',
-    subj: 1,
-    amt: 2,
-  },
-  // "change the taxi to €40" / "change it to €40"
-  {
-    re: new RegExp(String.raw`^change\s+${THE}${SUBJ}\s+to\s+${AMT}$`),
-    kind: 'amount',
-    subj: 1,
-    amt: 2,
-  },
-  // a bare amount ("€40", "was €40") as a reply to a logged line
-  {
-    re: new RegExp(String.raw`^(?:(?:it\s+)?was\s+)?${AMT}$`),
-    kind: 'amount',
-    amt: 1,
-    replyOnly: true,
-  },
-  // "got a €20 refund for the dinner" / "we got €20 back on the taxi"
-  {
-    re: new RegExp(
-      String.raw`^(?:i |we )?(?:got|get|have|had)\s+(?:a |an )?${AMT}\s+(?:refund|refunded|back)(?:\s+(?:for|on|from)\s+${THE}${SUBJ})?$`,
-    ),
-    kind: 'refund',
-    amt: 1,
-    subj: 4,
-  },
-  // "the museum refunded €10" / "the museum refunded us €10" / "the taxi was refunded €5"
-  {
-    re: new RegExp(String.raw`^${THE}${SUBJ}\s+(?:was\s+)?refunded\s+(?:us\s+|me\s+)?${AMT}$`),
-    kind: 'refund',
-    subj: 1,
-    amt: 2,
-  },
-  // "€20 refund for the dinner"
-  {
-    re: new RegExp(String.raw`^(?:a\s+)?${AMT}\s+refund(?:ed)?\s+(?:for|on|from)\s+${THE}${SUBJ}$`),
-    kind: 'refund',
-    amt: 1,
-    subj: 4,
-  },
-];
-
-const DELETE = new RegExp(String.raw`^(?:delete|remove)\s+${THE}${SUBJ}(?:\s+expense)?$`);
 
 /**
  * The correction a message asks for, or undefined. `replyToLogged`: the
@@ -199,30 +158,103 @@ export function parseCorrection(
 ): CorrectionIntent | undefined {
   const t = commandText(text);
   if (t.length === 0 || t.length > 120) return undefined;
-  for (const rule of RULES) {
-    if (rule.replyOnly === true && opts.replyToLogged !== true) continue;
-    const m = rule.re.exec(t);
-    if (m === null) continue;
-    const a = amountOf(m, rule.amt);
-    if (a === undefined) continue;
-    const named = rule.subj !== undefined ? m[rule.subj] : undefined;
-    const subject = subjectOf(named);
-    // "the budget should be €2000" names something that isn't an expense: not ours.
-    // ("actually it was €40" falls to the next rule, the one for "it").
-    if (named !== undefined && subject === undefined) continue;
-    return { kind: rule.kind, ...a, ...(subject !== undefined ? { subject } : {}) };
+  const { core, marked } = unmark(t);
+  if (core.length === 0) return undefined;
+  const with_ = (
+    kind: 'amount' | 'refund',
+    a: { amount: string; currency?: string },
+    subject?: string,
+  ): CorrectionIntent => ({ kind, ...a, ...(subject !== undefined ? { subject } : {}) });
+
+  // "<thing> was/were/should be N" (a named thing)
+  let m = new RegExp(String.raw`^${THE}${SUBJ}\s+${WAS}\s+${AMT}${NOT_TAIL}$`).exec(core);
+  if (m !== null) {
+    const subject = subjectOf(m[1]);
+    const a = amountOf(m, 3);
+    if (subject !== undefined && a !== undefined) {
+      if (marked || /^should/.test(m[2]!)) return with_('amount', a, subject);
+      return { kind: 'maybe', ...a, subject };
+    }
+    if (m[1] !== undefined && subject === undefined && !/^(?:it|that|this)$/.test(m[1].trim()))
+      return undefined;
   }
-  const d = DELETE.exec(t);
-  const subject = d === null ? undefined : subjectOf(d[1]);
-  if (subject !== undefined) return { kind: 'delete', subject };
-  // "actually ... was/were €40" that no rule above could pin down: still a
-  // correction, never a new expense. One question.
-  if (UNCLEAR.test(t) && /\d/.test(t)) return { kind: 'unclear' };
+  // "it was €40", "that should be €40": only as a reply (else asked)
+  m = new RegExp(
+    String.raw`^(?:it|that|this)\s+(?:was|is|should be|should have been|came to)\s+(?:actually\s+)?${AMT}${NOT_TAIL}$`,
+  ).exec(core);
+  if (m !== null) {
+    const a = amountOf(m, 1);
+    if (a !== undefined) return with_('amount', a);
+  }
+  // "make that €40" / "make it €40"
+  m = new RegExp(String.raw`^make (?:that|it)\s+${AMT}$`).exec(core);
+  if (m !== null) {
+    const a = amountOf(m, 1);
+    if (a !== undefined) return with_('amount', a);
+  }
+  // "make the taxi €40"
+  m = new RegExp(String.raw`^make\s+(?:the|our|my)\s+${SUBJ}\s+${AMT}$`).exec(core);
+  if (m !== null) {
+    const subject = subjectOf(m[1]);
+    const a = amountOf(m, 2);
+    if (subject !== undefined && a !== undefined) return with_('amount', a, subject);
+  }
+  // "change the taxi to €40" / "change it to €40"
+  m = new RegExp(String.raw`^change\s+${THE}${SUBJ}\s+to\s+${AMT}$`).exec(core);
+  if (m !== null) {
+    const a = amountOf(m, 2);
+    if (a !== undefined) {
+      const subject = subjectOf(m[1]);
+      if (subject !== undefined) return with_('amount', a, subject);
+      if (/^(?:it|that|this)$/.test(m[1]!.trim())) return with_('amount', a);
+    }
+  }
+  // a bare amount ("€40", "was €40") as a reply to a logged line
+  if (opts.replyToLogged === true) {
+    m = new RegExp(String.raw`^(?:(?:it\s+)?was\s+)?${AMT}$`).exec(core);
+    if (m !== null) {
+      const a = amountOf(m, 1);
+      if (a !== undefined) return with_('amount', a);
+    }
+  }
+  // refunds
+  m = new RegExp(
+    String.raw`^(?:i |we )?(?:got|get|have|had)\s+(?:a |an )?${AMT}\s+(?:refund|refunded|back)(?:\s+(?:for|on|from)\s+${THE}${SUBJ})?$`,
+  ).exec(core);
+  if (m === null)
+    m = new RegExp(
+      String.raw`^(?:a\s+)?${AMT}\s+refund(?:ed)?\s+(?:for|on|from)\s+${THE}${SUBJ}$`,
+    ).exec(core);
+  if (m !== null) {
+    const a = amountOf(m, 1);
+    const named = m[4];
+    const subject = subjectOf(named);
+    if (a !== undefined && (named === undefined || subject !== undefined))
+      return with_('refund', a, subject);
+  }
+  m = new RegExp(String.raw`^${THE}${SUBJ}\s+(?:was\s+)?refunded\s+(?:us\s+|me\s+)?${AMT}$`).exec(
+    core,
+  );
+  if (m !== null) {
+    const subject = subjectOf(m[1]);
+    const a = amountOf(m, 2);
+    if (subject !== undefined && a !== undefined) return with_('refund', a, subject);
+  }
+  // deletes
+  const d = /^(?:delete|remove)\s+(.+?)(?:\s+expense)?$/.exec(core);
+  if (d !== null) {
+    const raw = d[1]!.trim();
+    if (NOT_AN_EXPENSE_TO_DELETE.test(raw)) return undefined;
+    const s = new RegExp(String.raw`^${THE}${SUBJ}$`).exec(raw);
+    const subject = s === null ? undefined : subjectOf(s[1]);
+    if (subject !== undefined) return { kind: 'delete', subject };
+    return undefined;
+  }
+  // "actually ... was/were €40" that nothing above could pin down
+  if (marked && /\d/.test(core) && new RegExp(String.raw`\b${WAS}\b`).test(core))
+    return { kind: 'unclear' };
   return undefined;
 }
-
-const UNCLEAR =
-  /^(?:(?:no|oops|sorry|wait),?\s+)?actually\b.*\b(?:was|were|is|are|cost|costs|came to|should be|should have been)\b/;
 
 // ---------- texts ----------
 
@@ -238,102 +270,409 @@ export const CORRECTION_BOOKING_TEXT =
   "that one came from a booking, so its price follows the receipt. i can't change it here";
 export const CORRECTION_SPLIT_TEXT =
   "that one was paid by more than one person, so i can't change it in one go. 👎 it and log it again";
+export const CORRECTION_NEW_FALLBACK_TEXT =
+  'say it like "@trav I paid €46 for dinner" and i\'ll log it as a new one';
+export const CORRECTION_CHANGED_SINCE_TEXT = 'that one changed again since, so i left it as it is';
 
-// ---------- applying it ----------
+// ---------- picking the expense ----------
 
-export interface CorrectionInput {
-  readonly stores: Stores;
-  readonly trip: Trip;
-  readonly members: readonly Member[];
-  readonly me: Member;
-  readonly now: IsoDateTime;
-  readonly messageId: string;
-  readonly intent: CorrectionIntent;
-  /** The expense the message quote-replies, if any. */
-  readonly repliedExpenseId?: string;
-  /**
-   * With nothing named and no reply: the newest logged expense counts if it
-   * was logged at most this long ago (the loop's reply window); else Trav asks.
-   */
-  readonly recentMs?: number;
-}
-
-export interface CorrectionOutcome {
-  readonly text: string;
-  readonly note: string;
-}
+const STOP = new Set(['the', 'a', 'an', 'at', 'for', 'our', 'my', 'of', 'to', 'in', 'on']);
 
 function words(s: string): string[] {
   return s
     .toLowerCase()
     .split(/[^a-z0-9']+/)
-    .filter((w) => w.length > 0 && w !== 'the' && w !== 'a' && w !== 'at' && w !== 'for');
+    .filter((w) => w.length > 0 && !STOP.has(w))
+    .map((w) => (w.length > 3 ? w.replace(/s$/, '') : w));
 }
 
-/** Does the expense's description name `subject` (every word of it)? */
-function names(e: Expense, subject: string): boolean {
-  const have = new Set([
-    ...words(e.description),
-    ...words(e.merchantDisplay ?? ''),
-    // "taxis" / "taxi"
-    ...words(e.description).map((w) => w.replace(/s$/, '')),
-  ]);
+/** 2: the name is exactly the thing (after folding); 1: it contains every word; 0: no. */
+function rank(e: Expense, subject: string): 0 | 1 | 2 {
   const want = words(subject);
-  return want.length > 0 && want.every((w) => have.has(w) || have.has(w.replace(/s$/, '')));
+  if (want.length === 0) return 0;
+  const names = [e.description, e.merchantDisplay ?? ''].map(words);
+  if (names.some((n) => n.length > 0 && n.join(' ') === want.join(' '))) return 2;
+  const have = new Set(names.flat());
+  return want.every((w) => have.has(w)) ? 1 : 0;
 }
 
-function pick(input: CorrectionInput): Expense | 'which' {
-  const { stores, trip, intent } = input;
-  const logged = stores.group.expenses.listByTrip(trip.tripId).filter((e) => e.status === 'logged');
-  const byId = (id: string | undefined): Expense | undefined =>
-    id === undefined ? undefined : logged.find((e) => e.expenseId === id);
-  const replied = byId(input.repliedExpenseId);
-  if (replied !== undefined) return replied;
-  const subject = 'subject' in intent ? intent.subject : undefined;
-  // A reply to anything but one logged line ('' from the loop) names no expense.
-  if (subject === undefined && input.repliedExpenseId !== undefined) return 'which';
-  if (subject === undefined) {
-    // The expense logged last, while it is still the thing being talked about.
-    const last = newest(logged);
-    return last !== undefined &&
-      input.recentMs !== undefined &&
-      parseIso(input.now) - parseIso(last.createdAt) <= input.recentMs
-      ? last
-      : 'which';
-  }
-  return newest(logged.filter((e) => names(e, subject))) ?? 'which';
+type Picked =
+  | { readonly kind: 'one'; readonly expense: Expense; readonly rank: 0 | 1 | 2 }
+  | { readonly kind: 'many'; readonly expenses: readonly Expense[] }
+  | { readonly kind: 'none' };
+
+function loggedOf(stores: Stores, trip: Trip): Expense[] {
+  return stores.group.expenses.listByTrip(trip.tripId).filter((e) => e.status === 'logged');
 }
 
-/** The most recently logged (ties: the later row, the store keeps insertion order). */
-function newest(list: readonly Expense[]): Expense | undefined {
-  let best: Expense | undefined;
-  for (const e of list) {
-    if (best === undefined || parseIso(e.createdAt) >= parseIso(best.createdAt)) best = e;
+function pickBySubject(logged: readonly Expense[], subject: string): Picked {
+  const ranked = logged.map((e) => ({ e, r: rank(e, subject) }));
+  for (const r of [2, 1] as const) {
+    const at = ranked.filter((x) => x.r === r).map((x) => x.e);
+    if (at.length === 1) return { kind: 'one', expense: at[0]!, rank: r };
+    if (at.length > 1) return { kind: 'many', expenses: newestFirst(at) };
   }
-  return best;
+  return { kind: 'none' };
+}
+
+function newestFirst(list: readonly Expense[]): Expense[] {
+  return [...list].sort(
+    (a, b) =>
+      parseIso(b.occurredAt) - parseIso(a.occurredAt) ||
+      parseIso(b.createdAt) - parseIso(a.createdAt),
+  );
 }
 
 function label(e: Expense): string {
   return sanitizeInline(e.description, 40).toLowerCase();
 }
 
-/** Edit, refund or delete on a family pot. Undefined: not for this flow (the turn carries on). */
-export function applyCorrection(input: CorrectionInput): CorrectionOutcome | undefined {
-  const { stores, trip, members, me, now, intent } = input;
-  if (!ledger.isFamilyPot(trip)) return undefined;
-  if (safety.isMinor(me, now)) return undefined;
-  if (intent.kind === 'unclear') return { text: CORRECTION_WHICH_TEXT, note: 'correction:unclear' };
-  const target = pick(input);
-  if (target === 'which') return { text: CORRECTION_WHICH_TEXT, note: 'correction:which' };
+function payerName(members: readonly Member[], id: MemberId | undefined): string {
+  return sanitizeInline(members.find((m) => m.memberId === id)?.displayName ?? 'someone', 40);
+}
+
+/** "taxi €40 on Dean, 6pm": enough to tell two of the same apart. */
+function describe(e: Expense, members: readonly Member[], tz: string): string {
+  return `${label(e)} ${formatMoney(e.amount)} on ${payerName(members, e.paidBy[0]?.memberId)}, ${formatClockTime(e.occurredAt, tz)}`;
+}
+
+/** The trip day of an instant: a day runs 06:00 → 06:00 local (D-060 r3). */
+function tripDay(iso: IsoDateTime, tz: string): string {
+  return localDate(new Date(parseIso(iso) - 6 * 3_600_000).toISOString(), tz);
+}
+
+// ---------- the flow (pending questions) ----------
+
+/** How long a "which one?" or "change or new?" question stays answerable. */
+export const CORRECTION_QUESTION_TTL_MS = 15 * 60 * 1000;
+
+type Pending =
+  | {
+      readonly kind: 'which';
+      readonly intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>;
+      readonly expenseIds: readonly string[];
+      readonly askedAt: IsoDateTime;
+      readonly messageId: string;
+    }
+  | {
+      readonly kind: 'change_or_new';
+      readonly intent: Extract<CorrectionIntent, { kind: 'maybe' }>;
+      readonly expenseId: string;
+      readonly askedAt: IsoDateTime;
+      readonly messageId: string;
+      /** The original message, to log as new on "new". */
+      readonly text: string;
+      readonly at: IsoDateTime;
+    };
+
+export interface CorrectionContext {
+  readonly stores: Stores;
+  readonly trip: Trip;
+  readonly members: readonly Member[];
+  readonly me: Member;
+  readonly now: IsoDateTime;
+  readonly messageId: string;
+  /** The id of the line Trav is about to send: the audit binds undo to it. */
+  readonly replyId: string;
+}
+
+export interface CorrectionInput extends CorrectionContext {
+  readonly intent: CorrectionIntent;
+  /**
+   * The expense the message quote-replies; `''` for a reply to anything else
+   * (which names no expense); absent when it is no reply.
+   */
+  readonly repliedExpenseId?: string;
+  /** The original message text, kept for "a new one" on a change-or-new question. */
+  readonly text?: string;
+}
+
+export type CorrectionOutcome =
+  | { readonly kind: 'say'; readonly text: string; readonly note: string }
+  /** "new": log the original message as a new expense (the loop's expense flow). */
+  | {
+      readonly kind: 'log_new';
+      readonly text: string;
+      readonly messageId: string;
+      readonly at: IsoDateTime;
+      readonly note: string;
+    };
+
+const say = (text: string, note: string): CorrectionOutcome => ({ kind: 'say', text, note });
+
+const CHANGE =
+  /^(?:change(?: it)?|yes|yep|yeah|yup|y|edit(?: it)?|fix it|the same(?: one)?|same(?: one)?|that one)[.!]*$/;
+const NEW =
+  /^(?:new|a new one|new one|no|nope|another(?: one)?|a separate one|separate|add it)[.!]*$/;
+const ORDINAL: Readonly<Record<string, number>> = {
+  '1': 0,
+  first: 0,
+  'the first': 0,
+  'the first one': 0,
+  'first one': 0,
+  '2': 1,
+  second: 1,
+  'the second': 1,
+  'the second one': 1,
+  'second one': 1,
+  '3': 2,
+  third: 2,
+  'the third': 2,
+  'the third one': 2,
+  'third one': 2,
+};
+
+export interface CorrectionFlow {
+  /** An open question to this member in this group. */
+  awaiting(groupId: string, memberId: MemberId, now: IsoDateTime): boolean;
+  /** The answer to an open question, or undefined (not an answer: the turn carries on). */
+  answer(ctx: CorrectionContext, text: string): CorrectionOutcome | undefined;
+  /** A fresh correction. Undefined: not for this flow. */
+  apply(input: CorrectionInput): CorrectionOutcome | undefined;
+}
+
+export function createCorrectionFlow(): CorrectionFlow {
+  const pending = new Map<string, Pending>();
+  const key = (g: string, m: MemberId): string => `${g}|${m}`;
+  const open = (g: string, m: MemberId, now: IsoDateTime): Pending | undefined => {
+    const p = pending.get(key(g, m));
+    if (p === undefined) return undefined;
+    if (parseIso(now) - parseIso(p.askedAt) > CORRECTION_QUESTION_TTL_MS) {
+      pending.delete(key(g, m));
+      return undefined;
+    }
+    return p;
+  };
+
+  function ask(
+    ctx: CorrectionContext,
+    intent: Extract<Pending, { kind: 'which' }>['intent'],
+    list: readonly Expense[],
+  ): CorrectionOutcome {
+    const shown = list.slice(0, 6);
+    pending.set(key(ctx.trip.groupId, ctx.me.memberId), {
+      kind: 'which',
+      intent,
+      expenseIds: shown.map((e) => e.expenseId),
+      askedAt: ctx.now,
+      messageId: ctx.messageId,
+    });
+    const items = shown.map((e) => describe(e, ctx.members, ctx.trip.timeZone));
+    if (shown.length === 1) {
+      // One near match (a word inside a longer name): confirm it, never act on a guess.
+      const verb = intent.kind === 'delete' ? 'take off' : 'change';
+      return say(
+        `you mean the ${items[0]!}? "yes" and i'll ${verb} that one`,
+        'correction:confirm_one',
+      );
+    }
+    const what = label(shown[0]!);
+    const same = shown.every((e) => label(e) === what);
+    const head = same ? `which ${what}?` : 'which one?';
+    return say(
+      shown.length <= 3
+        ? `${head} ${items.join(' · ')}`
+        : `${head}\n${items.map((s, i) => `${String(i + 1)}. ${s}`).join('\n')}`,
+      'correction:which_list',
+    );
+  }
+
+  function run(
+    ctx: CorrectionContext,
+    intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
+    target: Expense,
+  ): CorrectionOutcome {
+    return applyTo(ctx, intent, target);
+  }
+
+  return {
+    awaiting(groupId, memberId, now) {
+      return open(groupId, memberId, now) !== undefined;
+    },
+
+    answer(ctx, text) {
+      const p = open(ctx.trip.groupId, ctx.me.memberId, ctx.now);
+      if (p === undefined) return undefined;
+      const t = commandText(text)
+        .replace(/[.!?]+$/, '')
+        .trim();
+      if (t.length === 0 || t.length > 40) return undefined;
+      const logged = loggedOf(ctx.stores, ctx.trip);
+      if (p.kind === 'change_or_new') {
+        if (CHANGE.test(t)) {
+          pending.delete(key(ctx.trip.groupId, ctx.me.memberId));
+          const target = logged.find((e) => e.expenseId === p.expenseId);
+          if (target === undefined) return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:gone');
+          return run(
+            ctx,
+            {
+              kind: 'amount',
+              amount: p.intent.amount,
+              ...(p.intent.currency !== undefined ? { currency: p.intent.currency } : {}),
+              subject: p.intent.subject,
+            },
+            target,
+          );
+        }
+        if (NEW.test(t)) {
+          pending.delete(key(ctx.trip.groupId, ctx.me.memberId));
+          return {
+            kind: 'log_new',
+            text: p.text,
+            messageId: p.messageId,
+            at: p.at,
+            note: 'correction:log_new',
+          };
+        }
+        return undefined;
+      }
+      const candidates = p.expenseIds
+        .map((id) => logged.find((e) => e.expenseId === id))
+        .filter((e): e is Expense => e !== undefined);
+      const choose = (e: Expense): CorrectionOutcome => {
+        pending.delete(key(ctx.trip.groupId, ctx.me.memberId));
+        return run(ctx, p.intent, e);
+      };
+      if (p.expenseIds.length === 1 && CHANGE.test(t)) {
+        const only = candidates[0];
+        return only === undefined ? undefined : choose(only);
+      }
+      const ord = ORDINAL[t];
+      if (ord !== undefined) {
+        const e =
+          p.expenseIds[ord] === undefined
+            ? undefined
+            : candidates.find((c) => c.expenseId === p.expenseIds[ord]);
+        return e === undefined ? undefined : choose(e);
+      }
+      const tz = ctx.trip.timeZone;
+      const norm = (s: string): string => s.toLowerCase().replace(/[\s:.']/g, '');
+      const hits = candidates.filter((e) => {
+        const payer = payerName(ctx.members, e.paidBy[0]?.memberId).toLowerCase();
+        const time = norm(formatClockTime(e.occurredAt, tz));
+        const tt = t
+          .replace(/^(?:the |on )/, '')
+          .replace(/(?:'s| one)+$/, '')
+          .trim();
+        return (
+          tt === payer ||
+          norm(tt) === time ||
+          (tt.length >= 3 && label(e) !== tt && words(label(e)).includes(tt))
+        );
+      });
+      return hits.length === 1 ? choose(hits[0]!) : undefined;
+    },
+
+    apply(input) {
+      const { stores, trip, me, now, intent } = input;
+      if (!ledger.isFamilyPot(trip)) return undefined;
+      if (safety.isMinor(me, now)) return undefined;
+      if (intent.kind === 'unclear') return say(CORRECTION_WHICH_TEXT, 'correction:unclear');
+      const logged = loggedOf(stores, trip);
+
+      if (intent.kind === 'maybe') {
+        // Only when that thing was logged this trip day: else a new expense, as before.
+        const today = tripDay(now, trip.timeZone);
+        const same = logged.filter(
+          (e) => rank(e, intent.subject) === 2 && tripDay(e.occurredAt, trip.timeZone) === today,
+        );
+        if (same.length !== 1) return undefined;
+        const e = same[0]!;
+        let to: Money;
+        try {
+          to = parseDecimal(intent.amount, trip.currency);
+        } catch {
+          return undefined;
+        }
+        if (intent.currency !== undefined && intent.currency !== trip.currency) return undefined;
+        if (to.amountMinor === e.amount.amountMinor) return undefined;
+        pending.set(key(trip.groupId, me.memberId), {
+          kind: 'change_or_new',
+          intent,
+          expenseId: e.expenseId,
+          askedAt: now,
+          messageId: input.messageId,
+          text: input.text ?? '',
+          at: now,
+        });
+        return say(
+          `change the ${formatMoney(e.amount)} ${label(e)} to ${formatMoney(to)}, or a new one?`,
+          'correction:change_or_new',
+        );
+      }
+
+      // A reply names its expense.
+      if (input.repliedExpenseId !== undefined && input.repliedExpenseId !== '') {
+        const e = logged.find((x) => x.expenseId === input.repliedExpenseId);
+        if (e !== undefined) return run(input, intent, e);
+      }
+      const subject = 'subject' in intent ? intent.subject : undefined;
+      // Nothing named and no logged line replied to: ask, never guess (r4 #7).
+      if (subject === undefined) return say(CORRECTION_WHICH_TEXT, 'correction:which');
+      const picked = pickBySubject(logged, subject);
+      if (intent.kind === 'delete') {
+        // A delete naming no expense is someone else's command (r4 #5).
+        if (picked.kind === 'none') return undefined;
+        // Only an exact name deletes outright; anything else is asked.
+        if (picked.kind === 'one' && picked.rank === 2) return run(input, intent, picked.expense);
+        return ask(input, intent, picked.kind === 'one' ? [picked.expense] : picked.expenses);
+      }
+      if (picked.kind === 'none') return say(CORRECTION_WHICH_TEXT, 'correction:which');
+      if (picked.kind === 'many') return ask(input, intent, picked.expenses);
+      return run(input, intent, picked.expense);
+    },
+  };
+}
+
+// ---------- applying it ----------
+
+interface Restore {
+  readonly status: Expense['status'];
+  readonly amount: Money;
+  readonly paidBy: Expense['paidBy'];
+  readonly split: Expense['split'];
+  readonly original?: Expense['original'];
+}
+
+function restoreOf(e: Expense): Restore {
+  return {
+    status: e.status,
+    amount: e.amount,
+    paidBy: e.paidBy,
+    split: e.split,
+    ...(e.original !== undefined ? { original: e.original } : {}),
+  };
+}
+
+function splitCtx(members: readonly Member[]): ledger.SplitContext {
   const order = members.map((m) => m.memberId);
   const universe = members.filter((m) => m.active).map((m) => m.memberId);
-  const ctx = { memberOrder: order, participantsUniverse: universe };
-  const payerName = (id: MemberId | undefined): string =>
-    sanitizeInline(members.find((m) => m.memberId === id)?.displayName ?? 'someone', 40);
+  return { memberOrder: order, participantsUniverse: universe };
+}
 
-  const remove = (cause: string): CorrectionOutcome => {
+/** Is there another logged expense with the same name (so the line must say which)? */
+function hasTwin(stores: Stores, trip: Trip, e: Expense): boolean {
+  return loggedOf(stores, trip).some((x) => x.expenseId !== e.expenseId && label(x) === label(e));
+}
+
+function applyTo(
+  ctx: CorrectionContext,
+  intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
+  target: Expense,
+): CorrectionOutcome {
+  const { stores, trip, members, me, now } = ctx;
+  const sctx = splitCtx(members);
+  // A booking's expense follows its receipt (refunds go through the booking).
+  if (target.sourceRef.kind === 'booking')
+    return say(CORRECTION_BOOKING_TEXT, 'correction:booking');
+  const twin = hasTwin(stores, trip, target);
+  const which = twin
+    ? ` (${payerName(members, target.paidBy[0]?.memberId)}'s, ${formatClockTime(target.occurredAt, trip.timeZone)})`
+    : '';
+
+  const remove = (cause: 'deleted' | 'refunded'): CorrectionOutcome => {
     const undone: Expense = { ...target, status: 'undone' };
-    stores.group.expenses.replace(undone, ledger.buildLedgerEntries(undone, ctx));
+    stores.group.expenses.replace(undone, ledger.buildLedgerEntries(undone, sctx));
     stores.group.audit.append({
       groupId: trip.groupId,
       tripId: trip.tripId,
@@ -345,61 +684,51 @@ export function applyCorrection(input: CorrectionInput): CorrectionOutcome | und
         memberId: me.memberId,
         before: { status: 'logged', amountMinor: target.amount.amountMinor },
         after: { status: 'undone' },
-        messageId: input.messageId,
+        messageId: ctx.messageId,
         via: 'text',
         cause,
+        correction: true,
+        replyMessageId: ctx.replyId,
+        restore: restoreOf(target),
       },
     });
     const pot = familyPotFor(stores, trip, now);
-    return {
-      text:
-        cause === 'refunded'
-          ? `refund: ${label(target)} ${formatMoney(target.amount)} back in full, it's off the tab${potSoFar(pot)}`
-          : `undone: ${formatMoney(target.amount)} ${label(target)} on ${payerName(target.paidBy[0]?.memberId)}, it's off the tab${potSoFar(pot)}`,
-      note: `correction:${cause}`,
-    };
+    return say(
+      cause === 'refunded'
+        ? `refund: ${label(target)}${which} ${formatMoney(target.amount)} back in full, it's off the tab${potSoFar(pot)}`
+        : `undone: ${formatMoney(target.amount)} ${label(target)} on ${payerName(members, target.paidBy[0]?.memberId)}${twin ? `, ${formatClockTime(target.occurredAt, trip.timeZone)}` : ''}, it's off the tab${potSoFar(pot)}`,
+      `correction:${cause}`,
+    );
   };
 
-  // A booking's expense follows its receipt (refunds go through the booking).
-  if (target.sourceRef.kind === 'booking')
-    return { text: CORRECTION_BOOKING_TEXT, note: 'correction:booking' };
   if (intent.kind === 'delete') return remove('deleted');
-
-  if (intent.currency !== undefined && intent.currency !== trip.currency) {
-    return { text: correctionCurrencyText(trip.currency), note: 'correction:currency' };
-  }
+  if (intent.currency !== undefined && intent.currency !== trip.currency)
+    return say(correctionCurrencyText(trip.currency), 'correction:currency');
   let given: Money;
   try {
     given = parseDecimal(intent.amount, trip.currency);
   } catch {
-    return undefined;
+    return say(CORRECTION_WHICH_TEXT, 'correction:amount');
   }
-  if (given.amountMinor <= 0) return undefined;
-  if (target.amount.currency !== trip.currency) return undefined;
-  if (target.paidBy.length !== 1) return { text: CORRECTION_SPLIT_TEXT, note: 'correction:payers' };
+  if (given.amountMinor <= 0) return say(CORRECTION_WHICH_TEXT, 'correction:amount');
+  if (target.amount.currency !== trip.currency) return say(CORRECTION_WHICH_TEXT, 'correction:fx');
+  if (target.paidBy.length !== 1) return say(CORRECTION_SPLIT_TEXT, 'correction:payers');
 
   let after: Money;
   if (intent.kind === 'refund') {
     const left = target.amount.amountMinor - given.amountMinor;
     if (left < 0)
-      return {
-        text: refundTooBigText(label(target), target.amount),
-        note: 'correction:refund_big',
-      };
+      return say(refundTooBigText(label(target), target.amount), 'correction:refund_big');
     if (left === 0) return remove('refunded');
     after = money(left, trip.currency);
   } else {
     after = given;
-    if (after.amountMinor === target.amount.amountMinor) {
-      return {
-        text: `${label(target)} is already ${formatMoney(after)}`,
-        note: 'correction:same',
-      };
-    }
+    if (after.amountMinor === target.amount.amountMinor)
+      return say(`${label(target)} is already ${formatMoney(after)}`, 'correction:same');
   }
   // A split that carries amounts (exact shares, line items) no longer sums at
   // the new total: on one pot the split is only a record, so it becomes an
-  // equal split among the same people (lossless for "who paid").
+  // equal split among the same people (lossless for "who paid"; undo restores it).
   const split: Expense['split'] =
     target.split.method === 'exact'
       ? { method: 'equal', participants: target.split.amounts.map((a) => a.memberId) }
@@ -413,7 +742,7 @@ export function applyCorrection(input: CorrectionInput): CorrectionOutcome | und
     paidBy: [{ memberId: target.paidBy[0]!.memberId, amount: after }],
     split,
   };
-  stores.group.expenses.replace(updated, ledger.buildLedgerEntries(updated, ctx));
+  stores.group.expenses.replace(updated, ledger.buildLedgerEntries(updated, sctx));
   stores.group.audit.append({
     groupId: trip.groupId,
     tripId: trip.tripId,
@@ -426,13 +755,110 @@ export function applyCorrection(input: CorrectionInput): CorrectionOutcome | und
       before: { amountMinor: target.amount.amountMinor, currency: target.amount.currency },
       after: { amountMinor: after.amountMinor, currency: after.currency },
       cause: intent.kind === 'refund' ? 'refund' : 'correction',
-      messageId: input.messageId,
+      messageId: ctx.messageId,
+      correction: true,
+      replyMessageId: ctx.replyId,
+      restore: restoreOf(target),
     },
   });
   const pot = familyPotFor(stores, trip, now);
   const head = intent.kind === 'refund' ? 'refund' : 'fixed';
-  return {
-    text: `${head}: ${label(target)} ${formatMoney(target.amount)} → ${formatMoney(after)}${potSoFar(pot)}`,
-    note: `correction:${intent.kind}`,
+  return say(
+    `${head}: ${label(target)}${which} ${formatMoney(target.amount)} → ${formatMoney(after)}${potSoFar(pot)}`,
+    `correction:${intent.kind}`,
+  );
+}
+
+// ---------- undo of a correction (r4 #4) ----------
+
+const LEDGER_CHANGES = [
+  'ledger.entry_created',
+  'ledger.entry_edited',
+  'ledger.entry_deleted',
+] as const;
+
+function isCorrection(e: AuditEvent): boolean {
+  return e.payload['correction'] === true && typeof e.payload['replyMessageId'] === 'string';
+}
+
+function reverted(events: readonly AuditEvent[], id: string): boolean {
+  return events.some((e) => e.payload['revertOf'] === id);
+}
+
+/** The correction Trav's line `replyMessageId` reported, if it is still undoable. */
+export function correctionByLine(
+  stores: Stores,
+  groupId: string,
+  replyMessageId: string,
+): AuditEvent | undefined {
+  const events = stores.group.audit.listByGroup(groupId, { types: [...LEDGER_CHANGES] });
+  const hit = events.find((e) => isCorrection(e) && e.payload['replyMessageId'] === replyMessageId);
+  return hit === undefined || reverted(events, hit.id) ? undefined : hit;
+}
+
+/** The group's latest ledger change, if it is a correction not yet undone. */
+export function latestCorrection(stores: Stores, groupId: string): AuditEvent | undefined {
+  const events = stores.group.audit.listByGroup(groupId, { types: [...LEDGER_CHANGES] });
+  const last = events.at(-1);
+  return last !== undefined && isCorrection(last) && !reverted(events, last.id) ? last : undefined;
+}
+
+/**
+ * Puts the expense back as it was before `event` (audited, `cause: 'undo'`).
+ * Only when it is still exactly what the correction left; otherwise nothing
+ * changes and Trav says so.
+ */
+export function revertCorrection(
+  ctx: Omit<CorrectionContext, 'replyId'>,
+  event: AuditEvent,
+): CorrectionOutcome {
+  const { stores, trip, members, me, now } = ctx;
+  const expenseId = event.payload['expenseId'];
+  const restore = event.payload['restore'] as Restore | undefined;
+  const current = typeof expenseId === 'string' ? stores.group.expenses.get(expenseId) : undefined;
+  if (current === undefined || restore === undefined || current.tripId !== trip.tripId)
+    return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:undo_gone');
+  const after = event.payload['after'] as { amountMinor?: number; status?: string } | undefined;
+  const wasDelete = event.type === 'ledger.entry_deleted';
+  const unchanged = wasDelete
+    ? current.status === 'undone'
+    : current.status === 'logged' && current.amount.amountMinor === after?.amountMinor;
+  if (!unchanged) return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:undo_changed');
+  const { original: _o, ...rest } = current;
+  const back: Expense = {
+    ...rest,
+    status: restore.status,
+    amount: restore.amount,
+    paidBy: restore.paidBy,
+    split: restore.split,
+    ...(restore.original !== undefined ? { original: restore.original } : {}),
   };
+  stores.group.expenses.replace(back, ledger.buildLedgerEntries(back, splitCtx(members)));
+  stores.group.audit.append({
+    groupId: trip.groupId,
+    tripId: trip.tripId,
+    type: 'ledger.entry_edited',
+    actor: { kind: 'member', id: me.memberId },
+    visibility: 'group',
+    payload: {
+      expenseId: current.expenseId,
+      memberId: me.memberId,
+      before: wasDelete
+        ? { status: 'undone' }
+        : { amountMinor: current.amount.amountMinor, currency: current.amount.currency },
+      after: wasDelete
+        ? { status: 'logged', amountMinor: back.amount.amountMinor }
+        : { amountMinor: back.amount.amountMinor, currency: back.amount.currency },
+      cause: 'undo',
+      revertOf: event.id,
+      messageId: ctx.messageId,
+    },
+  });
+  const pot = familyPotFor(stores, trip, now);
+  return say(
+    wasDelete
+      ? `put back: ${formatMoney(back.amount)} ${label(back)} on ${payerName(members, back.paidBy[0]?.memberId)}${potSoFar(pot)}`
+      : `put back: ${label(back)} ${formatMoney(back.amount)}${potSoFar(pot)}`,
+    'correction:undo',
+  );
 }
