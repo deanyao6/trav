@@ -28,7 +28,8 @@
         "countryCode": "PT",
         "timeZone": "Europe/Lisbon",
         "startDate": "2026-12-13",
-        "endDate": "REPLACE_YYYY-MM-DD"
+        "endDate": "REPLACE_YYYY-MM-DD",
+        "splitStyle": "family"
       }
     }
   ]

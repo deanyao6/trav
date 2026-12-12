@@ -15,6 +15,7 @@ import type {
   Stores,
   Trip,
 } from '@trav/core';
+import { ledger } from '@trav/core';
 import type { FxRatesAdapter } from '@trav/adapters';
 import type { RenderContext } from '../render/common.js';
 import { GROUP, textMessage } from '../render/common.js';
@@ -232,6 +233,8 @@ export function createSettleFlow(deps: SettleFlowDeps): SettleFlow {
     },
 
     askOnJoin({ groupId, trip, member, now }) {
+      // T-226: a family pot never settles, so nobody is asked about payment apps.
+      if (ledger.isFamilyPot(trip)) return [];
       const ask = profileAsk({
         stores,
         ids,

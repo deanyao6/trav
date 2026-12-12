@@ -114,6 +114,8 @@ Replace every `REPLACE_…`:
 - Each `birthDate`: `YYYY-MM-DD`. Without one Trav treats the person's age as unknown, which keeps roast mode off and suggestions family-safe.
 - `endDate`: the day you fly home.
 
+The example already has `"splitStyle": "family"`, so the trip is one pot. Trav keeps the totals, the categories and who paid what, and never asks who owes whom. Add `"budgetMinor": 150000` to the `trip` for a €1,500 budget, or set it in the chat with "@trav budget 1500". "@trav split evenly" switches to splitting, and "@trav we're one pot" switches back. Nothing is lost either way.
+
 `deploy/groups.*.json` is gitignored (only `*.example.json` is tracked), and so is `.trav/`. Don't commit the real file: it holds your addresses. Someone who isn't in the file can chat as a guest, but can never book, approve or pay, and never gets a DM.
 
 ## 9. Preflight

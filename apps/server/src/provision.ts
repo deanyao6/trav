@@ -9,7 +9,10 @@
  *   the chat id the relay reports, the members' addresses, an optional trip.
  *   Idempotent: a group or member already stored is left as is, so editing the
  *   file never rewrites history. Strictly validated; an invalid file stops boot
- *   with the field's path, never its value.
+ *   with the field's path, never its value. T-226: `trip.splitStyle` and
+ *   `trip.budgetMinor` also fill in a stored trip that has none yet (a trip
+ *   provisioned before the file had them); a style or budget set in chat is
+ *   never overwritten.
  *
  * Anyone not provisioned who writes in a provisioned chat is a guest (they can
  * chat, never book, approve or pay; SAFETY §2.5). A chat that is not
@@ -18,8 +21,8 @@
 import { readFileSync } from 'node:fs';
 import { fictionalAddress } from '@trav/adapters';
 import { BARCELONA, prefs, seedBarcelona } from '@trav/agent';
-import type { Group, IsoDateTime, Member, MemberRole, Stores, Trip } from '@trav/core';
-import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, safety } from '@trav/core';
+import type { Group, IsoDateTime, Member, MemberRole, SplitStyle, Stores, Trip } from '@trav/core';
+import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, ledger, money, safety } from '@trav/core';
 import { looksLikeAddress } from './relayState.js';
 
 export const RELAY_CHANNEL_KIND = 'imessage_relay';
@@ -68,6 +71,14 @@ export interface ProvisionedTrip {
   readonly timeZone: string;
   readonly startDate: string;
   readonly endDate: string;
+  /**
+   * T-226: `friends` splits evenly (balances, settle-up); `family` is one pot
+   * (totals and budget, never who owes whom). Default: `friends`, or one pot
+   * when someone on the trip is under 18 (VOICE §8).
+   */
+  readonly splitStyle?: SplitStyle;
+  /** T-226: the whole-trip budget in the group currency's minor units (150000 = €1,500). */
+  readonly budgetMinor?: number;
 }
 
 export interface ProvisionedGroup {
@@ -187,6 +198,17 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
     if (g['trip'] !== undefined) {
       const tp = `${p}.trip`;
       const t = obj(g['trip'], tp);
+      const splitStyle = optStr(t, 'splitStyle', tp);
+      if (splitStyle !== undefined && splitStyle !== 'friends' && splitStyle !== 'family') {
+        throw new ProvisionError(`${tp}.splitStyle must be friends or family`);
+      }
+      const budgetMinor = t['budgetMinor'];
+      if (
+        budgetMinor !== undefined &&
+        (!Number.isSafeInteger(budgetMinor) || (budgetMinor as number) <= 0)
+      ) {
+        throw new ProvisionError(`${tp}.budgetMinor must be a positive integer`);
+      }
       trip = {
         tripId: str(t, 'tripId', tp, ID),
         name: str(t, 'name', tp),
@@ -195,6 +217,8 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
         timeZone: str(t, 'timeZone', tp),
         startDate: str(t, 'startDate', tp, DATE),
         endDate: str(t, 'endDate', tp, DATE),
+        ...(splitStyle !== undefined ? { splitStyle } : {}),
+        ...(budgetMinor !== undefined ? { budgetMinor: budgetMinor as number } : {}),
       };
       try {
         new Intl.DateTimeFormat('en-US', { timeZone: trip.timeZone });
@@ -286,9 +310,24 @@ export function provisionGroups(
         ...(pm.preferences !== undefined ? { seed: pm.preferences } : {}),
       });
     }
-    if (spec.trip !== undefined && stores.group.trips.get(spec.trip.tripId) === undefined) {
+    const stored = spec.trip === undefined ? undefined : stores.group.trips.get(spec.trip.tripId);
+    if (spec.trip !== undefined && stored !== undefined && stored.groupId === spec.groupId) {
+      // T-226: fill in what the stored trip never had; a choice made in chat stays.
+      let next: Trip = stored;
+      if (spec.trip.splitStyle !== undefined && stored.splitStyle === undefined) {
+        next = ledger.withSplitStyle(next, spec.trip.splitStyle);
+      }
+      if (spec.trip.budgetMinor !== undefined && stored.budget === undefined) {
+        next = { ...next, budget: { total: money(spec.trip.budgetMinor, stored.currency) } };
+      }
+      if (next !== stored) stores.group.trips.update(next);
+    }
+    if (spec.trip !== undefined && stored === undefined) {
       const lead = spec.members.find((m) => m.role === 'lead') ?? spec.members[0]!;
-      const trip: Trip = {
+      const hasMinor = stores.group.members
+        .listByGroup(spec.groupId)
+        .some((m) => safety.isMinor(m, now));
+      const base: Trip = {
         tripId: spec.trip.tripId,
         groupId: spec.groupId,
         name: spec.trip.name,
@@ -300,12 +339,18 @@ export function provisionGroups(
         currency: spec.currency,
         status: 'planning',
         // VOICE §8: a family tab by default when someone on the trip is under 18.
-        familyTab: stores.group.members
-          .listByGroup(spec.groupId)
-          .some((m) => safety.isMinor(m, now)),
+        familyTab: hasMinor,
         createdBy: lead.memberId,
         createdAt: now,
+        ...(spec.trip.budgetMinor !== undefined
+          ? { budget: { total: money(spec.trip.budgetMinor, spec.currency) } }
+          : {}),
       };
+      // T-226: the file's split style, when it names one (both fields kept equal).
+      const trip =
+        spec.trip.splitStyle !== undefined
+          ? ledger.withSplitStyle(base, spec.trip.splitStyle)
+          : base;
       stores.group.trips.create(trip);
     }
   }

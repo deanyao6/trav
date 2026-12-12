@@ -50,6 +50,7 @@ import { assertUniqueMembers } from './context.js';
 import { computeBalances } from './balances.js';
 import { settleAfterPayments } from './settle.js';
 import { buildLedger, totalSpent } from './splits.js';
+import { isFamilyPot } from './style.js';
 
 // ---------- minor folding ----------
 
@@ -217,7 +218,9 @@ export function spendByCategory(
 }
 
 export interface TripLedgerInput {
-  readonly trip: Pick<Trip, 'familyTab' | 'currency'>;
+  readonly trip: Pick<Trip, 'familyTab' | 'currency'> & {
+    readonly splitStyle?: Trip['splitStyle'] | undefined;
+  };
   /**
    * Every group member (minors included; ages are read here). Output order
    * follows `ctx.memberOrder` when `ctx` is static, else this array's order.
@@ -329,7 +332,8 @@ export function tripLedger(input: TripLedgerInput): TripLedger {
     })),
   };
 
-  if (trip.familyTab) {
+  // T-226: the chosen split style wins over the legacy flag (they agree whenever both are set).
+  if (isFamilyPot(trip)) {
     return {
       mode: 'family_tab',
       balances: order.map((memberId) => ({ memberId, net: money(0, currency) })),

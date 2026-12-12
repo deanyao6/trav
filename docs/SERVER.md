@@ -74,11 +74,14 @@ With bookings off: a booking ask ("@trav get us tickets", "book a table", "find 
   "perPersonAutoCapMinor": 6000,
   "members": [ { "memberId": "mem_dean", "name": "Dean", "address": "+1...", "birthDate": "1995-01-01", "role": "lead" } ],
   "trip": { "tripId": "trip_lisbon", "name": "lisbon", "city": "Lisbon", "countryCode": "PT",
-            "timeZone": "Europe/Lisbon", "startDate": "2027-05-01", "endDate": "2027-05-05" }
+            "timeZone": "Europe/Lisbon", "startDate": "2027-05-01", "endDate": "2027-05-05",
+            "splitStyle": "family", "budgetMinor": 150000 }
 } ] }
 ```
 
 Provisioning is idempotent: a group, member or trip already stored is left as is, so editing the file never rewrites history. Without `birthDate` a member's age is unknown, which means no roast mode and family-safe suggestions.
+
+`trip.splitStyle` (T-226, D-060) is optional. Use `"friends"` (the default) to split evenly, with balances and settle-up. Use `"family"` for one pot: Trav reports totals, categories, who paid (as information only) and the budget, and never says who owes whom. Without `splitStyle`, a trip with someone under 18 starts as one pot. `trip.budgetMinor` is optional too: the whole-trip budget in the group currency's minor units (`150000` = €1,500). Both fields also fill in a stored trip that doesn't have them yet. A choice made in chat ("@trav split evenly", "@trav budget 2000") is never overwritten by the file.
 
 ## What survives a restart
 

@@ -37,7 +37,8 @@ import {
 import { sanitizeInline } from '../context/groupContext.js';
 import { alreadyLoggedText, fxAuditFields, fxQuoteFor } from '../ingest/chatExpense.js';
 import { noRateQuestion } from '../ingest/expenseText.js';
-import { foreignOriginal, modeShare, paidPhrase } from '../render/expenseConfirm.js';
+import { foreignOriginal, modeShare, paidPhrase, potSoFar } from '../render/expenseConfirm.js';
+import { familyPotFor, potFor, potSummaryText } from '../balances/pot.js';
 import type { TripLedgerView, TripMoney } from '../context/tripMoney.js';
 import { tripMoney } from '../context/tripMoney.js';
 import type { RenderContext } from '../render/common.js';
@@ -392,11 +393,14 @@ export function renderExpenseLoggedText(
   shares: readonly { readonly memberId: MemberId; readonly amount: Money }[],
   members: readonly Member[],
   excluded: readonly MemberId[],
+  /** T-226: a family pot reads as a running total, never a split. */
+  familyPot?: { readonly total?: Money; readonly budget?: Money },
 ): string {
   const payer = expense.paidBy[0]!;
   // VOICE §3.4: another currency shows what was paid, then the trip amount (T-156).
   const { said, approx } = paidPhrase(expense);
   const head = `logged: ${said} ${sanitizeInline(expense.description, 40).toLowerCase()}${approx} on ${nameOf(members, payer.memberId)}`;
+  if (familyPot !== undefined) return `${head}${potSoFar(familyPot)}\n👎 to undo`;
   const nonZero = shares.filter((s) => s.amount.amountMinor !== 0);
   // An equal-style split where rounding left someone at zero (€0.02 three
   // ways) is not "2 ways": list the shares instead (T-156 r2).
@@ -592,7 +596,9 @@ export const logExpenseTool: ToolDefinition<LogExpenseInput, LogExpenseResult> =
       },
     });
     const excluded = universe.filter((id) => !participants.includes(id));
-    const text = renderExpenseLoggedText(expense, shares, members, excluded);
+    // T-226: a family pot's line is a running total and its card has no split chips.
+    const pot = ledger.isFamilyPot(trip) ? familyPotFor(ctx.stores, trip, ctx.now) : undefined;
+    const text = renderExpenseLoggedText(expense, shares, members, excluded, pot);
     const original = foreignOriginal(expense);
     const card: ExpenseConfirmCard = {
       cardId: ctx.ids.next('card'),
@@ -608,15 +614,18 @@ export const logExpenseTool: ToolDefinition<LogExpenseInput, LogExpenseResult> =
       amount,
       ...(original !== undefined ? { original } : {}),
       paidBy: payerId,
-      split: {
-        method: split.method,
-        participants: shares.map((s) => ({
-          memberId: s.memberId,
-          name: nameOf(members, s.memberId),
-          share: s.amount,
-        })),
-        excluded: excluded.map((id) => ({ memberId: id, name: nameOf(members, id) })),
-      },
+      split:
+        pot !== undefined
+          ? { method: split.method, participants: [] }
+          : {
+              method: split.method,
+              participants: shares.map((s) => ({
+                memberId: s.memberId,
+                name: nameOf(members, s.memberId),
+                share: s.amount,
+              })),
+              excluded: excluded.map((id) => ({ memberId: id, name: nameOf(members, id) })),
+            },
     };
     return {
       kind: 'logged',
@@ -815,7 +824,7 @@ export function balancesFor(ctx: ToolContext): BalancesResult {
     const ask = guardianAsk(members, tm.minors, tm.askMemberIds, ctx.now);
     return {
       currency: trip.currency,
-      mode: trip.familyTab ? 'family_tab' : 'split',
+      mode: ledger.isFamilyPot(trip) ? 'family_tab' : 'split',
       totalSpentMinor: tm.total.amountMinor,
       balances: [],
       transfers: [],
@@ -836,7 +845,8 @@ export function balancesFor(ctx: ToolContext): BalancesResult {
   );
   let text: string;
   if (view.mode === 'family_tab') {
-    text = `${formatMoney(total)} on the family tab so far, nothing to split`;
+    // T-226: the budget keeper's answer (totals, today, categories, who paid), never a debt.
+    text = potSummaryText(potFor(ctx.stores, trip, ctx.now), members);
   } else {
     text =
       transfers.length === 0
@@ -941,6 +951,14 @@ export function renderSettleUpFor(
   const r = settleUpFor(ctx, mode);
   if (r.kind === 'needs_guardian')
     return [textMessage(rctx, GROUP, [r.question]), ...guardianDmMessages(rctx, r.ask)];
+  const trip = requireTrip(ctx);
+  if (ledger.isFamilyPot(trip)) {
+    // T-226: one pot. No settle_up card, no transfers, no pay links: the
+    // totals, with "nothing to settle" when someone asked to settle up.
+    const s = potFor(ctx.stores, trip, ctx.now);
+    const members = ctx.stores.group.members.listByGroup(ctx.groupId);
+    return [textMessage(rctx, GROUP, [potSummaryText(s, members, { settle: mode === 'final' })])];
+  }
   return [
     renderSettleUp(
       {

@@ -464,8 +464,11 @@ describe('Turks and Caicos: Lily asks what she owes', () => {
     expect(msg.to).toEqual({ kind: 'member', memberId: 'mem_tci_lily' });
     expect(msg.text).toBe("you don't owe anything. it's all on the family tab");
     const group = only(await w.say('h_mom', '@trav how much have we spent so far'));
-    expect(group.card?.type).toBe('settle_up');
-    expect(group.text).toBe('$120 on the family tab so far, nothing to split');
+    // T-226: the pot's totals as text; no settle-up card, no debt wording.
+    expect(group.card).toBeUndefined();
+    expect(group.text.split('\n')[0]).toMatch(/^\$120 on the family tab so far/);
+    expect(group.text).toContain("Dad's paid $120");
+    expect(group.text).not.toMatch(/owes?\b|→|each|settle/);
   });
 
   it("split mode: Lily's share is on Dad's tab; Dad hears it is in his", async () => {

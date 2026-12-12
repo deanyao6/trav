@@ -595,6 +595,8 @@ describe('T-228: deploy files', () => {
       countryCode: 'PT',
       timeZone: 'Europe/Lisbon',
       startDate: '2026-12-13',
+      // T-226: Dean and his dad are one pot (totals and budget, never who owes whom)
+      splitStyle: 'family',
     });
   });
 

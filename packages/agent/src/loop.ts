@@ -235,6 +235,7 @@ import {
   type SettingsTurnContext,
 } from './settings/flow.js';
 import { balancesFor, guardianDmMessages, renderSettleUpFor } from './tools/ledger.js';
+import { potFor, potSummaryText } from './balances/pot.js';
 import { createSettleFlow } from './settle/flow.js';
 import {
   answerSetup,
@@ -3459,7 +3460,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let note: string;
     // T-166: the final card goes out with one DM per payer on how to pay.
     let payerDms: OutboundMessage[] = [];
-    if (r.lane === 'group' && ask === 'settle') {
+    if (ledger.isFamilyPot(trip) && !safety.isMinor(me, r.now)) {
+      // T-226 (D-060): one pot. Every ask gets the budget keeper's totals, never a debt.
+      const members = stores.group.members.listByGroup(r.group.groupId);
+      const pot = potFor(stores, trip, r.now);
+      draft = message(r, potSummaryText(pot, members, { settle: ask !== 'tab' }));
+      note = 'balances:family_pot';
+    } else if (r.lane === 'group' && ask === 'settle') {
       const [card, ...dms] = await settleFlow.finalSettle({ ctx, rctx, trip });
       draft = card!;
       payerDms = dms;
