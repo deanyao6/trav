@@ -210,9 +210,9 @@ Run the smoke test (next step), then stop with Ctrl-C.
 
 The trip is one family pot, so Trav never says who owes whom. What each step should look like:
 
-1. You: `@trav hi`. Trav answers in the group. Each of you also gets **one** DM from Trav asking what you like on a trip (unless the groups file has your `preferences`). Answer it there, or ignore it; it's never quoted back in the group.
+1. You: `@trav hi`. Trav answers in the group. Each of you also gets **one** DM from Trav asking what you like on a trip (unless the groups file has your `preferences`). This DM goes out now, at the smoke test, not on the first day of the trip, and only once: tell your dad to expect it. He can answer in a few texts over ten minutes, or later by sending `prefs` and his answer in that DM. Answer it there, or ignore it; it's never quoted back in the group.
 2. Dad: `trav, what can you do?` (no @). Trav answers: the name alone works.
-3. You: `@trav I paid €40 for dinner`. Trav: `logged: €40 dinner on Dean · €40 so far` (with a budget: `€40 of €1,500 so far`). No "split with", no shares: it's one pot.
+3. You: `@trav I paid €40 for dinner`. Trav: `logged: €40 dinner on Dean · €40 so far` (with a budget: `€40 of €1,500 so far`). A second line says `reply "undo"`: that's how to take an expense back. No "split with", no shares: it's one pot.
 4. Dad: `@trav what do I owe?` (or `balances`, `how much have we spent?`). Trav gives the total so far and who paid what (`Dean's paid €40`). Never "owes", "each", "→" or a payment app.
 5. You: `@trav $40 for the museum`. With no exchange rates on a live line (T-235), Trav logs nothing yet and asks: `what was the museum in euros? the tab's in EUR and i can't convert $40 yet`. Reply with the euro amount from your bank app, say `37`: `logged: €37 museum on Dean · €77 so far`. It is never logged as €40 or at a made-up rate.
 6. When Trav asks a yes/no question (its settings changes end with "yes to confirm?"), reply `yes` on its own. It works without the Private API. Each message counts on its own, so send just `yes`.
@@ -224,7 +224,7 @@ The trip is one family pot, so Trav never says who owes whom. What each step sho
 9. A receipt photo in the group: do the three checks in step 17 first.
 10. Stop (Ctrl-C), start again, ask `@trav how much have we spent?`: everything you logged in the test is still there (€77 for the dinner and the museum, €102 if you also sent the fado line).
 11. **Clean the tab before the trip.** The test expenses are on the real Lisbon pot, and the morning recap, the budget and Wrapped would all count them. Remove each one: `@trav delete the dinner`, `@trav delete the museum`, `@trav delete the fado tickets` (or reply `undo` to each "logged:" line). Then `@trav how much have we spent?` should show nothing on the tab. If it doesn't, stop Trav, delete `.trav/trav.sqlite*` and start again; the preferences DMs then go out once more.
-11. Check `.trav/logs/` (once launchd runs it) or the Terminal output for `"level":"error"` lines.
+12. Check `.trav/logs/` (once launchd runs it) or the Terminal output for `"level":"error"` lines.
 
 If something's off, stop Trav before trying again, so the line doesn't send anything odd.
 
