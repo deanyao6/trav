@@ -78,7 +78,8 @@ With imports off, "card import on", "email import on" and "photos on" get one ho
 
 - A chat that isn't provisioned gets no answer at all.
 - In a provisioned chat, an unknown number is a **newcomer** (T-170, D-055; docs/DEPLOY_IMESSAGE.md §6a): it's on no split, plan or approval, and it can't book, approve or pay. The first time it speaks, or 10 minutes after it's added if it stays quiet, Trav sends it exactly one setup DM at its own address. The DM says Trav reads the group, then asks what to call them and whether they're 18 or over. Once they answer, the newcomer is a member. Nothing from that DM is posted in the group.
-- A DM goes only to an address that is that member's own `senderId` (`resolveContact`), for an active member or a newcomer still in setup. Never the line itself, never an address bound to another member, and never someone who left.
+- A DM goes only to one of that member's own addresses (`resolveContact`), for an active member or a newcomer still in setup. Never the line itself, never an address bound to another member, and never someone who left.
+- **One person, several handles (T-231, D-061).** iMessage reports whichever handle someone's device used: their phone number on the iPhone, an Apple ID email on an iPad or Mac. A provisioned member can list all of them (`addresses`). Every listed handle is that member: an inbound message, tapback or tap from any of them is theirs (rewritten to their first address before STOP, "delete my data" or the agent see it), a roster change never marks them as left while another of their handles is still in the chat, another of their handles joining is not a newcomer, and a DM goes to the handle they last spoke from (stored, so it survives a restart), else the first. A handle that isn't listed is a newcomer, as above, even if it's really a member's: `pnpm server:doctor --chats` flags every participant of a provisioned chat that matches no listed address. Adding a handle to the file takes effect on restart; a newcomer row that never finished setup under that handle is removed then (one that did finish is left as is and logged as `aliases.merged`). Addresses are normalized the same way on every side: emails lowercased, phone numbers without spaces, dashes, dots or parentheses, the `+` kept.
 
 **Groups file** (`TRAV_SERVER_GROUPS`, JSON, strictly validated; an error names the field, never its value):
 
@@ -86,14 +87,17 @@ With imports off, "card import on", "email import on" and "photos on" get one ho
 { "groups": [ {
   "groupId": "grp_lisbon", "name": "lisbon", "chatId": "<the relay's chat id>", "currency": "EUR",
   "perPersonAutoCapMinor": 6000,
-  "members": [ { "memberId": "mem_dean", "name": "Dean", "address": "+1...", "birthDate": "1995-01-01", "role": "lead" } ],
+  "members": [
+    { "memberId": "mem_dean", "name": "Dean", "addresses": ["+1...", "dean@..."], "birthDate": "1995-01-01", "role": "lead" },
+    { "memberId": "mem_dad", "name": "Dad", "address": "+1...", "birthDate": "1960-01-01" }
+  ],
   "trip": { "tripId": "trip_lisbon", "name": "lisbon", "city": "Lisbon", "countryCode": "PT",
             "timeZone": "Europe/Lisbon", "startDate": "2027-05-01", "endDate": "2027-05-05",
             "splitStyle": "family", "budgetMinor": 150000 }
 } ] }
 ```
 
-Provisioning is idempotent: a group, member or trip already stored is left as is, so editing the file never rewrites history. Without `birthDate` a member's age is unknown, which means no roast mode and family-safe suggestions.
+Each member has `address` (one handle) or `addresses` (up to 5: a phone and Apple ID emails), or both; the first one is the member's id in the stores. Provisioning is idempotent: a group, member or trip already stored is left as is, so editing the file never rewrites history. The one exception is `addresses`: the alias list is read from the file at every start. Without `birthDate` a member's age is unknown, which means no roast mode and family-safe suggestions.
 
 `trip.splitStyle` (T-226, D-060) is optional. Use `"friends"` (the default) to split evenly, with balances and settle-up. Use `"family"` for one pot: Trav reports totals, categories, who paid (as information only) and the budget, and never says who owes whom. Without `splitStyle`, a trip with someone under 18 starts as one pot. `trip.budgetMinor` is optional too: the whole-trip budget in the group currency's minor units (`150000` = €1,500). Both fields also fill in a stored trip that doesn't have them yet. A choice made in chat ("@trav split evenly", "@trav budget 2000") is never overwritten by the file.
 
@@ -113,6 +117,7 @@ Everything in the SQLite file: groups, members, trips, the ledger, bookings, aud
 | `TRAV_SERVER_DEPLOY` + `TRAV_SERVER_HOST` | Containers only: `TRAV_SERVER_DEPLOY=1 TRAV_SERVER_HOST=0.0.0.0`. Without both, the server binds 127.0.0.1 and refuses any other host |
 | `TRAV_BOOKINGS` | `on` or `off` (T-227). Unset: off on a live line, on otherwise. `on` on a live line is refused (see "Bookings" above) |
 | `TRAV_FX` | `fixture` or `none` (T-235). Unset: none on a live line, fixture otherwise. `fixture` on a live line is refused |
+| `TRAV_WEB_SEARCH` | `on` or `off` (T-233, D-062; default off, always off offline). With `on`, group suggestion and current-info asks may use the server web search tool with read-only tools only. Tunables: `TRAV_WEB_SEARCH_MAX_PER_TURN` (3), `TRAV_WEB_SEARCH_MAX_PER_DAY` per group (40), `TRAV_WEB_SEARCH_BLOCKED_DOMAINS`, `TRAV_WEB_SEARCH_USD_PER_SEARCH` (0.01), `TRAV_WEB_SEARCH_TOOL`. Logs `websearch.*` events (hosts, pattern names, counts); injection hits also go to `.trav/injection-log.jsonl` |
 
 Plus the relay's own variables (docs/RELAY.md) and the model's (`.env.example`). The startup log names which are set, never their values.
 
@@ -128,4 +133,4 @@ Not done in v0, and nothing here is wired to a platform. What it takes:
 2. A persistent volume mounted at a path that contains `.trav/` (for example `/data/.trav/trav.sqlite` via `TRAV_SERVER_DB`). One instance only: the runtime is single-writer over its file (D-054 §7).
 3. Secrets in the platform's secret store, never in the image.
 4. `GET /healthz` as the platform's health check.
-5. Still open before real members: a real `https:` media host for QR images and inbound attachment downloads into `.trav/attachments/` (docs/RELAY.md), and a legal read of docs/PRIVACY_TEXTING.md.
+5. Still open before real members on a paid line (Photon, Sendblue): a real `https:` media host for QR images, and inbound attachment downloads into `.trav/attachments/` (docs/RELAY.md); and, for every line, a legal read of docs/PRIVACY_TEXTING.md. A BlueBubbles line already has both: QR codes go up as uploads from bytes, and members' photos are downloaded from the server into `.trav/attachments/` (T-229, docs/DEPLOY_IMESSAGE.md §7).

@@ -34,6 +34,7 @@ export {
   DEFAULT_LIVE_BUDGET_USD,
   DEFAULT_MODEL_PRICING,
   estimateCostUsd,
+  WEB_SEARCH_USD_PER_SEARCH,
 } from './spend.js';
 export {
   createScriptStore,
@@ -65,6 +66,13 @@ export {
 export type { ReceiptFixtureEntry } from './offline/receiptFixtures.js';
 export { OFFLINE_MISS_LABEL_PREFERENCE, OFFLINE_NOT_SURE_TEXT } from './offline/client.js';
 export { createLiveModelClient, createSdkTransport } from './live.js';
+export {
+  assertWebSearchToolsReadOnly,
+  DEFAULT_WEB_SEARCH_TOOL_TYPE,
+  WEB_SEARCH_MAX_CONTINUATIONS,
+  WEB_SEARCH_READ_ONLY_TOOLS,
+  WEB_SEARCH_TOOL_TYPES,
+} from './webSearch.js';
 export type { LiveTransport } from './live.js';
 export {
   assertClassifyUntrustedRules,
@@ -91,6 +99,8 @@ export interface ModelEnv {
   readonly liveBudgetUsd: number;
   /** Directory for spend.json and offline-misses.jsonl; default `<repo>/.trav/`. */
   readonly stateDir: string;
+  /** T-233: USD per web search for the spend guard (`TRAV_WEB_SEARCH_USD_PER_SEARCH`); absent ⇒ `WEB_SEARCH_USD_PER_SEARCH`. */
+  readonly webSearchUsdPerSearch?: number;
 }
 
 export const DEFAULT_MODELS: Readonly<Record<ModelRole, string>> = {
@@ -102,6 +112,14 @@ export const DEFAULT_MODELS: Readonly<Record<ModelRole, string>> = {
 function nonEmpty(v: string | undefined): string | undefined {
   const t = v?.trim();
   return t === undefined || t.length === 0 ? undefined : t;
+}
+
+/** T-233: `TRAV_WEB_SEARCH_USD_PER_SEARCH`, when it is a non-negative number. */
+function webSearchPrice(env: Readonly<Record<string, string | undefined>>): {
+  webSearchUsdPerSearch?: number;
+} {
+  const raw = Number(nonEmpty(env['TRAV_WEB_SEARCH_USD_PER_SEARCH']) ?? Number.NaN);
+  return Number.isFinite(raw) && raw >= 0 ? { webSearchUsdPerSearch: raw } : {};
 }
 
 /**
@@ -124,6 +142,7 @@ export function readModelEnv(env: Readonly<Record<string, string | undefined>>):
     liveBudgetUsd:
       Number.isFinite(budgetRaw) && budgetRaw >= 0 ? budgetRaw : DEFAULT_LIVE_BUDGET_USD,
     stateDir: nonEmpty(env['TRAV_STATE_DIR']) ?? defaultStateDir(),
+    ...webSearchPrice(env),
   };
   if (apiKey !== undefined) {
     Object.defineProperty(result, 'apiKey', { value: apiKey, enumerable: false, writable: false });
@@ -146,7 +165,14 @@ export type ContentBlock =
       readonly name: string;
       readonly input: unknown;
     }
-  | { readonly type: 'tool_result'; readonly toolUseId: string; readonly content: string };
+  | { readonly type: 'tool_result'; readonly toolUseId: string; readonly content: string }
+  /**
+   * T-233 (D-062): an assistant turn's content exactly as the live API sent it
+   * (server tool blocks, cited text, tool_use), sent back verbatim on the next
+   * round of a web-search turn. Opaque to everything but the live client;
+   * never produced offline.
+   */
+  | { readonly type: 'provider_content'; readonly blocks: readonly unknown[] };
 
 export interface ModelMessage {
   readonly role: 'user' | 'assistant';
@@ -172,6 +198,61 @@ export interface CompletionRequest {
   readonly jsonSchema?: JsonSchema;
   /** Optional scenario tag so scripts can be grouped per fixture file. */
   readonly scenario?: string;
+  /**
+   * T-233 (D-062): offer the server-side web search tool on this request
+   * (live only; the offline client ignores it). Absent ⇒ the request is
+   * exactly what it was before T-233. Build it with `websearch/index.ts`
+   * `suggestionModelOptions`; the live client refuses it next to any client
+   * tool outside `WEB_SEARCH_READ_ONLY_TOOLS`.
+   */
+  readonly webSearch?: WebSearchToolOptions;
+}
+
+/** The server tool versions `@anthropic-ai/sdk@1.1.0` declares (`WebSearchTool20250305` / `20260209` / `20260318`). */
+export type WebSearchToolType =
+  'web_search_20250305' | 'web_search_20260209' | 'web_search_20260318';
+
+export interface WebSearchToolOptions {
+  /** `max_uses` for this request (≥ 1). */
+  readonly maxUses: number;
+  /** `user_location` (type `approximate`): the trip's city, ISO country and IANA time zone. */
+  readonly userLocation?: {
+    readonly city?: string;
+    readonly country?: string;
+    readonly timezone?: string;
+  };
+  /** `blocked_domains`; omitted when empty. */
+  readonly blockedDomains?: readonly string[];
+  /** Default `DEFAULT_WEB_SEARCH_TOOL_TYPE`. */
+  readonly toolType?: WebSearchToolType;
+  /** Hard cap on `pause_turn` continuations inside one `complete` (default `WEB_SEARCH_MAX_CONTINUATIONS`). */
+  readonly maxContinuations?: number;
+}
+
+/** What a web-search request did (live only). Page text never appears here beyond cited snippets. */
+export interface WebSearchReport {
+  /** `usage.server_tool_use.web_search_requests`, summed over continuations. */
+  readonly requests: number;
+  /** `server_tool_use.input.query` of each search the model ran. */
+  readonly queries: readonly string[];
+  /** Results (url, title, page age); the page content itself stays encrypted. */
+  readonly results: readonly {
+    readonly url: string;
+    readonly title: string;
+    readonly pageAge: string | null;
+  }[];
+  /** `web_search_result_location` citations on the answer's text. */
+  readonly citations: readonly {
+    readonly url: string;
+    readonly title: string | null;
+    readonly citedText: string;
+  }[];
+  /** `web_search_tool_result_error` codes (max_uses_exceeded, unavailable, too_many_requests, ...). */
+  readonly errors: readonly string[];
+  /** `pause_turn` continuations taken. */
+  readonly continuations: number;
+  /** True when the continuation cap was hit with the turn still paused. */
+  readonly pausedOut: boolean;
 }
 
 export interface ToolCall {
@@ -183,6 +264,8 @@ export interface ToolCall {
 export interface TokenUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
+  /** T-233: server-side web searches billed on this call (absent ⇒ 0). */
+  readonly webSearchRequests?: number;
 }
 
 export type ResponseSource = 'live' | 'script' | 'fallback';
@@ -195,6 +278,14 @@ export interface CompletionResponse {
   readonly usage: TokenUsage;
   readonly source: ResponseSource;
   readonly scriptKey: string;
+  /** T-233: present when the request offered web search (live only). */
+  readonly webSearch?: WebSearchReport;
+  /**
+   * T-233: the assistant content verbatim, when it holds server tool blocks
+   * and the model also called a client tool. The loop sends it back as one
+   * `provider_content` block so the search results stay in the conversation.
+   */
+  readonly providerContent?: readonly unknown[];
 }
 
 export interface ClassifyRequest<L extends string> {
@@ -227,11 +318,19 @@ export interface ModelClient {
 
 // ---------- spend guard ----------
 
+/** T-233: web searches and their share of `estimatedUsd` (absent in files written before T-233). */
+export interface WebSearchSpend {
+  readonly requests: number;
+  readonly estimatedUsd: number;
+}
+
 export interface SpendRecord {
   readonly calls: number;
   readonly inputTokens: number;
   readonly outputTokens: number;
+  /** Includes web search fees (T-233). */
   readonly estimatedUsd: number;
+  readonly webSearch?: WebSearchSpend;
   readonly byModel: Readonly<
     Record<
       string,
@@ -240,6 +339,7 @@ export interface SpendRecord {
         readonly inputTokens: number;
         readonly outputTokens: number;
         readonly estimatedUsd: number;
+        readonly webSearch?: WebSearchSpend;
       }
     >
   >;
@@ -331,6 +431,9 @@ export function createModelClient(opts: ModelClientOptions): ModelClient {
         budgetUsd: env.liveBudgetUsd,
         pricing: opts.pricing ?? DEFAULT_MODEL_PRICING,
         clock,
+        ...(env.webSearchUsdPerSearch !== undefined
+          ? { webSearchUsdPerSearch: env.webSearchUsdPerSearch }
+          : {}),
       });
     return createLiveModelClient({ env, spendGuard, transport });
   }

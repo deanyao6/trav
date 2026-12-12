@@ -28,6 +28,7 @@ import type { Group, Member } from './domain/group.js';
 import type { Activity, Roster, Trip } from './domain/trip.js';
 import type { Booking, BookingProposal } from './domain/booking.js';
 import type { GroupMemoryFact } from './domain/memory.js';
+import type { PotSummary } from './ledger/pot.js';
 import { TravError } from './errors.js';
 
 declare const PRIVATE: unique symbol;
@@ -559,6 +560,8 @@ export interface GroupContext {
   readonly balances: readonly Balance[];
   /** Minors with money on the tab and no guardian: settle-up waits on who covers them (T-065). */
   readonly balancesWaitingOn?: readonly MemberId[];
+  /** T-226 r2: on a family trip, the pot (totals, today, who paid, budget), never a debt. */
+  readonly pot?: PotSummary;
   readonly pendingProposals: readonly BookingProposal[];
   readonly bookings: readonly Booking[];
   readonly groupMemory: readonly GroupMemoryFact[];

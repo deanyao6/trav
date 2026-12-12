@@ -46,6 +46,7 @@ import {
   createRelayFromEnv,
   createRelayWebhookHandler,
   createSerialQueue,
+  normalizeRelayAddress,
   readBody,
   resolveRelayConfig,
   systemChannelTimers,
@@ -79,7 +80,9 @@ import { errorKind } from './log.js';
 import type { ProvisionedGroup } from './provision.js';
 import { provisionGroups, seedBarcelonaOnRelay } from './provision.js';
 import type { RelayState } from './relayState.js';
+import { createAliasDirectory } from './aliases.js';
 import { createRelayState, looksLikeAddress } from './relayState.js';
+import { createRelayDmChatStore } from './relayDmChats.js';
 
 /** Relay dedupe keys kept (the core's own in-memory default). */
 export const RELAY_SEEN_CAP = 10_000;
@@ -109,7 +112,7 @@ export interface TravServerOptions {
   readonly mockRelay?: (chats: ReturnType<RelayState['chats']>) => MockRelay;
   /** Pacing timers. Default: real (unref'd) timers; `false` = only `tick()` drains. */
   readonly timers?: ChannelTimers | false;
-  /** Relay retry backoff. Default: real timers. */
+  /** Relay send backoff and inbound download retry waits. Default: real timers. */
   readonly sleep?: (ms: number) => Promise<void>;
   /** `strict` in tests; default `log` (a voice slip is logged, not a dropped reply). */
   readonly voice?: 'strict' | 'log';
@@ -226,9 +229,24 @@ export function createTravServer(options: TravServerOptions): TravServer {
   if (config.demo === 'barcelona') seedBarcelonaOnRelay(stores);
   const created = provisionGroups(stores, options.groups ?? [], clock.now());
   if (created.length > 0) log.info('groups.provisioned', { count: created.length });
+  // T-231: every listed handle of a provisioned member is that member.
+  const aliases = createAliasDirectory(stores, options.groups ?? []);
+  for (const orphan of aliases.orphanedNewcomers) {
+    // A setup that never finished, under a handle that is now someone's alias.
+    stores.private.deletePartition(orphan.memberId);
+    stores.group.members.remove(orphan.memberId);
+  }
+  if (aliases.orphanedNewcomers.length > 0 || aliases.conflicts > 0) {
+    log.warn('aliases.merged', {
+      count: aliases.orphanedNewcomers.length,
+      ignored: aliases.conflicts,
+    });
+  }
 
   // ---- the line
-  const relayState = createRelayState(stores);
+  const relayState = createRelayState(stores, undefined, (memberId) =>
+    aliases.preferredAddress(memberId),
+  );
   const optOuts = createOptOutList(stores);
   const relayEnv = serverRelayEnv(options.env, demo);
   const mock =
@@ -246,6 +264,8 @@ export function createTravServer(options: TravServerOptions): TravServer {
     chats: relayState.chats(),
     resolveContact: (handle, memberId) => relayState.resolveContact(handle, memberId),
     seen: stores.group.runtime.seenKeys('relay', RELAY_SEEN_CAP),
+    // T-229 r2: each member's DM thread as the line last reported it (`any;-;…`).
+    dmChats: createRelayDmChatStore(stores),
     // Outbound images: a live BlueBubbles line uploads the bytes and never
     // touches this host (T-229); the fake relay and the paid lines publish here.
     media: mock.media,
@@ -260,6 +280,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
         dir: options.attachmentsDir ?? defaultAttachmentsDir(),
         now: () => clock.nowMs(),
         ...(options.downloadFetch !== undefined ? { fetch: options.downloadFetch } : {}),
+        ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
         onDiagnostic: (d) => log.info('relay.diagnostic', { type: d.type, detail: d.detail }),
       }) ?? (async (a) => mock.uploadedOriginal(a.uri) ?? a),
     // A send failure's detail is the vendor's own error text (live: not ours to
@@ -312,6 +333,20 @@ export function createTravServer(options: TravServerOptions): TravServer {
     ...(options.providers !== undefined ? { providers: options.providers } : {}),
     voice: options.voice ?? 'log',
     onLintViolation: (_o, violations) => log.warn('voice.violation', { count: violations.length }),
+    // T-233 (D-062): web search events. Hosts, pattern names, kinds and
+    // counts only; a page's text and a query never reach the log.
+    onWebSearchEvent: (e) => {
+      const fields = {
+        groupId: e.groupId,
+        count: e.count,
+        host: e.host,
+        kind: e.kind,
+        reason: e.pattern ?? e.reason,
+      };
+      if (e.type === 'websearch.injection' || e.type === 'websearch.query_flagged')
+        log.warn(e.type, fields);
+      else log.info(e.type, fields);
+    },
     // r1 #1: an opted-out member has no DM lane for the agent. Their DMs drop
     // with the send path's honest count line, and their tickets are held
     // (the receipt says so) until START. The guard below stays as a backstop.
@@ -330,16 +365,11 @@ export function createTravServer(options: TravServerOptions): TravServer {
   };
 
   // ---- inbound
+  // T-170 r3 #6: the agent's own resolver (DMs by `onboarding/route.ts`), so
+  // STOP, START and "delete my data" answer in the group the agent would.
   function groupFor(event: InboundEvent): Group | undefined {
-    if (event.lane === 'group') return stores.group.groups.getByConversation(event.conversationId);
-    const sender = senderOf(event);
-    const groups = stores.group.groups
-      .list()
-      .filter((g) => stores.group.members.getBySenderId(g.groupId, sender) !== undefined);
-    return (
-      groups.find((g) => stores.group.trips.current(g.groupId, clock.now()) !== undefined) ??
-      groups[0]
-    );
+    const groupId = runtime.agent.resolveGroupId(relayState.remap(event));
+    return groupId === undefined ? undefined : stores.group.groups.get(groupId);
   }
 
   async function saveRoster(conversationId: string): Promise<void> {
@@ -431,6 +461,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
     for (const m of rows) {
       const counts = stores.private.deletePartition(m.memberId);
       runtime.agent.forgetRuntimeState({ memberId: m.memberId });
+      aliases.forget(m.memberId);
       const n = Object.values(counts).reduce((a, b) => a + b, 0);
       deleted += n;
       // r1 #3: a repeat request deletes nothing, so nothing is audited.
@@ -459,16 +490,33 @@ export function createTravServer(options: TravServerOptions): TravServer {
             : ALREADY_DELETED_TEXT,
       );
     }
+    // T-170 r3 #5: a newcomer still in setup goes entirely (row and queued
+    // setup DM), after the reply so it still reaches them. Next time they
+    // speak in the group they're new again, as after leaving the chat.
+    for (const m of rows) runtime.agent.removePendingNewcomer(m.memberId);
   }
 
-  async function processInbound(event: InboundEvent): Promise<void> {
-    const group = groupFor(event);
-    if (event.lane === 'group' && group === undefined) {
+  async function processInbound(raw: InboundEvent): Promise<void> {
+    const chat = raw.lane === 'group' ? groupFor(raw) : undefined;
+    if (raw.lane === 'group' && chat === undefined) {
       // A chat nobody provisioned: no answer at all.
-      log.info('inbound.ignored', { reason: 'unknown_chat', type: event.type });
+      log.info('inbound.ignored', { reason: 'unknown_chat', type: raw.type });
       return;
     }
-    if (event.lane === 'group') await saveRoster(event.conversationId);
+    if (raw.lane === 'group') await saveRoster(raw.conversationId);
+    // T-231: an alias is its member, before any command, opt-out check or turn.
+    const canon = await aliases.canonicalize(raw, chat?.groupId, async () => {
+      const listed = await relay.listParticipants(raw.conversationId);
+      return listed.ok
+        ? listed.value.filter((p) => !p.isTrav).map((p) => normalizeRelayAddress(p.handle))
+        : undefined;
+    });
+    if (canon.event === undefined) {
+      log.info('inbound.ignored', { reason: canon.dropped ?? 'alias', type: raw.type });
+      return;
+    }
+    const event = canon.event;
+    const group = chat ?? groupFor(event);
     const sender = senderOf(event);
     const optedOut = optOuts.has(sender);
     if (event.type === 'message') {
@@ -492,6 +540,18 @@ export function createTravServer(options: TravServerOptions): TravServer {
       outbound: result.outbound.length,
       ms: Math.round(monotonicMs() - started),
     });
+    logFault(result);
+  }
+
+  /**
+   * T-228 r2: a spend-file fault (lock timeout, malformed `.trav/spend.json`)
+   * is not "out of budget": the turn says "try again", and the fault is an
+   * error line here, so `grep '"level":"error"'` finds it.
+   */
+  function logFault(result: TurnResult): void {
+    if (result.note === 'error:spend_unavailable') {
+      log.error('spend.unavailable', { note: result.note });
+    }
   }
 
   relay.onEvent((event) =>
@@ -514,7 +574,10 @@ export function createTravServer(options: TravServerOptions): TravServer {
         return [];
       }
     });
-    for (const r of results) log.info('job', { note: r.note, outbound: r.outbound.length });
+    for (const r of results) {
+      log.info('job', { note: r.note, outbound: r.outbound.length });
+      logFault(r);
+    }
     await paced.tick();
     return results;
   }

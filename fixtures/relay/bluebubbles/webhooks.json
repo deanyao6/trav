@@ -300,6 +300,7 @@
             {
               "url": "https://bluebubbles.mock-relay.invalid/api/v1/attachment/AT-6F1A-0003-1/download",
               "mimeType": "image/jpeg",
+              "vendorId": "AT-6F1A-0003-1",
               "fileName": "IMG_4471.jpeg"
             }
           ],
@@ -1072,7 +1073,8 @@
           "vendorMessageId": "B10EB0B5-6F1A-4A00-8000-000000000013",
           "chat": {
             "kind": "dm",
-            "address": "+16175550102"
+            "address": "+16175550102",
+            "vendorChatId": "iMessage;-;+16175550102"
           },
           "from": "+16175550102",
           "text": "what do I owe",
@@ -1417,6 +1419,75 @@
           "participants": ["+16175550101", "+16175550102", "+16175550103"]
         }
       ]
+    },
+    {
+      "name": "member message without a handle (acked and ignored, T-229 r2)",
+      "body": {
+        "type": "new-message",
+        "data": {
+          "originalROWID": 4100,
+          "guid": "BB-0000",
+          "text": "",
+          "attributedBody": null,
+          "handle": null,
+          "handleId": 1,
+          "otherHandle": 0,
+          "attachments": [],
+          "subject": null,
+          "error": 0,
+          "dateCreated": 1773520801880,
+          "dateRead": null,
+          "dateDelivered": null,
+          "isFromMe": false,
+          "itemType": 0,
+          "groupTitle": null,
+          "groupActionType": 0,
+          "balloonBundleId": null,
+          "associatedMessageGuid": null,
+          "associatedMessageType": null,
+          "expressiveSendStyleId": null,
+          "threadOriginatorGuid": null,
+          "threadOriginatorPart": null,
+          "chats": [
+            {
+              "originalROWID": 7,
+              "guid": "iMessage;+;chat640219872311",
+              "style": 43,
+              "chatIdentifier": "chat640219872311",
+              "displayName": "barcelona 🇪🇸",
+              "participants": [
+                {
+                  "originalROWID": 1,
+                  "address": "+16175550101",
+                  "service": "iMessage",
+                  "country": "us",
+                  "uncanonicalizedId": null
+                },
+                {
+                  "originalROWID": 2,
+                  "address": "+16175550102",
+                  "service": "iMessage",
+                  "country": "us",
+                  "uncanonicalizedId": null
+                },
+                {
+                  "originalROWID": 3,
+                  "address": "+16175550103",
+                  "service": "iMessage",
+                  "country": "us",
+                  "uncanonicalizedId": null
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "kind": "ignored",
+          "reason": "bluebubbles message without a sender handle"
+        }
+      ]
     }
   ],
   "malformed": [
@@ -1603,69 +1674,6 @@
           "threadOriginatorGuid": null,
           "threadOriginatorPart": null,
           "chats": []
-        }
-      }
-    },
-    {
-      "name": "member message without a handle",
-      "body": {
-        "type": "new-message",
-        "data": {
-          "originalROWID": 4100,
-          "guid": "BB-0000",
-          "text": "",
-          "attributedBody": null,
-          "handle": null,
-          "handleId": 1,
-          "otherHandle": 0,
-          "attachments": [],
-          "subject": null,
-          "error": 0,
-          "dateCreated": 1773520801880,
-          "dateRead": null,
-          "dateDelivered": null,
-          "isFromMe": false,
-          "itemType": 0,
-          "groupTitle": null,
-          "groupActionType": 0,
-          "balloonBundleId": null,
-          "associatedMessageGuid": null,
-          "associatedMessageType": null,
-          "expressiveSendStyleId": null,
-          "threadOriginatorGuid": null,
-          "threadOriginatorPart": null,
-          "chats": [
-            {
-              "originalROWID": 7,
-              "guid": "iMessage;+;chat640219872311",
-              "style": 43,
-              "chatIdentifier": "chat640219872311",
-              "displayName": "barcelona 🇪🇸",
-              "participants": [
-                {
-                  "originalROWID": 1,
-                  "address": "+16175550101",
-                  "service": "iMessage",
-                  "country": "us",
-                  "uncanonicalizedId": null
-                },
-                {
-                  "originalROWID": 2,
-                  "address": "+16175550102",
-                  "service": "iMessage",
-                  "country": "us",
-                  "uncanonicalizedId": null
-                },
-                {
-                  "originalROWID": 3,
-                  "address": "+16175550103",
-                  "service": "iMessage",
-                  "country": "us",
-                  "uncanonicalizedId": null
-                }
-              ]
-            }
-          ]
         }
       }
     }

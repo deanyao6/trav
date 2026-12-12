@@ -5,6 +5,7 @@
  * name is only ever letters (no links, digits or instructions survive).
  */
 import { stripInvisible } from '../untrusted.js';
+import { isCommonWord } from './commonWords.js';
 
 /** At most this many characters in a name Trav saves. */
 export const NAME_MAX_CHARS = 24;
@@ -233,14 +234,28 @@ export function parseNameHint(text: string): string | undefined {
   return undefined;
 }
 
+const RENAME =
+  /^(?:@?trav[\s,:]+)?(?:call me|my name is|my name'?s|change my name to|rename me to|i go by)\s+(.+)$/iu;
+
 /** "my name is Sammy" / "call me Sammy" in a member's DM (a rename after setup). */
 export function parseRename(text: string): string | undefined {
-  const t = clean(text);
-  const m =
-    /^(?:@?trav[\s,:]+)?(?:call me|my name is|my name'?s|change my name to|rename me to|i go by)\s+(.+)$/iu.exec(
-      t,
-    );
+  const m = RENAME.exec(clean(text));
   return m === null ? undefined : cleanName(m[1]!);
+}
+
+/**
+ * T-170 r3: a rename to be confirmed first ("call you Tmrw? yes or no"): some
+ * word of the name was typed lowercase by the sender and is a common English
+ * word or a texting abbreviation ("call me tmrw", "call me first", "my name
+ * is out"). "call me Sammy", "i go by Mo" and "call me sammy" apply at once.
+ */
+export function renameNeedsConfirm(text: string): boolean {
+  const m = RENAME.exec(clean(text));
+  if (m === null) return false;
+  return m[1]!
+    .split(' ')
+    .filter((w) => w.length > 0)
+    .some((w) => /^\p{Ll}/u.test(w) && isCommonWord(w));
 }
 
 /**

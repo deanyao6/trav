@@ -214,6 +214,19 @@ export function onePotText(soFar: string | undefined): string {
     : `one family pot from here, the ${soFar} so far included. i'll keep the totals, no settling up`;
 }
 
+/**
+ * T-226 r2: "@trav one pot" mid-trip with money still open between members.
+ * `open` is what is open, already phrased ("Dad → Dean €40", "Dad's €20 to
+ * Dean is sent, not confirmed yet"). Two lines, the question last (VOICE §3).
+ */
+export function foldQuestionText(open: readonly string[]): string {
+  return `still open: ${open.join(' · ')}\nfold it into the pot, or settle first?`;
+}
+
+/** "settle first" (or no) to the fold question: nothing changes. */
+export const FOLD_DECLINED_TEXT =
+  'ok, still splitting evenly. "@trav settle up" when you\'re ready, then "@trav one pot"';
+
 /** The one-line confirmation of a switch back to splitting evenly. */
 export function splitEvenlyText(hasMoney: boolean): string {
   return hasMoney

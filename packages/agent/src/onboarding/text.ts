@@ -11,7 +11,7 @@ export const READS_GROUP_LINE =
   "heads up, i can read everything in the group chat, not just messages to me. i only reply when someone @'s me";
 
 /** The group's name as words only (no emoji or symbols: VOICE §1 rule 4), at most 40 characters. */
-function plainGroupName(groupName: string): string {
+export function plainGroupName(groupName: string): string {
   return [
     ...groupName
       .replace(/[^\p{L}\p{N}\s'&.-]/gu, '')
@@ -71,6 +71,15 @@ export function doneWithAppsAskText(name: string): string {
 
 export function renamedText(name: string): string {
   return `got it, ${name} from now on`;
+}
+
+/** T-170 r3: a rename that reads like a word ("call me tmrw") is confirmed first. */
+export function renameConfirmText(name: string): string {
+  return `call you ${name}? yes or no`;
+}
+
+export function renameKeptText(name: string): string {
+  return `ok, sticking with ${name}`;
 }
 
 // ---------- "@trav leave" ----------

@@ -12,7 +12,7 @@
 import type { CurrencyCode, IsoDate, IsoDateTime, MemberId } from '../primitives.js';
 import type { Money } from '../money.js';
 import { currencyExponent, money } from '../money.js';
-import { addDays, daysBetween, localDate } from '../clock.js';
+import { addDays, daysBetween, localDate, parseIso } from '../clock.js';
 import type { Expense, Share } from '../domain/expense.js';
 import type { Trip } from '../domain/trip.js';
 import { TravError } from '../errors.js';
@@ -25,20 +25,21 @@ export interface PotBudget {
   readonly spent: Money;
   /** `total - spent`; negative when over. */
   readonly remaining: Money;
-  /** What's left per remaining day (floor), when there are days left and money left. */
-  readonly perDayLeft?: Money;
   /**
-   * Spent at or under the straight-line share of the budget for the days
-   * counted (`total × daysCounted / tripDays`). Absent before the trip starts.
+   * What's left per remaining day (floor, whole units), when there are days
+   * left and it comes to at least one whole unit (never "about €0 a day").
    */
-  readonly onPace?: boolean;
+  readonly perDayLeft?: Money;
 }
 
 export interface PotSummary {
   readonly currency: CurrencyCode;
   /** Σ logged expenses on the trip. */
   readonly total: Money;
-  /** Σ logged expenses whose `occurredAt` falls on `day` (trip time zone). */
+  /**
+   * Σ logged expenses whose `occurredAt` falls on `day` (trip time zone), or
+   * inside `dayWindow` when one is given (the recap's 06:00 → 06:00).
+   */
   readonly onDay: Money;
   /** The local date `onDay` is about. */
   readonly day: IsoDate;
@@ -50,7 +51,10 @@ export interface PotSummary {
   readonly daysCounted: number;
   /** Trip days still ahead to spend in (0 once the trip is over). */
   readonly daysLeft: number;
-  /** `total / daysCounted` (rounded), once at least one trip day is counted. */
+  /**
+   * `total / daysCounted` (rounded to whole units), once at least one trip
+   * day is counted and it comes to at least one whole unit.
+   */
   readonly dailyAverage?: Money;
   readonly budget?: PotBudget;
 }
@@ -59,13 +63,23 @@ export interface PotSummaryInput {
   readonly trip: Pick<Trip, 'currency' | 'timeZone' | 'startDate' | 'endDate' | 'budget'>;
   /** The trip's expenses (any status; only `logged` count), all in the trip currency. */
   readonly expenses: readonly Expense[];
+  /**
+   * The one cutoff instant (T-226 r2). "So far", the budget and the average
+   * count every logged expense that happened or was logged by `now`, so the
+   * morning recap and an "@trav balances" asked at the same moment give the
+   * same total. Never a local date: a 00:20 taxi is in "so far" from 00:20 on,
+   * whatever day the recap files it under.
+   */
   readonly now: IsoDateTime;
   /**
    * `today` (default): a live ask. Today counts as a day so far and as a day
    * still ahead. `yesterday`: the morning recap, which looks back at the day
-   * that ended; today is all ahead.
+   * that ended; today is all ahead. Only the day counts and `onDay` differ:
+   * the totals are the same as a live ask at `now`.
    */
   readonly asOf?: 'today' | 'yesterday';
+  /** `onDay` over this window (from inclusive, to exclusive) instead of the local date `day`. */
+  readonly dayWindow?: { readonly from: IsoDateTime; readonly to: IsoDateTime };
   /** Member order for `paidBy` ties. */
   readonly memberOrder?: readonly MemberId[];
   /**
@@ -114,14 +128,23 @@ export function potSummary(input: PotSummaryInput): PotSummary {
       : day > trip.endDate
         ? 0
         : clamp(tripDays - dayIndex + 1, 0, tripDays);
-  // "So far" is up to the end of `day`: an expense counts once it was logged
-  // or happened by then. This morning's breakfast is not in yesterday's
-  // recap; a booking logged last week for next Friday is; so is yesterday's
-  // taxi logged this morning. As of today, that is everything logged.
+  // "So far" is up to the instant `now`: an expense counts once it happened or
+  // was logged by then (a booking logged last week for next Friday counts, so
+  // does last night's 00:20 taxi). One instant for every number, so a recap
+  // and a balances ask at the same moment agree.
+  const cutoff = parseIso(now);
   const logged = loggedAll.filter(
-    (e) =>
-      localDate(e.occurredAt, trip.timeZone) <= day || localDate(e.createdAt, trip.timeZone) <= day,
+    (e) => parseIso(e.occurredAt) <= cutoff || parseIso(e.createdAt) <= cutoff,
   );
+  const win =
+    input.dayWindow === undefined
+      ? undefined
+      : { from: parseIso(input.dayWindow.from), to: parseIso(input.dayWindow.to) };
+  const onDayOf = (e: Expense): boolean => {
+    if (win === undefined) return localDate(e.occurredAt, trip.timeZone) === day;
+    const t = parseIso(e.occurredAt);
+    return t >= win.from && t < win.to;
+  };
   // Per-day figures are whole units ("about €137 a day", never "€136.67").
   const unit = 10 ** currencyExponent(currency);
 
@@ -131,7 +154,7 @@ export function potSummary(input: PotSummaryInput): PotSummary {
   const credit = input.creditTo ?? ((id: MemberId) => id);
   for (const e of logged) {
     totalMinor += e.amount.amountMinor;
-    if (localDate(e.occurredAt, trip.timeZone) === day) dayMinor += e.amount.amountMinor;
+    if (onDayOf(e)) dayMinor += e.amount.amountMinor;
     for (const p of e.paidBy) {
       const to = credit(p.memberId);
       if (to === null) continue;
@@ -153,19 +176,16 @@ export function potSummary(input: PotSummaryInput): PotSummary {
   let budget: PotBudget | undefined;
   if (bt !== undefined) {
     const remaining = bt.amountMinor - totalMinor;
+    const perDay =
+      daysLeft > 0 && remaining > 0 ? Math.floor(remaining / daysLeft / unit) * unit : 0;
     budget = {
       total: bt,
       spent: total,
       remaining: money(remaining, currency),
-      ...(daysLeft > 0 && remaining > 0
-        ? { perDayLeft: money(Math.floor(remaining / daysLeft / unit) * unit, currency) }
-        : {}),
-      ...(daysCounted > 0
-        ? // spent ≤ total × counted / tripDays, in integers (no float drift)
-          { onPace: totalMinor * tripDays <= bt.amountMinor * daysCounted }
-        : {}),
+      ...(perDay > 0 ? { perDayLeft: money(perDay, currency) } : {}),
     };
   }
+  const average = daysCounted > 0 ? Math.round(totalMinor / daysCounted / unit) * unit : 0;
   return {
     currency,
     total,
@@ -176,9 +196,7 @@ export function potSummary(input: PotSummaryInput): PotSummary {
     tripDays,
     daysCounted,
     daysLeft,
-    ...(daysCounted > 0
-      ? { dailyAverage: money(Math.round(totalMinor / daysCounted / unit) * unit, currency) }
-      : {}),
+    ...(average > 0 ? { dailyAverage: money(average, currency) } : {}),
     ...(budget !== undefined ? { budget } : {}),
   };
 }

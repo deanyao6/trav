@@ -232,11 +232,26 @@ import { createInterpreter } from './interpret/interpreter.js';
 import {
   announceFamilyMode,
   createSettingsFlow,
+  foldAnswerIntent,
   type SettingsOutcome,
   type SettingsTurnContext,
 } from './settings/flow.js';
 import { MERGED_CONFIRM_TEXT } from './settings/text.js';
-import { balancesFor, guardianDmMessages, renderSettleUpFor } from './tools/ledger.js';
+import {
+  balancesFor,
+  GUARDIAN_PRIVATE_NO_LEAD_TEXT,
+  guardianDmMessages,
+  guardianDmOf,
+  guardianDmSentText,
+  renderSettleUpFor,
+} from './tools/ledger.js';
+import {
+  canBeGuardian,
+  GUARDIAN_NOT_ADULT_TEXT,
+  guardianSetText,
+  parseGuardianAnswer,
+} from './settle/guardian.js';
+import { pickNamedGroup, routeDm, whichGroupText, type DmRouteDeps } from './onboarding/route.js';
 import { potFor, potSummaryText } from './balances/pot.js';
 import { createSettleFlow } from './settle/flow.js';
 import {
@@ -248,6 +263,7 @@ import {
   noteNameHint,
   ONBOARDING_HELLO_JOB,
   readSetup,
+  removePending,
   setupDm,
 } from './onboarding/flow.js';
 import {
@@ -256,7 +272,14 @@ import {
   isAboutLeave,
   mayDeleteGroup,
 } from './onboarding/leave.js';
-import { isLeaveCancel, isLeaveCommand, isLeaveConfirm, parseRename } from './onboarding/parse.js';
+import {
+  isLeaveCancel,
+  isLeaveCommand,
+  isLeaveConfirm,
+  parseRename,
+  renameNeedsConfirm,
+  yesNo,
+} from './onboarding/parse.js';
 import * as OB from './onboarding/text.js';
 import { createPrefsFlow, type PrefsTurnOutcome } from './prefs/flow.js';
 import { blendForModel, blendIsEmpty, soleSource } from './prefs/blend.js';
@@ -285,6 +308,21 @@ import { guardGroupText } from './privacy/guardSend.js';
 import { createSuggestFlow, parseSuggestAsk } from './tiers/suggest.js';
 import type { SuggestOutcome, SuggestTurnInput } from './tiers/suggest.js';
 import type { GroupLine, TravelFact } from './tiers/signals.js';
+// T-233 (D-062): live web search on suggestion and current-info asks.
+import {
+  afterWebSearch,
+  finishWebSearchReply,
+  readOnlyToolSpecs,
+  suggestionModelOptions,
+  webSearchAskKind,
+  webSearchRequest,
+  WEB_SEARCH_OFF,
+  type AfterWebSearch,
+  type WebSearchConfig,
+  type WebSearchEvent,
+} from './websearch/index.js';
+import type { CompletionRequest, CompletionResponse } from './model/client.js';
+import { WEB_SEARCH_READ_ONLY_TOOLS } from './model/webSearch.js';
 
 // ---------- dependencies ----------
 
@@ -398,6 +436,14 @@ export interface AgentDeps {
    * Default `on`.
    */
   readonly bookings?: 'on' | 'off';
+  /**
+   * T-233 (D-062): live web search on suggestion and current-info asks in the
+   * group lane (`websearch/index.ts`). Absent or disabled ⇒ every request is
+   * exactly what it was before T-233.
+   */
+  readonly webSearch?: WebSearchConfig;
+  /** T-233: web search events for the runtime log (hosts, pattern names, counts; never page text). */
+  readonly onWebSearchEvent?: (event: WebSearchEvent) => void;
 }
 
 export interface TurnResult {
@@ -494,6 +540,18 @@ export interface TravAgent {
    * so a later write never puts deleted data back. Idempotent.
    */
   forgetRuntimeState(target: { readonly memberId: MemberId } | { readonly tripId: TripId }): void;
+  /**
+   * T-170 r3 #5: after "delete my data", a newcomer still in setup is removed
+   * (row, partition, queued setup DM), as when they leave the chat. False when
+   * the member isn't a pending newcomer. Idempotent.
+   */
+  removePendingNewcomer(memberId: MemberId): boolean;
+  /**
+   * T-170 r3 #6: the group this event belongs to, by the agent's own rules (a
+   * DM by `onboarding/route.ts`), so the server's STOP, START and "delete my
+   * data" use the group the agent would. Reads only.
+   */
+  resolveGroupId(event: InboundEvent): GroupId | undefined;
   /**
    * T-188 r1 #1: sends the ticket DMs held for a member while they couldn't
    * be DMed (`AgentDeps.dmHold`), one turn per group, and drops each pointer
@@ -1085,6 +1143,41 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   /** T-170: open "@trav leave" questions (one per group). */
   const leaveAsks = createLeaveAsks();
 
+  /**
+   * T-170 r3: the guardian question went out to this lead about this minor on
+   * this trip (key `<tripId>:<minorId>`). Sent at most once per minor per trip;
+   * filed under the trip, so "forget this trip" and "@trav leave" take it.
+   */
+  interface GuardianAsked {
+    readonly groupId: GroupId;
+    readonly tripId: TripId;
+    readonly lead: MemberId;
+    readonly at: IsoDateTime;
+  }
+  const guardianAsked = new PersistedMap<GuardianAsked>(stateDeps, 'guardian_asked', (_k, v) =>
+    groupScope(v.groupId, v.tripId),
+  );
+  /** A minor still has no adult carrying their share. */
+  const lacksGuardian = (minor: Member | undefined, now: IsoDateTime): boolean => {
+    if (minor === undefined || !safety.isMinor(minor, now)) return false;
+    const g =
+      minor.guardianMemberId === undefined
+        ? undefined
+        : stores.group.members.get(minor.guardianMemberId);
+    return g === undefined || g.groupId !== minor.groupId || !canBeGuardian(g, now);
+  };
+  /** The minors whose guardian question this lead was sent in this group and hasn't answered. */
+  function guardianOpenFor(groupId: GroupId, lead: MemberId, now: IsoDateTime): MemberId[] {
+    const out: MemberId[] = [];
+    for (const [key, v] of guardianAsked) {
+      if (v.groupId !== groupId || v.lead !== lead) continue;
+      const minorId = key.slice(v.tripId.length + 1);
+      if (stores.group.trips.current(groupId, now)?.tripId !== v.tripId) continue;
+      if (lacksGuardian(stores.group.members.get(minorId), now)) out.push(minorId);
+    }
+    return out;
+  }
+
   /** Place suggestions shaped by spending tier, and the one "fancy or casual?" (T-167). Rules only. */
   const suggestions = createSuggestFlow({
     stores,
@@ -1181,26 +1274,97 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     readonly me: Member | null;
     readonly lane: 'group' | 'dm';
     readonly now: IsoDateTime;
+    /** T-170 r3: a DM that could answer open questions in more than one group. */
+    readonly ambiguous?: readonly Group[];
+    /** T-170 r3: the held DM, replayed once its sender said which group it was for. */
+    readonly replayText?: string;
+  }
+
+  // ---------- T-170 r3: one DM router (also the server's, `resolveGroupId`) ----------
+
+  /** "is that for … ?" asked, per sender handle: the held text, for 10 minutes. In memory. */
+  const whichAsks = new Map<
+    string,
+    { readonly text: string; readonly groupIds: readonly GroupId[]; readonly at: IsoDateTime }
+  >();
+  const WHICH_WINDOW_MS = 10 * 60_000;
+  const groupWords = (g: Group): string => OB.plainGroupName(g.name);
+
+  function dmRouteDeps(now: IsoDateTime): DmRouteDeps {
+    return {
+      stores,
+      now,
+      sentInDm: (groupId, memberId, messageId) =>
+        (recent.get(laneKey(groupId, 'dm', memberId)) ?? []).some(
+          (x) => x.fromTrav && x.messageId === messageId,
+        ),
+      openDmQuestion: (groupId, memberId) => {
+        const at = lastQuestionAt.get(laneKey(groupId, 'dm', memberId));
+        return at !== undefined && parseIso(now) - parseIso(at) <= REPLY_WINDOW_MS;
+      },
+      guardianOpen: (groupId, memberId) => guardianOpenFor(groupId, memberId, now),
+    };
   }
 
   /**
-   * T-170 r2 #1: a DM from someone who is a member of one group and is being
-   * set up in another answers the open setup question, so it goes to the
-   * group whose name/age question is open. Several open ⇒ the latest setup DM
-   * (then the group id), so the choice is deterministic.
+   * The group a DM goes to (T-170 r3, `onboarding/route.ts`), with onboarding
+   * on; without it, the group with a current trip, then the first. A held
+   * "which chat?" answer naming one group replays the held text there.
    */
-  function openSetupGroup(candidates: readonly Group[], sender: string): Group | undefined {
-    let best: { readonly g: Group; readonly at: number } | undefined;
-    for (const g of candidates) {
-      const m = stores.group.members.getBySenderId(g.groupId, sender);
-      if (m === undefined || !isOnboardingPending(m)) continue;
-      const s = readSetup(stores, m);
-      if (s === undefined || (s.step !== 'name' && s.step !== 'age')) continue;
-      const at = s.dmAt !== undefined ? parseIso(s.dmAt) : 0;
-      if (best === undefined || at > best.at || (at === best.at && g.groupId > best.g.groupId))
-        best = { g, at };
+  function routeDmEvent(
+    event: InboundEvent,
+    sender: string,
+    now: IsoDateTime,
+  ):
+    | { readonly group: Group; readonly ambiguous?: readonly Group[]; readonly replayText?: string }
+    | undefined {
+    if (!onboardingOn) {
+      const candidates = stores.group.groups
+        .list()
+        .filter((g) => stores.group.members.getBySenderId(g.groupId, sender) !== undefined);
+      const group =
+        candidates.find((g) => stores.group.trips.current(g.groupId, now) !== undefined) ??
+        candidates[0];
+      return group === undefined ? undefined : { group };
     }
-    return best?.g;
+    const held = whichAsks.get(sender);
+    if (
+      held !== undefined &&
+      event.type === 'message' &&
+      parseIso(now) - parseIso(held.at) <= WHICH_WINDOW_MS
+    ) {
+      const groups = held.groupIds
+        .map((id) => stores.group.groups.get(id))
+        .filter((g): g is Group => g !== undefined);
+      const picked = pickNamedGroup(stripInvisible(event.text), groups, groupWords);
+      if (picked !== undefined) return { group: picked, replayText: held.text };
+    }
+    const text =
+      event.type === 'message'
+        ? stripInvisible(event.text)
+        : event.type === 'reaction' && !event.removed
+          ? ((): string | undefined => {
+              const intent = reactionIntent(event.reaction);
+              return intent === 'approve' ? 'yes' : intent === 'decline' ? 'no' : undefined;
+            })()
+          : undefined;
+    const target =
+      event.type === 'message'
+        ? event.replyToMessageId
+        : event.type === 'reaction'
+          ? event.targetMessageId
+          : event.type === 'button_tap'
+            ? event.cardMessageId
+            : undefined;
+    const route = routeDm(dmRouteDeps(now), {
+      sender,
+      ...(text !== undefined ? { text } : {}),
+      ...(target !== undefined ? { targetMessageId: target } : {}),
+    });
+    if (route === undefined) return undefined;
+    return route.kind === 'group'
+      ? { group: route.group }
+      : { group: route.groups[0]!, ambiguous: route.groups };
   }
 
   function resolve(event: InboundEvent): Resolved | undefined {
@@ -1208,16 +1372,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const sender = 'sender' in event ? event.sender : event.participant.handle;
     const displayName = 'participant' in event ? event.participant.displayName : undefined;
     let group: Group | undefined;
+    let routed: ReturnType<typeof routeDmEvent>;
     if (event.lane === 'group') {
       group = stores.group.groups.getByConversation(event.conversationId);
     } else {
-      const candidates = stores.group.groups
-        .list()
-        .filter((g) => stores.group.members.getBySenderId(g.groupId, sender) !== undefined);
-      group =
-        (onboardingOn ? openSetupGroup(candidates, sender) : undefined) ??
-        candidates.find((g) => stores.group.trips.current(g.groupId, now) !== undefined) ??
-        candidates[0];
+      routed = routeDmEvent(event, sender, now);
+      group = routed?.group;
     }
     if (group === undefined) return undefined;
     const members = stores.group.members.listByGroup(group.groupId);
@@ -1230,6 +1390,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       me: memberOf(identity),
       lane: event.lane,
       now,
+      ...(routed?.ambiguous !== undefined ? { ambiguous: routed.ambiguous } : {}),
+      ...(routed?.replayText !== undefined ? { replayText: routed.replayText } : {}),
     };
   }
 
@@ -1282,7 +1444,71 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
   }
 
+  /**
+   * T-170 r3: a batch carrying the lead's guardian DM (`guardianDmMessages`).
+   * The DM goes first and at most once per minor per trip; the group's "i sent
+   * <lead> one question first" stays only when it went out (now or before),
+   * else the neutral "one share still needs sorting" (held by `dmHold`, an
+   * opt-out, a channel error). Undefined: no guardian DM in the batch.
+   */
+  async function sendGuardianBatch(
+    r: Resolved,
+    drafts: readonly Outbound[],
+    optionsFor?: TurnSendContext['optionsFor'],
+  ): Promise<readonly Outbound[] | undefined> {
+    const idx = drafts.findIndex((d) => !isReaction(d) && guardianDmOf(d) !== undefined);
+    if (idx < 0) return undefined;
+    const dm = drafts[idx] as OutboundMessage;
+    const meta = guardianDmOf(dm)!;
+    const rest = drafts.filter((_, i) => i !== idx);
+    const nameOf = (id: MemberId): string => stores.group.members.get(id)?.displayName ?? 'a lead';
+    const askedLine = guardianDmSentText(nameOf(meta.lead));
+    const tripId = r.trip?.tripId;
+    const prior =
+      tripId === undefined ? [] : meta.minors.map((id) => guardianAsked.get(`${tripId}:${id}`));
+    let out: readonly Outbound[] = [];
+    let line: string;
+    const earlier = prior.find((p) => p !== undefined);
+    if (tripId !== undefined && prior.length > 0 && prior.every((p) => p !== undefined)) {
+      // Asked already this trip: no second DM.
+      line = guardianDmSentText(nameOf(earlier!.lead));
+    } else if (deps.dmHold?.(meta.lead) === true) {
+      // Opted out: no DM lane, so nothing is tried (and no "couldn't go out" count line).
+      line = GUARDIAN_PRIVATE_NO_LEAD_TEXT;
+    } else {
+      out = await sendPlain(r, [dm]);
+      if (wentOut(out, dm.id)) {
+        line = askedLine;
+        if (tripId !== undefined)
+          for (const id of meta.minors)
+            if (guardianAsked.get(`${tripId}:${id}`) === undefined)
+              guardianAsked.set(`${tripId}:${id}`, {
+                groupId: r.group.groupId,
+                tripId,
+                lead: meta.lead,
+                at: r.now,
+              });
+      } else {
+        line = GUARDIAN_PRIVATE_NO_LEAD_TEXT;
+      }
+    }
+    const fixed = rest.map((d) =>
+      !isReaction(d) && d.to.kind === 'group' && d.text.includes(askedLine)
+        ? { ...d, text: d.text.replace(askedLine, line) }
+        : d,
+    );
+    return [...out, ...(await sendPlain(r, fixed, optionsFor))];
+  }
+
   async function send(
+    r: Resolved,
+    drafts: readonly Outbound[],
+    optionsFor?: TurnSendContext['optionsFor'],
+  ): Promise<readonly Outbound[]> {
+    return (await sendGuardianBatch(r, drafts, optionsFor)) ?? sendPlain(r, drafts, optionsFor);
+  }
+
+  async function sendPlain(
     r: Resolved,
     drafts: readonly Outbound[],
     optionsFor?: TurnSendContext['optionsFor'],
@@ -1861,7 +2087,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       { recentMessages: recent.get(key) ?? [], recentMessageLimit: recentLimit },
     );
     // T-230: what the people going like, blended and naming nobody (SAFETY §2.3).
-    const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now);
+    const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now, r.lane);
     const ctx = blendIsEmpty(tastes)
       ? built
       : withExtra(built, 'group_tastes', blendForModel(tastes));
@@ -1985,6 +2211,74 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         ? createBookingRequestResponder()
         : undefined;
 
+    // ---------- T-233 (D-062): live web search ----------
+    // A group-lane suggestion or current-info ask, live, switch on, under the
+    // day's cap: the request offers the server web search tool and ONLY the
+    // read-only client tools (checked again before each tool runs below and
+    // in the live client). Otherwise `ask` is exactly the call it always was.
+    const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
+    const webCtx = {
+      config: webCfg,
+      modelMode: model.mode,
+      stores,
+      groupId: r.group.groupId,
+      trip: r.trip,
+      now: r.now,
+    };
+    const webTurn =
+      webCfg.enabled &&
+      model.mode === 'live' &&
+      r.lane === 'group' &&
+      reason !== 'reply_window' &&
+      bookingReader === undefined &&
+      webSearchAskKind(text) !== undefined &&
+      suggestionModelOptions(webCtx) !== undefined;
+    let webUsed = 0;
+    let webDone: AfterWebSearch | undefined;
+    let webFailed = false;
+    let webFinished = false;
+    const webAfter = (res: CompletionResponse): void => {
+      if (res.webSearch === undefined) return;
+      webUsed += res.webSearch.requests;
+      webDone = afterWebSearch(
+        {
+          config: webCfg,
+          stores,
+          groupId: r.group.groupId,
+          trip: r.trip,
+          now: r.now,
+          members: r.members,
+          maxLines: REPLY_MAX_LINES,
+          maxChars: REPLY_MAX_CHARS,
+        },
+        res,
+      );
+      for (const ev of webDone.events) deps.onWebSearchEvent?.(ev);
+    };
+    const ask = async (base: CompletionRequest): Promise<CompletionResponse> => {
+      if (!webTurn) return bookingReader?.complete?.(base) ?? (await model.complete(base));
+      const ws = suggestionModelOptions({ ...webCtx, usedThisTurn: webUsed });
+      const readOnly = { ...base, tools: readOnlyToolSpecs(base.tools) };
+      try {
+        const res = await model.complete(ws !== undefined ? webSearchRequest(base, ws) : readOnly);
+        webAfter(res);
+        return res;
+      } catch (e) {
+        // The spend guard's stop is never papered over.
+        if (e instanceof TravError && e.code === 'budget_exhausted') throw e;
+        // Search unavailable, rate-limited or refused: answer from what the
+        // model knows, said as much, never a failed turn.
+        webFailed = true;
+        deps.onWebSearchEvent?.({
+          type: 'websearch.degraded',
+          groupId: r.group.groupId,
+          reason: 'request_failed',
+        });
+        return model.complete(readOnly);
+      }
+    };
+    // ---------- end T-233 ----------
+
     for (let round = 0; round < maxRounds && terminal === undefined; round += 1) {
       const req = {
         model: 'main' as const,
@@ -1993,16 +2287,26 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         messages: [...messages],
         tools: toolSpecs,
       };
-      const res = bookingReader?.complete?.(req) ?? (await model.complete(req));
+      const res = await ask(req);
       sources.push(res.source);
       if (res.toolCalls.length === 0) {
         modelText = res.text;
+        // T-233: this response's own finished reply (`webAfter` just ran on it).
+        if (res.webSearch !== undefined && webDone !== undefined) {
+          modelText = webDone.text;
+          webFinished = true;
+        }
         break;
       }
       const assistant: ContentBlock[] = [];
-      if (res.text.trim().length > 0) assistant.push({ type: 'text', text: res.text });
-      for (const call of res.toolCalls)
-        assistant.push({ type: 'tool_use', id: call.id, name: call.name, input: call.input });
+      if (res.providerContent !== undefined) {
+        // T-233: the search results stay in the conversation, verbatim.
+        assistant.push({ type: 'provider_content', blocks: res.providerContent });
+      } else {
+        if (res.text.trim().length > 0) assistant.push({ type: 'text', text: res.text });
+        for (const call of res.toolCalls)
+          assistant.push({ type: 'tool_use', id: call.id, name: call.name, input: call.input });
+      }
       messages.push({ role: 'assistant', content: assistant });
 
       const toolResults: ContentBlock[] = [];
@@ -2010,6 +2314,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         toolCalls.push(call.name);
         let value: unknown;
         try {
+          // T-233: web results never drive a write, a booking or a DM.
+          if (webTurn && !WEB_SEARCH_READ_ONLY_TOOLS.has(call.name)) {
+            throw new TravError(
+              'not_authorized',
+              `tool "${call.name}" is not available on a web search turn`,
+            );
+          }
           dmWordingCheck(r, call.name, call.input);
           value = await tools.run(call.name, call.input, toolCtx);
           notePublicInventory(r, call.name, value);
@@ -2055,6 +2366,46 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         },
         input: first.input,
       };
+    }
+
+    // T-233: a web-search turn always ends in a reply. Nothing said (the
+    // turn paused out, or the model went quiet): one answer from what the
+    // model knows. A failed search says so in a few words; every reply has
+    // its links cleaned (VOICE §3.8).
+    if (webTurn && terminal === undefined) {
+      if (modelText.trim().length === 0 && results.length === 0) {
+        const res = await model.complete({
+          model: 'main',
+          systemPromptId: prompt.systemPromptId,
+          system,
+          messages: messages.slice(0, 1),
+          tools: readOnlyToolSpecs(toolSpecs),
+        });
+        sources.push(res.source);
+        modelText = res.toolCalls.length === 0 ? res.text : '';
+        webFailed = true;
+        webFinished = false;
+        deps.onWebSearchEvent?.({
+          type: 'websearch.degraded',
+          groupId: r.group.groupId,
+          reason: 'no_answer',
+        });
+      }
+      if (webFailed || !webFinished) {
+        modelText = finishWebSearchReply(
+          modelText,
+          {
+            requests: 0,
+            queries: [],
+            results: [],
+            citations: [],
+            errors: webFailed ? ['request_failed'] : [],
+            continuations: 0,
+            pausedOut: false,
+          },
+          { maxLines: REPLY_MAX_LINES, maxChars: REPLY_MAX_CHARS },
+        ).text;
+      }
     }
 
     // VOICE §2: a reply-window turn is Trav guessing that a short message
@@ -2509,8 +2860,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   async function handleMessage(r: Resolved, event: InboundMessage): Promise<TurnResult> {
     const me = r.me;
+    // T-229 r2 (D-065): the late photos of a message whose words were already
+    // handled. Only a member's receipt photo is read (step 4a); everything
+    // else about it stays silent, so nothing is answered twice.
+    const followUp = event.attachmentFollowUp === true;
+    if (followUp && (me === null || !canRequest(r.identity))) {
+      return silent('attachment_follow_up:not_a_member');
+    }
     const groupKey = laneKey(r.group.groupId, 'group', null);
-    const rawText = stripInvisible(event.text);
+    const rawText = followUp ? '' : stripInvisible(event.text);
     // T-213: a member's words in their private thread are DM-only; anything
     // said in the group thread is public from now on.
     if (r.lane === 'dm' && me !== null) laneText.notePrivate(r.group.groupId, me.memberId, rawText);
@@ -2570,8 +2928,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // change (T-017, `settings/flow.ts`): a reply to that question, or a bare
     // answer while it is still Trav's latest question in this lane, inside the
     // reply window, with no proposal requested since. Anything else is not it.
-    if (me !== null && canRequest(r.identity) && (intent === 'approve' || intent === 'decline')) {
-      const q = settings.pendingQuestion(r.group.groupId, me.memberId);
+    // T-226 r2: "fold it in" / "settle first" answer the fold question too.
+    const pendingSettings =
+      me !== null ? settings.pendingQuestion(r.group.groupId, me.memberId) : undefined;
+    const settingsIntent =
+      pendingSettings?.fold === true ? (foldAnswerIntent(rawText) ?? intent) : intent;
+    if (
+      me !== null &&
+      canRequest(r.identity) &&
+      (settingsIntent === 'approve' || settingsIntent === 'decline')
+    ) {
+      const q = pendingSettings;
       const bare =
         q !== undefined &&
         event.replyToMessageId === undefined &&
@@ -2585,12 +2952,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // debounce-merged burst ("do" + "it", "yes" + "please") or a forwarded
         // "yes" is words nobody typed as this answer: never a confirmation.
         // The question stays open; a decline still passes (it changes nothing).
-        if (intent === 'approve' && (isMergedBurst(event) || event.forwarded === true)) {
+        if (settingsIntent === 'approve' && (isMergedBurst(event) || event.forwarded === true)) {
           recordInbound();
           const sent = await send(r, [message(r, MERGED_CONFIRM_TEXT)]);
           return turnOf(r, sent, 'settings:confirm:merged', before);
         }
-        const out = settings.answer(settingsCtx(r, me, event), intent);
+        const out = settings.answer(settingsCtx(r, me, event), settingsIntent);
         if (out !== undefined) {
           recordInbound();
           return settingsTurn(r, out, before);
@@ -3102,6 +3469,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         return receiptTurn(r, res, before);
       }
     }
+    if (followUp) return silent('attachment_follow_up:not_a_receipt');
 
     // 4b. roll call / roster override ("who's in tonight?", "Henry's sick",
     // "count me in") addressed to Trav: deterministic, never the model, and
@@ -3393,7 +3761,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // the blend, so the line is the blend itself (live: the model's turn).
         // Never one person's private answers listed back to a group (`soleSource`).
         if (model.mode === 'offline') {
-          const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now);
+          const tastes = prefs.blendOf(r.group, goingNow({ stores, ...r, me }), r.now, r.lane);
           if (
             !soleSource(tastes) &&
             !blendIsEmpty(tastes) &&
@@ -4234,6 +4602,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     messageId: string | undefined,
     /** Audit ids before the turn: "no charge went through" is said only when no `booking.completed` landed since. */
     auditBefore: ReadonlySet<string> | undefined,
+    /** A scheduler job, not someone's ask (T-228 r2). */
+    scheduled = false,
   ): Promise<TurnResult> {
     const code = e instanceof TravError ? e.code : 'failed';
     if (r === undefined) return silent(`error:${code}`);
@@ -4265,9 +4635,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
     // T-228: an exhausted live budget says so once per lane, then stays quiet
     // (retrying in a minute would not help). A purchase that landed is still reported.
+    // r2: a scheduled job never says it (the line is for the next ask), and a
+    // DM's notice is keyed by its sender, so a guest's DM never spends the group's.
     const budgetOut = code === 'budget_exhausted' && !bought;
-    const laneKey = `${r.group.groupId}:${r.lane === 'dm' && r.me !== null ? r.me.memberId : 'group'}`;
-    if (budgetOut && budgetNoticeSent.has(laneKey)) {
+    const laneKey = `${r.group.groupId}:${
+      r.lane !== 'dm'
+        ? 'group'
+        : r.identity.kind === 'member'
+          ? `dm:${r.identity.member.memberId}`
+          : `dm:${r.identity.senderId}`
+    }`;
+    // A DM from someone with no DM lane (a guest, a member who left) would be
+    // answered in the group (`targetFor`): never post their failure there.
+    const dmWithoutLane = r.lane === 'dm' && r.me === null;
+    if ((budgetOut && (scheduled || budgetNoticeSent.has(laneKey))) || dmWithoutLane) {
       return { ...silent(`error:${code}`), auditEventIds };
     }
     const sent = await send(r, [
@@ -4476,6 +4857,54 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     return turnOf(asMember, [...sent, ...notice], answer.note, before);
   }
 
+  /**
+   * T-170 r3: the lead's DM answer to the guardian question (`guardianAsk`):
+   * a short reply naming one adult member ("me", "Chase") sets each minor's
+   * `guardianMemberId`, confirmed in one DM line; settle-up then goes ahead.
+   * Undefined: no open question for this lead here, or not plainly an answer.
+   */
+  async function guardianAnswerTurn(
+    r: Resolved,
+    me: Member,
+    text: string,
+  ): Promise<TurnResult | undefined> {
+    if (r.lane !== 'dm') return undefined;
+    const minors = guardianOpenFor(r.group.groupId, me.memberId, r.now);
+    if (minors.length === 0) return undefined;
+    const answer = parseGuardianAnswer(text, me, r.members, minors, r.now);
+    if (answer === undefined) return undefined;
+    const before = snapshotAudit(r.group.groupId);
+    if (answer.kind === 'not_adult')
+      return turnOf(
+        r,
+        await send(r, [message(r, GUARDIAN_NOT_ADULT_TEXT)]),
+        'guardian:not_adult',
+        before,
+      );
+    const g = answer.guardian;
+    const names: string[] = [];
+    for (const id of minors) {
+      const minor = stores.group.members.get(id);
+      if (minor === undefined) continue;
+      stores.group.members.upsert({ ...minor, guardianMemberId: g.memberId });
+      names.push(minor.displayName);
+      // Owner-only, like the DM it came from: ids, never an age or a name.
+      audit(r, {
+        type: 'settings.changed',
+        actor: { kind: 'member', id: me.memberId },
+        visibility: 'owner',
+        ownerId: me.memberId,
+        payload: { setting: 'guardianMemberId', memberId: id, after: g.memberId },
+      });
+    }
+    const line = guardianSetText(names, g.memberId === me.memberId ? null : g.displayName);
+    return turnOf(r, await send(r, [message(r, line)]), 'guardian:set', before);
+  }
+
+  /** T-170 r3: open "call you Tmrw?" questions, per member, for 10 minutes. In memory. */
+  const renameAsks = new Map<MemberId, { readonly name: string; readonly at: IsoDateTime }>();
+  const RENAME_CONFIRM_MS = 10 * 60_000;
+
   /** "my name is Sammy" in a member's DM (onboarding on): a new label, same member. */
   async function renameTurn(
     r: Resolved,
@@ -4483,9 +4912,32 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     text: string,
   ): Promise<TurnResult | undefined> {
     if (!onboardingOn || r.lane !== 'dm') return undefined;
-    const name = parseRename(text);
+    // T-170 r3: the answer to "call you Tmrw? yes or no".
+    const asked = renameAsks.get(me.memberId);
+    renameAsks.delete(me.memberId);
+    let confirmed: string | undefined;
+    if (asked !== undefined && parseIso(r.now) - parseIso(asked.at) <= RENAME_CONFIRM_MS) {
+      const yn = yesNo(text);
+      if (yn === 'no') {
+        const b = snapshotAudit(r.group.groupId);
+        return turnOf(
+          r,
+          await send(r, [message(r, OB.renameKeptText(me.displayName))]),
+          'rename:kept',
+          b,
+        );
+      }
+      if (yn === 'yes') confirmed = asked.name;
+    }
+    const name = confirmed ?? parseRename(text);
     if (name === undefined) return undefined;
     const before = snapshotAudit(r.group.groupId);
+    if (confirmed === undefined && renameNeedsConfirm(text) && name !== me.displayName) {
+      const q = message(r, OB.renameConfirmText(name));
+      const sent = await send(r, [q]);
+      if (wentOut(sent, q.id)) renameAsks.set(me.memberId, { name, at: r.now });
+      return turnOf(r, sent, 'rename:confirm', before);
+    }
     const lower = name.toLocaleLowerCase();
     const taken = r.members.some(
       (m) =>
@@ -4633,6 +5085,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         isMergedBurst(event) || event.forwarded === true,
       )) ??
       (await renameTurn(r, r.me, text)) ??
+      (await guardianAnswerTurn(r, r.me, text)) ??
       (await prefsTurn(r, r.me, event, text));
     return turn === undefined ? { r } : { r, turn };
   }
@@ -4844,16 +5297,35 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
       if (asks.length === 0) return res;
       const before = snapshotAudit(groupId);
-      const sent = await send(
-        r,
-        asks.map((a) => a.message),
-      );
-      for (const a of asks) if (wentOut(sent, a.message.id)) a.commit();
+      let sent: readonly Outbound[] = [];
+      try {
+        sent = await send(
+          r,
+          asks.map((a) => a.message),
+        );
+      } catch {
+        // Counted as a failed try below, like a refused send.
+      }
+      // T-230 r2: a DM that neither went out nor was queued counts as a try;
+      // after two, Trav stops and says so once in the group (naming nobody).
+      let gaveUp = false;
+      for (const a of asks) {
+        if (wentOut(sent, a.message.id)) a.commit();
+        else if (a.failed().gaveUp) gaveUp = true;
+      }
+      const notice = gaveUp ? prefs.unreachableNotice(r.group, clock.now()) : undefined;
+      if (notice !== undefined) {
+        const out = await send(r, [notice.message]);
+        if (wentOut(out, notice.message.id)) notice.commit();
+        sent = [...sent, ...out];
+      }
       return {
         ...res,
         outbound: [...res.outbound, ...sent],
         auditEventIds: [...new Set([...res.auditEventIds, ...auditIdsSince(groupId, before)])],
         silent: res.silent && sent.length === 0,
+        // Shown in the server's `turn` log line (ids-only audit: `preferences.ask_failed`).
+        ...(gaveUp ? { note: `${res.note} +prefs:dm_unreachable` } : {}),
       };
     } catch {
       return res;
@@ -4904,6 +5376,35 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
   }
 
+  /**
+   * T-170 r3: the DM could answer an open question in more than one group.
+   * Trav asks which, in that DM, and holds the text for 10 minutes; a reply
+   * naming one of the groups replays it there (`routeDmEvent`).
+   */
+  async function askWhichGroup(
+    r: Resolved,
+    event: InboundMessage,
+    before: ReadonlySet<string>,
+  ): Promise<TurnResult> {
+    const groups = r.ambiguous ?? [];
+    const row = stores.group.members.getBySenderId(r.group.groupId, event.sender);
+    if (row === undefined) return silent('route:ambiguous');
+    const question: OutboundMessage = {
+      id: ids.next('msg'),
+      groupId: r.group.groupId,
+      to: { kind: 'member', memberId: row.memberId },
+      text: whichGroupText(groups.map((g) => groupWords(g).toLowerCase())),
+    };
+    const sent = await send(r, [question]);
+    if (wentOut(sent, question.id))
+      whichAsks.set(event.sender, {
+        text: stripInvisible(event.text),
+        groupIds: groups.map((g) => g.groupId),
+        at: r.now,
+      });
+    return turnOf(r, sent, 'route:which_group', before);
+  }
+
   async function handleInbound(event: InboundEvent): Promise<TurnResult> {
     if (!remember(dedupeKey(event))) return silent('duplicate');
     let r: Resolved | undefined;
@@ -4912,8 +5413,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       r = resolve(event);
       if (r === undefined) return silent('unknown_conversation');
       before = snapshotAudit(r.group.groupId);
+      // T-170 r3: a DM that could answer open questions in two groups waits for "which chat?".
+      if (r.lane === 'dm' && event.type === 'message') {
+        whichAsks.delete(event.sender);
+        if (r.ambiguous !== undefined) return await askWhichGroup(r, event, before);
+        if (r.replayText !== undefined) event = { ...event, text: r.replayText };
+      }
+      // A bare tapback can't say which: it answers nothing (never an age step's "yes").
+      if (r.lane === 'dm' && r.ambiguous !== undefined) return silent('route:ambiguous');
       // T-170: roster changes, newcomer setup answers, "@trav leave", renames.
-      const pre = await beforeDispatch(r, event);
+      // A message's late photos (T-229 r2) carry no words: none of that applies.
+      const pre =
+        event.type === 'message' && event.attachmentFollowUp === true
+          ? { r }
+          : await beforeDispatch(r, event);
       if (pre.turn !== undefined) return pre.turn;
       r = pre.r;
       return await withPrefsAsks(
@@ -5040,6 +5553,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         e,
         job.jobId,
         before,
+        true,
       );
     }
   }
@@ -5509,6 +6023,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       } else {
         stateRegistry.evictTrip(target.tripId);
       }
+    },
+    removePendingNewcomer(memberId) {
+      const m = stores.group.members.get(memberId);
+      if (m === undefined || !isOnboardingPending(m)) return false;
+      const group = stores.group.groups.get(m.groupId);
+      if (group === undefined) return false;
+      scheduler.cancel(`onboarding_hello:${memberId}`);
+      removePending(obDeps, group, m, clock.now(), 'delete_my_data');
+      forgetMemberState(memberId);
+      return true;
+    },
+    resolveGroupId(event) {
+      if (event.lane === 'group')
+        return stores.group.groups.getByConversation(event.conversationId)?.groupId;
+      const sender = 'sender' in event ? event.sender : event.participant.handle;
+      return routeDmEvent(event, sender, clock.now())?.group.groupId;
     },
     deliverHeld,
   };

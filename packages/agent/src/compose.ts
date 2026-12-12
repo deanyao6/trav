@@ -96,6 +96,8 @@ import { morningAfterJobsFor } from './recaps/morningAfter.js';
 import { wrappedJobFor } from './recaps/wrapped.js';
 import { createV0ToolRegistry } from './tools/index.js';
 import type { ToolRegistry } from './tools/registry.js';
+import { readWebSearchConfig, WEB_SEARCH_OFF } from './websearch/index.js';
+import type { WebSearchConfig, WebSearchEvent } from './websearch/index.js';
 
 export interface TravRuntimeOptions {
   readonly channel: ChannelAdapter;
@@ -175,6 +177,16 @@ export interface TravRuntimeOptions {
    * relay line.
    */
   readonly imports?: 'on' | 'off';
+  /**
+   * T-233 (D-062): live web search on suggestion and current-info asks.
+   * Default: `TRAV_WEB_SEARCH` and friends from `env` (`readWebSearchConfig`;
+   * enabled only with the switch `on` and a live key), and always off under
+   * Vitest unless a test passes a config here. Off whenever the model client
+   * is offline, whatever this says.
+   */
+  readonly webSearch?: WebSearchConfig | 'off';
+  /** T-233: web search events (hosts, pattern names, counts) for the runtime log. */
+  readonly onWebSearchEvent?: (event: WebSearchEvent) => void;
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
   /** Subscribe `agent.handleInbound` to `channel.onEvent` (default false: the caller feeds events). */
@@ -251,6 +263,13 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     options.bookings ?? parseBookingsEnv(rawEnv['TRAV_BOOKINGS']) ?? 'on';
   const off = bookings === 'off';
   const model = options.model ?? createModelClient({ env, clock });
+  // T-233: off in tests unless injected, and off whenever the client is offline.
+  const webSearchConfig: WebSearchConfig =
+    options.webSearch === 'off'
+      ? WEB_SEARCH_OFF
+      : (options.webSearch ??
+        (process.env['VITEST'] !== undefined ? WEB_SEARCH_OFF : readWebSearchConfig(rawEnv, env)));
+  const webSearch = webSearchConfig.enabled && model.mode === 'live' ? webSearchConfig : undefined;
   const mockProviders: ProviderRegistry = {
     tickets:
       options.providers?.tickets ??
@@ -370,6 +389,10 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     ...(options.interpretation !== undefined ? { interpretation: options.interpretation } : {}),
     ...(options.onboarding !== undefined ? { onboarding: options.onboarding } : {}),
     ...(options.dmHold !== undefined ? { dmHold: options.dmHold } : {}),
+    ...(webSearch !== undefined ? { webSearch } : {}),
+    ...(options.onWebSearchEvent !== undefined
+      ? { onWebSearchEvent: options.onWebSearchEvent }
+      : {}),
   };
   const agent = createTravAgent(deps);
 

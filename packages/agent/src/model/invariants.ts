@@ -30,6 +30,11 @@ function blockHasUntrusted(block: ContentBlock): boolean {
       return containsUntrustedTag(JSON.stringify(block.input ?? null));
     case 'image':
       return false;
+    // T-233: the live API's own assistant content on a web-search turn. Web
+    // pages in it are server-side search results, never a document Trav
+    // wrapped; the web-search turn's tools are read-only (`websearch/`).
+    case 'provider_content':
+      return false;
   }
 }
 

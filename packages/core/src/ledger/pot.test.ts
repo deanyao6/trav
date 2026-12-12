@@ -153,7 +153,7 @@ describe('potSummary (T-226)', () => {
     expect(s.budget).toBeUndefined();
   });
 
-  it('"so far" stops at the end of the as-of day: logged or happened by then', () => {
+  it('"so far" is one instant, `now`: the recap and a live ask at the same moment agree', () => {
     const breakfast = exp(5000, DAD, '2026-12-16T08:00:00+00:00');
     // yesterday's taxi, logged this morning
     const backfill = {
@@ -165,20 +165,91 @@ describe('potSummary (T-226)', () => {
       ...exp(6000, DEAN, '2026-12-18T21:00:00+00:00'),
       createdAt: '2026-12-14T15:00:00+00:00',
     };
-    const all = [...expenses, breakfast, backfill, booking];
+    // lunch logged ahead for later today: not happened, not logged by 11:00
+    const later = {
+      ...exp(900, DAD, '2026-12-16T13:00:00+00:00'),
+      createdAt: '2026-12-16T13:05:00+00:00',
+    };
+    const all = [...expenses, breakfast, backfill, booking, later];
+    const now = '2026-12-16T11:00:00+00:00';
     const y = potSummary({
       trip: LISBON,
       expenses: all,
-      now: '2026-12-16T11:00:00+00:00',
+      now,
       asOf: 'yesterday',
       memberOrder: ORDER,
     });
-    expect(y.total).toEqual(money(12983 + 700 + 6000, 'EUR'));
+    const t = potSummary({ trip: LISBON, expenses: all, now, memberOrder: ORDER });
+    expect(y.total).toEqual(money(12983 + 5000 + 700 + 6000, 'EUR'));
+    expect(t.total).toEqual(y.total);
+    expect(t.paidBy).toEqual(y.paidBy);
+    expect(t.byCategory).toEqual(y.byCategory);
+    // only the day the figure is about differs
     expect(y.onDay).toEqual(money(4583 + 700, 'EUR'));
-    expect(y.paidBy.find((p) => p.memberId === DAD)?.amount).toEqual(money(4583, 'EUR'));
-    // as of today, everything logged counts
-    const t = potSummary({ trip: LISBON, expenses: all, now: '2026-12-16T11:00:00+00:00' });
-    expect(t.total).toEqual(money(12983 + 5000 + 700 + 6000, 'EUR'));
+    expect(t.onDay).toEqual(money(5000, 'EUR'));
+  });
+
+  it('review #1: a 00:20 taxi is in "so far", the average and the budget of the 10:00 recap', () => {
+    // trip 04-15 → 04-21 (7 days), €1,500
+    const trip = {
+      ...LISBON,
+      startDate: '2026-04-15',
+      endDate: '2026-04-21',
+      budget: { total: money(150000, 'EUR') },
+    };
+    const lunch = exp(2000, DEAN, '2026-04-15T13:00:00+01:00');
+    const fado = exp(6000, DAD, '2026-04-16T23:40:00+01:00');
+    const taxi = exp(1500, DEAN, '2026-04-17T00:20:00+01:00', { category: 'transport' });
+    const now = '2026-04-17T10:00:00+01:00';
+    const recap = potSummary({
+      trip,
+      expenses: [lunch, fado, taxi],
+      now,
+      asOf: 'yesterday',
+      dayWindow: { from: '2026-04-16T06:00:00+01:00', to: '2026-04-17T06:00:00+01:00' },
+    });
+    const live = potSummary({ trip, expenses: [lunch, fado, taxi], now });
+    expect(recap.total).toEqual(money(9500, 'EUR'));
+    expect(live.total).toEqual(recap.total);
+    expect(recap.budget?.remaining).toEqual(money(140500, 'EUR'));
+    expect(live.budget?.remaining).toEqual(recap.budget?.remaining);
+    // "yesterday" is 06:00 → 06:00: the fado dinner and the taxi
+    expect(recap.onDay).toEqual(money(7500, 'EUR'));
+    // two days have ended (15th, 16th): €95 / 2 = €47.50 → €48 a day
+    expect(recap.daysCounted).toBe(2);
+    expect(recap.dailyAverage).toEqual(money(4800, 'EUR'));
+    // today and the 4 days after it are ahead: €1,405 / 5 = €281
+    expect(recap.daysLeft).toBe(5);
+    expect(recap.budget?.perDayLeft).toEqual(money(28100, 'EUR'));
+    // the live ask at the same moment sees the same days ahead and the same pace
+    expect(live.daysLeft).toBe(5);
+    expect(live.budget?.perDayLeft).toEqual(recap.budget?.perDayLeft);
+    // at 00:10, before the taxi, it isn't in yet
+    const before = potSummary({
+      trip,
+      expenses: [lunch, fado, taxi],
+      now: '2026-04-17T00:10:00+01:00',
+    });
+    expect(before.total).toEqual(money(8000, 'EUR'));
+  });
+
+  it('review #6: per-day figures that round to nothing are left out, never "about €0 a day"', () => {
+    const trip = { ...LISBON, budget: { total: money(10300, 'EUR') } };
+    // €0.40 over 2 days → €0.20 a day → rounds to €0: no average
+    const tiny = potSummary({
+      trip,
+      expenses: [exp(40, DEAN, '2026-12-14T09:00:00+00:00')],
+      now: day2Noon,
+    });
+    expect(tiny.dailyAverage).toBeUndefined();
+    // €2.60 left over 4 days → €0.65 a day → floors to €0: no per-day figure
+    const almost = potSummary({
+      trip,
+      expenses: [exp(10040, DEAN, '2026-12-14T09:00:00+00:00')],
+      now: day2Noon,
+    });
+    expect(almost.budget?.remaining).toEqual(money(260, 'EUR'));
+    expect(almost.budget?.perDayLeft).toBeUndefined();
   });
 
   it('a zero-decimal currency rounds per-day figures to whole yen', () => {
@@ -203,10 +274,10 @@ describe('potSummary (T-226)', () => {
     expect(s.total.amountMinor).toBe(0);
     expect(s.paidBy).toEqual([]);
     expect(s.byCategory).toEqual([]);
-    expect(s.dailyAverage).toEqual(money(0, 'EUR'));
+    expect(s.dailyAverage).toBeUndefined();
   });
 
-  it('budget: remaining, per day left (floor), pace in integers', () => {
+  it('budget: remaining and per day left (floor), in integers', () => {
     const trip = { ...LISBON, budget: { total: money(150000, 'EUR') } };
     const s = potSummary({ trip, expenses, now: day2Noon });
     expect(s.budget).toEqual({
@@ -214,21 +285,15 @@ describe('potSummary (T-226)', () => {
       spent: money(12983, 'EUR'),
       remaining: money(137017, 'EUR'),
       perDayLeft: money(34200, 'EUR'), // €1,370.17 over 4 days = €342.54, floored to whole units
-      onPace: true,
     });
-    // spending exactly at the straight-line pace is on pace; one cent more is not
+    // spending exactly the budget: nothing left, no per-day figure
     const exact = potSummary({
-      trip: { ...LISBON, budget: { total: money(10000, 'EUR') } },
-      expenses: [exp(4000, DEAN, '2026-12-15T09:00:00+00:00')],
+      trip: { ...LISBON, budget: { total: money(12983, 'EUR') } },
+      expenses,
       now: day2Noon,
     });
-    expect(exact.budget?.onPace).toBe(true);
-    const over = potSummary({
-      trip: { ...LISBON, budget: { total: money(10000, 'EUR') } },
-      expenses: [exp(4001, DEAN, '2026-12-15T09:00:00+00:00')],
-      now: day2Noon,
-    });
-    expect(over.budget?.onPace).toBe(false);
+    expect(exact.budget?.remaining).toEqual(money(0, 'EUR'));
+    expect(exact.budget?.perDayLeft).toBeUndefined();
   });
 
   it('over budget: negative remaining, no per-day figure', () => {
@@ -276,7 +341,6 @@ describe('potSummary (T-226)', () => {
     expect(before.daysCounted).toBe(0);
     expect(before.dailyAverage).toBeUndefined();
     expect(before.daysLeft).toBe(5);
-    expect(before.budget?.onPace).toBeUndefined();
     const after = potSummary({ trip: LISBON, expenses, now: '2026-12-20T10:00:00+00:00' });
     expect(after.daysCounted).toBe(5);
     expect(after.daysLeft).toBe(0);

@@ -37,11 +37,14 @@ import {
   UNTRUSTED_SYSTEM_SENTENCE,
   wrapUntrusted,
 } from '../untrusted.js';
+import { rosterMembers } from '../roster/index.js';
 import { blendIsEmpty, blendPrefs, soleSource } from './blend.js';
 import type { Blend } from './blend.js';
 import {
   isEmptyRead,
   isTasteItem,
+  nameSet,
+  noPreference,
   PREFS_PROMPT_ID,
   PREFS_SCHEMA,
   prefsFromModelJson,
@@ -55,9 +58,12 @@ import {
   closeAsk,
   getOpenAsk,
   getPrefs,
+  markUnreachableNotice,
   putOpenAsk,
+  recordAskFailure,
   savePrefs,
   setAskEntry,
+  unreachableNoticeSent,
 } from './store.js';
 import * as T from './text.js';
 
@@ -93,7 +99,7 @@ const SET = new RegExp(
 );
 const ACTUALLY = new RegExp(String.raw`^${TRAV}actually[,:]?\s+(.+)$`, 'iu');
 const I_FEEL = new RegExp(
-  String.raw`^${TRAV}((?:i|we)\s+(?:really\s+|also\s+|totally\s+)?(?:hate|love|adore|can't stand|cant stand|don't like|dont like|do not like|dislike|am not into|'m not into|m not into|am into|'m into|m into|am not a fan of|'m not a fan of)\s+.+)$`,
+  String.raw`^${TRAV}((?:i|we)\s+(?:really\s+|also\s+|totally\s+)?(?:hate|love|like|enjoy|adore|can't stand|cant stand|don't like|dont like|do not like|dislike|am not into|'m not into|m not into|am into|'m into|m into|am not a fan of|'m not a fan of)\s+.+)$`,
   'iu',
 );
 const GROUP_BLEND = new RegExp(
@@ -151,6 +157,10 @@ const REQUEST_START =
 const MONEY =
   /[€$£]\s?\d|\d\s?(?:[€$£]|euros?\b|eur\b|dollars?\b|bucks\b|usd\b)|\b(?:paid|spent|owe|owes)\b/u;
 
+/** A request or a number anywhere in a line (a taste said in the group must be only that). */
+const ASKS_FOR_SOMETHING =
+  /\d|\?|\b(?:book|find|get|grab|plan|reserve|split|log|paid|pay|remind|suggest|recommend|cancel|order|can you|could you|would you|please|pls)\b/iu;
+
 // ---------- the flow ----------
 
 export interface PrefsFlowDeps {
@@ -163,6 +173,17 @@ export interface PrefsAskDraft {
   readonly memberId: Member['memberId'];
   readonly message: OutboundMessage;
   /** Record the ask; run only once the DM was delivered. */
+  commit(): void;
+  /**
+   * The DM did not go out (and was not queued): count the try. `gaveUp`
+   * after `ASK_MAX_ATTEMPTS`: never tried again (T-230 r2).
+   */
+  failed(): { readonly attempts: number; readonly gaveUp: boolean };
+}
+
+/** The one group line after a prefs DM was given up on; `commit()` once it went out. */
+export interface PrefsNoticeDraft {
+  readonly message: OutboundMessage;
   commit(): void;
 }
 
@@ -228,7 +249,8 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     input: PrefsTurnInput,
     body: string,
   ): Promise<{ readonly read: PrefsRead; readonly sources: ResponseSource[] }> {
-    const rules = readPrefsRules(body);
+    const names = namesOf(input);
+    const rules = readPrefsRules(body, { names });
     const matches = detectInjection(body);
     if (matches.length > 0) {
       // Owner-only: these are the member's own words (SAFETY §2.4 detection, §2.3 privacy).
@@ -263,11 +285,11 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
         jsonSchema: PREFS_SCHEMA,
         maxTokens: 400,
       });
-      const fromModel = res.source === 'live' ? prefsFromModelJson(res.json) : undefined;
-      return {
-        read: fromModel !== undefined && !isEmptyRead(fromModel) ? fromModel : rules,
-        sources: [res.source],
-      };
+      // A valid live read is the read, empty included: "i don't really care,
+      // just want to spend time with you" is not an answer, and the rules'
+      // guess must not overrule the model saying so (T-230 r2).
+      const fromModel = res.source === 'live' ? prefsFromModelJson(res.json, { names }) : undefined;
+      return { read: fromModel ?? rules, sources: [res.source] };
     } catch {
       // Budget exhausted or the API down: the rules still read it.
       return { read: rules, sources: [] };
@@ -291,8 +313,16 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     sources: readonly ResponseSource[] = [],
   ): PrefsTurnOutcome => ({ drafts: [dm(input.me, text)], note, modelSources: sources });
 
-  /** The open question's answer (DM). Undefined: not an answer, the turn goes on. */
-  async function answer(input: PrefsTurnInput): Promise<PrefsTurnOutcome | undefined> {
+  /**
+   * The open question's answer (DM). Undefined: not an answer, the turn goes
+   * on. `how`: a plain reply; an "i love the beach" line (an implicit edit:
+   * plainly meant as tastes, so a long or numbered one still counts); or
+   * "prefs: ..." (explicit: never a question or a request).
+   */
+  async function answer(
+    input: PrefsTurnInput,
+    how: 'reply' | 'edit' | 'set' = 'reply',
+  ): Promise<PrefsTurnOutcome | undefined> {
     const { me } = input;
     const open = getOpenAsk(stores, me);
     if (open === undefined) return undefined;
@@ -301,7 +331,9 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       return undefined;
     }
     const thenApps = open.thenApps === true;
-    if (isSkip(input.text)) {
+    // "skip", "ok thanks", an emoji, or "i'm easy, whatever you guys want": a skip.
+    const none = isSkip(input.text) ? 'skip' : noPreference(input.text, namesOf(input));
+    if (none !== undefined) {
       closeAsk(stores, me);
       savedAudit(input, 'skipped');
       return thenApps
@@ -311,15 +343,15 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
             thenApps: { savedRead: undefined },
             modelSources: [],
           }
-        : reply(input, T.SKIPPED_TEXT, 'prefs:skipped');
+        : reply(input, none === 'easy' ? T.EASY_TEXT : T.SKIPPED_TEXT, 'prefs:skipped');
     }
-    if (isNotAnAnswer(input.text)) return undefined;
+    if (how !== 'set' && isNotAnAnswer(input.text)) return undefined;
     const body = plain(input.text);
     const { read: r, sources } = await read(input, body);
     if (isEmptyRead(r)) {
       // Something else said in passing ("landing at 9, see you at the hotel"):
       // the turn's, and the question stays open.
-      if (/\d/u.test(body) || body.split(' ').length > 8) return undefined;
+      if (how === 'reply' && (/\d/u.test(body) || body.split(' ').length > 8)) return undefined;
       if (open.status === 'open') {
         putOpenAsk(stores, me, { ...open, status: 'followed_up' });
         return reply(input, T.PREFS_FOLLOW_UP_TEXT, 'prefs:follow_up', sources);
@@ -347,9 +379,25 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       : reply(input, T.savedText(saved.read, true), 'prefs:answered', sources);
   }
 
-  /** Going members' blend (the caller decides who is going). */
-  function blendOf(group: Group, going: readonly Member[], now: IsoDateTime): Blend {
+  /** Trav asked and is waiting, or could not reach them by DM: a taste said now is the answer. */
+  function awaitingAnswer(me: Member): boolean {
+    if (getOpenAsk(stores, me) !== undefined) return true;
+    return askEntry(stores, me.groupId, me.memberId) === 'unreachable';
+  }
+
+  /**
+   * Going members' blend (the caller decides who is going). `lane` sets who
+   * reads the reply: the whole roster in the group (someone out tonight still
+   * reads it), the asker alone in a DM. Default: the group, the stricter one.
+   */
+  function blendOf(
+    group: Group,
+    going: readonly Member[],
+    now: IsoDateTime,
+    lane: 'group' | 'dm' = 'group',
+  ): Blend {
     const all = stores.group.members.listByGroup(group.groupId);
+    const readers = lane === 'dm' ? 1 : Math.max(rosterMembers(all).length, going.length);
     const minorGoing =
       safety.isFamilyMode(group, all, now) ||
       going.some(
@@ -361,7 +409,7 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
         memberId: m.memberId,
         prefs: getPrefs(stores, m.memberId, group.groupId),
       })),
-      { minorGoing },
+      { minorGoing, readers },
     );
   }
 
@@ -403,13 +451,16 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       }
       case 'group_blend': {
         if (!inGroup) return undefined;
-        const b = blendOf(group, input.going(), input.now);
-        // One person's private answers alone would be theirs by subtraction: withheld.
+        const b = blendOf(group, input.going(), input.now, 'group');
+        // One person's private answers would be theirs (alone or by subtraction): withheld.
         const text =
           b.contributors === 0 || blendIsEmpty(b)
             ? T.NOBODY_YET_TEXT
             : soleSource(b)
-              ? T.ONLY_ONE_TEXT
+              ? blendOf(group, rosterMembers(input.members), input.now, 'group')
+                  .privateContributors > 1
+                ? T.ONE_GOING_TEXT
+                : T.ONLY_ONE_TEXT
               : T.groupBlendText(b);
         return {
           drafts: [{ id: ids.next('msg'), groupId: group.groupId, to: { kind: 'group' }, text }],
@@ -421,9 +472,17 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       case 'edit': {
         // SAFETY §2.7 rule 5: an under-18's preferences only from the group thread.
         if (minor && !inGroup) return reply(input, T.MINOR_SAY_IN_GROUP_TEXT, 'prefs:minor_dm');
-        if (cmd.kind === 'edit' && inGroup) return undefined;
+        // A taste said to Trav in the group by someone Trav asked (or could not
+        // reach by DM) is their answer, said publicly (T-230 r2). Any other
+        // "i love X" in the group is the turn's.
+        const groupAnswer = cmd.kind === 'edit' && inGroup && awaitingAnswer(me);
+        if (cmd.kind === 'edit' && inGroup && !groupAnswer) return undefined;
+        // "@trav i love seafood, book us a table at 8" is a request with a taste in it: the turn's.
+        if (groupAnswer && (isNotAnAnswer(cmd.body) || ASKS_FOR_SOMETHING.test(cmd.body)))
+          return undefined;
         const { read: r, sources } = await read(input, cmd.body);
-        if (cmd.kind === 'edit' && !cmd.explicit && !plainlyTaste(r)) return undefined;
+        if (cmd.kind === 'edit' && (!cmd.explicit || groupAnswer) && !plainlyTaste(r))
+          return undefined;
         if (isEmptyRead(r)) {
           if (cmd.kind === 'edit') return undefined;
           return inGroup
@@ -449,7 +508,10 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
           now: input.now,
         });
         closeAsk(stores, me);
-        savedAudit(input, cmd.kind === 'set' ? 'set' : 'edited');
+        if (inGroup && askEntry(stores, group.groupId, me.memberId) === 'queued')
+          // Told Trav in the group before the DM went out: never asked.
+          setAskEntry(stores, group.groupId, me.memberId, 'seeded', input.now);
+        savedAudit(input, groupAnswer ? 'answered' : cmd.kind === 'set' ? 'set' : 'edited');
         // Said in the group: the ack may stay there (it repeats only what they just said).
         if (inGroup)
           return {
@@ -461,7 +523,7 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
                 text: T.savedText(r, false),
               },
             ],
-            note: `prefs:${cmd.kind}`,
+            note: groupAnswer ? 'prefs:answered' : `prefs:${cmd.kind}`,
             modelSources: sources,
           };
         return reply(input, T.savedText(saved.read, false), `prefs:${cmd.kind}`, sources);
@@ -480,6 +542,18 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     async turn(input: PrefsTurnInput): Promise<PrefsTurnOutcome | undefined> {
       if (input.forwarded) return undefined;
       const cmd = parsePrefsCommand(input.text);
+      // With the question open, "i love the beach and good food" or
+      // "prefs: ..." in the DM is the answer, so the answer's follow-on (a
+      // newcomer's apps question, the first-time hint) still comes (T-230 r2).
+      if (
+        input.lane === 'dm' &&
+        (cmd?.kind === 'edit' || cmd?.kind === 'set') &&
+        getOpenAsk(stores, input.me) !== undefined &&
+        !safety.isMinor(input.me, input.now)
+      ) {
+        const out = await answer(input, cmd.kind);
+        if (out !== undefined) return out;
+      }
       if (cmd !== undefined) {
         const out = await command(input, cmd);
         if (out !== undefined) return out;
@@ -492,7 +566,11 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
      * Newcomer setup's last DM (an adult): done plus the question. Records the
      * open question (the apps ask follows the answer) on `commit()`.
      */
-    newcomerAsk(group: Group, member: Member, now: IsoDateTime): PrefsAskDraft | undefined {
+    newcomerAsk(
+      group: Group,
+      member: Member,
+      now: IsoDateTime,
+    ): Omit<PrefsAskDraft, 'failed'> | undefined {
       if (!canBeAsked(group, member, now)) return undefined;
       const message = dm(member, T.newcomerPrefsAskText(member.displayName));
       return {
@@ -539,10 +617,24 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
           setAskEntry(stores, input.group.groupId, m.memberId, 'seeded', input.now);
           continue;
         }
-        const message = dm(m, T.PREFS_ASK_TEXT);
+        const message = dm(m, T.prefsAskText(input.group.name));
         out.push({
           memberId: m.memberId,
           message,
+          failed() {
+            const res = recordAskFailure(stores, input.group.groupId, m.memberId, input.now);
+            // Ids only: who, how many tries, whether Trav stopped (owner-visible).
+            stores.group.audit.append({
+              groupId: input.group.groupId,
+              tripId: input.trip?.tripId ?? null,
+              type: 'preferences.ask_failed',
+              actor: { kind: 'trav', id: 'trav' },
+              visibility: 'owner',
+              ownerId: m.memberId,
+              payload: { memberId: m.memberId, attempts: res.attempts, gaveUp: res.gaveUp },
+            });
+            return res;
+          },
           commit() {
             if (askEntry(stores, input.group.groupId, m.memberId) !== 'queued') return;
             setAskEntry(stores, input.group.groupId, m.memberId, 'asked', input.now);
@@ -562,8 +654,30 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       return out;
     },
 
+    /**
+     * The one group line after a prefs DM was given up on: names nobody, says
+     * how to tell Trav in the group. At most once per group, ever.
+     */
+    unreachableNotice(group: Group, now: IsoDateTime): PrefsNoticeDraft | undefined {
+      if (unreachableNoticeSent(stores, group.groupId)) return undefined;
+      return {
+        message: {
+          id: ids.next('msg'),
+          groupId: group.groupId,
+          to: { kind: 'group' },
+          text: T.DM_UNREACHABLE_TEXT,
+        },
+        commit: () => markUnreachableNotice(stores, group.groupId, now),
+      };
+    },
+
     blendOf,
   };
+}
+
+/** First names in the group (and "trav"): never read as a taste. */
+function namesOf(input: { readonly members: readonly Member[] }): ReadonlySet<string> {
+  return nameSet(input.members.map((m) => m.displayName));
 }
 
 /** A bare "i love X" edit counts only when every item is plainly a trip taste. */

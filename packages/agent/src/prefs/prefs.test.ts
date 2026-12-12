@@ -17,6 +17,8 @@ import { askEntry, getOpenAsk, getPrefs, queuePrefsAsk } from './store.js';
 import type { CompletionRequest, CompletionResponse, ModelClient } from '../model/client.js';
 
 const G = BARCELONA.groupId;
+/** The provisioned ask, naming the seeded group ("barcelona 🇪🇸" → "barcelona"). */
+const ASK = PT.prefsAskText('barcelona 🇪🇸');
 const H: Record<string, string> = Object.fromEntries(
   BARCELONA.members.map((m) => [m.memberId, m.handle]),
 );
@@ -77,8 +79,8 @@ describe('T-230 the one question to provisioned members', () => {
     expect(msgs(chat)).toEqual([]);
 
     const hi = await h.say(H['mem_dean']!, '@trav hi');
-    expect(dmsTo(hi, 'mem_dean')).toEqual([PT.PREFS_ASK_TEXT]);
-    expect(dmsTo(hi, 'mem_chase')).toEqual([PT.PREFS_ASK_TEXT]);
+    expect(dmsTo(hi, 'mem_dean')).toEqual([ASK]);
+    expect(dmsTo(hi, 'mem_chase')).toEqual([ASK]);
     // Nobody else (seeded demo members are never queued), and nothing about it in the group.
     expect(dmsTo(hi, 'mem_henry')).toEqual([]);
     expect(groupLines(hi).join('\n')).not.toContain('like on a trip');
@@ -87,8 +89,8 @@ describe('T-230 the one question to provisioned members', () => {
     await h.say(H['mem_chase']!, '@trav hi');
     await h.say(H['mem_dean']!, '@trav hey again');
     await h.dm(H['mem_chase']!, 'what time is dinner?');
-    expect(travDms(h, H['mem_dean']!).filter((t) => t === PT.PREFS_ASK_TEXT)).toHaveLength(1);
-    expect(travDms(h, H['mem_chase']!).filter((t) => t === PT.PREFS_ASK_TEXT)).toHaveLength(1);
+    expect(travDms(h, H['mem_dean']!).filter((t) => t === ASK)).toHaveLength(1);
+    expect(travDms(h, H['mem_chase']!).filter((t) => t === ASK)).toHaveLength(1);
     const asked = h.audit().filter((e) => e.type === 'preferences.asked');
     expect(asked.map((e) => [e.visibility, e.ownerId])).toEqual([
       ['owner', 'mem_dean'],
@@ -100,7 +102,7 @@ describe('T-230 the one question to provisioned members', () => {
     const h = prefsHarness();
     provision(h, ['mem_piotr', 'mem_arjun']);
     const t = await h.say(H['mem_piotr']!, 'so hyped for this');
-    expect(dmsTo(t, 'mem_piotr')).toEqual([PT.PREFS_ASK_TEXT]);
+    expect(dmsTo(t, 'mem_piotr')).toEqual([ASK]);
     expect(dmsTo(t, 'mem_arjun')).toEqual([]);
   });
 

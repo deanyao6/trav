@@ -186,6 +186,27 @@ export const RECEIPT_FORMAT_TEXT =
   "couldn't open that photo, it's a format i can't read. send a screenshot of it or just tell me the total and who's in";
 export const RECEIPT_TOO_BIG_TEXT =
   "couldn't open that photo, it's too big for me. send a screenshot of it or just tell me the total and who's in";
+/** T-229 r2: the line never had the photo ready, even after retrying. */
+export const RECEIPT_UNAVAILABLE_TEXT =
+  "your photo didn't come through on my end. send it again or just tell me the total and who's in";
+
+/**
+ * The vision API's per-image limit applies to the base64 payload, which is
+ * 4/3 of the bytes: a file that encodes past it gets the "too big" line
+ * before any model call (T-229 r2), never an API rejection.
+ */
+export const VISION_MAX_IMAGE_BASE64_BYTES = 5 * 1024 * 1024;
+
+/** Length of `bytes` once base64-encoded (padded). */
+export function base64Length(bytes: number): number {
+  return 4 * Math.ceil(bytes / 3);
+}
+
+const CANNOT_OPEN_TEXT = {
+  unsupported_format: RECEIPT_FORMAT_TEXT,
+  too_large: RECEIPT_TOO_BIG_TEXT,
+  unavailable: RECEIPT_UNAVAILABLE_TEXT,
+} as const;
 
 /** `<repo>/.trav/attachments/`: where a live line saves members' photos for the reader. */
 export function defaultAttachmentsDir(): string {
@@ -561,26 +582,26 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         modelSources: [],
       };
     }
+    // Only a photo that is plainly for Trav (receipt words, or nothing but the
+    // photo and "@trav") hears that it couldn't be opened; anything else goes
+    // on to the normal loop.
+    const bare = input.text.replace(/@?\btrav\b[\s,:!?.]*/giu, '').trim().length === 0;
+    const cannotOpenTurn = (why: keyof typeof CANNOT_OPEN_TEXT): ReceiptOutcome | undefined =>
+      !receipty && !bare
+        ? undefined
+        : {
+            drafts: [text(input, { kind: 'member', memberId: me.memberId }, CANNOT_OPEN_TEXT[why])],
+            note: `receipt:unreadable:${why}`,
+            modelSources: [],
+          };
     const cannotOpen = input.attachment.unreadable;
-    if (cannotOpen !== undefined) {
-      // Only a photo that is plainly for Trav: receipt words, or nothing but
-      // the photo (and "@trav"). Anything else goes on to the normal loop.
-      const bare = input.text.replace(/@?\btrav\b[\s,:!?.]*/giu, '').trim().length === 0;
-      if (!receipty && !bare) return undefined;
-      return {
-        drafts: [
-          text(
-            input,
-            { kind: 'member', memberId: me.memberId },
-            cannotOpen === 'too_large' ? RECEIPT_TOO_BIG_TEXT : RECEIPT_FORMAT_TEXT,
-          ),
-        ],
-        note: `receipt:unreadable:${cannotOpen}`,
-        modelSources: [],
-      };
-    }
+    if (cannotOpen !== undefined) return cannotOpenTurn(cannotOpen);
     const image = await readImage(input.attachment);
     if (image === undefined) return receipty ? unreadable('receipt:unreadable:image') : undefined;
+    // Past the vision limit once encoded: the honest line, no model call.
+    if (base64Length(image.bytes.length) > VISION_MAX_IMAGE_BASE64_BYTES) {
+      return cannotOpenTurn('too_large');
+    }
 
     // The same photo again: one receipt, one card.
     const imageKey = `${group.groupId}:${input.lane}:${me.memberId}:${image.sha256}`;

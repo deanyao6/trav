@@ -5,21 +5,39 @@
  * The fixtures in `fixtures/relay/bluebubbles/` were reconstructed from
  * public docs. On the real Mac, Dean runs the recorder instead of Trav (same
  * port, path and `?token=` check): each webhook body the server posts is
- * saved under `.trav/relay-capture/` (gitignored) with the personal parts
- * replaced by same-shape placeholders, so the structure, field names and
- * types are exactly what the server sent:
+ * saved under `.trav/relay-capture/` (gitignored) with the structure, field
+ * names and types the server sent and none of the people in it.
  *
- * - phone numbers → `+1555…` of the same length, emails → `userN@example.com`,
- *   both mapped consistently across a session (the same person is the same
- *   placeholder in every file, so DM-sender checks still line up);
- * - message text, subjects, names and group names → every letter `x`/`X`,
- *   every digit `0`, everything else (spaces, punctuation, U+FFFC, emoji)
- *   kept; the word "trav" is kept so mention detection can be checked;
- * - attachment file names keep only their extension; IP addresses become
- *   documentation addresses.
+ * Redaction is an allowlist (T-229 r2): a value is kept only when its key is
+ * known to be structural. Everything else is masked or reduced to its shape,
+ * so a field nobody anticipated (a newer server's link preview, an edit
+ * history, a Find My address) can't leak:
+ *
+ * - kept as is: the event `type`, `mimeType`, `uti`, `service`,
+ *   `balloonBundleId`, `expressiveSendStyleId`, `associatedMessageType` and
+ *   version strings, each only when it is a plain token; booleans and null;
+ *   numbers, except coordinates and phone-like integers (those become 0);
+ * - guids (`guid`, `chatGuid`, `associatedMessageGuid`, …): kept when they are
+ *   plain tokens, with the address inside a one-to-one chat guid
+ *   (`iMessage;-;+1617…`, `any;-;dad@…`) replaced like any address;
+ * - addresses (`address`, `handle`, the mention attribute, …): phone numbers,
+ *   formatted or not ("+1 (617) 555-0123"), → `+1555…`, emails →
+ *   `userN@example.com`, both mapped consistently across a session (the same
+ *   person is the same placeholder in every file, so DM-sender checks still
+ *   line up); anything else masked;
+ * - attachment file names keep only their extension;
+ * - `payloadData` (link previews), `messageSummaryInfo` (edit history) and
+ *   attachment `metadata`: their shape only, every string `""`, every number
+ *   0, every boolean false;
+ * - every other string: every letter `x`/`X`, every digit `0`, everything
+ *   else (spaces, punctuation, U+FFFC, emoji) kept, and the word "trav" kept
+ *   (whole word only) so mention detection can be checked;
+ * - events other than `new-message`, `updated-message` and the participant
+ *   events: their shape only; Find My and FaceTime events are not recorded.
  *
  * `checkCaptureDir` then runs the real parser over every file and says what
- * each became, or exactly which field failed.
+ * each became, or exactly which field failed. That report is what gets
+ * shared; a capture is never copied into the committed fixtures as it is.
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -37,59 +55,111 @@ import { isObject } from './vendors/shared.js';
 export const RELAY_CAPTURE_DIR = join('.trav', 'relay-capture');
 export const SERVER_INFO_FILE = 'server-info.json';
 
-/** Free text: every letter and digit masked, shape kept. */
-const TEXT_KEYS = new Set([
-  'text',
-  'subject',
-  'string',
-  'groupTitle',
-  'displayName',
-  'firstName',
-  'lastName',
-  'name',
-  'nickname',
-  'computer_id',
-  'computerId',
+/** Events whose bodies the parser reads: recorded with values (under the allowlist). */
+const READ_EVENTS = new Set([
+  'new-message',
+  'updated-message',
+  'participant-added',
+  'participant-removed',
+  'participant-left',
+]);
+/** Events never recorded at all: a location, or who is calling. */
+const NEVER_RECORDED = /findmy|facetime|^ft-/i;
+
+/** Structural tokens, kept when the value is a plain token. */
+const KEEP_KEYS = new Set([
+  'type',
+  'mimeType',
+  'uti',
+  'service',
+  'balloonBundleId',
+  'expressiveSendStyleId',
+  'associatedMessageType',
+]);
+const TOKEN = /^[A-Za-z0-9._:/+-]{0,120}$/;
+/** Version strings (`server_version`, `os_version`), kept when plain. */
+const VERSION_KEY = /version$/i;
+const VERSION = /^[A-Za-z0-9._ ()-]{0,40}$/;
+/** Ids: kept when plain tokens, with any address inside replaced. */
+const GUID_KEYS = new Set([
+  'guid',
+  'originalGuid',
+  'chatGuid',
+  'tempGuid',
+  'associatedMessageGuid',
+  'threadOriginatorGuid',
+  'replyToGuid',
+  'chatIdentifier',
+  'groupId',
 ]);
 /** Who someone is: phone or email placeholders, anything else masked. */
 const ADDRESS_KEYS = new Set([
   'address',
+  'handle',
   'uncanonicalizedId',
   'lastAddressedHandle',
   '__kIMMentionConfirmedMention',
   'detected_icloud',
   'detected_imessage',
-  'handle',
 ]);
 const FILE_NAME_KEYS = new Set(['transferName', 'filePath', 'originalFileName']);
+/** Reduced to their shape wherever they appear. */
+const SHAPE_ONLY_KEYS = new Set(['payloadData', 'messageSummaryInfo', 'metadata']);
+/** Numbers that are never kept (a place). */
+const COORDINATE_KEY =
+  /^(?:lat|latitude|lon|lng|long|longitude|altitude|horizontalAccuracy|verticalAccuracy|coordinates?)$/i;
+/** Numbers that are known not to be a phone number, even when long (times, row ids, sizes). */
+const NUMERIC_KEY =
+  /date|time|rowid|^id$|Id$|bytes|size|width|height|count|index|part|state|type|style|error|status|version|duration/i;
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-const E164 = /\+\d{7,15}(?!\d)/g;
-// Not after a `+`: that is an E.164 number (already replaced), not a bare one.
-const BARE_PHONE = /(?<![\w.:+-])\d{10,11}(?![\w.:-])/g;
-const IPV4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g;
-const KEEP_WORD = /(trav)/iu;
+const EMAIL_ONLY = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+const EMAIL_IN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+/** A phone number inside a token (not the hex tail of a UUID). */
+const PHONE_IN = /(?<![0-9A-Fa-f-])\+?\d{7,15}(?![0-9A-Fa-f])/;
+const CHAT_GUID = /^((?:iMessage|SMS|RCS|any);[-+];)(.*)$/s;
+const GROUP_CHAT_ID = /^chat[0-9A-Za-z]{1,64}$/;
+/** "trav" as a whole word (never inside Travis or travel); split keeps it at odd indices. */
+const KEEP_WORD = /(?<![\p{L}\p{N}_])(trav)(?![\p{L}\p{N}_])/iu;
 
 export interface CaptureRedactor {
-  /** A deep copy of `value` with the personal parts replaced (see the module comment). */
+  /**
+   * A webhook body as it is saved: values under the allowlist for the events
+   * the parser reads, the shape only for any other event, and undefined for an
+   * event that is never recorded (Find My, FaceTime).
+   */
+  redactWebhook(body: unknown): unknown;
+  /** Any other reply (server info) under the same allowlist. */
   redact(value: unknown): unknown;
+}
+
+/** The webhook's event type, if it has one. */
+function typeOf(body: unknown): string | undefined {
+  const t = isObject(body) ? body['type'] : undefined;
+  return typeof t === 'string' ? t : undefined;
+}
+
+/** True for an event `pnpm relay:record` never saves (a location, a caller). */
+export function isNeverRecorded(body: unknown): boolean {
+  const t = typeOf(body);
+  return t !== undefined && NEVER_RECORDED.test(t);
 }
 
 /** One redactor per recording session, so a person maps to one placeholder in every file. */
 export function createCaptureRedactor(): CaptureRedactor {
   const phones = new Map<string, string>();
   const emails = new Map<string, string>();
-  const ips = new Map<string, string>();
 
+  /** `+16175550102`, `6175550102`, `+1 (617) 555-0123` → one placeholder per number. */
   const phone = (raw: string): string => {
-    let out = phones.get(raw);
+    const plus = raw.trim().startsWith('+');
+    const digits = raw.replace(/\D/g, '');
+    const key = `${plus ? '+' : ''}${digits}`;
+    let out = phones.get(key);
     if (out === undefined) {
-      const plus = raw.startsWith('+');
-      const n = raw.length - (plus ? 1 : 0);
+      const n = digits.length;
       const counter = String(phones.size + 1);
-      const digits = `1555${counter.padStart(Math.max(0, n - 4), '0')}`.slice(-n);
-      out = `${plus ? '+' : ''}${digits}`;
-      phones.set(raw, out);
+      out = `${plus ? '+' : ''}${`1555${counter.padStart(Math.max(0, n - 4), '0')}`.slice(-n)}`;
+      phones.set(key, out);
     }
     return out;
   };
@@ -102,29 +172,39 @@ export function createCaptureRedactor(): CaptureRedactor {
     }
     return out;
   };
-  const ip = (raw: string): string => {
-    if (raw === '127.0.0.1') return raw;
-    let out = ips.get(raw);
-    if (out === undefined) {
-      out = `192.0.2.${String((ips.size % 250) + 1)}`;
-      ips.set(raw, out);
-    }
-    return out;
-  };
 
-  /** Emails, phone numbers and IPs inside any string (a DM chat guid holds an address). */
-  const scrub = (s: string): string =>
-    s.replace(EMAIL, email).replace(E164, phone).replace(BARE_PHONE, phone).replace(IPV4, ip);
-
-  /** Letters → x/X, digits → 0; "trav" and everything else kept. */
+  /** Letters → x/X, digits → 0, everything else kept. */
   const maskPlain = (s: string): string =>
     s.replace(/\p{L}/gu, (c) => (c !== c.toLowerCase() ? 'X' : 'x')).replace(/\p{N}/gu, '0');
-  // `split` with a capturing group puts each kept "trav" at an odd index.
   const mask = (s: string): string =>
     s
       .split(KEEP_WORD)
       .map((part, i) => (i % 2 === 1 ? part : maskPlain(part)))
       .join('');
+
+  const isPhoneLike = (s: string): boolean =>
+    /^\+?[\d\s().-]{7,24}$/.test(s.trim()) && /^\d{7,15}$/.test(s.replace(/\D/g, ''));
+
+  const address = (s: string): string => {
+    const t = s.trim();
+    if (EMAIL_ONLY.test(t)) return email(t);
+    if (isPhoneLike(t)) return phone(t);
+    return mask(s);
+  };
+
+  const guidValue = (s: string): string => {
+    const chat = CHAT_GUID.exec(s);
+    if (chat) {
+      const rest = chat[2]!;
+      return `${chat[1]!}${GROUP_CHAT_ID.test(rest) ? rest : address(rest)}`;
+    }
+    if (EMAIL_ONLY.test(s.trim()) || isPhoneLike(s)) return address(s);
+    // A group chat's own id, or a message or attachment guid: a plain token
+    // with no address in it (a UUID's last group is hex, never a phone).
+    if (GROUP_CHAT_ID.test(s)) return s;
+    if (TOKEN.test(s) && !EMAIL_IN.test(s) && !PHONE_IN.test(s)) return s;
+    return mask(s);
+  };
 
   const fileName = (s: string): string => {
     // The extension is kept whole: `.HEIC` vs `.jpeg`, and `.pluginPayloadAttachment` (a link preview).
@@ -132,29 +212,73 @@ export function createCaptureRedactor(): CaptureRedactor {
     return ext !== undefined ? `attachment.${ext}` : 'attachment';
   };
 
-  const address = (s: string): string => {
-    const scrubbed = scrub(s);
-    return scrubbed !== s ? scrubbed : mask(s);
+  /** Key names stay (they are the server's), unless one looks like a person. */
+  const keyName = (k: string): string => (EMAIL_ONLY.test(k) || isPhoneLike(k) ? address(k) : k);
+
+  /** Shape only: same keys and types, no values. */
+  const shapeOf = (value: unknown): unknown => {
+    if (value === null) return null;
+    if (typeof value === 'string') return '';
+    if (typeof value === 'number') return 0;
+    if (typeof value === 'boolean') return false;
+    if (Array.isArray(value)) return value.map(shapeOf);
+    if (isObject(value)) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) out[keyName(k)] = shapeOf(v);
+      return out;
+    }
+    return null;
+  };
+
+  const numberValue = (n: number, key: string | undefined): number => {
+    if (!Number.isFinite(n)) return 0;
+    if (key !== undefined && COORDINATE_KEY.test(key)) return 0;
+    if (key !== undefined && NUMERIC_KEY.test(key)) return n;
+    // A long integer in an unknown field could be a phone number; a precise
+    // fraction could be a coordinate.
+    if (Number.isInteger(n) && Math.abs(n) >= 1_000_000) return 0;
+    if (!Number.isInteger(n) && String(n).replace(/^-?\d+\.?/, '').length >= 4) return 0;
+    return n;
+  };
+
+  const stringValue = (s: string, key: string | undefined): string => {
+    if (key === undefined) return mask(s);
+    if (KEEP_KEYS.has(key)) return TOKEN.test(s) ? s : mask(s);
+    if (VERSION_KEY.test(key)) return VERSION.test(s) ? s : mask(s);
+    if (GUID_KEYS.has(key)) return guidValue(s);
+    if (ADDRESS_KEYS.has(key)) return address(s);
+    if (FILE_NAME_KEYS.has(key)) return fileName(s);
+    return mask(s);
   };
 
   const walk = (value: unknown, key: string | undefined): unknown => {
-    if (typeof value === 'string') {
-      if (key !== undefined && TEXT_KEYS.has(key)) return mask(value);
-      if (key !== undefined && ADDRESS_KEYS.has(key)) return address(value);
-      if (key !== undefined && FILE_NAME_KEYS.has(key)) return fileName(value);
-      if (key !== undefined && /ipv6/i.test(key)) return '2001:db8::1';
-      return scrub(value);
-    }
+    if (key !== undefined && SHAPE_ONLY_KEYS.has(key)) return shapeOf(value);
+    if (typeof value === 'string') return stringValue(value, key);
+    if (typeof value === 'number') return numberValue(value, key);
+    if (typeof value === 'boolean' || value === null) return value;
     if (Array.isArray(value)) return value.map((v) => walk(v, key));
     if (isObject(value)) {
       const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value)) out[k] = walk(v, k);
+      for (const [k, v] of Object.entries(value)) out[keyName(k)] = walk(v, k);
       return out;
     }
-    return value;
+    return null;
   };
 
-  return { redact: (value) => walk(value, undefined) };
+  return {
+    redact: (value) => walk(value, undefined),
+    redactWebhook(body) {
+      if (isNeverRecorded(body)) return undefined;
+      const type = typeOf(body);
+      if (type !== undefined && READ_EVENTS.has(type)) return walk(body, undefined);
+      // Any other event: what it looks like, never what it says.
+      const shaped = shapeOf(body);
+      if (isObject(shaped) && type !== undefined && BLUEBUBBLES_EVENT_TYPE.test(type)) {
+        return { ...shaped, type };
+      }
+      return shaped;
+    },
+  };
 }
 
 /** The event type for a capture file name: a plain token, else `unknown`. */

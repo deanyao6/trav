@@ -46,7 +46,12 @@ export interface RelayState {
   resolveContact(handle: string, memberId: string): RelayContact | undefined;
 }
 
-export function createRelayState(stores: Stores, cap = VENDOR_ID_CAP): RelayState {
+export function createRelayState(
+  stores: Stores,
+  cap = VENDOR_ID_CAP,
+  /** T-231: where a member's DM goes (one of their own listed handles), if not their senderId. */
+  dmAddressOf?: (memberId: string) => string | undefined,
+): RelayState {
   const runtime = stores.group.runtime;
   // Oldest first, so the map stays bounded across restarts too.
   const order: string[] = runtime.list(VENDOR_ID_NAMESPACE, { groupId: null }).map((e) => e.key);
@@ -131,7 +136,11 @@ export function createRelayState(stores: Stores, cap = VENDOR_ID_CAP): RelayStat
       if (member === undefined || member.senderId !== handle) return undefined;
       if (member.leftAt !== undefined) return undefined;
       if (!member.active && !isOnboardingPending(member)) return undefined;
-      return { handle, address: handle, memberId, displayName: member.displayName };
+      // T-231: the alias they last spoke from (the alias directory only ever
+      // returns one of this member's own listed handles), else the senderId.
+      const preferred = dmAddressOf?.(memberId);
+      const address = preferred !== undefined && looksLikeAddress(preferred) ? preferred : handle;
+      return { handle, address, memberId, displayName: member.displayName };
     },
   };
 }

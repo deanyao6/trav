@@ -88,10 +88,11 @@ export interface Attachment {
   /**
    * T-229: set by a channel that fetched the file and could not hand over
    * something the agent can read (an iPhone HEIC the server didn't convert,
-   * or a file over the size cap). `uri` is then not a local file. The agent
-   * says so in one line instead of guessing.
+   * or a file over the size cap), or could not fetch at all after retrying
+   * (`unavailable`: the server never had it ready, T-229 r2). `uri` is then
+   * not a local file. The agent says so in one line instead of guessing (D-065).
    */
-  readonly unreadable?: 'unsupported_format' | 'too_large';
+  readonly unreadable?: 'unsupported_format' | 'too_large' | 'unavailable';
 }
 
 /** A participant as seen by the channel. Mapping handle → MemberId happens in the agent layer via `MemberRepository.getBySenderId`. */
@@ -132,6 +133,14 @@ export interface InboundMessage extends InboundBase {
    * first). A later redelivery of any of them is dropped by the debouncer.
    */
   readonly mergedMessageIds?: readonly MessageId[];
+  /**
+   * T-229 r2 (D-065): the photos of a message already delivered, which the
+   * line only reported later (BlueBubbles `updated-message`). `text` is empty
+   * (its words were handled the first time); `platformMention` says whether
+   * the original was addressed to Trav. The agent reads the photos and stays
+   * silent about anything else, so the message is never answered twice.
+   */
+  readonly attachmentFollowUp?: true;
 }
 
 export interface InboundReaction extends InboundBase {

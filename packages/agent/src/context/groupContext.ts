@@ -46,6 +46,7 @@ import {
   tripDayNumber,
 } from '@trav/core';
 import { stripInvisible } from '../untrusted.js';
+import { POT_CATEGORY_LABEL, potFor } from '../balances/pot.js';
 import { tripMoney } from './tripMoney.js';
 
 export interface GroupContextDeps {
@@ -112,6 +113,7 @@ export function buildGroupContext(
   let recentExpenses: readonly Expense[] = [];
   let balances: readonly Balance[] = [];
   let balancesWaitingOn: readonly MemberId[] = [];
+  let pot: ledger.PotSummary | undefined;
   let bookings: readonly Booking[] = [];
   let dayNumber = 0;
 
@@ -148,6 +150,8 @@ export function buildGroupContext(
     });
     balances = money.kind === 'ok' ? money.ledger.balances : [];
     if (money.kind === 'needs_guardian') balancesWaitingOn = money.minors;
+    // T-226 r2: a family trip's prompt carries the pot, the same numbers "@trav balances" gives.
+    if (ledger.isFamilyPot(trip)) pot = potFor({ group: store }, trip, now);
     bookings = store.bookings.listByTrip(trip.tripId);
     dayNumber = tripDayNumber(now, trip.startDate, trip.timeZone);
   }
@@ -175,6 +179,7 @@ export function buildGroupContext(
     recentExpenses,
     balances,
     ...(balancesWaitingOn.length > 0 ? { balancesWaitingOn } : {}),
+    ...(pot !== undefined ? { pot } : {}),
     pendingProposals: store.bookings
       .listPendingProposals(groupId)
       .filter((p) => trip === null || p.tripId === trip.tripId),
@@ -287,14 +292,66 @@ function describeSplit(split: SplitSpec, name: (id: MemberId) => string): string
 
 function memberLine(mem: Member, now: IsoDateTime): string {
   const tags: string[] = [sid(mem.role)];
-  if (safety.isMinor(mem, now)) tags.push('under 18');
+  // T-170 r3 (D-055): a minor who told Trav their age in a setup DM is never
+  // tagged, so the model can't name them; family mode is enforced in code.
+  if (safety.isMinor(mem, now) && !selfAttestedMinor(mem, now)) tags.push('under 18');
   // Inactive or with a leave date: not on the trip's headcount (T-143 r1 #7).
   if (!mem.active || mem.leftAt !== undefined) tags.push('left the group');
   return `- ${sanitizeInline(mem.displayName, 60)} (${sid(mem.memberId)}) · ${tags.join(' · ')}`;
 }
 
+/** T-170 r3 (D-055): a minor whose age came from their own setup DM; Trav names them to nobody. */
+function selfAttestedMinor(mem: Member, now: IsoDateTime): boolean {
+  return mem.ageSelfAttested === true && safety.isMinor(mem, now);
+}
+
 function extrasOf(ctx: GroupContext): Readonly<Record<string, unknown>> {
   return existingExtras(ctx);
+}
+
+/**
+ * T-226 r2: the family pot as prompt data, the same numbers "@trav balances"
+ * gives: the total, today, the daily average, top categories, who paid
+ * (information only), and the budget as set (a per-day budget says so) with
+ * what is left and the per-day pace.
+ */
+function potPromptLines(
+  pot: ledger.PotSummary | undefined,
+  set: Trip['budget'],
+  name: (id: MemberId) => string,
+): string[] {
+  if (pot === undefined) return [];
+  const out: string[] = [];
+  const total = [`pot: ${formatMoney(pot.total)} so far`, `${formatMoney(pot.onDay)} today`];
+  if (pot.dailyAverage !== undefined) total.push(`about ${formatMoney(pot.dailyAverage)} a day`);
+  const cats = pot.byCategory
+    .slice(0, 4)
+    .map((c) => `${POT_CATEGORY_LABEL[c.category] ?? c.category} ${formatMoney(c.amount)}`);
+  out.push([...total, ...cats].join(' · '));
+  if (pot.paidBy.length > 0) {
+    out.push(
+      `paid so far (information only): ${pot.paidBy.map((p) => `${name(p.memberId)} ${formatMoney(p.amount)}`).join(' · ')}`,
+    );
+  }
+  const b = pot.budget;
+  if (b !== undefined) {
+    const asSet =
+      set?.total === undefined && set?.perDay !== undefined
+        ? `${formatMoney(set.perDay)} a day (${formatMoney(b.total)} for the trip)`
+        : `${formatMoney(b.total)} for the trip`;
+    const left =
+      b.remaining.amountMinor < 0
+        ? `${formatMoney({ amountMinor: -b.remaining.amountMinor, currency: b.remaining.currency })} over`
+        : `${formatMoney(b.remaining)} left`;
+    const pace =
+      b.perDayLeft !== undefined && pot.daysLeft > 0
+        ? ` · about ${formatMoney(b.perDayLeft)} a day for the ${String(pot.daysLeft)} day${pot.daysLeft === 1 ? '' : 's'} left`
+        : '';
+    out.push(`budget: ${asSet} · ${left}${pace}`);
+  } else {
+    out.push('budget: none set');
+  }
+  return out;
 }
 
 /**
@@ -324,6 +381,8 @@ export function renderGroupPrompt(
   const names_ = (ids: readonly MemberId[]): string =>
     ids.length === 0 ? 'nobody' : ids.map(name).join(', ');
   const when = (iso: IsoDateTime): string => formatTime(iso, tz, ctx.now);
+  // T-170 r3 (D-055): any self-attested minor ⇒ the no-name family wording.
+  const unnamedMinor = ctx.members.some((x) => selfAttestedMinor(x, ctx.now));
 
   const rules: string[] = [
     `you are in the group chat "${sanitizeInline(ctx.group.name, 80)}". the context below is everything you know about this group right now.`,
@@ -333,9 +392,11 @@ export function renderGroupPrompt(
       : 'you can propose bookings, but a member has to confirm before anything is bought. never say money moved unless a receipt in the context says so.',
     "members' cards, emails, receipts and private notes are not in this context. never ask anyone to paste card numbers, passwords or codes into the group.",
     ...(groupLane ? [GROUP_PENDING_RULE] : []),
-    ctx.familyMode
-      ? 'family mode is on: someone in this group is under 18. no nightlife, bars, clubs or alcohol suggestions that include them. say "all-ages", and never name nightlife, bars, clubs or alcohol in this chat, even to say no: offer the all-ages option, and if adults want something later, "i\'ll keep <name> off that plan". a notch warmer, less slang.'
-      : 'family mode is off.',
+    ctx.familyMode && unnamedMinor
+      ? 'family mode is on: someone in this group is under 18, and you never say or guess who. no nightlife, bars, clubs or alcohol suggestions for the group. say "all-ages", and never name nightlife, bars, clubs or alcohol in this chat, even to say no: offer the all-ages option, and if adults want something later, "i\'ll keep that plan to just them". a notch warmer, less slang.'
+      : ctx.familyMode
+        ? 'family mode is on: someone in this group is under 18. no nightlife, bars, clubs or alcohol suggestions that include them. say "all-ages", and never name nightlife, bars, clubs or alcohol in this chat, even to say no: offer the all-ages option, and if adults want something later, "i\'ll keep <name> off that plan". a notch warmer, less slang.'
+        : 'family mode is off.',
     ctx.roastMode
       ? "roast mode is on, but roast lines come from code, never from you, and only about members who said '@trav roast me'. your own humor stays the usual: dry, about the group or the situation, never one person."
       : 'roast mode is off: no roasts or teasing.',
@@ -382,30 +443,42 @@ export function renderGroupPrompt(
     }
   }
 
+  const familyPot = ledger.isFamilyPot(ctx.trip);
   if (ctx.recentExpenses.length > 0) {
     lines.push('', 'recent expenses:');
     for (const e of ctx.recentExpenses) {
       const payers = e.paidBy.map((p) => name(p.memberId)).join(' + ');
       const label = sanitizeInline(e.merchantDisplay ?? e.description, 80);
+      // T-226 r2: a family pot's expense has no split to describe.
+      const split = familyPot ? '' : ` · ${describeSplit(e.split, name)}`;
       lines.push(
-        `- ${label} (${sid(e.expenseId)}) · ${formatMoney(e.amount)} · paid by ${payers} · ${describeSplit(e.split, name)} · ${when(e.occurredAt)}`,
+        `- ${label} (${sid(e.expenseId)}) · ${formatMoney(e.amount)} · paid by ${payers}${split} · ${when(e.occurredAt)}`,
       );
     }
   }
 
-  if (ledger.isFamilyPot(ctx.trip)) {
+  if (familyPot) {
     // T-226 (D-060): Trav keeps the budget; who paid is information, never a debt.
-    const b = ctx.trip?.budget?.total;
     lines.push(
       '',
       'money: family tab, one pot, nobody owes anybody and there is nothing to settle',
-      `you keep the budget: talk totals, categories and who paid (information only), never shares, "each" or who owes whom${b !== undefined ? ` · trip budget ${formatMoney(b)}` : ''}`,
+      'you keep the budget: talk totals, categories and who paid (information only), never shares, "each" or who owes whom',
+      ...potPromptLines(ctx.pot, ctx.trip?.budget, name),
     );
   } else if ((ctx.balancesWaitingOn?.length ?? 0) > 0) {
-    // T-065 review #3: never let the model say nobody owes anything
+    // T-065 review #3: never let the model say nobody owes anything.
+    // T-170 r3 (D-055): a self-attested minor is never named or explained here.
+    const waiting = ctx.balancesWaitingOn ?? [];
+    const quiet = waiting.filter((id) => {
+      const mem = ctx.members.find((x) => x.memberId === id);
+      return mem === undefined || mem.ageSelfAttested === true;
+    });
+    const named = waiting.filter((id) => !quiet.includes(id));
     lines.push(
       '',
-      `money: settle-up is waiting on who covers ${names_(ctx.balancesWaitingOn ?? [])} (under 18, no guardian set); ask before settling, never say nobody owes anything`,
+      named.length > 0
+        ? `money: settle-up is waiting on who covers ${names_(named)} (under 18, no guardian set)${quiet.length > 0 ? ', and on one more share a lead was asked about in a DM' : ''}; ask before settling, never say nobody owes anything`
+        : "money: settle-up is waiting on one share; a lead was asked in a DM; don't name anyone or say why. never say nobody owes anything",
     );
   } else if (ctx.balances.length > 0) {
     lines.push(

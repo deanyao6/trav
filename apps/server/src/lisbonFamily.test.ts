@@ -267,4 +267,47 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     if (dump !== undefined && dump.length > 0) writeFileSync(dump, w.transcript.join('\n'));
     w.runtime.close();
   });
+
+  it('r2 #1: a 00:20 taxi is in the recap\'s "so far" and budget, the same as "@trav balances" then', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T13:00:00+01:00');
+    await w.say(DEAN, '@trav I paid €20 for lunch');
+    w.clock.set('2026-04-16T23:40:00+01:00');
+    await w.say(DAD, '@trav I paid €60 for the fado dinner');
+    w.clock.set('2026-04-17T00:20:00+01:00');
+    await w.say(DEAN, '@trav I paid €15 for the taxi');
+    await w.at('2026-04-17T10:00:00+01:00');
+    const recap = w.out.filter((o) => o.card?.type === 'recap').at(-1)!;
+    const lines = recap.text.split('\n');
+    // yesterday is 06:00 → 06:00: the dinner and the taxi
+    expect(lines[1]).toMatch(/^yesterday: .*€60 on Dad · .*€15 on Dean$/);
+    // two days have ended (15th, 16th): €95 / 2 → about €48 a day
+    expect(lines[2]).toBe('€75 yesterday · €95 so far, about €48 a day');
+    // today and tomorrow are ahead: €1,405 / 2
+    expect(lines[3]).toBe('€1,405 of the €1,500 budget left, about €702 a day for 2 days');
+    // "@trav balances" at the same moment agrees
+    const b = textOf(await w.say(DEAN, '@trav balances'));
+    expect(b.split('\n')[0]).toMatch(/^€95 on the family tab so far/);
+    expect(b).toContain('€1,405 of the €1,500 budget left, about €702 a day for 2 days');
+    w.runtime.close();
+  });
+
+  it('r2 #2: "budget off" and "split evenly" in chat survive re-provisioning from the groups file', async () => {
+    const w = world();
+    // (the first "@trav" also sends each member the one preferences DM)
+    expect(textOf(await w.say(DEAN, '@trav budget off')).split('\n')[0]).toBe(
+      "budget's off. i'll still keep the totals",
+    );
+    expect(w.trip().budget).toBeUndefined();
+    // the next boot re-reads the same file: the choice stands
+    provisionGroups(w.runtime.stores, parseGroupsFile(FILE), w.clock.now());
+    expect(w.trip().budget).toBeUndefined();
+    expect(ledger.splitStyleOf(w.trip())).toBe('family');
+    await w.say(DEAN, '@trav split evenly');
+    expect(ledger.splitStyleOf(w.trip())).toBe('friends');
+    provisionGroups(w.runtime.stores, parseGroupsFile(FILE), w.clock.now());
+    expect(ledger.splitStyleOf(w.trip())).toBe('friends');
+    expect(w.trip().budget).toBeUndefined();
+    w.runtime.close();
+  });
 });

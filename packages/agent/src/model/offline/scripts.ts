@@ -35,6 +35,7 @@ function blockText(block: ContentBlock): string {
     case 'tool_result':
       return `[tool_result] ${block.content}`;
     case 'tool_use':
+    case 'provider_content':
       return '';
   }
 }

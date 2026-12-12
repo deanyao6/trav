@@ -19,7 +19,7 @@
  * provisioned gets no answer at all.
  */
 import { readFileSync } from 'node:fs';
-import { fictionalAddress } from '@trav/adapters';
+import { fictionalAddress, normalizeRelayAddress } from '@trav/adapters';
 import { BARCELONA, prefs, seedBarcelona } from '@trav/agent';
 import type { Group, IsoDateTime, Member, MemberRole, SplitStyle, Stores, Trip } from '@trav/core';
 import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, ledger, money, safety } from '@trav/core';
@@ -50,8 +50,18 @@ export function seedBarcelonaOnRelay(stores: Stores): ReadonlyMap<string, string
 export interface ProvisionedMember {
   readonly memberId: string;
   readonly name: string;
-  /** E.164 phone number or Apple ID email, as the relay reports the sender. */
+  /**
+   * The member's first handle (E.164 phone or Apple ID email, normalized):
+   * their `senderId` in the stores.
+   */
   readonly address: string;
+  /**
+   * T-231: every handle this person texts from, `address` first (normalized:
+   * emails lowercased, phones without spaces, dashes or parentheses). Each one
+   * is the same member for inbound messages, roster changes and DMs.
+   * `parseGroupsFile` always fills it; absent means `[address]`.
+   */
+  readonly addresses?: readonly string[];
   readonly role?: 'lead' | 'member';
   /** YYYY-MM-DD. Without it the member's age is unknown (no roast mode, family-safe plans). */
   readonly birthDate?: string;
@@ -137,8 +147,12 @@ function optLongStr(o: Record<string, unknown>, key: string, path: string): stri
   return v.trim();
 }
 
-function normalizeAddress(a: string): string {
-  return a.includes('@') ? a.toLowerCase() : a;
+/** Handles one member may list (a phone and a few Apple ID emails). */
+export const MAX_ADDRESSES = 5;
+
+/** T-231: every handle of a provisioned member, normalized, `address` first. */
+export function addressesOf(pm: ProvisionedMember): readonly string[] {
+  return [...new Set([pm.address, ...(pm.addresses ?? [])].map(normalizeRelayAddress))];
 }
 
 /** Parses and validates a groups file's JSON. Pure. */
@@ -173,12 +187,40 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
       const memberId = str(m, 'memberId', mp, ID);
       if (memberIds.has(memberId)) throw new ProvisionError(`${mp}.memberId is a duplicate`);
       memberIds.add(memberId);
-      const address = normalizeAddress(str(m, 'address', mp));
-      if (!looksLikeAddress(address)) {
-        throw new ProvisionError(`${mp}.address must be an E.164 number or an email`);
+      // T-231: `address` (one) and/or `addresses` (several handles for one
+      // person: a phone and Apple ID emails). The first is the member's own
+      // id in the stores; every one maps to the same member.
+      const own: string[] = [];
+      const take = (raw: string, at: string): void => {
+        const a = normalizeRelayAddress(raw);
+        if (!looksLikeAddress(a)) {
+          throw new ProvisionError(`${at} must be an E.164 number or an email`);
+        }
+        if (addresses.has(a)) throw new ProvisionError(`${at} is a duplicate`);
+        addresses.add(a);
+        own.push(a);
+      };
+      if (m['address'] !== undefined || m['addresses'] === undefined) {
+        take(str(m, 'address', mp), `${mp}.address`);
       }
-      if (addresses.has(address)) throw new ProvisionError(`${mp}.address is a duplicate`);
-      addresses.add(address);
+      const list = m['addresses'];
+      if (list !== undefined) {
+        if (!Array.isArray(list) || list.length === 0 || list.length > MAX_ADDRESSES) {
+          throw new ProvisionError(
+            `${mp}.addresses must be a non-empty array of at most ${String(MAX_ADDRESSES)}`,
+          );
+        }
+        for (const [ai, raw] of list.entries()) {
+          const at = `${mp}.addresses[${String(ai)}]`;
+          if (typeof raw !== 'string' || raw.trim().length === 0 || raw.length > 200) {
+            throw new ProvisionError(`${at} must be a non-empty string`);
+          }
+          // The same handle in `address` and `addresses` is allowed once.
+          if (own.includes(normalizeRelayAddress(raw))) continue;
+          take(raw, at);
+        }
+      }
+      const address = own[0]!;
       const role = optStr(m, 'role', mp);
       if (role !== undefined && role !== 'lead' && role !== 'member') {
         throw new ProvisionError(`${mp}.role must be lead or member`);
@@ -189,6 +231,7 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
         memberId,
         name: str(m, 'name', mp),
         address,
+        addresses: own,
         ...(role !== undefined ? { role } : {}),
         ...(birthDate !== undefined ? { birthDate } : {}),
         ...(preferences !== undefined ? { preferences } : {}),
@@ -250,7 +293,34 @@ export function readGroupsFile(path: string): ProvisionedGroup[] {
   return parseGroupsFile(json);
 }
 
-/** Writes whatever is not stored yet. Returns the group ids it created. */
+/**
+ * Was `setting` changed in chat for this trip? Every chat change is audited
+ * as `settings.changed` by a member (`settings/flow.ts`), and the audit log
+ * persists, so this holds across restarts.
+ */
+function changedInChat(
+  stores: Stores,
+  groupId: string,
+  tripId: string,
+  setting: 'splitStyle' | 'tripBudget',
+): boolean {
+  return stores.group.audit
+    .listByGroup(groupId)
+    .some(
+      (e) =>
+        e.type === 'settings.changed' &&
+        e.actor.kind === 'member' &&
+        e.payload['setting'] === setting &&
+        (e.tripId === null || e.tripId === tripId),
+    );
+}
+
+/**
+ * Writes whatever is not stored yet. Returns the group ids it created. Never
+ * overwrites a stored value: the group's caps and members are written only
+ * when they are created; the trip's split style and budget only fill a gap
+ * nobody chose in chat.
+ */
 export function provisionGroups(
   stores: Stores,
   groups: readonly ProvisionedGroup[],
@@ -290,7 +360,7 @@ export function provisionGroups(
         displayName: pm.name,
         role,
         active: true,
-        senderId: pm.address,
+        senderId: normalizeRelayAddress(pm.address),
         ageBand: 'unknown',
         joinedAt: now,
         ...(pm.birthDate !== undefined ? { birthDate: pm.birthDate } : {}),
@@ -312,12 +382,22 @@ export function provisionGroups(
     }
     const stored = spec.trip === undefined ? undefined : stores.group.trips.get(spec.trip.tripId);
     if (spec.trip !== undefined && stored !== undefined && stored.groupId === spec.groupId) {
-      // T-226: fill in what the stored trip never had; a choice made in chat stays.
+      // T-226: fill in what the stored trip never had; a choice made in chat
+      // stays, an "off" included ("@trav budget off" leaves no budget behind,
+      // so the audit row is what says it was a choice, r2 review #2).
       let next: Trip = stored;
-      if (spec.trip.splitStyle !== undefined && stored.splitStyle === undefined) {
+      if (
+        spec.trip.splitStyle !== undefined &&
+        stored.splitStyle === undefined &&
+        !changedInChat(stores, spec.groupId, stored.tripId, 'splitStyle')
+      ) {
         next = ledger.withSplitStyle(next, spec.trip.splitStyle);
       }
-      if (spec.trip.budgetMinor !== undefined && stored.budget === undefined) {
+      if (
+        spec.trip.budgetMinor !== undefined &&
+        stored.budget === undefined &&
+        !changedInChat(stores, spec.groupId, stored.tripId, 'tripBudget')
+      ) {
         next = { ...next, budget: { total: money(spec.trip.budgetMinor, stored.currency) } };
       }
       if (next !== stored) stores.group.trips.update(next);
