@@ -6,6 +6,7 @@
  * block or sick tonight doesn't shape the afternoon's ideas.
  */
 import type { IsoDateTime, Member, Stores, Trip } from '@trav/core';
+import { ledger } from '@trav/core';
 import { resolveActivity, rosterMembers } from '../roster/index.js';
 
 export function goingNow(input: {
@@ -33,12 +34,10 @@ export function goingNow(input: {
 }
 
 /**
- * The payment-apps question is pointless when nobody settles up: a family tab
- * (VOICE §8), or a trip whose split style is one family pot (T-226's
- * `splitStyle: 'family'`, read defensively so this works before and after it).
+ * The payment-apps question is pointless when nobody settles up: a trip that
+ * is one family pot (T-226, D-060). `ledger.isFamilyPot` reads the split
+ * style, else an older row's `familyTab: true`.
  */
 export function appsAskPointless(trip: Trip | null): boolean {
-  if (trip === null) return false;
-  if (trip.familyTab) return true;
-  return (trip as Trip & { readonly splitStyle?: unknown }).splitStyle === 'family';
+  return ledger.isFamilyPot(trip);
 }

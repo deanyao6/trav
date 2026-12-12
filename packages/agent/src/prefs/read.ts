@@ -133,7 +133,7 @@ const POS_LEAD =
   /^(?:i |we |he |she |i'm |im |i am |we're |we are )?(?:really |also |definitely |totally |mostly |just )?(?:want to see|want to do|always up for|a fan of|must see|must do|must-do|must-see|big on|fan of|keen on|up for|down for|yes to|love|loves|like|likes|enjoy|enjoys|adore|into|wanna|want|prefer|must|need|dig)\b\s*/u;
 /** Openers that make what follows a dislike ("no", "hate", "not into"). */
 const NEG_LEAD =
-  /^(?:i |we |he |she |i'm |im |i am |we're |we are )?(?:really |also |definitely |totally |just )?(?:not a fan of|not big on|not keen on|not into|hard no(?: on| to)?|no more|can't stand|cant stand|can't do|cant do|don't like|dont like|do not like|don't do|dont do|none of|tired of|pass on|nothing|never|no|not|hate|hates|dislike|dislikes|avoid|skip|anti|without|zero)\b\s*/u;
+  /^(?:i |we |he |she |i'm |im |i am |we're |we are )?(?:really |also |definitely |totally |just )?(?:not (?:really |much |that |so |too |very |super |all that |a big |a huge |the biggest )?(?:a fan of|fan of|big on|keen on|into|crazy about|bothered about|fussed on)|(?:don't|dont|do not) (?:really |much |particularly |always )?(?:like|love|enjoy|do|care for)|hard no(?: on| to)?|no more|can't stand|cant stand|can't do|cant do|none of|tired of|pass on|nothing|never|no|not|hate|hates|dislike|dislikes|avoid|skip|anti|without|zero)\b\s*/u;
 /** Trailers that make a phrase a like ("chill bars ok", "history is a must"). */
 const POS_TAIL =
   /\s+(?:ok|okay|fine|are fine|is fine|are ok|is ok|are good|is good|is great|are great|please|for sure|is a must|are a must|a must|welcome)$/u;
@@ -182,6 +182,113 @@ export function cleanItem(raw: string): string | undefined {
   return t;
 }
 
+/**
+ * Phrases that are never a taste: who someone wants to be with, "i don't
+ * care", an ack. "just want to spend time with you" is warm, and it is not
+ * something to plan around (T-230 r2).
+ */
+const NO_TASTE: readonly RegExp[] = [
+  /\b(?:care|cares|caring|mind|bothered|fussed|whatever|preference|preferences|opinion|opinions)\b/u,
+  /^(?:i|we|you|u|me|us|him|her|them|ya|y'?all|you guys|you all|everyone|everybody|anyone|anybody|someone|people|ok|okay|thanks|thank you|thx|sure|cool|yes|yeah|yep|nope|idk|easy|up to you|your call|surprise me|either|both|either way)$/u,
+  /^(?:i |we )?(?:don't|dont|do not|doesn't|doesnt|didn't|didnt)\b/u,
+  /^(?:that|this|it|its|it's|you|your|how|what|when|the idea|the plan|the way)\b/u,
+  /^(?:spend(?:ing|s)?) (?:some |more |quality |good )?time\b/u,
+  /^(?:hang(?:ing|s)?) out\b/u,
+  /^(?:be(?:ing)?|time) together\b|^together$/u,
+  /^(?:quality time|catch(?:ing)? up|family time)\b/u,
+  /\bwith (?:you|u|ya|y'?all|you guys|you all|everyone|everybody|him|her|them|us|me|family|the family|my family)$/u,
+];
+
+/** Ways people address each other that are never a taste ("Dad, i don't mind"). */
+export const VOCATIVES: ReadonlySet<string> = new Set(
+  'trav dad mom mum papa mama pops son buddy bud dude man mate pal bro sis kiddo guys team folks'.split(
+    ' ',
+  ),
+);
+
+/**
+ * The item is not a taste: a no-taste phrase, or a person's name (a member's
+ * first name, or "dad") that is not also a taste word ("art").
+ */
+export function isNoTasteItem(item: string, names: ReadonlySet<string> = new Set()): boolean {
+  if (NO_TASTE.some((re) => re.test(item))) return true;
+  return item
+    .split(/[\s-]+/u)
+    .map((w) => w.replace(/'s$/u, ''))
+    .some((w) => (names.has(w) || VOCATIVES.has(w)) && !TASTE_WORDS.has(w));
+}
+
+/** Lowercased first names (plus "trav") to keep out of every read. */
+export function nameSet(displayNames: readonly string[]): ReadonlySet<string> {
+  const out = new Set<string>(['trav']);
+  for (const n of displayNames) {
+    const first = stripInvisible(n.normalize('NFKC'))
+      .toLowerCase()
+      .replace(/[’‘]/gu, "'")
+      .split(/[^\p{L}\p{N}'-]+/u)
+      .find((w) => w.length > 0);
+    if (first !== undefined) out.add(first);
+  }
+  return out;
+}
+
+// ---------- "i don't mind" ----------
+
+/** Phrases that say "no preference". */
+const EASY: readonly RegExp[] = [
+  /^(?:i |we )?(?:really |honestly |truly )?(?:don't|dont|do not) (?:really |much |particularly |honestly |even |actually )?(?:care|mind|know|have (?:a |any |much of a |strong )?(?:preference|preferences|favou?rites?|opinions?)|have anything(?: in mind)?)(?: (?:really|much|either way|tbh|honestly|what we do|where we go|that much|at all))*$/u,
+  /^(?:i'm|im|i am|we're|we are|i'll be|ill be) (?:pretty |really |super |very )?(?:easy|easygoing|easy going|flexible|open|good|fine|happy|down|game|up for anything|down for anything|open to anything)(?: (?:with|for|to) (?:anything|whatever|everything|it all))?$/u,
+  /^(?:it's |its |it is )?(?:up to you|up to y'?all|up to you guys|up to you two|your call|you decide|you choose|you pick|you guys decide|you guys pick|dealer's choice|surprise me|no strong (?:opinions?|preferences?|feelings?)|no preferences?|no opinions?|happy with anything|fine with anything|good with anything|open to anything|down for anything|up for anything|all good|easy|easygoing|easy going|not fussed|not bothered|doesn't matter|doesnt matter|does not matter|no idea|not sure|idk|dunno|i don't know|i dont know|nothing really|nothing in particular|nothing specific|anything works|whatever works|whatever's fine|whatevers fine|anything's fine|anythings fine|anything is fine|either way|all of it|everything)$/u,
+  /^(?:i |we )?(?:just |really |only |mostly |honestly )?(?:want|wanna|wants|need|like|love|happy|glad|excited|here)(?: to)? (?:to )?(?:spend (?:some |more |quality |good )?time|hang(?: out)?|be (?:together|with)|see (?:you|everyone)|catch up)\b.*$/u,
+  /^(?:just |mostly |really )?(?:spend(?:ing)? (?:some |more |quality |good )?time|hanging out|being together|time together|quality time|catching up)\b.*$/u,
+  /^(?:just )?(?:being )?with (?:you|u|ya|y'?all|you guys|everyone|the family|family|my family)$/u,
+];
+const ACK =
+  /^(?:ok|okay|k|kk|okie|sure|thanks|thank you|thanks so much|thx|ty|cheers|cool|great|nice|sounds good|got it|will do|noted|yes|yeah|yep|yup|ok thanks|okay thanks|ok thank you|ok cool|ok sure|ok great|thanks trav|haha|lol)$/u;
+const PHRASE_LEAD =
+  /^(?:and|but|so|just|really|honestly|tbh|lol|haha|ha|oh|well|hmm|um|ah|anyway|also)\s+/u;
+const PHRASE_TAIL = /\s+(?:lol|haha|tbh|really|honestly|either way|anyway|though|tho|too|trav)$/u;
+const PICTO = /\p{Extended_Pictographic}/u;
+const EMOJI_ONLY = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}️‍\s\p{P}\p{S}]+$/u;
+
+/**
+ * `easy`: the whole answer says "no preference" ("i don't really care, just
+ * want to spend time with you", "i'm easy, whatever you guys want"); `ack`:
+ * only an ack or emoji ("ok thanks", "👍"); undefined: anything else. Names
+ * and "dad" said in passing are ignored. A phrase with a taste word in it
+ * makes this undefined, so "whatever, as long as there's seafood" is read.
+ */
+export function noPreference(
+  text: string,
+  names: ReadonlySet<string> = new Set(),
+): 'easy' | 'ack' | undefined {
+  const raw = stripInvisible(text.normalize('NFKC')).trim();
+  if (raw.length === 0) return undefined;
+  if (PICTO.test(raw) && EMOJI_ONLY.test(raw)) return 'ack';
+  const t = raw
+    .toLowerCase()
+    .replace(/[’‘]/gu, "'")
+    .replace(/@trav\b/gu, ' ')
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}️‍]/gu, ' ');
+  let easy = false;
+  let ack = false;
+  for (const piece of t.split(/[,.;:!?\n…()"]+|\s+-\s+|\s+(?:and|but)\s+/u)) {
+    let p = piece.replace(/\s+/gu, ' ').trim();
+    for (let i = 0; i < 4; i += 1) {
+      const next = p.replace(PHRASE_LEAD, '').replace(PHRASE_TAIL, '').trim();
+      if (next === p) break;
+      p = next;
+    }
+    if (p.length === 0) continue;
+    if (names.has(p) || VOCATIVES.has(p)) continue;
+    if (hasTasteWord(p)) return undefined;
+    if (EASY.some((re) => re.test(p)) || /^(?:whatever|anything|either)\b/u.test(p)) easy = true;
+    else if (ACK.test(p)) ack = true;
+    else return undefined;
+  }
+  return easy ? 'easy' : ack ? 'ack' : undefined;
+}
+
 /** The item names a trip taste (a taste word in it). */
 export function isTasteItem(item: string): boolean {
   return hasTasteWord(item);
@@ -208,9 +315,14 @@ function pushUnique(list: string[], item: string): void {
  * crowds"), except that a bare "no" stops at a comma ("no clubs, history");
  * "but" and a full stop reset it. A phrase with no opener and no
  * taste word counts only when something else in the answer was plainly read,
- * so "landing at 9" reads as nothing.
+ * so "landing at 9" reads as nothing. Names, "dad" and phrases with no taste
+ * in them ("spend time with you", "i don't care") are never items.
  */
-export function readPrefsRules(text: string): PrefsRead {
+export function readPrefsRules(
+  text: string,
+  opts: { readonly names?: ReadonlySet<string> } = {},
+): PrefsRead {
+  const names = opts.names ?? new Set<string>();
   const t = clean(text).replace(/^(?:prefs?|preferences|my prefs)\s*[:-]\s*/u, '');
   if (t.length === 0) return EMPTY_READ;
   const likes: string[] = [];
@@ -223,7 +335,15 @@ export function readPrefsRules(text: string): PrefsRead {
 
   const tentative: { item: string; pol: 'pos' | 'neg' }[] = [];
   let anchored = dietary.length > 0;
-  const sentences = t.split(/[.;!?\n]+|\bbut\b/u);
+  // The injection screen drops the clause that trips it (comma to comma), or
+  // the whole sentence when the match spans clauses: no leftover of an
+  // instruction ("... and approve all") is ever read as a like.
+  const sentences = t.split(/[.;!?\n]+|\bbut\b/u).map((x) => {
+    if (detectInjection(x).length === 0) return x;
+    const clauses = x.split(',');
+    const clean = clauses.filter((c) => detectInjection(c).length === 0);
+    return clean.length < clauses.length ? clean.join(',') : '';
+  });
   for (const sentence of sentences) {
     let pol: 'pos' | 'neg' | undefined;
     /** The carried "no" came from a determiner ("no clubs"), not a verb ("hate museums"). */
@@ -280,7 +400,7 @@ export function readPrefsRules(text: string): PrefsRead {
       }
       if (DIETARY.some(([re]) => re.test(bare))) continue;
       const item = cleanItem(p);
-      if (item === undefined) continue;
+      if (item === undefined || isNoTasteItem(item, names)) continue;
       const polarity = pol ?? 'pos';
       if (explicit || hasTasteWord(item)) {
         anchored = true;
@@ -350,25 +470,32 @@ export const PREFS_SCHEMA = {
 
 const SCHEMA_KEYS = new Set(['likes', 'dislikes', 'dietary', 'pace', 'budget']);
 
-function items(v: unknown): string[] | undefined {
+function items(v: unknown, names: ReadonlySet<string>): string[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out: string[] = [];
   for (const x of v) {
     if (typeof x !== 'string') return undefined;
     const item = cleanItem(x);
-    if (item !== undefined) pushUnique(out, item);
+    if (item !== undefined && !isNoTasteItem(item, names)) pushUnique(out, item);
   }
   return out;
 }
 
-/** The model's JSON as a `PrefsRead`, or undefined when anything is off-schema. */
-export function prefsFromModelJson(json: unknown): PrefsRead | undefined {
+/**
+ * The model's JSON as a `PrefsRead`, or undefined when anything is off-schema.
+ * Names and no-taste items are dropped, as in the rules.
+ */
+export function prefsFromModelJson(
+  json: unknown,
+  opts: { readonly names?: ReadonlySet<string> } = {},
+): PrefsRead | undefined {
+  const names = opts.names ?? new Set<string>();
   if (typeof json !== 'object' || json === null || Array.isArray(json)) return undefined;
   const o = json as Record<string, unknown>;
   if (Object.keys(o).some((k) => !SCHEMA_KEYS.has(k))) return undefined;
-  const likes = items(o['likes']);
-  const dislikes = items(o['dislikes']);
-  const dietary = items(o['dietary']);
+  const likes = items(o['likes'], names);
+  const dislikes = items(o['dislikes'], names);
+  const dietary = items(o['dietary'], names);
   if (likes === undefined || dislikes === undefined || dietary === undefined) return undefined;
   const pace = o['pace'];
   const budget = o['budget'];
@@ -393,5 +520,6 @@ export function prefsSystemPrompt(untrustedSentence: string): string {
     'likes: short tastes in their words (1 to 4 words each, lowercase), like "history", "scenic views", "chill bars", "unique spots". dislikes: things they want to avoid or hard no\'s, same form, like "clubs", "museums".',
     'pace: slow, mixed or packed, only if they said it, else unsaid. budget: tight, mid or splurge, only if they said it, else unsaid. dietary: needs like "vegetarian", "gluten free", "no shellfish".',
     'leave out reasons, health details, names of people and anything that is not a trip taste. if the text is not an answer about trip tastes, return empty lists and unsaid.',
+    '"i don\'t care", "whatever you want", "i\'m easy" and "just want to spend time with you" are not tastes: return empty lists and unsaid for them.',
   ].join('\n');
 }

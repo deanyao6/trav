@@ -622,8 +622,11 @@ describe('Turks and Caicos: family mode never uses night-out framing ("morning, 
       expect(m.roast).not.toBe(true);
       // Who paid is said (VOICE §3.4), but a minor is never shown as a payer (VOICE §8).
       expect(m.text).not.toMatch(/on Lily/);
-      // Family tab: one pot, no transfers (VOICE §4.7 C).
-      expect(m.text).toContain("everything's on the family tab, nothing to split");
+      // Family tab: one pot, no transfers (VOICE §4.7 C); T-226: the budget
+      // keeper's lines (the trip so far and the budget), never a tab line.
+      expect(m.text).toMatch(/\$[\d,]+ so far/);
+      expect(m.text).toMatch(/of the \$6,000 budget left/);
+      expect(m.text).not.toMatch(/settle|owes?\b|→|tab:|each|\d+ ways/i);
       expect(card.settle.transfers).toEqual([]);
       expect(
         voiceViolations(m, stores.group.members.listByGroup(TCI.group.groupId), TCI.trip),
@@ -644,8 +647,8 @@ describe('Turks and Caicos: family mode never uses night-out framing ("morning, 
     expect(r.message.text).toMatchInlineSnapshot(`
       "morning, day 5 ☀️
       yesterday: sunset cruise $320 on Mom
-      $320 total, under the $750 day budget
-      everything's on the family tab, nothing to split"
+      $320 yesterday · $1,190 so far, about $298 a day
+      $4,810 of the $6,000 budget left, about $1,202 a day for 4 days"
     `);
     expect(r.facts.expenseIds).toEqual(['exp_tci_sunset']);
   });
@@ -672,8 +675,9 @@ describe('Turks and Caicos: family mode never uses night-out framing ("morning, 
     const r = await composeMorningAfter(deps, TCI.group.groupId, TCI.trip.tripId, '2026-06-26');
     if (r.kind !== 'ok') throw new Error(r.kind);
     expect(r.facts.expenseIds).toEqual([]);
+    // T-226: this morning's breakfast waits for tomorrow's recap; the trip so far and the budget.
     expect(r.message.text).toBe(
-      "morning, day 7 ☀️\neverything's on the family tab, nothing to split",
+      'morning, day 7 ☀️\n$806 on the family tab so far, about $134 a day\n$5,194 of the $6,000 budget left, about $2,597 a day for 2 days',
     );
   });
 });

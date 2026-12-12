@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import type { InboundMessage } from '@trav/adapters';
 import { voiceViolations } from '@trav/agent';
 import type { OutboundMessage } from '@trav/core';
-import { createDeterministicIdGenerator, createSimulatedClock, parseIso } from '@trav/core';
+import { createDeterministicIdGenerator, createSimulatedClock, ledger, parseIso } from '@trav/core';
 import { createMemoryStores } from '@trav/core/storage';
 import {
   ALREADY_DELETED_TEXT,
@@ -333,6 +333,50 @@ describe('provisioning', () => {
       parseGroupsFile({ groups: [file.groups[0], { ...file.groups[0], groupId: 'grp_two' }] }),
     ).toThrow(/chatId is a duplicate|memberId is a duplicate/);
     expect(() => parseGroupsFile([])).toThrow();
+  });
+
+  it('T-226: trip.splitStyle and trip.budgetMinor; default friends; a chat choice is never overwritten', () => {
+    const adults = {
+      ...file.groups[0]!,
+      members: file.groups[0]!.members.filter((m) => m.memberId !== 'mem_k'),
+    };
+    // default: friends (two adults), no budget
+    const s0 = stores();
+    provisionGroups(s0, parseGroupsFile({ groups: [adults] }), NOW);
+    expect(ledger.splitStyleOf(s0.group.trips.get('trip_test')!)).toBe('friends');
+    expect(s0.group.trips.get('trip_test')!.budget).toBeUndefined();
+
+    const fam = { ...adults, trip: { ...adults.trip, splitStyle: 'family', budgetMinor: 150000 } };
+    const s = stores();
+    provisionGroups(s, parseGroupsFile({ groups: [fam] }), NOW);
+    expect(s.group.trips.get('trip_test')).toMatchObject({
+      splitStyle: 'family',
+      familyTab: true,
+      budget: { total: { amountMinor: 150000, currency: 'USD' } },
+    });
+
+    // a trip provisioned before the file named a style gets it on the next boot ...
+    provisionGroups(s0, parseGroupsFile({ groups: [fam] }), NOW);
+    expect(s0.group.trips.get('trip_test')).toMatchObject({
+      splitStyle: 'family',
+      familyTab: true,
+    });
+    expect(s0.group.trips.get('trip_test')!.budget?.total?.amountMinor).toBe(150000);
+    // ... but once a style is stored (say, "@trav split evenly" in chat), the file never flips it
+    s0.group.trips.update(ledger.withSplitStyle(s0.group.trips.get('trip_test')!, 'friends'));
+    provisionGroups(s0, parseGroupsFile({ groups: [fam] }), NOW);
+    expect(ledger.splitStyleOf(s0.group.trips.get('trip_test')!)).toBe('friends');
+
+    const bad = (trip: Record<string, unknown>) => () =>
+      parseGroupsFile({ groups: [{ ...adults, trip: { ...adults.trip, ...trip } }] });
+    expect(bad({ splitStyle: 'pot' })).toThrow(
+      /groups\[0\]\.trip\.splitStyle must be friends or family/,
+    );
+    expect(bad({ budgetMinor: 15.5 })).toThrow(
+      /groups\[0\]\.trip\.budgetMinor must be a positive integer/,
+    );
+    expect(bad({ budgetMinor: 0 })).toThrow(/budgetMinor/);
+    expect(bad({ budgetMinor: '1500' })).toThrow(/budgetMinor/);
   });
 
   it('a chat already owned by another group is refused', () => {

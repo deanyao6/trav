@@ -74,6 +74,7 @@ import {
 } from '../prompts/receipt.js';
 import type { RenderContext } from '../render/common.js';
 import { nameOf } from '../render/common.js';
+import { familyPotFor } from '../balances/pot.js';
 import { renderExpenseLogged } from '../render/expenseConfirm.js';
 import { renderReceiptRead } from '../render/receiptRead.js';
 import { wrapUntrusted } from '../untrusted.js';
@@ -449,7 +450,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         ...(o.duplicate !== undefined ? { duplicate: o.duplicate } : {}),
         poster: o.poster,
         confirmers: o.confirmers,
-        ...(b.trip?.familyTab === true ? { familyTab: true } : {}),
+        ...(ledger.isFamilyPot(b.trip) ? { familyTab: true } : {}),
       },
       rctx(b.group, b.members, b.trip),
     );
@@ -761,7 +762,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       note:
         question !== undefined
           ? 'receipt:clarify'
-          : open.state.itemInfo || trip.familyTab
+          : open.state.itemInfo || ledger.isFamilyPot(trip)
             ? 'receipt:read'
             : 'receipt:who_had_what',
       modelSources: sources,
@@ -841,12 +842,21 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         lowConfidence: o.checked.lowConfidence,
       },
     });
+    // T-226: on a family pot the line ends on the trip so far, the split collapses to the total.
+    const trip = stores.group.trips.get(o.tripId);
+    const pot =
+      trip !== undefined && ledger.isFamilyPot(trip)
+        ? familyPotFor(stores, trip, clock.now())
+        : undefined;
     const logged = renderExpenseLogged(
-      { expense, splitContext: ctx },
+      { expense, splitContext: ctx, ...(pot !== undefined ? { familyPot: pot } : {}) },
       rctx(b.group, b.members, b.trip),
     );
     const payer = nameOf({ members: b.members }, o.state.payer);
-    const t = `logged: ${formatMoney(expense.amount)} ${expense.description} on ${payer}\n👎 to undo`;
+    const t =
+      pot !== undefined
+        ? logged.text
+        : `logged: ${formatMoney(expense.amount)} ${expense.description} on ${payer}\n👎 to undo`;
     return {
       drafts: [{ ...logged, text: t, card: { ...logged.card, fallbackText: t } }],
       note: 'receipt:logged',

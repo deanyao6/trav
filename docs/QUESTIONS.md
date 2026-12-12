@@ -85,3 +85,9 @@ An earlier QA run left a simulator server running (pid 48582, bound to 127.0.0.1
 - (T-188, medium) Before a real line texts real people, docs/PRIVACY_TEXTING.md (STOP keywords, one confirmation, data deletion) needs a legal read. Also: should proposal-expiry and catch-up messages respect quiet hours too? Today only the 10:00 recaps are timed.
 - (T-188, low) A bare "STOP" / "Stop." as the whole message in the group opts the sender out of DMs, by design (D-056 §6): in US texting that word is the opt-out keyword. A member who only meant "stop it" gets one confirmation line and replies START to undo it. "stop roasting", "please stop it guys" and "cancel" are not opt-outs. Is that the trade you want, or should a group STOP need an @trav?
 - (T-188, low) The T-188 builder's offline smoke test left `pnpm server:demo` running on 127.0.0.1:5299 (pid 13143). The sandbox blocks `kill`, so please run `kill 13143`.
+
+## 2026-12-12 (session 17, Lisbon dogfood)
+
+- **T-226: ask for the split style on the first expense? (decide, low).** The task line says a trip with no split style set asks exactly once on its first expense. That was not built: a trip with no setting stays on friends (even split), so existing trips and the demo are unchanged, and the Lisbon trip is provisioned as family from the groups file. Build the first-expense question, or keep the silent default?
+- **Per-machine spend guard (note).** The spend guard file is gitignored, so a fresh clone on the Mac mini starts at zero while the Console has its own total. Set TRAV_LIVE_BUDGET_USD on the mini at or below what the Console workspace limit still allows.
+- **No Console workspace named trav (note, 2026-12-12).** Dean's Console shows only Default and Claude Code workspaces, so the workspace cap CLAUDE.md section 3 describes is not in place. Dean plans to create a trav workspace with its own key and limit.

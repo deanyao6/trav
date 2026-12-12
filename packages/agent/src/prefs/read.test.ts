@@ -240,7 +240,10 @@ describe('T-230 copy follows VOICE', () => {
       { minorGoing: false },
     );
     const dm = [
-      T.PREFS_ASK_TEXT,
+      T.prefsAskText('Lisbon'),
+      T.prefsAskText('a group name that is far too long to fit in a bubble 🇵🇹'),
+      T.prefsAskText(''),
+      T.EASY_TEXT,
       T.newcomerPrefsAskText('Sam'),
       T.PREFS_FOLLOW_UP_TEXT,
       T.savedText(r, true),
@@ -258,6 +261,8 @@ describe('T-230 copy follows VOICE', () => {
     const group = [
       T.NOBODY_YET_TEXT,
       T.ONLY_ONE_TEXT,
+      T.ONE_GOING_TEXT,
+      T.DM_UNREACHABLE_TEXT,
       T.groupBlendText(b),
       T.offlineSuggestText(b),
       T.DIDNT_CATCH_TEXT,
@@ -278,8 +283,19 @@ describe('T-230 copy follows VOICE', () => {
   });
 
   it('the question is honest about use, offers skip, and never asks a minor (no minor variant exists)', () => {
-    expect(T.PREFS_ASK_TEXT).toContain("never say it's yours");
-    expect(T.PREFS_ASK_TEXT).toContain('skip');
-    expect(T.PREFS_ASK_TEXT.split('\n')).toHaveLength(3);
+    const ask = T.prefsAskText('Lisbon');
+    expect(ask).toContain("in a mix with everyone's, and don't say whose is whose");
+    expect(ask).not.toContain("never say it's yours");
+    expect(ask).toContain('skip');
+    expect(ask.split('\n')).toHaveLength(3);
+  });
+
+  it('r2 #6: the first text from an unknown number says who it is and which group', () => {
+    expect(T.prefsAskText('Lisbon').split('\n')[0]).toBe(
+      'hey, Trav here from the "Lisbon" chat. what do you like on a trip?',
+    );
+    // Symbols and emoji leave the name; a nameless group still reads.
+    expect(T.prefsAskText('lisbon 🇵🇹 <3')).toContain('the "lisbon 3" chat');
+    expect(T.prefsAskText('🇵🇹')).toContain('from your group chat.');
   });
 });

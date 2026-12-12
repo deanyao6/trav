@@ -8,7 +8,7 @@
  * a sentence that merely contains a command word ("lol stop roasting him")
  * is not a command, so nothing here fires on ordinary chat.
  */
-import type { ConsentFlag } from '@trav/core';
+import type { ConsentFlag, SplitStyle } from '@trav/core';
 
 /** Spending-policy fields a lead can change from chat (integer minor units). */
 export type CapSetting =
@@ -29,7 +29,8 @@ export type SettingChange =
   | { readonly setting: 'tripCurrency'; readonly currency: string }
   | { readonly setting: 'replyMode'; readonly quiet: boolean };
 
-export type ConsentSubject = { readonly kind: 'self' } | { readonly kind: 'named'; readonly name: string };
+export type ConsentSubject =
+  { readonly kind: 'self' } | { readonly kind: 'named'; readonly name: string };
 
 export type SettingsCommand =
   | { readonly kind: 'show' }
@@ -41,6 +42,19 @@ export type SettingsCommand =
       readonly subject: ConsentSubject;
     }
   | { readonly kind: 'adults_confirmed' }
+  /** T-226: "@trav we're one pot" / "@trav split evenly" (a lead call, one line back). */
+  | { readonly kind: 'split_style'; readonly style: SplitStyle }
+  /**
+   * T-226: "@trav budget 1500", "@trav budget 100 a day", "@trav budget off"
+   * (`amount: null`), "@trav budget" (`amount: undefined`: show it).
+   */
+  | {
+      readonly kind: 'budget';
+      readonly amount?: string | null;
+      readonly currency?: string;
+      readonly perDay?: true;
+    }
+  | { readonly kind: 'budget_unreadable' }
   | { readonly kind: 'set'; readonly change: SettingChange }
   /** "set the per-person cap to lots": a settings edit we could not read. */
   | {
@@ -59,11 +73,7 @@ const LEADING_TRAV = /^\s*(?:(?:hey|hi|yo|ok|okay)\s+)?trav\b\s*[,:]?\s*/iu;
  * a trailing "please"/"thanks" dropped.
  */
 export function commandText(text: string): string {
-  let t = text
-    .replace(/[‘’]/gu, "'")
-    .replace(AT_TRAV, '$1 ')
-    .replace(/\s+/gu, ' ')
-    .trim();
+  let t = text.replace(/[‘’]/gu, "'").replace(AT_TRAV, '$1 ').replace(/\s+/gu, ' ').trim();
   t = t.replace(LEADING_TRAV, '');
   t = t
     .toLowerCase()
@@ -83,7 +93,10 @@ const ON = String.raw`(on|off)`;
 const CAP_NAMES: readonly { readonly re: string; readonly setting: CapSetting }[] = [
   { re: String.raw`per[- ]?person(?: cap| limit| max)?`, setting: 'perPersonAutoCapMinor' },
   { re: String.raw`daily(?: group)?(?: cap| limit| max)|day cap`, setting: 'dailyGroupCapMinor' },
-  { re: String.raw`trip(?: group)?(?: cap| limit| max)|trip budget cap`, setting: 'tripGroupCapMinor' },
+  {
+    re: String.raw`trip(?: group)?(?: cap| limit| max)|trip budget cap`,
+    setting: 'tripGroupCapMinor',
+  },
   {
     re: String.raw`per[- ]?booking(?: cap| limit| max)?|booking (?:cap|limit|max)|max per booking`,
     setting: 'hardMaxPerBookingMinor',
@@ -101,15 +114,16 @@ const CURRENCY_WORDS: Readonly<Record<string, string>> = {
   pound: 'GBP',
   pounds: 'GBP',
   '€': 'EUR',
-  '$': 'USD',
+  $: 'USD',
   '£': 'GBP',
 };
 
 /** "€80", "80", "80.50 eur", "$1,200" → decimal + typed currency. Undefined if unreadable. */
 export function parseAmount(raw: string): { amount: string; currency?: string } | undefined {
-  const m = /^([€$£])?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*([a-z]{3}|euros?|dollars?|pounds?)?$/u.exec(
-    raw.trim(),
-  );
+  const m =
+    /^([€$£])?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*([a-z]{3}|euros?|dollars?|pounds?)?$/u.exec(
+      raw.trim(),
+    );
   if (m === null) return undefined;
   const whole = m[2]!.replace(/,/g, '');
   const amount = m[3] !== undefined ? `${whole}.${m[3]}` : whole;
@@ -203,10 +217,83 @@ function consentToggle(t: string): SettingsCommand | undefined {
   if (/^remember me (?:across|after|between) trips$|^keep my memory(?: across trips)?$/u.test(t)) {
     return { kind: 'consent', flag: 'memoryAcrossTrips', on: true, subject: { kind: 'self' } };
   }
-  if (/^(?:forget me after (?:the|this) trip|don'?t remember me after (?:the|this) trip)$/u.test(t)) {
+  if (
+    /^(?:forget me after (?:the|this) trip|don'?t remember me after (?:the|this) trip)$/u.test(t)
+  ) {
     return { kind: 'consent', flag: 'memoryAcrossTrips', on: false, subject: { kind: 'self' } };
   }
   return undefined;
+}
+
+// ---------- T-226: split style and the trip budget ----------
+
+const TAIL = String.raw`(?:\s+(?:from now on|from here(?: on)?|for this trip|this trip|now|again))?`;
+
+/** "we're one pot", "one family pot", "family style", "no splitting", "split style family". */
+const FAMILY_STYLE = new RegExp(
+  String.raw`^(?:(?:we'?re|we are|make (?:it|this|us)|let'?s (?:do|be)|switch (?:it |us )?to|go(?: with)?|just)\s+)?(?:(?:a|one|the)\s+)?(?:(?:one|single|shared|family)\s+pot|one family pot|family\s+(?:style|tab on))${TAIL}$` +
+    String.raw`|^(?:we'?re|we are) (?:a )?family(?: trip)?${TAIL}$` +
+    String.raw`|^(?:set (?:the )?)?split(?:ting)? style(?: to|:)? (?:family|one pot)$` +
+    String.raw`|^(?:turn on|switch on) (?:the )?family tab$` +
+    String.raw`|^(?:no splitting|don'?t split(?: anything| things)?|stop splitting(?: things| stuff)?|no need to split(?: anything)?|just (?:track|keep) (?:the )?totals?)${TAIL}$`,
+  'u',
+);
+
+/** "split evenly", "we're splitting", "split style friends", "family tab off", "back to splitting". */
+const FRIENDS_STYLE = new RegExp(
+  String.raw`^(?:(?:we'?re|we are|let'?s|let'?s go back to|go back to|back to|switch (?:it |us )?(?:back )?to|start)\s+)?split(?:ting)?(?:\s+(?:it|everything|things|costs|expenses|stuff))?(?:\s+(?:evenly|equally|even))${TAIL}$` +
+    String.raw`|^(?:we'?re splitting|(?:go )?back to splitting|start splitting|split costs)${TAIL}$` +
+    String.raw`|^(?:set (?:the )?)?split(?:ting)? style(?: to|:)? (?:friends|even|evenly)$` +
+    String.raw`|^friends style${TAIL}$` +
+    String.raw`|^(?:family tab off|(?:turn|switch) off (?:the )?family tab|no (?:more )?family (?:pot|tab))$`,
+  'u',
+);
+
+function splitStyleCommand(t: string): SettingsCommand | undefined {
+  if (FAMILY_STYLE.test(t)) return { kind: 'split_style', style: 'family' };
+  if (FRIENDS_STYLE.test(t)) return { kind: 'split_style', style: 'friends' };
+  return undefined;
+}
+
+/** "budget 1500", "set the budget to €1,500", "our budget is 1500", "budget 100 a day", "daily budget 100", "budget off", "budget". */
+function budgetCommand(t: string): SettingsCommand | undefined {
+  if (
+    /^(?:the |our |trip )?budget$|^(?:what'?s|what is|how'?s|how is) (?:the |our )?(?:trip )?budget(?: looking| doing)?$|^how are we doing (?:on|with) (?:the |our )?budget$/u.test(
+      t,
+    )
+  ) {
+    return { kind: 'budget' };
+  }
+  if (
+    /^(?:(?:turn off|remove|clear|drop|no) (?:the |our )?(?:trip )?budget|(?:the |our |trip )?budget off|no (?:more )?budget)$/u.test(
+      t,
+    )
+  ) {
+    return { kind: 'budget', amount: null };
+  }
+  const daily =
+    /^(?:set |change |make |put )?(?:the |our |a )?(?:daily|per[- ]day) budget(?:\s+(?:to|at|=|is|of))?\s+(.+)$/u.exec(
+      t,
+    );
+  const total =
+    /^(?:set |change |make |put )?(?:the |our |a )?(?:trip |total )?budget(?:\s+(?:to|at|=|is|of))?\s+(.+?)(\s+(?:a|per) day)?$/u.exec(
+      t,
+    );
+  const m = daily ?? total;
+  if (m === null) return undefined;
+  const raw = m[1]!.trim();
+  // "budget cap ..." is the trip cap (`CAP_NAMES`), not this
+  if (/^(?:cap|limit|max)\b/u.test(raw)) return undefined;
+  const parsed = parseAmount(raw.replace(/\s+(?:total|for the trip|for the whole trip)$/u, ''));
+  if (parsed === undefined || /^0+(?:\.0+)?$/u.test(parsed.amount))
+    return { kind: 'budget_unreadable' };
+  const perDay = daily !== null || (total?.[2] !== undefined && total[2].length > 0);
+  return {
+    kind: 'budget',
+    amount: parsed.amount,
+    ...(parsed.currency !== undefined ? { currency: parsed.currency } : {}),
+    ...(perDay ? { perDay: true as const } : {}),
+  };
 }
 
 /** The settings/consent command a whole message is, or undefined for anything else. */
@@ -214,7 +301,11 @@ export function parseSettingsCommand(text: string): SettingsCommand | undefined 
   const t = commandText(text);
   if (t.length === 0 || t.length > 80) return undefined;
 
-  if (/^(?:show (?:me )?(?:the |our |my )?settings|(?:the |our |my )?settings|what are (?:the |our |my )?settings)$/u.test(t)) {
+  if (
+    /^(?:show (?:me )?(?:the |our |my )?settings|(?:the |our |my )?settings|what are (?:the |our |my )?settings)$/u.test(
+      t,
+    )
+  ) {
     return { kind: 'show' };
   }
   if (ROAST_ME_OFF.test(t)) {
@@ -239,11 +330,17 @@ export function parseSettingsCommand(text: string): SettingsCommand | undefined 
   for (const { re, setting } of CAP_NAMES) {
     const m = new RegExp(String.raw`^${SET_VERB}(?:${re})\s+(?:to|at|=|is)\s+(.+)$`, 'u').exec(t);
     if (m !== null) return capChange(setting, m[1]!.trim());
-    const off = new RegExp(String.raw`^(?:turn off|remove|drop|no)\s+(?:the\s+)?(?:${re})$`, 'u').exec(
-      t,
-    );
+    const off = new RegExp(
+      String.raw`^(?:turn off|remove|drop|no)\s+(?:the\s+)?(?:${re})$`,
+      'u',
+    ).exec(t);
     if (off !== null) return capChange(setting, 'off');
   }
+
+  const style = splitStyleCommand(t);
+  if (style !== undefined) return style;
+  const budget = budgetCommand(t);
+  if (budget !== undefined) return budget;
 
   const cur = new RegExp(
     String.raw`^${SET_VERB}(?:trip\s+)?currency\s+(?:to\s+|=\s*|is\s+)?(.+)$`,
@@ -257,9 +354,10 @@ export function parseSettingsCommand(text: string): SettingsCommand | undefined 
       : { kind: 'set_unreadable', setting: 'tripCurrency' };
   }
 
-  const reply = new RegExp(String.raw`^${SET_VERB}(?:reply|replies) mode\s+(?:to\s+|=\s*)?(.+)$`, 'u').exec(
-    t,
-  );
+  const reply = new RegExp(
+    String.raw`^${SET_VERB}(?:reply|replies) mode\s+(?:to\s+|=\s*)?(.+)$`,
+    'u',
+  ).exec(t);
   if (reply !== null) {
     const v = reply[1]!.trim();
     if (/^(?:quiet|quieter|quiet mode|minimal|on)$/u.test(v)) {

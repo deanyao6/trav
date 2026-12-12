@@ -30,7 +30,7 @@ Sign in as the Mac user that Trav will run under (a standard user, not an admin,
 
 1. Download the BlueBubbles server app on the mini from the project's official releases (bluebubbles.app), and check that it is the signed release.
 2. Grant the permissions it asks for: **Full Disk Access** (to read the Messages database) and **Accessibility** (to drive Messages for sends). The first time it sends, macOS asks whether BlueBubbles may control Messages: allow it.
-3. Set a long random **server password** (32+ characters from a password manager). That password is `TRAV_RELAY_API_KEY`. Note the server's port (1234 by default).
+3. Set a long random **server password** (32+ characters from a password manager, **letters and digits only**: a `#` in it would be cut off in `.env`, step 5). That password is `TRAV_RELAY_API_KEY`. Note the server's port (1234 by default).
 4. **Private API: leave it off.** It needs System Integrity Protection lowered. Without it Trav sends with AppleScript, sends no tapbacks and no threaded replies, and **asks for approvals as "reply yes"** instead of a 👍. Your own 👍 tapbacks still reach Trav either way. Keep `TRAV_BLUEBUBBLES_PRIVATE_API=` empty.
 5. **Keep it local.** Don't turn on the app's Cloudflare or Ngrok proxy, and skip its Google / Firebase setup: Trav runs on the same Mac and nothing needs to reach BlueBubbles from outside. If the setup insists on a server address, use the local / LAN option.
 6. Turn on the app's "start at login" setting (and its "keep Mac awake" option, if your version has one).
@@ -40,13 +40,25 @@ Sign in as the Mac user that Trav will run under (a standard user, not an admin,
 ```sh
 xcode-select --install                     # git, if it isn't there yet
 # Homebrew from https://brew.sh, then:
-brew install node pnpm                     # Node 22.13 or newer (Node 25 is fine)
-cd ~ && git clone <the trav repo URL> trav && cd trav
+brew install node pnpm gh                  # Node 22.13 or newer (Node 25 is fine); gh = GitHub's CLI
+```
+
+**Getting the private repo onto the mini.** The repo is private, so the mini has to be signed in to GitHub as you. You do this yourself, on the mini; nothing in this repo does it for you, and no agent ever should. Pick one:
+
+- **GitHub CLI (easiest):** `gh auth login`, choose GitHub.com, HTTPS, "Login with a web browser", and follow the code it shows. It sets git up to use that login.
+- **A personal access token:** on github.com → Settings → Developer settings → Fine-grained tokens, make one for this repo only, with **Contents: read-only**, expiring after the trip. Paste it when `git clone` asks for a password. Keep it in your password manager, not in a file in the repo.
+
+Then:
+
+```sh
+cd ~ && git clone <the repo's HTTPS URL: github.com → the repo → Code → HTTPS> trav && cd trav
 pnpm install --frozen-lockfile
 TRAV_OFFLINE=1 pnpm demo:barcelona --quiet # sanity check: the offline demo runs, nothing live
 ```
 
 `scripts/trav-start.sh` finds `node` in `/opt/homebrew/bin` (Homebrew) or `/usr/local/bin` (the nodejs.org installer). A Node that only lives in nvm or another version manager won't be found under launchd.
+
+**What to copy from the old Mac: nothing is required.** A fresh clone has everything Trav needs; you make `.env` and the groups file on the mini (steps 5 and 8). Optional: `.trav/spend.json`, if you want the doctor's spend line to include what the old Mac spent. It changes nothing on the Console side (see "Spend"). Don't copy `.trav/trav.sqlite`: the old Mac's database holds test groups, not the Lisbon chat.
 
 ## 5. `.env`
 
@@ -73,17 +85,30 @@ Set these and leave everything else as it is:
 | `TRAV_BLUEBUBBLES_PRIVATE_API` | empty |
 | `TRAV_RELAY_CONTACT_NAME` | Only if you saved the contact under a name other than "Trav" |
 | `TRAV_SERVER_GROUPS` | `deploy/groups.lisbon.json` (relative paths are read from the repo root) |
-| `TRAV_BOOKINGS` | `off`. Set it by default on a live line: Trav plans and splits but never buys anything (T-227) |
+| `TRAV_BOOKINGS` | `off` (or empty, which means off on a live line). Trav plans and splits but never buys anything (T-227). `on` is refused: the server won't start |
+| `TRAV_WEB_SEARCH` | `on` if you want ideas and "is it open" answers checked on the web (T-233). About 1 cent per search on top of tokens, at most 3 per answer and 40 per chat per day; it all counts toward `TRAV_LIVE_BUDGET_USD`. Leave empty for answers from the model's own knowledge |
+
+**Values with a `#`:** in `.env`, an unquoted `#` starts a comment, so `TRAV_RELAY_API_KEY=abc#def` loads as `abc` and nothing tells you. Put any value that has a `#` (or a space) in double quotes: `TRAV_RELAY_API_KEY="abc#def"`. Simplest: make the BlueBubbles password from letters and digits only. `pnpm server:doctor` names any variable whose value has an unquoted `#` (never the value): a FAIL for a key, secret, password or token, a WARN for anything else.
 
 The server reads `~/trav/.env` itself at startup. A variable that is already set in the shell wins over the file, so `TRAV_OFFLINE=1 ./scripts/trav-start.sh` is still offline. `--demo` never reads `.env`.
 
 ### Spend
 
-The live budget is **cumulative for the whole project**, not per trip: `.trav/spend.json` keeps a running total of every live model call, and live calls stop once the total reaches `TRAV_LIVE_BUDGET_USD` (45 by default). About $17 of it was spent before the trip. `pnpm server:doctor` shows the total against the budget.
+Two limits apply, and they don't know about each other:
 
-- To give the trip room, raise `TRAV_LIVE_BUDGET_USD` in `.env` (for example to 70 for about $50 of trip headroom) and restart Trav. A rough guess is a few cents per answered message, so a week of two people should be a few dollars, but watch the doctor's spend line.
-- The Console workspace's own limit ($50) is the hard backstop. If the budget you set is higher than what the Console still allows, raise the Console limit as well, or the API refuses first.
-- **What happens when it runs out:** the server keeps running. The first time someone asks Trav something that needs the model, Trav says once, in that chat: "i've hit my usage limit, so i'm going quiet for now. no charge went through / everything logged so far is saved. i'll be back once the limit is raised". After that it stays silent in that chat (and once in each DM). Chatter that only might be about Trav never gets that line. Nothing is lost. Raise the budget, restart, and Trav picks up where it left off.
+1. **Trav's own guard, per machine.** `.trav/spend.json` keeps a running total of the live model calls made **from this Mac**, and Trav stops calling the model once that total reaches `TRAV_LIVE_BUDGET_USD` (45 by default). The file is not in git, so on a fresh clone the mini starts at **$0.00**, whatever was spent from the old Mac. `pnpm server:doctor` shows this machine's total against the budget.
+2. **The Console workspace limit** (the workspace that `TRAV_ANTHROPIC_API_KEY` belongs to; it was set to $50). It counts every call from every machine with that key. About $17 of it was used before the trip, from the old Mac, so about **$33 is left** there.
+
+So the mini's guard does not know about the $17. **Set `TRAV_LIVE_BUDGET_USD` at or below what the Console limit has left**, so Trav's own guard trips first and says so honestly:
+
+- Check what is left in the Console (console.anthropic.com, the workspace's limits and usage pages; the menu names may differ a little): its spend limit minus this month's spend.
+- With the $50 limit as it is: `TRAV_LIVE_BUDGET_USD=30` (a little under the $33 left). A rough guess is a few cents per answered message, so a week of two people should be a few dollars, but watch the doctor's spend line.
+- Want more room? **Raise the Console limit first** (in the Console, edit the workspace's spend limit; that needs an admin of the organisation), then raise `TRAV_LIVE_BUDGET_USD` to at most the new limit minus what's used, and restart Trav.
+- If the Console limit trips first anyway (say you set the budget too high), Trav reads the API's billing or spend-limit refusal as "out of budget" too and behaves the same way as below. A busy API (rate limit, overloaded, a network blip) is not that: Trav says "@ me again in a minute" and the next ask works.
+
+**What happens when it runs out:** the server keeps running. The first time someone asks Trav something that needs the model, Trav says once, in that chat: "i've hit my usage limit, so i'm going quiet for now. no charge went through / everything logged so far is saved. i'll be back once the limit is raised". After that it stays silent in that chat (and once in each person's DM). Chatter that only might be about Trav never gets that line, and nor does a scheduled recap: those stay silent and leave the line for the next real ask. Nothing is lost. Raise the limit(s), restart, and Trav picks up where it left off (and says the line once more per chat if it's still out).
+
+If `.trav/spend.json` gets damaged or locked, Trav refuses live calls (it never spends without counting), says "@ me again in a minute", and logs `"event":"spend.unavailable"` at level error. `pnpm server:doctor` shows it as a FAIL on the spend line. Fix: stop Trav, move the file aside (`mv .trav/spend.json .trav/spend.json.bad`), start again. The count restarts at $0, so lower `TRAV_LIVE_BUDGET_USD` by what the Console shows as used.
 
 ## 6. Create the group, register the webhook
 
@@ -98,7 +123,7 @@ The live budget is **cumulative for the whole project**, not per trip: `.trav/sp
 pnpm server:doctor --chats
 ```
 
-This prints each group chat's GUID (like `iMessage;+;chat123456789`) and how many people are in it, with each handle cut to its last 2 characters (`***42`, `***om`). One-to-one chats aren't listed. Pick the GUID with 2 participants whose endings match your number and your dad's address. It sends no message.
+This prints each group chat's GUID (like `iMessage;+;chat123456789`) and how many people are in it, with each handle masked: a phone number shows its last 4 digits (`***0142`), an email the first and last 2 letters of the part before the `@` (`da***ad@…`; a short name shows only its first letter, `d***@…`). One-to-one chats aren't listed. Pick the GUID with 2 participants that match your number and your dad's handle. Note how each of you shows up (phone or email): that's a handle to list in step 8. It sends no message. (Before the groups file exists it ends with a note that the groups file can't be read yet; that's expected.)
 
 ## 8. The groups file
 
@@ -110,11 +135,30 @@ open -e deploy/groups.lisbon.json
 Replace every `REPLACE_…`:
 
 - `chatId`: the GUID from step 7.
-- Each `address`: exactly what iMessage uses for that person. That's a phone number in `+` international form (`+15551234567`) or their Apple ID email. If your dad's iMessage runs on his email, use the email.
-- Each `birthDate`: `YYYY-MM-DD`. Without one Trav treats the person's age as unknown, which keeps roast mode off and suggestions family-safe.
+- Each person's `addresses`: **every** handle their iMessage might send from, phone number first. iMessage reports whichever one the device used: the phone number from an iPhone, often the Apple ID email from an iPad or Mac, or from an iPhone whose Messages → Send & Receive → "Start new conversations from" is the email. Write the phone in `+` international form (`+15551234567`; spaces, dashes and parentheses are fine, Trav strips them) and the email as it appears (case doesn't matter). On your dad's iPhone, Settings → Apps → Messages → Send & Receive lists exactly the addresses he can be reached at: list all of them. Someone with no email: delete that entry, so the list has just the phone.
+- Why it matters: a handle that isn't listed is a stranger to Trav. If your dad writes from an unlisted email, Trav treats that as a **new person** and DMs that address its setup questions ("what should i call you?"). Adding the email later and restarting fixes it (a half-finished setup under that email is removed at start), but it's simpler to list everything now.
+- Each `birthDate`: `YYYY-MM-DD`, **for both of you**. Without one Trav treats the person's age as unknown, which keeps roast mode off and suggestions family-safe: the morning ideas then never mention a bar, a wine bar or a drink. `pnpm server:doctor` warns about any member without one. (Or, in the chat, "@trav everyone's 18+".)
+- `morningTime`: when the morning message goes out, Lisbon time (`06:00` to `12:00`). It's the recap of yesterday plus 2-3 ideas for the day; on the first day it's ideas only. "@trav no morning ideas" turns the ideas off, "@trav mornings at 8" moves it.
 - `endDate`: the day you fly home.
 
-`deploy/groups.*.json` is gitignored (only `*.example.json` is tracked), and so is `.trav/`. Don't commit the real file: it holds your addresses. Someone who isn't in the file can chat as a guest, but can never book, approve or pay, and never gets a DM.
+The example already has `"splitStyle": "family"`, so the trip is one pot. Trav keeps the totals, the categories and who paid what, and never asks who owes whom. Add `"budgetMinor": 150000` to the `trip` for a €1,500 budget, or set it in the chat with "@trav budget 1500". "@trav split evenly" switches to splitting, and "@trav we're one pot" switches back. Nothing is lost either way.
+
+`deploy/groups.*.json` is gitignored (only `*.example.json` is tracked), and so is `.trav/`. Don't commit the real file: it holds your addresses. Someone who isn't in the file gets one setup DM and becomes a member once they answer (T-170); until then they can't book, approve or pay.
+
+Then check the file against the chat:
+
+```sh
+pnpm server:doctor --chats
+```
+
+With `TRAV_SERVER_GROUPS` set, it now also compares each provisioned chat with the groups file (addresses are compared, never printed), and ends with one of:
+
+- "every provisioned chat matches": good.
+- `FAIL … matches no address in the groups file`: someone in the chat (shown masked) isn't listed. If it's you or your dad on another handle, add it to that person's `addresses`. If it's someone else, they'll get the setup DM when they speak.
+- `WARN … mem_dad is not in the chat under any of their addresses`: none of that person's listed handles is in the chat. Usually the same fix: the chat has the handle you didn't list.
+- `FAIL … its chatId is not a chat on this BlueBubbles server`: the GUID is wrong; copy it again from the list above.
+
+It exits non-zero while anything is flagged.
 
 ## 9. Preflight
 
@@ -122,7 +166,7 @@ Replace every `REPLACE_…`:
 pnpm server:doctor
 ```
 
-Every line is PASS, WARN, FAIL or SKIP with a short note. Names only, never values. It checks Node, `.env`, each relay variable, the relay mode the server would pick and why, the webhook secret, the database path, the groups file (it names the field that's wrong), a read-only ping to BlueBubbles, the model key and the offline flag, spend against the budget, and that port 5181 is free. It sends no message. Fix every FAIL, and read the WARNs. It exits non-zero while anything fails.
+Every line is PASS, WARN, FAIL or SKIP with a short note. Names only, never values. It checks Node, `.env` (and any value cut short by an unquoted `#`), each relay variable, the relay mode the server would pick and why, the webhook secret, **bookings** (asked of the server's own switch for a live line: it must say off), the database path (it creates nothing), the groups file (it names the field that's wrong), a read-only ping to BlueBubbles, the model key and the offline flag, this machine's spend against the budget, and that port 5181 is free. It sends no message. Fix every FAIL, and read the WARNs. It exits non-zero while anything fails.
 
 ## 10. First start, by hand
 
@@ -133,7 +177,7 @@ Every line is PASS, WARN, FAIL or SKIP with a short note. Names only, never valu
 Look for one JSON line with `"event":"server.started"`, `"mode":"live"`, `"vendor":"bluebubbles"` and `"env":"file"`. In a second Terminal window:
 
 ```sh
-curl -s http://127.0.0.1:5181/healthz    # expect "mode":"live" and "model":"live"
+curl -s http://127.0.0.1:5181/healthz    # expect "mode":"live", "model":"live" and "bookings":"off"
 ```
 
 Run the smoke test (next step), then stop with Ctrl-C.
@@ -146,7 +190,10 @@ Run the smoke test (next step), then stop with Ctrl-C.
 4. Dad: `@trav who owes what?`. Trav shows the balance (Dad owes you €20).
 5. When Trav asks a yes/no question, reply `yes`. It works without the Private API.
 6. You, in a one-to-one chat with Trav: `what do I owe?`. Trav answers in the DM, not in the group.
-7. A booking ask, like `@trav get us 2 tickets for fado tonight`: with `TRAV_BOOKINGS=off` (T-227), Trav says it won't buy anything. Nothing is charged.
+7. A booking ask: `@trav get us 2 tickets for fado tonight`. With bookings off (T-227) the **only** correct reply is this one line, in the group:
+   > i can't book from this chat yet, so nothing's held or bought. i can throw out ideas, keep the tab, and log anything you book yourselves
+
+   No card, no "reply yes", no receipt, no QR code, no DM, no price or venue offered as if it were held. **If anything else happens, stop Trav at once** (Ctrl-C, or `launchctl bootout`, step 13), check `curl -s http://127.0.0.1:5181/healthz` says `"bookings":"off"`, and don't go on until it does.
 8. A receipt photo in the group, if attachment downloads (T-229) are in this build.
 9. Stop (Ctrl-C), start again, ask `@trav who owes what?`: the €40 dinner is still there.
 10. Check `.trav/logs/` (once launchd runs it) or the Terminal output for `"level":"error"` lines.

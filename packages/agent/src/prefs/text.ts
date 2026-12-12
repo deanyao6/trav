@@ -8,19 +8,40 @@ import { PROFILE_ASK_LINES } from '../settle/profiles.js';
 import type { Blend } from './blend.js';
 import type { BudgetFeel, Pace, PrefsRead } from './read.js';
 
-const EXAMPLE = '"slow mornings, seafood, old streets, no clubs"';
+const EXAMPLE = '"slow mornings, seafood, no clubs"';
 
-/** The question's body, shared by the provisioned and newcomer versions. */
+/**
+ * The question's body, shared by the provisioned and newcomer versions. The
+ * privacy line promises only what holds with two people: a mix, and Trav
+ * never says whose is whose (subtraction is D-059's accepted residual).
+ */
 const ASK_BODY = [
-  `pace, food, a must-do, any hard no's. a few words is plenty, like ${EXAMPLE}`,
-  "i use it to plan for the group and never say it's yours. or just say skip",
+  `pace, food, must-dos, hard no's. a few words is plenty, like ${EXAMPLE}`,
+  "i use it in a mix with everyone's, and don't say whose is whose. or just say skip",
 ];
 
-/** The one unprompted DM to a member provisioned from the groups file. */
-export const PREFS_ASK_TEXT = [
-  'quick one so my ideas fit you: what do you like on a trip?',
-  ...ASK_BODY,
-].join('\n');
+/** The group's name as words only (no emoji or symbols), at most 30 characters. */
+function plainGroupName(groupName: string): string {
+  return [
+    ...groupName
+      .replace(/[^\p{L}\p{N}\s'&.-]/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim(),
+  ]
+    .slice(0, 30)
+    .join('')
+    .trim();
+}
+
+/**
+ * The one unprompted DM to a member provisioned from the groups file. It is
+ * often the first text from this number, so it opens with who and where from.
+ */
+export function prefsAskText(groupName: string): string {
+  const name = plainGroupName(groupName);
+  const from = name.length > 0 ? `the "${name}" chat` : 'your group chat';
+  return [`hey, Trav here from ${from}. what do you like on a trip?`, ...ASK_BODY].join('\n');
+}
 
 /** Newcomer setup's last line: done, then the same question (one DM). */
 export function newcomerPrefsAskText(name: string): string {
@@ -74,6 +95,9 @@ export function savedThenAppsText(): string {
 
 export const SKIPPED_TEXT = `no problem. "@trav prefs" any time if you change your mind`;
 
+/** "i don't really care, just want to spend time with you": a warm skip. */
+export const EASY_TEXT = `fair enough, i'll keep plans easy. "@trav prefs" any time if something comes to mind`;
+
 export function skippedThenAppsText(): string {
   return [`no problem. ${PROFILE_ASK_LINES[0]!}`, ...PROFILE_ASK_LINES.slice(1)].join('\n');
 }
@@ -103,6 +127,14 @@ export const MINOR_SAY_IN_GROUP_TEXT = "say that one in the group chat and i'll 
 
 export const NOBODY_YET_TEXT = `nobody's told me yet. say "prefs: slow mornings, seafood, no museums" in a DM with me`;
 export const ONLY_ONE_TEXT = `i only have one person's so far, and those stay private. add yours in a DM with me: "prefs: ..."`;
+/** Several told Trav, but only one of them is going: still one person's, still private. */
+export const ONE_GOING_TEXT = `for who's going, that'd be one person's tastes, and those stay private. i'll still use them for ideas`;
+
+/**
+ * After the prefs DM failed twice for someone (T-230 r2): once per group,
+ * naming nobody, with the way to say it in the group instead.
+ */
+export const DM_UNREACHABLE_TEXT = `couldn't reach everyone by DM. tell me what you like on a trip here instead: "@trav prefs: slow mornings, seafood, no clubs"`;
 
 function blendParts(b: Blend): string[] {
   const parts: string[] = [];

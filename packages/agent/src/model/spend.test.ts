@@ -17,7 +17,7 @@ describe('spend guard concurrency', () => {
     expect(readdirSync(dirname(file))).toEqual(['spend.json']);
   });
 
-  it('fails closed when another live process holds the lock', () => {
+  it('fails closed when another live process holds the lock (spend_unavailable, never budget_exhausted)', () => {
     const file = tmpFile();
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(`${file}.lock`, String(process.pid)); // held by a live pid (us)
@@ -29,8 +29,23 @@ describe('spend guard concurrency', () => {
       lockTimeoutMs: 50,
     });
     expect(() => g.record('claude-haiku-5-5', { inputTokens: 1, outputTokens: 1 })).toThrow(
-      expect.objectContaining({ code: 'budget_exhausted' }) as Error,
+      expect.objectContaining({ code: 'spend_unavailable' }) as Error,
     );
+  });
+
+  it('a malformed spend file refuses live calls as spend_unavailable, never as budget_exhausted', () => {
+    const file = tmpFile();
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, '{not json');
+    const g = guardAt(file);
+    expect(() => g.canSpend()).toThrow(
+      expect.objectContaining({ code: 'spend_unavailable' }) as Error,
+    );
+    expect(() => g.record('claude-haiku-5-5', { inputTokens: 1, outputTokens: 1 })).toThrow(
+      expect.objectContaining({ code: 'spend_unavailable' }) as Error,
+    );
+    // Fail closed: the bad file is left as it is, never overwritten with a fresh total.
+    expect(readFileSync(file, 'utf8')).toBe('{not json');
   });
 
   it('breaks a stale lock left by a dead process', () => {

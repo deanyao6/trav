@@ -59,6 +59,7 @@ import {
   formatClockTime,
   formatDate,
   formatMoney,
+  ledger,
   localDate,
   localHour,
   money,
@@ -74,6 +75,7 @@ import type { RecapPhoto, RecapRenderInput, SafetyContext } from '../render/reca
 import { renderRecap } from '../render/recap.js';
 import { renderSettleUp } from '../render/settleUp.js';
 import { guardianDmMessages, settleUpFor } from '../tools/ledger.js';
+import { potFor } from '../balances/pot.js';
 import type { ToolContext } from '../tools/registry.js';
 import { neutralDescription } from './wrapped.js';
 
@@ -463,7 +465,11 @@ export async function composeMorningAfter(
   const familyMode = safety.isFamilyMode(group, members, now);
   const consent: ConsentLookup = (memberId) => stores.private.getConsent(memberId, groupId);
   const night = core.lastNightWindow(morning, tz);
-  const listWindow = familyMode ? core.yesterdayWindow(morning, tz) : night;
+  // T-226 (D-060): a family pot's recap is the budget keeper's: yesterday's
+  // spend, the trip so far, the daily average and the budget, never a tab.
+  // Independent of family mode (minors): no all-ages filtering comes with it.
+  const familyPot = ledger.isFamilyPot(trip);
+  const listWindow = familyMode || familyPot ? core.yesterdayWindow(morning, tz) : night;
   const dayNumber = daysBetween(trip.startDate, date) + 1;
 
   // --- signals
@@ -606,7 +612,7 @@ export async function composeMorningAfter(
   }
 
   // Non-family quiet: the running tab on its own (VOICE §4.6 A).
-  if (mode === 'quiet' && !familyMode) {
+  if (mode === 'quiet' && !familyMode && !familyPot) {
     const message = renderSettleUp({ ...settle.input, dayNumber }, ctx);
     return {
       kind: 'ok',
@@ -637,9 +643,11 @@ export async function composeMorningAfter(
   );
   const total = money(sumMinor(listed), trip.currency);
   // A family tab is one pot: "€X each" would read as a split (VOICE §4.7 C).
-  const familyTab = settle.input.familyTab === true || trip.familyTab;
+  const familyTab = settle.input.familyTab === true || familyPot;
   const perPerson = familyTab ? undefined : perPersonOf(events, sharesOf, total);
-  const budget = dayBudget(trip);
+  // A family pot shows the whole-trip budget pace instead of the day budget.
+  const budget = familyPot ? undefined : dayBudget(trip);
+  const pot = familyPot ? potFor(stores, trip, now, 'yesterday') : undefined;
 
   const todays = activities
     .filter((a) => a.startsAt !== undefined && localDate(a.startsAt, tz) === date)
@@ -692,6 +700,7 @@ export async function composeMorningAfter(
     },
     ...(candidates.length > 0 ? { roastLines: candidates } : {}),
     settle: { ...settle.input, dayNumber },
+    ...(pot !== undefined ? { pot } : {}),
     ...(today.length > 0 ? { today } : {}),
     photos: recapPhotos,
   };

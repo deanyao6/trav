@@ -783,6 +783,30 @@ describe('T-188: who the server answers', () => {
     ).toBe(true);
   }, 30_000);
 
+  it('T-170 r3 #5: a newcomer still in setup says "delete my data": the reply reaches them, then the row and the setup DM are gone for good', async () => {
+    const w = world();
+    const server = boot(w, 'a', { demo: false, groups: [PROVISIONED] });
+    const mock = w.mock!;
+    const deliver = async (hook: Promise<SignedWebhook>): Promise<void> => {
+      await (
+        await server.relay.handleWebhook(await hook)
+      ).delivered;
+      await server.idle();
+    };
+    await deliver(groupLine(mock, NEWCOMER, 'hey all'));
+    expect(mock.sends()).toHaveLength(1);
+    await deliver(dmLine(mock, NEWCOMER, 'delete my data'));
+    expect(mock.sends()).toHaveLength(2);
+    expect(mock.sends()[1]!.chat).toEqual({ kind: 'dm', address: NEWCOMER });
+    expect(server.stores.group.members.getBySenderId('grp_test', NEWCOMER)).toBeUndefined();
+    expect(server.runtime.scheduler.list().filter((j) => j.kind === 'onboarding_hello')).toEqual(
+      [],
+    );
+    // A DM later is from no one Trav knows: no second setup DM.
+    await deliver(dmLine(mock, NEWCOMER, 'hello?'));
+    expect(mock.sends()).toHaveLength(2);
+  }, 30_000);
+
   it("a pending newcomer's address resolves only for their own row; another member's address never does", async () => {
     const w = world();
     const server = boot(w, 'a', { demo: false, groups: [PROVISIONED] });
@@ -849,7 +873,9 @@ describe('T-230: preferences on a provisioned line (Lisbon, Dean and Dad)', () =
       .sends()
       .filter(
         (s) =>
-          s.chat.kind === 'dm' && s.chat.address === address && s.text === prefs.PREFS_ASK_TEXT,
+          s.chat.kind === 'dm' &&
+          s.chat.address === address &&
+          s.text === prefs.prefsAskText('Lisbon'),
       );
   const deliver = async (s: TravServer, hook: Promise<SignedWebhook>): Promise<void> => {
     await (
@@ -927,6 +953,52 @@ describe('T-230: preferences on a provisioned line (Lisbon, Dean and Dad)', () =
         .map((s) => s.text),
     ).toEqual([STOP_DM_TEXT]);
   }, 30_000);
+
+  it("r2 #2: Dean out tonight, only Dad going: Dad's private answers never reach the group", async () => {
+    const w = world();
+    const server = boot(w, 'a', { demo: false, groups: [LISBON] });
+    const mock = w.mock!;
+    await deliver(server, inGroup(mock, DEAN_L, '@trav hi'));
+    await deliver(
+      server,
+      inDm(mock, DAD_L, 'remote spots, scenic views, history. no clubs but chill bars ok'),
+    );
+    await deliver(server, inDm(mock, DEAN_L, 'cities and unique things, good food'));
+    // Tonight's plan, and Dean is out of it.
+    const now = w.clock.now();
+    server.stores.group.trips.upsertActivity({
+      activityId: 'act_l_dinner',
+      tripId: 'trip_lisbon',
+      groupId: 'grp_lisbon',
+      kind: 'dinner',
+      name: 'dinner',
+      startsAt: new Date(Date.parse(now) + 4 * 3_600_000).toISOString(),
+      contentTags: [],
+      ageRestriction: null,
+      createdAt: now,
+    });
+    server.stores.group.trips.setAttendance({
+      activityId: 'act_l_dinner',
+      memberId: 'mem_l_dean',
+      status: 'out',
+      updatedAt: now,
+      sourceMessageId: 'msg_out',
+      setBy: 'mem_l_dean',
+    });
+    const n = mock.sends().length;
+    await deliver(server, inGroup(mock, DAD_L, '@trav what should we do this afternoon?'));
+    await deliver(server, inGroup(mock, DAD_L, '@trav what does everyone like?'));
+    const said = mock
+      .sends()
+      .slice(n)
+      .filter((s) => s.chat.kind === 'group')
+      .map((s) => s.text)
+      .join('\n');
+    for (const item of ['remote spots', 'scenic views', 'history', 'chill bars', 'clubs'])
+      expect(said).not.toContain(item);
+    expect(said).toContain(prefs.ONE_GOING_TEXT);
+    await server.close();
+  }, 45_000);
 
   it("preset preferences in the groups file are stored as the member's own and replace the question", async () => {
     const w = world();

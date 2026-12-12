@@ -48,6 +48,8 @@ export * from './booking/disabled.js';
 export { BOOKINGS_OFF_TEXT, BOOKINGS_OFF_CARD_TEXT, SUGGEST_OFF_TEXT } from './approval/text.js';
 export { venueIndexFrom, type VenueIndex } from './booking/request.js';
 export * from './tiers/index.js';
+// T-233 (D-062): live web search for suggestions (and T-232's morning ideas).
+export * from './websearch/index.js';
 // T-170 (D-055): newcomer setup, "@trav leave", Trav's contact card.
 export * as onboarding from './onboarding/index.js';
 export * as prefs from './prefs/index.js';

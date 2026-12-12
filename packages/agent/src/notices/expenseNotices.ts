@@ -62,8 +62,9 @@ import type {
   ScheduledJob,
   Scheduler,
   Stores,
+  Trip,
 } from '@trav/core';
-import { addMinutes, isReaction, parseIso } from '@trav/core';
+import { addMinutes, isReaction, ledger, parseIso } from '@trav/core';
 import type { TurnResult, TurnSender, TurnSendContext } from '../loop.js';
 import {
   NOTICE_BATCH_WINDOW_MS,
@@ -285,7 +286,7 @@ export function createExpenseNotices(deps: ExpenseNoticeDeps): ExpenseNotices {
   async function sendBatches(
     groupId: GroupId,
     items: readonly Batch[],
-    render: (expenses: readonly Expense[], rctx: RenderContext) => Outbound,
+    render: (expenses: readonly Expense[], rctx: RenderContext, trip: Trip | null) => Outbound,
     out: { sent: Outbound[]; failed: number },
   ): Promise<void> {
     for (const batch of batchByWindow(items, windowMs)) {
@@ -307,6 +308,7 @@ export function createExpenseNotices(deps: ExpenseNoticeDeps): ExpenseNotices {
             render(
               batch.map((b) => b.expense),
               rctx,
+              ctx.trip,
             ),
           ],
           ctx,
@@ -356,7 +358,17 @@ export function createExpenseNotices(deps: ExpenseNoticeDeps): ExpenseNotices {
         if (expense === undefined || expense.status !== 'undone') continue;
         undone.push({ at: c.at, expense });
       }
-      await sendBatches(groupId, due, (e, r) => renderExpenseNotice({ expenses: e }, r), out);
+      // T-226: a family pot's notice says "on the family tab", never a split.
+      await sendBatches(
+        groupId,
+        due,
+        (e, r, trip) =>
+          renderExpenseNotice(
+            { expenses: e, ...(ledger.isFamilyPot(trip) ? { familyTab: true } : {}) },
+            r,
+          ),
+        out,
+      );
       await sendBatches(groupId, undone, (e, r) => renderExpenseCorrection(e, r), out);
     }
     return out;

@@ -888,6 +888,82 @@ describe('turn boundary (flaw 3, ARCHITECTURE §6)', () => {
     expect(h.tickets.purchaseCount()).toBe(0);
   });
 
+  it('T-228 r2: a scheduled job that hits the budget stays silent and leaves the notice for the next ask', async () => {
+    const budgetOut = (): Promise<never> =>
+      Promise.reject(new TravError('budget_exhausted', 'live budget reached'));
+    const h = harness({ model: { mode: 'offline', complete: budgetOut, classify: budgetOut } });
+    h.runtime.stores.group.bookings.getProposal = () => {
+      throw new TravError('budget_exhausted', 'live budget reached');
+    };
+    const job = await h.runtime.agent.runScheduled({
+      jobId: 'job_budget',
+      groupId: G,
+      tripId: T,
+      kind: 'proposal_expiry',
+      runAt: h.clock.now(),
+      payload: { proposalId: 'prop_x' },
+    });
+    expect(job.note).toBe('error:budget_exhausted');
+    expect(job.silent).toBe(true);
+    expect(job.outbound).toEqual([]);
+    // Still audited.
+    expect(job.auditEventIds).toHaveLength(1);
+    expect(outboundCount(h)).toBe(0);
+    // The first real ask still gets the one honest line.
+    const ask = await h.say('h_dean', '@trav hype us up');
+    expect(firstMessage(ask).text).toBe(BUDGET_OUT_TEXT);
+    expect(firstMessage(ask).to).toEqual({ kind: 'group' });
+  });
+
+  it('T-228 r2: a DM from someone with no DM lane never uses up, or posts, the group notice', async () => {
+    const budgetOut = (): Promise<never> =>
+      Promise.reject(new TravError('budget_exhausted', 'live budget reached'));
+    const h = harness({ model: { mode: 'offline', complete: budgetOut, classify: budgetOut } });
+    const henry = h.runtime.stores.group.members.get('mem_henry')!;
+    h.runtime.stores.group.members.upsert({
+      ...henry,
+      active: false,
+      leftAt: h.clock.now(),
+    });
+    // The guest path never calls the model, so make the turn throw the budget
+    // error the first time it reads the audit log.
+    const audit = h.runtime.stores.group.audit;
+    const listByGroup = audit.listByGroup.bind(audit);
+    let thrown = false;
+    audit.listByGroup = (...args: Parameters<typeof audit.listByGroup>) => {
+      if (!thrown) {
+        thrown = true;
+        throw new TravError('budget_exhausted', 'live budget reached');
+      }
+      return listByGroup(...args);
+    };
+    const guestDm = await h.dm('h_henry', 'hype me up');
+    expect(thrown).toBe(true);
+    expect(guestDm.note).toBe('error:budget_exhausted');
+    expect(guestDm.silent).toBe(true);
+    expect(outboundCount(h)).toBe(0);
+    // The group was never told, so it is told now, once.
+    const ask = await h.say('h_dean', '@trav hype us up');
+    expect(firstMessage(ask).text).toBe(BUDGET_OUT_TEXT);
+    expect(firstMessage(ask).to).toEqual({ kind: 'group' });
+    // And a member's own DM lane still gets its own one notice.
+    const dm = await h.dm('h_dean', 'hype me up');
+    expect(firstMessage(dm).text).toBe(BUDGET_OUT_TEXT);
+    expect(firstMessage(dm).to).toEqual({ kind: 'member', memberId: 'mem_dean' });
+  });
+
+  it('T-228 r2: a spend-file fault or a busy model API is "try again", never the budget-out line', async () => {
+    for (const code of ['spend_unavailable', 'model_unavailable'] as const) {
+      const fault = (): Promise<never> => Promise.reject(new TravError(code, 'transient'));
+      const h = harness({ model: { mode: 'offline', complete: fault, classify: fault } });
+      const first = await h.say('h_dean', '@trav hype us up');
+      expect(first.note).toBe(`error:${code}`);
+      expect(firstMessage(first).text).toBe(TURN_FAILED_TEXT);
+      const again = await h.say('h_dean', '@trav hype us up');
+      expect(firstMessage(again).text).toBe(TURN_FAILED_TEXT);
+    }
+  });
+
   it('a strict-voice throw from the send path is caught the same way', async () => {
     const h = harness({ model: textModel('🎉🎉🎉🎉 PARTY TIME!!! 🎉🎉') });
     const turn = await h.say('h_dean', '@trav hype us up');

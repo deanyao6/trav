@@ -13,7 +13,9 @@
  *   silence; the server stays up and the model transport is never called.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
@@ -30,10 +32,12 @@ import {
   readModelEnv,
 } from '@trav/agent';
 import { createDeterministicIdGenerator, createSimulatedClock } from '@trav/core';
+import { resolveServerBookings } from './bookings.js';
 import { resolveServerConfig } from './config.js';
 import type { DoctorCheck, FetchLike } from './doctor.js';
 import {
   BLUEBUBBLES_GROUP_GUID,
+  chatsFailed,
   doctorFailed,
   formatChats,
   formatChecks,
@@ -215,6 +219,8 @@ function mini(): Mini {
   mkdirSync(stateDir, { recursive: true });
   const groups = join(dir, 'groups.lisbon.json');
   writeFileSync(groups, JSON.stringify(groupsJson()));
+  // The doctor reads the raw file for values cut at a `#` (r2 #3); values are in the env below.
+  writeFileSync(join(dir, '.env'), '# Trav\nTRAV_RELAY_API_KEY="see env"\nTRAV_OFFLINE=\n');
   const mock = createMockRelay({
     vendor: 'bluebubbles',
     clock: createSimulatedClock(BARCELONA_NOW),
@@ -288,10 +294,12 @@ describe('T-228: pnpm server:doctor', () => {
       'TRAV_RELAY_WEBHOOK_SECRET',
       'TRAV_BLUEBUBBLES_URL',
       'TRAV_BLUEBUBBLES_PRIVATE_API',
-      'TRAV_BOOKINGS',
+      '.env values',
+      'bookings',
       'relay mode',
       'database',
       'groups file',
+      'birth dates',
       'bluebubbles',
       'TRAV_ANTHROPIC_API_KEY',
       'TRAV_OFFLINE',
@@ -302,7 +310,9 @@ describe('T-228: pnpm server:doctor', () => {
     }
     expect(byName(checks, 'relay mode').note).toMatch(/^live bluebubbles/);
     expect(byName(checks, 'groups file').note).toBe('1 group(s), 2 member(s)');
-    expect(byName(checks, 'spend').note).toBe('$0.00 of $100.00 TRAV_LIVE_BUDGET_USD used');
+    expect(byName(checks, 'spend').note).toBe(
+      '$0.00 of $100.00 TRAV_LIVE_BUDGET_USD used on this machine (no spend file yet); keep the budget at or below what the Console limit has left',
+    );
     // One read-only ping, through the live transport, and no send of any kind.
     expect(m.paths).toEqual(['/api/v1/ping']);
     expect(m.mock.sends()).toEqual([]);
@@ -336,9 +346,79 @@ describe('T-228: pnpm server:doctor', () => {
       expect(byName(checks, name).status, name).toBe('fail');
     }
     expect(byName(checks, 'bluebubbles').status).toBe('skip');
-    expect(byName(checks, 'TRAV_BOOKINGS').status).toBe('warn');
+    // Unset TRAV_BOOKINGS: the server's own reader says off for a live line.
+    expect(byName(checks, 'bookings').status).toBe('pass');
     expect(m.paths).toEqual([]);
     expect(formatChecks(checks)).toMatch(/fix the FAIL lines/);
+  });
+
+  it('bookings: asks the server reader (resolveServerBookings) for a live line; on or junk is a FAIL', async () => {
+    const m = mini();
+    for (const [raw, status] of [
+      [undefined, 'pass'],
+      ['', 'pass'],
+      ['off', 'pass'],
+      ['OFF', 'pass'],
+      ['on', 'fail'],
+      ['maybe', 'fail'],
+    ] as const) {
+      const c = byName(await doctor(m, { ...m.env, TRAV_BOOKINGS: raw }), 'bookings');
+      expect(c.status, String(raw)).toBe(status);
+      if (raw === 'on') expect(c.note).toMatch(/refused on a live relay line/);
+      if (raw === 'maybe') expect(c.note).toBe('TRAV_BOOKINGS must be on or off');
+    }
+    // The doctor's verdict is the server's: whatever the doctor passes, the server boots with off.
+    expect(resolveServerBookings('off', { live: true })).toBe('off');
+    expect(() => resolveServerBookings('on', { live: true })).toThrow();
+  });
+
+  it('.env values: an unquoted # cuts a value; named, never printed; a key is a FAIL', async () => {
+    const m = mini();
+    writeFileSync(
+      join(m.dir, '.env'),
+      [
+        '# a comment line is fine',
+        'TRAV_RELAY_API_KEY=abc#def123',
+        'TRAV_RELAY_WEBHOOK_SECRET="quoted#is-fine"',
+        "TRAV_RELAY_LINE='single#quoted'",
+        'TRAV_SERVER_GROUPS=deploy/groups.lisbon.json # a trailing comment',
+        'export TRAV_ANTHROPIC_API_KEY=sk#zz',
+        '',
+      ].join('\n'),
+    );
+    const checks = await doctor(m);
+    expect(byName(checks, 'TRAV_RELAY_API_KEY').status).toBe('fail');
+    expect(byName(checks, 'TRAV_RELAY_API_KEY').note).toMatch(/double quotes/);
+    expect(
+      checks.filter((c) => c.name === 'TRAV_ANTHROPIC_API_KEY').map((c) => c.status),
+    ).toContain('fail');
+    expect(byName(checks, 'TRAV_SERVER_GROUPS').status).toBe('warn');
+    expect(checks.some((c) => c.name === 'TRAV_RELAY_LINE' && c.status !== 'pass')).toBe(false);
+    expect(checks.some((c) => c.name === '.env values')).toBe(false);
+    const out = formatChecks(checks);
+    for (const v of ['abc', 'def123', 'quoted#is-fine', 'sk#zz', 'deploy/groups']) {
+      expect(out).not.toContain(v);
+    }
+    // What Node really does with such a line (the reason for the check).
+    const probe = join(m.dir, 'probe.env');
+    writeFileSync(probe, 'TRAV_T228_HASH_PROBE=abc#def\nTRAV_T228_HASH_PROBE_Q="abc#def"\n');
+    try {
+      process.loadEnvFile(probe);
+      expect(process.env['TRAV_T228_HASH_PROBE']).toBe('abc');
+      expect(process.env['TRAV_T228_HASH_PROBE_Q']).toBe('abc#def');
+    } finally {
+      delete process.env['TRAV_T228_HASH_PROBE'];
+      delete process.env['TRAV_T228_HASH_PROBE_Q'];
+    }
+  });
+
+  it('the database check creates no directory', async () => {
+    const m = mini();
+    const db = join(m.dir, 'fresh', '.trav', 'trav.sqlite');
+    const c = byName(await doctor(m, { ...m.env, TRAV_SERVER_DB: db }), 'database');
+    expect(c.status).toBe('pass');
+    expect(c.note).toMatch(/created on first start/);
+    expect(existsSync(join(m.dir, 'fresh'))).toBe(false);
   });
 
   it('the BlueBubbles ping: a wrong password, a server that is down, a non-loopback http URL', async () => {
@@ -376,6 +456,31 @@ describe('T-228: pnpm server:doctor', () => {
     const short = await doctor(m, { ...m.env, TRAV_RELAY_WEBHOOK_SECRET: 'shortsecret' });
     expect(byName(short, 'TRAV_RELAY_WEBHOOK_SECRET').status).toBe('warn');
     expect(doctorFailed(short)).toBe(false);
+  });
+
+  it('T-232: birth dates: pass when every member has one, WARN (never FAIL) naming the member path when not', async () => {
+    const m = mini();
+    expect(byName(await doctor(m), 'birth dates')).toEqual({
+      name: 'birth dates',
+      status: 'pass',
+      note: 'every member has a birthDate',
+    });
+    const json = groupsJson() as { groups: { members: Record<string, unknown>[] }[] };
+    delete json.groups[0]!.members[1]!['birthDate'];
+    const p = join(m.dir, 'g-nobirth.json');
+    writeFileSync(p, JSON.stringify(json));
+    const checks = await doctor(m, { ...m.env, TRAV_SERVER_GROUPS: p });
+    const c = byName(checks, 'birth dates');
+    expect(c.status).toBe('warn');
+    expect(c.note).toMatch(
+      /^groups\[0\]\.members\[1\] has no birthDate: age unknown, so ideas stay family-safe/u,
+    );
+    expect(byName(checks, 'groups file').status).toBe('pass');
+    expect(doctorFailed(checks)).toBe(false);
+    expectNoValues(formatChecks(checks));
+    // An unreadable file: the groups check fails, no birth-dates line
+    const none = await doctor(m, { ...m.env, TRAV_SERVER_GROUPS: join(m.dir, 'nope.json') });
+    expect(none.some((x) => x.name === 'birth dates')).toBe(false);
   });
 
   it('the groups file: the field name on error, never its value; a chat id that is no BlueBubbles group; Trav as a member', async () => {
@@ -448,7 +553,7 @@ describe('T-228: pnpm server:doctor', () => {
     expect(byName(some, 'spend')).toEqual({
       name: 'spend',
       status: 'pass',
-      note: '$17.25 of $45.00 TRAV_LIVE_BUDGET_USD used',
+      note: '$17.25 of $45.00 TRAV_LIVE_BUDGET_USD used on this machine; keep the budget at or below what the Console limit has left',
     });
     spend(40);
     expect(byName(await doctor(m, { ...m.env, TRAV_LIVE_BUDGET_USD: '45' }), 'spend').status).toBe(
@@ -506,7 +611,7 @@ describe('T-228: pnpm server:doctor', () => {
     expect(byName(running, 'port').note).toMatch(/running Trav/);
   });
 
-  it('--chats: group GUIDs with participant counts, handles masked to 2 characters, DMs hidden', async () => {
+  it('--chats: group GUIDs with participant counts, masked handles, DMs hidden, checked against the groups file', async () => {
     const m = mini();
     const list = await listChats({
       env: m.env,
@@ -516,8 +621,11 @@ describe('T-228: pnpm server:doctor', () => {
     });
     expect(list).toEqual({
       ok: true,
-      chats: [{ kind: 'group', guid: CHAT, participants: 2, handles: ['***42', '***om'] }],
+      chats: [{ kind: 'group', guid: CHAT, participants: 2, handles: ['***0142', 'da***28@…'] }],
+      issues: [],
     });
+    expect(chatsFailed(list)).toBe(false);
+    expect(formatChats(list)).toContain('every provisioned chat matches');
     expect(m.paths).toEqual(['/api/v1/chat/query']);
     expect(m.mock.sends()).toEqual([]);
     const out = formatChats(list);
@@ -562,10 +670,16 @@ describe('T-228: pnpm server:doctor', () => {
     expect(notBb).toEqual({ ok: false, note: 'TRAV_RELAY_VENDOR is not bluebubbles' });
   });
 
-  it('maskHandle keeps the last 2 characters only', () => {
-    expect(maskHandle('+15555550142')).toBe('***42');
-    expect(maskHandle('dad@example.com')).toBe('***om');
+  it('maskHandle: two members are told apart, never read off', () => {
+    expect(maskHandle('+15555550142')).toBe('***0142');
+    expect(maskHandle('+1 (555) 555-0199')).toBe('***0199');
+    expect(maskHandle('dad.lisbon@example.com')).toBe('da***on@…');
+    expect(maskHandle('dean.yao@example.com')).toBe('de***ao@…');
+    // A short local part is never shown whole.
+    expect(maskHandle('dad@example.com')).toBe('d***@…');
     expect(maskHandle('ab')).toBe('***');
+    // Two family members with the same domain and number prefix still differ.
+    expect(maskHandle('+15555550142')).not.toBe(maskHandle('+15555550199'));
     expect(BLUEBUBBLES_GROUP_GUID.test('iMessage;+;chat1')).toBe(true);
     expect(BLUEBUBBLES_GROUP_GUID.test('iMessage;-;+15555550142')).toBe(false);
   });
@@ -573,28 +687,129 @@ describe('T-228: pnpm server:doctor', () => {
 
 // ------------------------------------------------------------------ deploy files
 
+describe('T-228 r2: scripts/trav-start.sh really starts and stops', () => {
+  it('under env -i (launchd has no shell env): --demo on port 0 starts, answers /healthz, exits 0 on SIGTERM', async (ctx) => {
+    const script = join(REPO, 'scripts', 'trav-start.sh');
+    let child: ChildProcess;
+    try {
+      child = spawn(
+        '/usr/bin/env',
+        [
+          '-i',
+          `TMPDIR=${tmpdir()}`,
+          'TRAV_RELAY_PORT=0',
+          'TRAV_SERVER_TICK_MS=60000',
+          '/bin/bash',
+          script,
+          '--demo=barcelona',
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+    } catch {
+      ctx.skip();
+      return;
+    }
+    let out = '';
+    let err = '';
+    child.stdout!.on('data', (d: Buffer) => (out += d.toString()));
+    child.stderr!.on('data', (d: Buffer) => (err += d.toString()));
+    const exited = new Promise<{ code: number | null; signal: string | null; spawnError?: string }>(
+      (resolve) => {
+        child.once('error', (e: NodeJS.ErrnoException) =>
+          resolve({ code: null, signal: null, spawnError: e.code ?? 'error' }),
+        );
+        child.once('exit', (code, signal) => resolve({ code, signal }));
+      },
+    );
+    closers.push(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await exited;
+    });
+    const started = await Promise.race([
+      new Promise<Record<string, unknown> | undefined>((resolve) => {
+        const look = (): void => {
+          for (const l of out.split('\n')) {
+            if (!l.includes('"server.started"')) continue;
+            child.stdout!.off('data', look);
+            resolve(JSON.parse(l) as Record<string, unknown>);
+            return;
+          }
+        };
+        child.stdout!.on('data', look);
+      }),
+      exited.then(() => undefined),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 25_000)),
+    ]);
+    const early = await Promise.race([exited, Promise.resolve(undefined)]);
+    if (started === undefined && early?.spawnError !== undefined) {
+      // Spawning is not permitted here (a locked-down sandbox): nothing to test.
+      ctx.skip();
+      return;
+    }
+    expect(started, `stdout: ${out}\nstderr: ${err}`).toBeDefined();
+    expect(started).toMatchObject({ event: 'server.started', mode: 'mock', env: 'demo' });
+    expect(started!['host']).toBe('127.0.0.1');
+    const port = Number(started!['port']);
+    expect(port).toBeGreaterThan(0);
+    const health = (await (await fetch(`http://127.0.0.1:${String(port)}/healthz`)).json()) as {
+      mode?: string;
+      bookings?: string;
+    };
+    expect(health).toMatchObject({ mode: 'mock' });
+    child.kill('SIGTERM');
+    const done = await exited;
+    expect(done, `stderr: ${err}`).toEqual({ code: 0, signal: null });
+    expect(out).toContain('"server.stopping"');
+    expect(out).toContain('"server.closed"');
+  }, 40_000);
+});
+
 describe('T-228: deploy files', () => {
   it('the Lisbon groups example: Dean (lead) and Dad, Lisbon PT, Europe/Lisbon, EUR, from 2026-12-13; placeholders fail by field name', () => {
     const path = join(REPO, 'deploy', 'groups.lisbon.example.json');
     const raw = readFileSync(path, 'utf8');
-    expect(() => readGroupsFile(path)).toThrow(/^groups\[0\]\.members\[0\]\.address must be/);
+    expect(() => readGroupsFile(path)).toThrow(
+      /^groups\[0\]\.members\[0\]\.addresses\[0\] must be an E\.164 number or an email$/,
+    );
     const filled = raw
       .replace('REPLACE_WITH_CHAT_GUID_FROM_pnpm_server:doctor_--chats', CHAT)
-      .replace('REPLACE_WITH_DEANS_IMESSAGE_ADDRESS', DEAN)
-      .replace('REPLACE_WITH_DADS_IMESSAGE_ADDRESS', DAD)
-      .replaceAll('REPLACE_YYYY-MM-DD', '2026-12-20');
+      .replace('REPLACE_WITH_DEANS_PHONE_+15551234567', DEAN)
+      .replace('REPLACE_WITH_DEANS_APPLE_ID_EMAIL', 'dean.t228@example.com')
+      .replace('REPLACE_WITH_DADS_PHONE_+15551234567', '+1 555 555 0199')
+      .replace('REPLACE_WITH_DADS_APPLE_ID_EMAIL', DAD)
+      .replace('REPLACE_WITH_DEANS_BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas', '1990-04-02')
+      .replace('REPLACE_WITH_DADS_BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas', '1960-08-09')
+      .replaceAll('REPLACE_YYYY-MM-DD', '2026-12-20')
+      // the "_readme" note mentions the word itself; it is not a value
+      .replace(/"_readme": "[^"]*"/u, '"_readme": ""');
     expect(filled).not.toContain('REPLACE');
+    // T-232: the file says both birth dates are needed for adult ideas
+    expect(raw).toMatch(/Both birthDate values are needed/u);
+    expect(raw.match(/BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas/gu)).toHaveLength(2);
     const [g] = parseGroupsFile(JSON.parse(filled));
     expect(g).toMatchObject({ chatId: CHAT, currency: 'EUR' });
     expect(g!.members.map((m) => [m.name, m.role])).toEqual([
       ['Dean', 'lead'],
       ['Dad', 'member'],
     ]);
+    // T-231: each person's phone first (their id), then their Apple ID email.
+    expect(g!.members.map((m) => m.addresses)).toEqual([
+      [DEAN, 'dean.t228@example.com'],
+      ['+15555550199', DAD],
+    ]);
+    // Someone with no email deletes that entry; the phone alone is fine.
+    const phoneOnly = JSON.parse(filled) as {
+      groups: { members: { addresses: string[] }[] }[];
+    };
+    phoneOnly.groups[0]!.members[1]!.addresses = ['+15555550199'];
+    expect(parseGroupsFile(phoneOnly)[0]!.members[1]!.addresses).toEqual(['+15555550199']);
     expect(g!.trip).toMatchObject({
       city: 'Lisbon',
       countryCode: 'PT',
       timeZone: 'Europe/Lisbon',
       startDate: '2026-12-13',
+      // T-226: Dean and his dad are one pot (totals and budget, never who owes whom)
+      splitStyle: 'family',
     });
   });
 
@@ -715,5 +930,72 @@ describe('T-228: an exhausted live budget never crashes the server', () => {
       2,
     );
     for (const l of logs) expect(l).not.toContain(MODEL_KEY);
+  }, 30_000);
+
+  it('r2: a malformed spend.json is a logged fault and "try again", never the budget-out line', async () => {
+    const dir = tempDir();
+    const stateDir = join(dir, 'state');
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, 'spend.json'), '{not json');
+    const clock = createSimulatedClock(BARCELONA_NOW);
+    let modelCalls = 0;
+    const transport: LiveTransport = {
+      createMessage: () => {
+        modelCalls += 1;
+        return Promise.reject(new Error('must not be called'));
+      },
+    };
+    const env = { TRAV_ANTHROPIC_API_KEY: MODEL_KEY, TRAV_STATE_DIR: stateDir };
+    const model = createModelClient({ env: readModelEnv(env), clock, transport });
+    const logs: string[] = [];
+    let mock: MockRelay | undefined;
+    const server = createTravServer({
+      config: {
+        ...resolveServerConfig({ TRAV_RELAY_PORT: '0' }),
+        sqlitePath: join(dir, '.trav', 'trav.sqlite'),
+        demo: 'barcelona',
+      },
+      env,
+      clock,
+      ids: createDeterministicIdGenerator('s'),
+      log: createLogger({ clock, write: (l) => logs.push(l) }),
+      model,
+      mockRelay: (chats) => {
+        mock = createMockRelay({ vendor: 'photon', clock, chats, media: createMemoryMediaHost() });
+        return mock;
+      },
+      timers: false,
+      sleep: async () => undefined,
+      voice: 'strict',
+    });
+    closers.push(() => server.close());
+    const dean = barcelonaAddresses().get('mem_dean')!;
+    for (let i = 0; i < 2; i += 1) {
+      const hook = await mock!.memberMessage({
+        chat: { kind: 'group', chatId: BARCELONA.conversationId },
+        from: dean,
+        text: '@trav hype us up for tonight',
+      });
+      await (
+        await server.relay.handleWebhook(hook)
+      ).delivered;
+      await server.idle();
+      await server.paced.tick();
+    }
+    const texts = mock!
+      .sends()
+      .filter((s) => s.kind === 'message')
+      .map((s) => s.text);
+    // Every ask gets the retry line (a fault is not "the budget is gone").
+    expect(texts).toHaveLength(2);
+    for (const t of texts) {
+      expect(t).not.toBe(BUDGET_OUT_TEXT);
+      expect(t).toMatch(/in a minute/);
+    }
+    expect(modelCalls).toBe(0);
+    const events = logs.map((l) => JSON.parse(l) as { event: string; level: string });
+    expect(
+      events.filter((e) => e.event === 'spend.unavailable' && e.level === 'error'),
+    ).toHaveLength(2);
   }, 30_000);
 });

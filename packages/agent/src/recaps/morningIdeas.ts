@@ -45,9 +45,16 @@ import {
   zonedWallTimeToMs,
 } from '@trav/core';
 import { sanitizeInline } from '../context/groupContext.js';
-import type { CompletionRequest, JsonSchema, ModelClient } from '../model/client.js';
+import type {
+  CompletionRequest,
+  CompletionResponse,
+  JsonSchema,
+  ModelClient,
+  WebSearchToolOptions,
+} from '../model/client.js';
+import { webSearchRequest } from '../websearch/index.js';
 import type { Blend } from '../prefs/blend.js';
-import { blendIsEmpty } from '../prefs/blend.js';
+import { blendForModel, blendIsEmpty, soleSource } from '../prefs/blend.js';
 import { isNightlifeItem } from '../prefs/read.js';
 import type { RenderContext } from '../render/common.js';
 import { GROUP, textMessage } from '../render/common.js';
@@ -209,16 +216,23 @@ export const EMPTY_JOURNAL: TripJournalReader = {
   journalForDay: () => [],
 };
 
-/**
- * SEAM(T-233): web search for the ideas call. T-233's option (Anthropic's
- * server-side web search when `TRAV_WEB_SEARCH=on`) plugs in here as a
- * request transform. Default: none (the request goes out as built).
- */
-export type IdeasModelOptions = (req: CompletionRequest) => CompletionRequest;
-
 export interface MorningIdeasDeps {
   readonly journal?: TripJournalReader;
-  readonly modelOptions?: IdeasModelOptions;
+}
+
+/**
+ * T-233 (D-062) web search on the ideas call, built by the loop from T-233's
+ * reuse contract (`websearch/index.ts`), so the same switch, per-group daily
+ * cap, spend accounting and result screens apply. Absent (switch off,
+ * offline) = the plain call, byte for byte.
+ */
+export interface IdeasWebSearch {
+  /** `suggestionModelOptions` for this group and morning; undefined = no search this time (cap). */
+  readonly options: () => WebSearchToolOptions | undefined;
+  /** `afterWebSearch`: counts the searches against the day and screens the results. */
+  readonly after: (res: CompletionResponse) => { readonly withheld: boolean };
+  /** The search request failed (not the budget); the plain call follows. */
+  readonly failed?: () => void;
 }
 
 // ---------- inputs ----------
@@ -464,6 +478,12 @@ function genericFor(slot: IdeaSlot, city: string): readonly string[] {
   }
 }
 
+function rotate<T>(xs: readonly T[], by: number): T[] {
+  if (xs.length === 0) return [];
+  const k = ((by % xs.length) + xs.length) % xs.length;
+  return [...xs.slice(k), ...xs.slice(0, k)];
+}
+
 function likeFits(like: string, slot: IdeaSlot): boolean {
   if (FOOD.test(like)) return slot === 'lunch' || slot === 'evening';
   if (VIEWS.test(like)) return slot === 'late afternoon' || slot === 'evening';
@@ -509,7 +529,9 @@ export function offlineIdeas(input: MorningIdeasInput): Idea[] {
   const freeFrom = freeFromToday(input.chatLines, input.date, input.timeZone);
   let slots = slotsFor(input, freeFrom);
   if (slots.length < IDEAS_MIN) slots = ['late afternoon', 'evening'];
-  const likes = blendIsEmpty(input.blend) ? [] : [...input.blend.likes];
+  // T-230 r2: one member's private answers read by others are never listed
+  // back (`soleSource`); the generic set stands in (their hard nos still filter it).
+  const likes = blendIsEmpty(input.blend) || soleSource(input.blend) ? [] : [...input.blend.likes];
   const used = new Set<string>();
   const out: Idea[] = [];
   slots.forEach((slot, i) => {
@@ -521,7 +543,8 @@ export function offlineIdeas(input: MorningIdeasInput): Idea[] {
       ...likes
         .filter((l) => !used.has(l) && likeFits(l, slot))
         .map((l) => ({ when, what: likeText(l), like: l })),
-      ...genericFor(slot, input.city)
+      // Alternate the generic pair by day so two mornings in a row differ.
+      ...rotate(genericFor(slot, input.city), input.dayNumber - 1)
         .filter((g) => !dislikeHits(g, input.blend.dislikes))
         .map((g) => ({ when, what: g })),
     ];
@@ -589,7 +612,14 @@ export function ideasPrompt(input: MorningIdeasInput): string {
     `people around today: ${String(input.going.length)}`,
     `family-safe: ${input.familySafe ? 'on' : 'off'}`,
   ];
-  if (!blendIsEmpty(b)) {
+  if (!blendIsEmpty(b) && soleSource(b)) {
+    // T-230 r2: a quiet lean, never a list to repeat.
+    const lean = blendForModel(b)['quiet_lean'];
+    if (typeof lean === 'string' && lean.length > 0)
+      lines.push(
+        `quiet lean (one person's private tastes: let them shape the picks, never list, quote or hint at them): ${sanitizeInline(lean, 200)}`,
+      );
+  } else if (!blendIsEmpty(b)) {
     if (b.likes.length > 0)
       lines.push(`they like: ${b.likes.map((x) => sanitizeInline(x, 40)).join(', ')}`);
     if (b.dislikes.length > 0)
@@ -646,21 +676,56 @@ export function parseIdeasJson(json: unknown): Idea[] | undefined {
   return out;
 }
 
+/**
+ * The JSON object in a web-search reply's text (no schema on that request,
+ * D-063): the whole text, a fenced block, or the outermost braces.
+ */
+export function jsonFromText(text: string): unknown {
+  const t = text.trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(t)?.[1];
+  const start = t.indexOf('{');
+  const end = t.lastIndexOf('}');
+  for (const c of [t, fenced, start >= 0 && end > start ? t.slice(start, end + 1) : undefined]) {
+    if (c === undefined) continue;
+    try {
+      return JSON.parse(c.trim()) as unknown;
+    } catch {
+      // next candidate
+    }
+  }
+  return undefined;
+}
+
+/** Appended after T-233's web-search prompt on the ideas call: the reply is still the JSON. */
+export const IDEAS_SEARCH_NOTE =
+  'for this message: you may search once or twice for what\'s on or open in the city today. still answer with the json object only: no source notes, no links, no "couldn\'t check live" line inside it.';
+
 export type IdeasResult =
-  | { readonly kind: 'ok'; readonly ideas: readonly Idea[]; readonly source: 'live' | 'offline' }
+  | {
+      readonly kind: 'ok';
+      readonly ideas: readonly Idea[];
+      readonly source: 'live' | 'offline';
+      /** The ideas came from the web-search call (T-233). */
+      readonly searched?: boolean;
+    }
   | {
       readonly kind: 'none';
-      readonly reason: 'budget' | 'model_error' | 'malformed' | 'too_few' | 'nobody';
+      readonly reason: 'budget' | 'model_error' | 'malformed' | 'too_few' | 'nobody' | 'withheld';
     };
 
 /**
  * The section's ideas: offline deterministic, or one live call (zero tools,
- * strict schema). Never throws: every failure is `none` and the morning
- * message goes out without the section.
+ * strict schema). With T-233's web search on and under the day's cap, the
+ * first call offers the search tool (no client tools, no output schema: the
+ * JSON is read from the text); if that call fails (never the budget) or its
+ * ideas don't survive the checks, one plain call follows. A reply T-233's
+ * screen withholds (it repeated a web page's instruction) gets no ideas and
+ * no retry. Never throws: every failure is `none` and the morning message
+ * goes out without the section.
  */
 export async function buildMorningIdeas(
   input: MorningIdeasInput,
-  deps: { readonly model: ModelClient } & MorningIdeasDeps,
+  deps: { readonly model: ModelClient; readonly webSearch?: IdeasWebSearch },
 ): Promise<IdeasResult> {
   if (input.going.length === 0) return { kind: 'none', reason: 'nobody' };
   if (deps.model.mode === 'offline') {
@@ -678,11 +743,31 @@ export async function buildMorningIdeas(
     jsonSchema: MORNING_IDEAS_SCHEMA,
     maxTokens: 600,
   };
-  // SEAM(T-233): web search for this call, when T-233 provides it.
-  const req = deps.modelOptions !== undefined ? deps.modelOptions(base) : base;
+  // T-233 (D-062): web search first, when the switch is on and the day's cap allows.
+  const ws = deps.model.mode === 'live' ? deps.webSearch?.options() : undefined;
+  if (ws !== undefined && deps.webSearch !== undefined) {
+    const { jsonSchema: _schema, ...plain } = base;
+    const searchReq = webSearchRequest(plain, ws);
+    try {
+      const res = await deps.model.complete({
+        ...searchReq,
+        system: `${searchReq.system}\n\n${IDEAS_SEARCH_NOTE}`,
+      });
+      if (deps.webSearch.after(res).withheld) return { kind: 'none', reason: 'withheld' };
+      const parsed = parseIdeasJson(res.json ?? jsonFromText(res.text));
+      const ideas = parsed === undefined ? [] : keepIdeas(parsed, input);
+      if (ideas.length >= IDEAS_MIN) return { kind: 'ok', ideas, source: 'live', searched: true };
+    } catch (e) {
+      // The spend guard's stop is never retried around.
+      if ((e as { code?: unknown } | null)?.code === 'budget_exhausted')
+        return { kind: 'none', reason: 'budget' };
+      deps.webSearch.failed?.();
+    }
+    // One plain call (below): ideas from what the model knows.
+  }
   let json: unknown;
   try {
-    const res = await deps.model.complete(req);
+    const res = await deps.model.complete(base);
     json = res.json;
   } catch (e) {
     const code = (e as { code?: unknown } | null)?.code;

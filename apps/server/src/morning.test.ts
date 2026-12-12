@@ -72,13 +72,18 @@ function world(startAt: string): World {
   return { dir, clock: createSimulatedClock(startAt) };
 }
 
-function boot(w: World, life: string): TravServer {
+function boot(
+  w: World,
+  life: string,
+  groups: readonly ProvisionedGroup[] = [LISBON],
+  env: Readonly<Record<string, string>> = {},
+): TravServer {
   const server = createTravServer({
     config: {
       ...resolveServerConfig({ TRAV_RELAY_PORT: '0' }),
       sqlitePath: join(w.dir, '.trav', 'trav.sqlite'),
     },
-    env: { TRAV_OFFLINE: '1', TRAV_STATE_DIR: join(w.dir, 'state') },
+    env: { TRAV_OFFLINE: '1', TRAV_STATE_DIR: join(w.dir, 'state'), ...env },
     clock: w.clock,
     ids: createDeterministicIdGenerator(life),
     log: createLogger({ clock: w.clock, write: () => undefined }),
@@ -94,7 +99,7 @@ function boot(w: World, life: string): TravServer {
     timers: false,
     sleep: async () => undefined,
     voice: 'strict',
-    groups: [LISBON],
+    groups,
   });
   servers.push(server);
   return server;
@@ -161,5 +166,98 @@ describe('T-232: the morning message on the server clock', () => {
     await b.tick();
     await b.paced.tick();
     expect(mornings(late)).toEqual([]);
+  });
+});
+
+// ---------- T-226 x T-232: the real Lisbon setup, one family pot ----------
+
+/** Dean and Dad, both adults, one family pot in EUR, bookings off (the dogfood line). */
+const LISBON_FAMILY: ProvisionedGroup = {
+  ...LISBON,
+  members: LISBON.members.map(({ preferences: _p, ...m }) => m),
+  trip: { ...LISBON.trip!, splitStyle: 'family', budgetMinor: 150000 },
+};
+
+/** What must never appear in a family pot's outbound text (as lisbonFamily.test.ts). */
+const DEBT_WORDING =
+  /\bowes?\b|\bowed\b|\bowing\b|→|\beach\b|\d+ ways\b|\bvenmo\b|\bzelle\b|cash ?app|paypal|revolut|pay link|\bsettle up\b|square up|your share|running tab/i;
+
+async function say(s: TravServer, w: World, from: string, text: string): Promise<void> {
+  const hook = await w.mock!.memberMessage({
+    chat: { kind: 'group', chatId: LISBON.chatId },
+    from,
+    text,
+  });
+  await (
+    await s.relay.handleWebhook(hook)
+  ).delivered;
+  await s.idle();
+  await s.paced.tick();
+}
+
+function groupTextsSince(w: World, n: number): string[] {
+  return (w.mock?.sends() ?? [])
+    .slice(n)
+    .filter((s) => s.chat.kind === 'group' && s.kind === 'message')
+    .map((s) => s.text ?? '');
+}
+
+describe('T-232 x T-226: Lisbon, two adults, family pot, EUR, bookings off', () => {
+  it('day 1: ideas-only good morning; day 2: the pot recap, then the ideas, never a debt', async () => {
+    const w = world('2026-12-12T20:00:00+00:00');
+    const s = boot(w, 'a', [LISBON_FAMILY], { TRAV_BOOKINGS: 'off' });
+    expect(s.bookings).toBe('off');
+    await s.tick();
+    const trip = s.stores.group.trips.get('trip_lisbon')!;
+    expect(trip).toMatchObject({ splitStyle: 'family', currency: 'EUR' });
+    expect(s.stores.group.groups.get('grp_lisbon')!.settings.morningIdeas).toBe(true);
+
+    // ---- day 1, 10:00 Lisbon: ideas only ----
+    let n = w.mock?.sends().length ?? 0;
+    w.clock.set('2026-12-13T10:00:00+00:00');
+    await s.tick();
+    await s.paced.tick();
+    const day1 = groupTextsSince(w, n);
+    expect(day1).toHaveLength(1);
+    expect(day1[0]).toMatch(/^morning, day 1 in Lisbon ☀️ ideas for today:\n/u);
+    expect(day1[0]).not.toMatch(/yesterday|so far|budget/u);
+
+    // ---- day 1 spending ----
+    w.clock.set('2026-12-13T20:30:00+00:00');
+    await say(s, w, '+12135550121', '@trav I paid €84 for dinner');
+    w.clock.set('2026-12-13T22:10:00+00:00');
+    await say(s, w, '+12135550122', '@trav I paid €12.50 for the taxi');
+
+    // ---- day 2, 10:00: the pot recap with the ideas after it, one message ----
+    n = w.mock?.sends().length ?? 0;
+    w.clock.set('2026-12-14T10:00:00+00:00');
+    await s.tick();
+    await s.paced.tick();
+    const day2 = groupTextsSince(w, n);
+    expect(day2).toHaveLength(1);
+    const text = day2[0]!;
+    const [body, ideas] = text.split('\nideas for today:\n');
+    expect(ideas, text).toBeDefined();
+    // T-226's pot recap: yesterday's list, the totals, the budget pace
+    expect(body).toMatch(/^yesterday: /m);
+    expect(body).toMatch(/€96\.50 yesterday · €96\.50 so far/);
+    expect(body).toMatch(/of the €1,500 budget left/);
+    // then 2-3 ideas, each "<when> · <what>"
+    const lines = ideas!.split('\n');
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    expect(lines.length).toBeLessThanOrEqual(3);
+    for (const l of lines) expect(l).toMatch(/^[a-z0-9 ]+ · \S/u);
+    // never the friends block, never a booking or a price in the ideas
+    for (const t of [...day1, ...day2]) expect(t, t).not.toMatch(DEBT_WORDING);
+    expect(ideas).not.toMatch(/€|\bbook|\bticket|\breserv/iu);
+
+    // a restart the same morning sends nothing more
+    await stop(s);
+    n = w.mock?.sends().length ?? 0;
+    w.clock.set('2026-12-14T10:30:00+00:00');
+    const b = boot(w, 'b', [LISBON_FAMILY], { TRAV_BOOKINGS: 'off' });
+    await b.tick();
+    await b.paced.tick();
+    expect(groupTextsSince(w, n)).toEqual([]);
   });
 });

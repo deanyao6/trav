@@ -50,6 +50,7 @@ const DAD = member('mem_dad', 'Dad');
 
 const EMPTY_BLEND: Blend = {
   going: 2,
+  readers: 2,
   contributors: 0,
   privateContributors: 0,
   likes: [],
@@ -129,9 +130,17 @@ describe('offlineIdeas: deterministic, honest, no venue', () => {
       expect(i.what).not.toMatch(VENUE_WORDS);
       expect(i.what).not.toMatch(/[€$£]|\bbook/u);
     }
-    expect(ideas[0]!.what).toContain('Lisbon');
-    // Stable across runs.
+    // Day 2 of the input: the second of each pair.
+    expect(ideas.map((i) => i.what)).toEqual([
+      'a slow breakfast, then wander',
+      'lunch at a market, pick and share',
+      'an early dinner somewhere local',
+    ]);
+    // Stable across runs; the next day differs.
     expect(offlineIdeas(input())).toEqual(ideas);
+    const day3 = offlineIdeas(input({ dayNumber: 3 }));
+    expect(day3[0]!.what).toContain('Lisbon');
+    for (const [i, idea] of day3.entries()) expect(idea.what).not.toBe(ideas[i]!.what);
   });
 
   it("uses the people going's blended likes on fitting slots", () => {
