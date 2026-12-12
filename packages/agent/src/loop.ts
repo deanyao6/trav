@@ -241,6 +241,7 @@ import { createInterpreter } from './interpret/interpreter.js';
 import {
   announceFamilyMode,
   createSettingsFlow,
+  foldAnswerIntent,
   type SettingsOutcome,
   type SettingsTurnContext,
 } from './settings/flow.js';
@@ -2849,8 +2850,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   async function handleMessage(r: Resolved, event: InboundMessage): Promise<TurnResult> {
     const me = r.me;
+    // T-229 r2 (D-065): the late photos of a message whose words were already
+    // handled. Only a member's receipt photo is read (step 4a); everything
+    // else about it stays silent, so nothing is answered twice.
+    const followUp = event.attachmentFollowUp === true;
+    if (followUp && (me === null || !canRequest(r.identity))) {
+      return silent('attachment_follow_up:not_a_member');
+    }
     const groupKey = laneKey(r.group.groupId, 'group', null);
-    const rawText = stripInvisible(event.text);
+    const rawText = followUp ? '' : stripInvisible(event.text);
     // T-213: a member's words in their private thread are DM-only; anything
     // said in the group thread is public from now on.
     if (r.lane === 'dm' && me !== null) laneText.notePrivate(r.group.groupId, me.memberId, rawText);
@@ -2910,8 +2918,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // change (T-017, `settings/flow.ts`): a reply to that question, or a bare
     // answer while it is still Trav's latest question in this lane, inside the
     // reply window, with no proposal requested since. Anything else is not it.
-    if (me !== null && canRequest(r.identity) && (intent === 'approve' || intent === 'decline')) {
-      const q = settings.pendingQuestion(r.group.groupId, me.memberId);
+    // T-226 r2: "fold it in" / "settle first" answer the fold question too.
+    const pendingSettings =
+      me !== null ? settings.pendingQuestion(r.group.groupId, me.memberId) : undefined;
+    const settingsIntent =
+      pendingSettings?.fold === true ? (foldAnswerIntent(rawText) ?? intent) : intent;
+    if (
+      me !== null &&
+      canRequest(r.identity) &&
+      (settingsIntent === 'approve' || settingsIntent === 'decline')
+    ) {
+      const q = pendingSettings;
       const bare =
         q !== undefined &&
         event.replyToMessageId === undefined &&
@@ -2920,7 +2937,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         !pendingFor(r).some((p) => !q.proposalsAtAsk.has(p.proposalId));
       if (q !== undefined && (event.replyToMessageId === q.messageId || bare)) {
         const before = snapshotAudit(r.group.groupId);
-        const out = settings.answer(settingsCtx(r, me, event), intent);
+        const out = settings.answer(settingsCtx(r, me, event), settingsIntent);
         if (out !== undefined) {
           recordInbound();
           return settingsTurn(r, out, before);
@@ -3455,6 +3472,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         return receiptTurn(r, res, before);
       }
     }
+    if (followUp) return silent('attachment_follow_up:not_a_receipt');
 
     // 4b. roll call / roster override ("who's in tonight?", "Henry's sick",
     // "count me in") addressed to Trav: deterministic, never the model, and
@@ -5365,7 +5383,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // A bare tapback can't say which: it answers nothing (never an age step's "yes").
       if (r.lane === 'dm' && r.ambiguous !== undefined) return silent('route:ambiguous');
       // T-170: roster changes, newcomer setup answers, "@trav leave", renames.
-      const pre = await beforeDispatch(r, event);
+      // A message's late photos (T-229 r2) carry no words: none of that applies.
+      const pre =
+        event.type === 'message' && event.attachmentFollowUp === true
+          ? { r }
+          : await beforeDispatch(r, event);
       if (pre.turn !== undefined) return pre.turn;
       r = pre.r;
       return await withPrefsAsks(

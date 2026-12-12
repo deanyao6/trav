@@ -675,9 +675,10 @@ describe('Turks and Caicos: family mode never uses night-out framing ("morning, 
     const r = await composeMorningAfter(deps, TCI.group.groupId, TCI.trip.tripId, '2026-06-26');
     if (r.kind !== 'ok') throw new Error(r.kind);
     expect(r.facts.expenseIds).toEqual([]);
-    // T-226: this morning's breakfast waits for tomorrow's recap; the trip so far and the budget.
+    // T-226: this morning's breakfast isn't "yesterday", but it is in the trip so far and the
+    // budget (r2: one cutoff, the recap's own instant, the same as "@trav balances" at 10:00).
     expect(r.message.text).toBe(
-      'morning, day 7 ☀️\n$806 on the family tab so far, about $134 a day\n$5,194 of the $6,000 budget left, about $2,597 a day for 2 days',
+      'morning, day 7 ☀️\n$860 on the family tab so far, about $143 a day\n$5,140 of the $6,000 budget left, about $2,570 a day for 2 days',
     );
   });
 });

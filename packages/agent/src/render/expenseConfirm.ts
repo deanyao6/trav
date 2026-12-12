@@ -50,12 +50,30 @@ export interface ExpenseLoggedRenderInput {
   readonly familyPot?: { readonly total?: Money; readonly budget?: Money };
 }
 
-/** " · €312 so far" / " · €312 of €1,500 so far" (T-226), or '' without a total. */
+/**
+ * " · €312 so far" / " · €312 of €1,500 so far" / over the budget
+ * " · €2,095 so far, €595 over the €1,500 budget" (T-226), or '' without a total.
+ */
 export function potSoFar(pot: { readonly total?: Money; readonly budget?: Money }): string {
   if (pot.total === undefined) return '';
-  return pot.budget === undefined
-    ? ` · ${formatMoney(pot.total)} so far`
+  if (pot.budget === undefined) return ` · ${formatMoney(pot.total)} so far`;
+  const over = pot.total.amountMinor - pot.budget.amountMinor;
+  return over > 0
+    ? ` · ${formatMoney(pot.total)} so far, ${formatMoney({ amountMinor: over, currency: pot.total.currency })} over the ${formatMoney(pot.budget)} budget`
     : ` · ${formatMoney(pot.total)} of ${formatMoney(pot.budget)} so far`;
+}
+
+/**
+ * The running-total line of a batch post on a family trip: "€312 on the family
+ * tab so far" / "€312 of the €1,500 budget so far" / "€2,095 so far, €595 over
+ * the €1,500 budget".
+ */
+export function potSoFarLine(pot: { readonly total: Money; readonly budget?: Money }): string {
+  if (pot.budget === undefined) return `${formatMoney(pot.total)} on the family tab so far`;
+  const over = pot.total.amountMinor - pot.budget.amountMinor;
+  return over > 0
+    ? potSoFar(pot).slice(' · '.length)
+    : `${formatMoney(pot.total)} of the ${formatMoney(pot.budget)} budget so far`;
 }
 
 function defaultSplitContext(ctx: RenderContext): ledger.SplitContext {
@@ -342,11 +360,19 @@ const SOURCE: Readonly<Record<PendingPrivateItem['source'], ExpenseSource>> = {
 /** Max items listed in a digest before "+N more in the card" (VOICE §3.3, DM 6-line cap). */
 const MAX_DIGEST_LINES = 4;
 
-function itemCard(entry: LooksSharedItem, ctx: RenderContext, text: string): ExpenseConfirmCard {
+function itemCard(
+  entry: LooksSharedItem,
+  ctx: RenderContext,
+  text: string,
+  familyPot = false,
+): ExpenseConfirmCard {
   const { item } = entry;
-  // A card that asks who rode proposes no split (no guess, T-135).
+  // A card that asks who rode proposes no split (no guess, T-135); a family
+  // pot's card shows no split chips at all (T-226 r2).
   const ids =
-    item.ridersToName !== undefined ? [] : (entry.splitWith ?? item.suggestedParticipants ?? []);
+    familyPot || item.ridersToName !== undefined
+      ? []
+      : (entry.splitWith ?? item.suggestedParticipants ?? []);
   const participants = inMemberOrder(ctx, ids).map((id): Participant => ({
     memberId: id,
     name: nameOf(ctx, id),
@@ -388,8 +414,11 @@ function splitWithText(entry: LooksSharedItem, ctx: RenderContext): string {
   return listNames(ctx, others);
 }
 
-function singleLines(entry: LooksSharedItem, ctx: RenderContext): string[] {
+function singleLines(entry: LooksSharedItem, ctx: RenderContext, familyPot = false): string[] {
   const { item } = entry;
+  // T-226 r2: a family trip is one pot. No "split with Dad", no "who rode?":
+  // the only question is whether it goes on the family tab.
+  const ridersToName = familyPot ? undefined : item.ridersToName;
   const amount = formatMoney(item.amount);
   const lines: string[] = [];
   if (item.source === 'email') {
@@ -397,7 +426,9 @@ function singleLines(entry: LooksSharedItem, ctx: RenderContext): string[] {
     lines.push(
       `${item.merchantDisplay} receipt from ${day}: ${amount}${entry.detail !== undefined ? `, ${entry.detail}` : ''}`,
     );
-    if (item.ridersToName === undefined) {
+    if (familyPot) {
+      lines.push('on the family tab? 👍 yes · 👎 just me');
+    } else if (ridersToName === undefined) {
       // T-135: a split worked out from the receipt's rider count can be corrected by names.
       const correct = item.receiptRiders !== undefined ? ' · or tell me who rode' : '';
       lines.push(`split with ${splitWithText(entry, ctx)}? 👍 yes · 👎 just me${correct}`);
@@ -415,17 +446,19 @@ function singleLines(entry: LooksSharedItem, ctx: RenderContext): string[] {
     lines.push(
       `saw ${amount} from ${item.merchantDisplay} at ${when}${entry.guess !== undefined ? `, ${entry.guess}` : ''}`,
     );
-    if (item.ridersToName === undefined) {
+    if (familyPot) {
+      lines.push('looks shared. 👍 to put it on the family tab, 👎 to keep it off');
+    } else if (ridersToName === undefined) {
       const correct = item.receiptRiders !== undefined ? ', or tell me who rode' : '';
       lines.push(
         `looks shared. 👍 to split with ${splitWithText(entry, ctx)}, 👎 to keep it off the tab${correct}`,
       );
     }
   }
-  if (item.ridersToName !== undefined) {
+  if (ridersToName !== undefined) {
     // The question is the last line (VOICE §4.11).
     if (item.lowConfidence) lines.push('double-check the amount first');
-    lines.push(ridersQuestion(item.ridersToName));
+    lines.push(ridersQuestion(ridersToName));
     return lines;
   }
   if (item.lowConfidence) lines.push('double-check the amount before you 👍');
@@ -444,9 +477,18 @@ function digestLine(entry: LooksSharedItem, index: number, ctx: RenderContext): 
 }
 
 export function renderLooksShared(
-  input: { readonly ownerMemberId: MemberId; readonly items: readonly LooksSharedItem[] },
+  input: {
+    readonly ownerMemberId: MemberId;
+    readonly items: readonly LooksSharedItem[];
+    /**
+     * T-226 r2: the trip is one family pot. The question is "on the family
+     * tab?", never who it's split with or who rode.
+     */
+    readonly familyPot?: boolean;
+  },
   ctx: RenderContext,
 ): OutboundMessage & { readonly card: ExpenseConfirmCard } {
+  const fam = input.familyPot === true;
   const owner = ctx.members.find((m) => m.memberId === input.ownerMemberId);
   if (owner === undefined)
     throw new TravError('invalid_argument', 'renderLooksShared: unknown owner');
@@ -465,11 +507,11 @@ export function renderLooksShared(
 
   if (input.items.length === 1) {
     const entry = input.items[0]!;
-    const lines = singleLines(entry, ctx);
+    const lines = singleLines(entry, ctx, fam);
     const text = lines.join('\n');
-    const { cardId: _cardId, fallbackText: _fb, ...card } = itemCard(entry, ctx, text);
+    const { cardId: _cardId, fallbackText: _fb, ...card } = itemCard(entry, ctx, text, fam);
     // Asking who rode: the answer is typed names, so there is nothing to "Share" yet (T-135).
-    const asking = entry.item.ridersToName !== undefined;
+    const asking = !fam && entry.item.ridersToName !== undefined;
     return cardMessage<ExpenseConfirmCard>(ctx, to, lines, card, {
       actions: [
         ...(asking ? [] : [action('confirm', { allowedMemberIds: owners })]),
@@ -477,7 +519,7 @@ export function renderLooksShared(
       ],
     });
   }
-  if (input.items.some((e) => e.item.ridersToName !== undefined)) {
+  if (!fam && input.items.some((e) => e.item.ridersToName !== undefined)) {
     // A digest line can't carry the question; callers send those cards on their own.
     throw new TravError(
       'invalid_argument',
@@ -490,7 +532,7 @@ export function renderLooksShared(
   const allEmail = items.every((e) => e.item.source === 'email');
   const noun = allCard ? 'charges' : allEmail ? 'receipts' : 'things';
   const lines = [
-    `${String(items.length)} ${noun} that look shared, 👍 each one you want on the tab:`,
+    `${String(items.length)} ${noun} that look shared, 👍 each one you want on the ${fam ? 'family tab' : 'tab'}:`,
   ];
   const showAll = items.length <= MAX_DIGEST_LINES;
   const shown = showAll ? items : items.slice(0, MAX_DIGEST_LINES - 1);
@@ -498,7 +540,7 @@ export function renderLooksShared(
   if (!showAll) lines.push(`+${String(items.length - shown.length)} more in the card`);
   lines.push('anything you skip stays private');
 
-  const digestItems = items.map((e) => itemCard(e, ctx, singleLines(e, ctx).join('\n')));
+  const digestItems = items.map((e) => itemCard(e, ctx, singleLines(e, ctx, fam).join('\n'), fam));
   const first = items[0]!.item;
   const sameCurrency = items.every((e) => e.item.amount.currency === first.amount.currency);
   const amount = sameCurrency

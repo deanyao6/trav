@@ -13,7 +13,7 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
 import type { CaptureRedactor } from './capture.js';
-import { createCaptureRedactor, saveCapture } from './capture.js';
+import { captureTypeOf, createCaptureRedactor, saveCapture } from './capture.js';
 import type { RelayWebhookOutcome } from './core.js';
 import { MAX_WEBHOOK_BYTES } from './core.js';
 import type { RelayHeaders } from './types.js';
@@ -142,6 +142,8 @@ export interface CaptureRecorderOptions {
   readonly redactor?: CaptureRedactor;
   /** The saved file's name (no content). */
   readonly onSaved?: (file: string) => void;
+  /** An event that is never recorded (Find My, FaceTime): acked, nothing saved. Its type only. */
+  readonly onSkipped?: (type: string) => void;
   /** A refused delivery: status and a fixed reason (no content). */
   readonly onRefused?: (status: number, why: string) => void;
 }
@@ -193,8 +195,15 @@ export function createCaptureRecorderHandler(
       } catch {
         return refuse(res, 400, 'not json');
       }
+      const redacted = redactor.redactWebhook(body);
+      if (redacted === undefined) {
+        // A location or a caller: never written anywhere, not even redacted.
+        options.onSkipped?.(captureTypeOf(body));
+        send(res, 200, { ok: true });
+        return;
+      }
       seq += 1;
-      const file = saveCapture(options.dir, redactor.redact(body), {
+      const file = saveCapture(options.dir, redacted, {
         nowMs: options.nowMs(),
         seq,
       });

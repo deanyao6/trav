@@ -26,15 +26,18 @@
  *   register: `https://<tunnel>/relay/webhook?token=<TRAV_RELAY_WEBHOOK_SECRET>`,
  *   compared in constant time. Types: `new-message` (a message, a tapback, or
  *   our own echo with `isFromMe`), `participant-added`, `participant-removed`,
- *   `participant-left`; anything else (`updated-message` for delivered/read,
- *   `typing-indicator`, `chat-read-status-changed`, `group-name-change`, …)
- *   is acked and ignored.
+ *   `participant-left`, and `updated-message` (read for attachments the
+ *   first report of that message lacked, T-229 r2; delivered/read receipts
+ *   and edits change nothing); anything else (`typing-indicator`,
+ *   `chat-read-status-changed`, `group-name-change`, …) is acked and ignored.
  * - A message: `{ guid, text, handle: { address, service }, isFromMe,
  *   dateCreated (ms), attachments: [{ guid, mimeType, transferName }],
  *   associatedMessageGuid, associatedMessageType, threadOriginatorGuid,
  *   attributedBody, itemType, chats: [{ guid, style, participants? }] }`.
  *   Groups are addressed by chat GUID (`iMessage;+;chat…`, style 43); a DM
- *   is `iMessage;-;<address>` (style 45).
+ *   by the guid the member's last DM came in on (`iMessage;-;…`, or `any;-;…`
+ *   on newer macOS), else `iMessage;-;<address>` (style 45). A member's row
+ *   with `handle: null` is acked and ignored.
  * - Tapbacks arrive structured: `associatedMessageType` is a name (`like`,
  *   `-like` for a removal) or the raw Messages code (2000-2005 add, 3000-3005
  *   remove; 2006/3006 an iOS 18 emoji tapback with `associatedMessageEmoji`),
@@ -151,8 +154,19 @@ export const BLUEBUBBLES_ATTACHMENT_GUID = /^[A-Za-z0-9:_-]{1,200}$/;
 const sameAddress = (a: string, b: string): boolean =>
   a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/**
+ * Where a send goes. A group by its guid. A DM by the exact guid the member's
+ * own last DM came in on (newer macOS reports `any;-;…`), but only when that
+ * guid names this same address; otherwise the classic `iMessage;-;<address>`.
+ */
 export function blueBubblesChatGuid(chat: RelayChatRef): string {
-  return chat.kind === 'group' ? chat.chatId : `iMessage;-;${chat.address}`;
+  if (chat.kind === 'group') return chat.chatId;
+  const seen = chat.vendorChatId;
+  if (seen !== undefined) {
+    const address = blueBubblesDmAddress(seen);
+    if (address !== undefined && sameAddress(address, chat.address)) return seen;
+  }
+  return `iMessage;-;${chat.address}`;
 }
 
 /** The download URL of an inbound attachment (no password; the downloader adds auth). */
@@ -212,7 +226,7 @@ function firstChat(m: Json, what: string): Json {
 function chatRefOf(chat: Json): RelayChatRef {
   const guid = str(chat, 'guid', 'chat');
   const dm = blueBubblesDmAddress(guid);
-  if (dm !== undefined) return { kind: 'dm', address: dm };
+  if (dm !== undefined) return { kind: 'dm', address: dm, vendorChatId: guid };
   if (isGroupGuid(guid) || chat['style'] === BLUEBUBBLES_GROUP_STYLE) {
     return { kind: 'group', chatId: guid };
   }
@@ -259,6 +273,7 @@ function mediaOf(serverOrigin: string, list: unknown): RelayMedia[] {
     out.push({
       url: blueBubblesAttachmentUrl(serverOrigin, guid),
       mimeType: optStr(a, 'mimeType') ?? 'application/octet-stream',
+      vendorId: guid,
       ...(fileName !== undefined ? { fileName } : {}),
     });
   }
@@ -281,7 +296,11 @@ function parseNewMessage(serverOrigin: string, m: Json): RelayInbound {
   const guid = str(m, 'guid', 'message');
   const fromMe = isFromMe(m);
   const from = addressOf(m['handle']);
-  if (!fromMe && from === undefined) throw new RelayPayloadError('message.handle is missing');
+  if (!fromMe && from === undefined) {
+    // A member's row with no sender (`handle: null`): a system row, or one the
+    // server sent before Messages filled it in. Nobody to answer: ack it.
+    return { kind: 'ignored', reason: 'bluebubbles message without a sender handle' };
+  }
   const chat = chatRefOf(firstChat(m, 'message'));
   if (chat.kind === 'dm' && !fromMe && !sameAddress(chat.address, from ?? '')) {
     // A one-to-one row from someone other than that chat's member: Trav would
@@ -435,6 +454,28 @@ export function createBlueBubblesVendor(options: BlueBubblesVendorOptions): Rela
             // read (a sent row without its chat yet) is not worth a 400.
             if (e instanceof RelayPayloadError && isFromMe(data)) {
               return [{ kind: 'ignored', reason: 'bluebubbles own message' }];
+            }
+            throw e;
+          }
+        }
+        case 'updated-message': {
+          // Delivered/read receipts, edits, and (on a real server, unverified)
+          // a photo whose transfer finished after `new-message`. Only a
+          // member's message is read; the core passes on attachments it had
+          // not seen for that guid, once, and nothing else. Never a 400: an
+          // update the parser can't read is acked and ignored.
+          const data = env['data'];
+          if (!isObject(data) || isFromMe(data)) {
+            return [{ kind: 'ignored', reason: 'bluebubbles updated-message' }];
+          }
+          try {
+            const item = parseNewMessage(origin, data);
+            return item.kind === 'message'
+              ? [{ ...item, update: true }]
+              : [{ kind: 'ignored', reason: 'bluebubbles updated-message' }];
+          } catch (e) {
+            if (e instanceof RelayPayloadError) {
+              return [{ kind: 'ignored', reason: 'bluebubbles updated-message unreadable' }];
             }
             throw e;
           }

@@ -647,7 +647,9 @@ export async function composeMorningAfter(
   const perPerson = familyTab ? undefined : perPersonOf(events, sharesOf, total);
   // A family pot shows the whole-trip budget pace instead of the day budget.
   const budget = familyPot ? undefined : dayBudget(trip);
-  const pot = familyPot ? potFor(stores, trip, now, 'yesterday') : undefined;
+  // One cutoff for every pot number: the instant the recap is made (T-226 r2),
+  // so "so far" and the budget match "@trav balances" at that moment.
+  const pot = familyPot ? potFor(stores, trip, now, 'yesterday', listWindow) : undefined;
 
   const todays = activities
     .filter((a) => a.startsAt !== undefined && localDate(a.startsAt, tz) === date)

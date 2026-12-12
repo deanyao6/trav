@@ -46,6 +46,7 @@ import {
   tripDayNumber,
 } from '@trav/core';
 import { stripInvisible } from '../untrusted.js';
+import { POT_CATEGORY_LABEL, potFor } from '../balances/pot.js';
 import { tripMoney } from './tripMoney.js';
 
 export interface GroupContextDeps {
@@ -112,6 +113,7 @@ export function buildGroupContext(
   let recentExpenses: readonly Expense[] = [];
   let balances: readonly Balance[] = [];
   let balancesWaitingOn: readonly MemberId[] = [];
+  let pot: ledger.PotSummary | undefined;
   let bookings: readonly Booking[] = [];
   let dayNumber = 0;
 
@@ -148,6 +150,8 @@ export function buildGroupContext(
     });
     balances = money.kind === 'ok' ? money.ledger.balances : [];
     if (money.kind === 'needs_guardian') balancesWaitingOn = money.minors;
+    // T-226 r2: a family trip's prompt carries the pot, the same numbers "@trav balances" gives.
+    if (ledger.isFamilyPot(trip)) pot = potFor({ group: store }, trip, now);
     bookings = store.bookings.listByTrip(trip.tripId);
     dayNumber = tripDayNumber(now, trip.startDate, trip.timeZone);
   }
@@ -175,6 +179,7 @@ export function buildGroupContext(
     recentExpenses,
     balances,
     ...(balancesWaitingOn.length > 0 ? { balancesWaitingOn } : {}),
+    ...(pot !== undefined ? { pot } : {}),
     pendingProposals: store.bookings
       .listPendingProposals(groupId)
       .filter((p) => trip === null || p.tripId === trip.tripId),
@@ -305,6 +310,51 @@ function extrasOf(ctx: GroupContext): Readonly<Record<string, unknown>> {
 }
 
 /**
+ * T-226 r2: the family pot as prompt data, the same numbers "@trav balances"
+ * gives: the total, today, the daily average, top categories, who paid
+ * (information only), and the budget as set (a per-day budget says so) with
+ * what is left and the per-day pace.
+ */
+function potPromptLines(
+  pot: ledger.PotSummary | undefined,
+  set: Trip['budget'],
+  name: (id: MemberId) => string,
+): string[] {
+  if (pot === undefined) return [];
+  const out: string[] = [];
+  const total = [`pot: ${formatMoney(pot.total)} so far`, `${formatMoney(pot.onDay)} today`];
+  if (pot.dailyAverage !== undefined) total.push(`about ${formatMoney(pot.dailyAverage)} a day`);
+  const cats = pot.byCategory
+    .slice(0, 4)
+    .map((c) => `${POT_CATEGORY_LABEL[c.category] ?? c.category} ${formatMoney(c.amount)}`);
+  out.push([...total, ...cats].join(' · '));
+  if (pot.paidBy.length > 0) {
+    out.push(
+      `paid so far (information only): ${pot.paidBy.map((p) => `${name(p.memberId)} ${formatMoney(p.amount)}`).join(' · ')}`,
+    );
+  }
+  const b = pot.budget;
+  if (b !== undefined) {
+    const asSet =
+      set?.total === undefined && set?.perDay !== undefined
+        ? `${formatMoney(set.perDay)} a day (${formatMoney(b.total)} for the trip)`
+        : `${formatMoney(b.total)} for the trip`;
+    const left =
+      b.remaining.amountMinor < 0
+        ? `${formatMoney({ amountMinor: -b.remaining.amountMinor, currency: b.remaining.currency })} over`
+        : `${formatMoney(b.remaining)} left`;
+    const pace =
+      b.perDayLeft !== undefined && pot.daysLeft > 0
+        ? ` · about ${formatMoney(b.perDayLeft)} a day for the ${String(pot.daysLeft)} day${pot.daysLeft === 1 ? '' : 's'} left`
+        : '';
+    out.push(`budget: ${asSet} · ${left}${pace}`);
+  } else {
+    out.push('budget: none set');
+  }
+  return out;
+}
+
+/**
  * Renders the group-lane system prompt + context block. A runtime test scans
  * the output of every fixture for `PRIVATE_PROMPT_MARKERS`.
  */
@@ -393,24 +443,27 @@ export function renderGroupPrompt(
     }
   }
 
+  const familyPot = ledger.isFamilyPot(ctx.trip);
   if (ctx.recentExpenses.length > 0) {
     lines.push('', 'recent expenses:');
     for (const e of ctx.recentExpenses) {
       const payers = e.paidBy.map((p) => name(p.memberId)).join(' + ');
       const label = sanitizeInline(e.merchantDisplay ?? e.description, 80);
+      // T-226 r2: a family pot's expense has no split to describe.
+      const split = familyPot ? '' : ` · ${describeSplit(e.split, name)}`;
       lines.push(
-        `- ${label} (${sid(e.expenseId)}) · ${formatMoney(e.amount)} · paid by ${payers} · ${describeSplit(e.split, name)} · ${when(e.occurredAt)}`,
+        `- ${label} (${sid(e.expenseId)}) · ${formatMoney(e.amount)} · paid by ${payers}${split} · ${when(e.occurredAt)}`,
       );
     }
   }
 
-  if (ledger.isFamilyPot(ctx.trip)) {
+  if (familyPot) {
     // T-226 (D-060): Trav keeps the budget; who paid is information, never a debt.
-    const b = ctx.trip?.budget?.total;
     lines.push(
       '',
       'money: family tab, one pot, nobody owes anybody and there is nothing to settle',
-      `you keep the budget: talk totals, categories and who paid (information only), never shares, "each" or who owes whom${b !== undefined ? ` · trip budget ${formatMoney(b)}` : ''}`,
+      'you keep the budget: talk totals, categories and who paid (information only), never shares, "each" or who owes whom',
+      ...potPromptLines(ctx.pot, ctx.trip?.budget, name),
     );
   } else if ((ctx.balancesWaitingOn?.length ?? 0) > 0) {
     // T-065 review #3: never let the model say nobody owes anything.

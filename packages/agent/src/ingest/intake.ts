@@ -33,7 +33,7 @@ import type {
   Stores,
   Trip,
 } from '@trav/core';
-import { markPrivate, safety, TravError } from '@trav/core';
+import { ledger, markPrivate, safety, TravError } from '@trav/core';
 import { renderLooksShared } from '../render/expenseConfirm.js';
 import { sanitizeInline } from '../context/groupContext.js';
 import { rideDetail } from './email.js';
@@ -257,7 +257,8 @@ export function intakeDocument(
       occurredAt,
       category,
     }),
-    ride?.riders,
+    // T-226 r2: one family pot never asks who rode.
+    ledger.isFamilyPot(trip) ? undefined : ride?.riders,
     {
       ownerMemberId: owner.memberId,
       occurredAt,
@@ -291,6 +292,7 @@ export function intakeDocument(
     ? renderLooksShared(
         {
           ownerMemberId: owner.memberId,
+          ...(ledger.isFamilyPot(trip) ? { familyPot: true } : {}),
           items: [
             {
               item: drafted,
