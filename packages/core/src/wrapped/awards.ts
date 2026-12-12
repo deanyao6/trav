@@ -90,8 +90,11 @@ const AWARD_BASIS: Readonly<Record<AwardId, AwardBasis>> = {
 /** Awards whose stat is about nights out; never for a minor (they get none of these anyway). */
 const NIGHTLIFE_ADJACENT: ReadonlySet<AwardId> = new Set<AwardId>(['night_owl']);
 
-/** Awards that read as who covered whom: never on one family pot (T-226 r3 #5). */
-const DEBT_FLAVOURED: ReadonlySet<AwardId> = new Set<AwardId>(['most_fronted']);
+/**
+ * Awards that read as who covered whom or rank people by spend: never on one
+ * family pot (T-226 r3 #5, r4 #8: no MVP Spender either).
+ */
+const DEBT_FLAVOURED: ReadonlySet<AwardId> = new Set<AwardId>(['most_fronted', 'mvp_spender']);
 
 /** Awards shown as "N things": dropped below 2 (VOICE §6, "a count worth celebrating"). */
 const COUNT_AWARDS: ReadonlySet<AwardId> = new Set<AwardId>([

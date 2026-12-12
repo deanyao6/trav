@@ -42,6 +42,7 @@
  */
 import type {
   Action,
+  AuditEvent,
   AuditEventId,
   BookingProposal,
   Clock,
@@ -167,7 +168,16 @@ import {
   withExtra,
 } from './context/groupContext.js';
 import { createChatExpenseFlow } from './ingest/chatExpense.js';
-import { applyCorrection, parseCorrection } from './ingest/correction.js';
+import {
+  CORRECTION_NEW_FALLBACK_TEXT,
+  correctionByLine,
+  createCorrectionFlow,
+  latestCorrection,
+  parseCorrection,
+  revertCorrection,
+  type CorrectionContext,
+  type CorrectionOutcome,
+} from './ingest/correction.js';
 import { foreignOriginal } from './render/expenseConfirm.js';
 import {
   createReceiptFlow,
@@ -1162,6 +1172,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     chatTimes.set(groupId, list.slice(-CHAT_TIMES_CAP));
   };
   /** Expense from chat text (T-010): parser first, one question when a money fact is missing. */
+  // T-226 r4: family-pot corrections' open questions ("which taxi?").
+  const corrections = createCorrectionFlow();
   const chatExpenses = createChatExpenseFlow({
     stores,
     model,
@@ -3379,6 +3391,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // other card is not an undo of anything; past the window only 👎 or a
     // reply on the card itself undoes.
     if (me !== null && UNDO_TEXT.test(rawText)) {
+      // T-226 r4 #4: "undo" on Trav's "fixed:" / "refund:" / "undone:" line,
+      // or a bare one while that correction is the group's latest ledger
+      // change, puts the expense back (bound through the audit log).
+      if (r.lane === 'group' && r.trip !== null && canRequest(r.identity)) {
+        const fix =
+          event.replyToMessageId !== undefined
+            ? correctionByLine(stores, r.group.groupId, event.replyToMessageId)
+            : latestCorrection(stores, r.group.groupId);
+        const inReach =
+          fix !== undefined &&
+          (event.replyToMessageId !== undefined ||
+            EXPLICIT_UNDO.test(rawText) ||
+            parseIso(r.now) - parseIso(fix.ts) <= REPLY_WINDOW_MS);
+        if (fix !== undefined && inReach) {
+          recordInbound();
+          return undoCorrectionTurn(r, me, fix, event.messageId);
+        }
+      }
       // A reply names its target: "undo" on anything but a logged-expense
       // card (a proposal, a plain Trav line, a member's message) undoes
       // nothing, and never falls back to the latest expense (T-066).
@@ -3805,6 +3835,72 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         note: res.note,
       };
     };
+    // T-226 r3/r4: on a family pot, a correction, refund or delete of a logged
+    // expense edits it in place (`ingest/correction.ts`), before any model
+    // call and before the expense parser, so "actually the taxi was €40" is
+    // never a second expense. An open expense question is answered first.
+    const familyGate =
+      r.lane === 'group' &&
+      r.trip !== null &&
+      ledger.isFamilyPot(r.trip) &&
+      canRequest(r.identity) &&
+      !chatExpenses.awaiting(r.group.groupId, me.memberId);
+    const correctionTurn = async (
+      produce: (ctx: CorrectionContext) => CorrectionOutcome | undefined,
+    ): Promise<TurnResult | undefined> => {
+      if (r.trip === null) return undefined;
+      const before = snapshotAudit(r.group.groupId);
+      const replyId = ids.next('msg');
+      const out = produce({
+        stores,
+        trip: r.trip,
+        members: r.members,
+        me,
+        now: r.now,
+        messageId: event.messageId,
+        replyId,
+      });
+      if (out === undefined) return undefined;
+      if (out.kind === 'log_new') {
+        // "a new one": the original message goes through the expense flow as before.
+        const res = await chatExpenses.handle(
+          {
+            group: r.group,
+            members: r.members,
+            trip: r.trip,
+            me,
+            messageId: out.messageId,
+            text: out.text,
+            at: out.at,
+          },
+          { answerOnly: false, reader: 'parser' },
+        );
+        const drafts = res?.drafts ?? [message(r, CORRECTION_NEW_FALLBACK_TEXT)];
+        const sent = await send(r, drafts);
+        return {
+          outbound: sent,
+          toolCalls: [],
+          auditEventIds: auditIdsSince(r.group.groupId, before),
+          silent: sent.length === 0,
+          modelSources: res?.modelSources ?? [],
+          note: res?.note ?? out.note,
+        };
+      }
+      const sent = await send(r, [message(r, out.text, {}, replyId)]);
+      return {
+        outbound: sent,
+        toolCalls: [],
+        auditEventIds: auditIdsSince(r.group.groupId, before),
+        silent: sent.length === 0,
+        modelSources: [],
+        note: out.note,
+      };
+    };
+    // An answer to Trav's "which taxi?" / "change it, or a new one?", addressed or not.
+    if (familyGate && corrections.awaiting(r.group.groupId, me.memberId, r.now)) {
+      const answered = await correctionTurn((ctx) => corrections.answer(ctx, rawText));
+      if (answered !== undefined) return answered;
+    }
     if (!mention.addressed) {
       // T-010 r1 #7: Trav's open expense question to this member stays
       // answerable past the 2-minute reply window (its own TTL); only a short
@@ -3835,17 +3931,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       };
     }
 
-    // 5b·. T-226 r3: on a family pot, a correction, refund or delete of a
-    // logged expense edits it in place (`ingest/correction.ts`), before any
-    // model call and before the expense parser, so "actually the taxi was
-    // €40" is never a second expense. An open expense question is answered first.
-    if (
-      r.lane === 'group' &&
-      r.trip !== null &&
-      ledger.isFamilyPot(r.trip) &&
-      canRequest(r.identity) &&
-      !chatExpenses.awaiting(r.group.groupId, me.memberId)
-    ) {
+    if (familyGate) {
       const repliedLogged = boundRef !== undefined && isLoggedExpenseCard(boundRef);
       const intent = parseCorrection(text, { replyToLogged: repliedLogged });
       if (intent !== undefined) {
@@ -3857,29 +3943,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             : event.replyToMessageId !== undefined
               ? ''
               : undefined;
-        const before = snapshotAudit(r.group.groupId);
-        const out = applyCorrection({
-          stores,
-          trip: r.trip,
-          members: r.members,
-          me,
-          now: r.now,
-          messageId: event.messageId,
-          intent,
-          ...(replied !== undefined ? { repliedExpenseId: replied } : {}),
-          recentMs: REPLY_WINDOW_MS,
-        });
-        if (out !== undefined) {
-          const sent = await send(r, [message(r, out.text)]);
-          return {
-            outbound: sent,
-            toolCalls: [],
-            auditEventIds: auditIdsSince(r.group.groupId, before),
-            silent: sent.length === 0,
-            modelSources: [],
-            note: out.note,
-          };
-        }
+        const turn = await correctionTurn((ctx) =>
+          corrections.apply({
+            ...ctx,
+            intent,
+            text,
+            ...(replied !== undefined ? { repliedExpenseId: replied } : {}),
+          }),
+        );
+        if (turn !== undefined) return turn;
       }
     }
 
@@ -4672,6 +4744,31 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * `ledger.entry_deleted` event, one line back. Members only; within the
    * trip the expense belongs to; a second 👎 on the same card does nothing.
    */
+  /** T-226 r4 #4: puts back what a family-pot correction changed (`ingest/correction.ts`). */
+  async function undoCorrectionTurn(
+    r: Resolved,
+    me: Member,
+    fix: AuditEvent,
+    messageId: MessageId,
+  ): Promise<TurnResult> {
+    if (r.trip === null) return silent('undo:no_trip');
+    const before = snapshotAudit(r.group.groupId);
+    const out = revertCorrection(
+      { stores, trip: r.trip, members: r.members, me, now: r.now, messageId },
+      fix,
+    );
+    const text = out.kind === 'say' ? out.text : '';
+    const sent = await send(r, [message(r, text)]);
+    return {
+      outbound: sent,
+      toolCalls: [],
+      auditEventIds: auditIdsSince(r.group.groupId, before),
+      silent: sent.length === 0,
+      modelSources: [],
+      note: out.note,
+    };
+  }
+
   async function undoExpense(
     r: Resolved,
     ref: PendingCardRef,
@@ -5554,6 +5651,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         const ref = cards.get(event.targetMessageId);
         if (intent === 'decline' && ref !== undefined && isLoggedExpenseCard(ref))
           return undoExpense(r, ref, 'reaction', event.messageId);
+        // T-226 r4 #4: 👎 on a "fixed:" / "refund:" / "undone:" line puts it back.
+        if (intent === 'decline' && ref === undefined && r.me !== null && r.trip !== null) {
+          const fix = correctionByLine(stores, r.group.groupId, event.targetMessageId);
+          if (fix !== undefined && canRequest(r.identity))
+            return undoCorrectionTurn(r, r.me, fix, event.messageId);
+        }
         // On the final settle card (VOICE §4.6, T-166): a payee's 👍 is Got it,
         // a payer's 👍 is Sent, 👎 takes back the reactor's own last step.
         if (

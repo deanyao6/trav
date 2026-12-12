@@ -21,7 +21,12 @@ import {
   safety,
 } from '@trav/core';
 import { createSimulatorChannel } from '@trav/adapters';
-import { buildGroupContext, createTravRuntime, renderGroupPrompt } from '@trav/agent';
+import {
+  buildGroupContext,
+  createTravRuntime,
+  parseCorrection,
+  renderGroupPrompt,
+} from '@trav/agent';
 import type { TurnResult } from '@trav/agent';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -227,6 +232,12 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     expect(wrapped?.text).toMatch(/under the €1,500 budget/);
     // r3 #5: nothing debt-flavoured, no count award of 1 ("Uber Captain: Dad (1 ride)")
     expect(wrapped?.text).not.toMatch(/Most Fronted|\(1 [a-z]+\)/);
+    // r4 #8: no ranking by spend, no per-person figure in the card JSON
+    expect(wrapped?.text).not.toMatch(/MVP Spender/);
+    const wcard = wrapped?.card;
+    expect(wcard?.type).toBe('wrapped');
+    expect(wcard?.type === 'wrapped' && 'perPerson' in wcard.totals).toBe(false);
+    expect(JSON.stringify(wcard)).not.toMatch(/perPerson|mvp/i);
 
     // ---- nowhere a debt ----
     for (const o of w.out) {
@@ -427,8 +438,12 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     const reply = await w.say(DEAN, '@trav it was €40', undefined, card.id);
     expect(textOf(reply)).toBe('fixed: wine €30 → €40 · €144 of €1,500 so far');
     expect(logged()).toHaveLength(3);
-    // "make that", "should be", "change ... to" (the latest one, or the one named)
+    // r4 #7: "make that" names nothing: asked unless it replies to the logged line
     expect(textOf(await w.say(DEAN, '@trav make that €35'))).toBe(
+      'which one? say it like "@trav the taxi was €40", or reply to its logged line',
+    );
+    expect(logged().map((e) => e.amount.amountMinor)).toEqual([4000, 6400, 4000]);
+    expect(textOf(await w.say(DEAN, '@trav make that €35', undefined, card.id))).toBe(
       'fixed: wine €40 → €35 · €139 of €1,500 so far',
     );
     expect(textOf(await w.say(DEAN, '@trav change the taxi to €42'))).toBe(
@@ -484,6 +499,201 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     provisionGroups(w.runtime.stores, parseGroupsFile(FILE), w.clock.now());
     expect(ledger.splitStyleOf(w.trip())).toBe('friends');
     expect(w.trip().budget).toBeUndefined();
+    w.runtime.close();
+  });
+});
+
+describe('T-226 r4: the correction reader never puts a wrong number on the tab', () => {
+  const loggedOf = (w: ReturnType<typeof world>) =>
+    w.runtime.stores.group.expenses.listByTrip(TRIP).filter((e) => e.status === 'logged');
+  const amounts = (w: ReturnType<typeof world>) =>
+    Object.fromEntries(loggedOf(w).map((e) => [e.description, e.amount.amountMinor]));
+  const first = (r: TurnResult) => textOf(r).split('\n')[0];
+  const lineOf = (r: TurnResult): OutboundMessage =>
+    r.outbound.find((o): o is OutboundMessage => !isReaction(o))!;
+
+  it('#2: an exact name wins over a longer one; two of the same are asked about, the reply picks one', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T11:00:00+01:00');
+    await w.say(DAD, '@trav I paid €12 for the museum');
+    w.clock.set('2026-04-15T13:00:00+01:00');
+    await w.say(DEAN, '@trav I paid €30 for wine at the museum bar');
+    expect(amounts(w)).toEqual({ museum: 1200, 'wine at the museum bar': 3000 });
+    w.clock.set('2026-04-15T14:00:00+01:00');
+    expect(textOf(await w.say(DEAN, '@trav actually the museum was 10'))).toBe(
+      'fixed: museum €12 → €10 · €40 of €1,500 so far',
+    );
+    expect(amounts(w)).toEqual({ museum: 1000, 'wine at the museum bar': 3000 });
+    // two taxis
+    w.clock.set('2026-04-15T09:10:00+01:00');
+    await w.say(DAD, '@trav I paid €40 for the taxi');
+    w.clock.set('2026-04-15T18:00:00+01:00');
+    await w.say(DEAN, '@trav I paid €40 for the taxi');
+    w.clock.set('2026-04-15T18:30:00+01:00');
+    expect(textOf(await w.say(DEAN, '@trav actually the taxi was €35'))).toBe(
+      'which taxi? taxi €40 on Dean, 6pm · taxi €40 on Dad, 9:10am',
+    );
+    expect(
+      loggedOf(w)
+        .filter((e) => e.description === 'taxi')
+        .map((e) => e.amount.amountMinor),
+    ).toEqual([4000, 4000]);
+    expect(textOf(await w.say(DEAN, "Dad's"))).toBe(
+      "fixed: taxi (Dad's, 9:10am) €40 → €35 · €115 of €1,500 so far",
+    );
+    const taxis = loggedOf(w).filter((e) => e.description === 'taxi');
+    expect(taxis.map((e) => [e.paidBy[0]!.memberId, e.amount.amountMinor])).toEqual([
+      ['mem_dad', 3500],
+      ['mem_dean', 4000],
+    ]);
+    w.runtime.close();
+  });
+
+  it('#3: a correction word at either end edits; "<thing> was N" alone asks change or new', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T20:00:00+01:00');
+    await w.say(DAD, '@trav I paid €64 for dinner');
+    w.clock.set('2026-04-15T21:00:00+01:00');
+    expect(textOf(await w.say(DEAN, '@trav dinner was 46 actually'))).toBe(
+      'fixed: dinner €64 → €46 · €46 of €1,500 so far',
+    );
+    expect(textOf(await w.say(DEAN, '@trav sorry, dinner was 48'))).toBe(
+      'fixed: dinner €46 → €48 · €48 of €1,500 so far',
+    );
+    for (const t of [
+      '@trav sorry, dinner was 46',
+      '@trav dinner was 46 actually',
+      '@trav my bad, dinner was 47',
+      '@trav dinner was 47 i mean',
+      '@trav oops dinner was 47',
+      '@trav correction: dinner was 47',
+    ]) {
+      expect(parseCorrection(t), t).toMatchObject({ kind: 'amount', subject: 'dinner' });
+    }
+    expect(loggedOf(w)).toHaveLength(1);
+    // no correction word, same trip day: one question
+    expect(textOf(await w.say(DEAN, '@trav dinner was 46'))).toBe(
+      'change the €48 dinner to €46, or a new one?',
+    );
+    expect(loggedOf(w)).toHaveLength(1);
+    expect(textOf(await w.say(DEAN, 'change'))).toBe(
+      'fixed: dinner €48 → €46 · €46 of €1,500 so far',
+    );
+    expect(textOf(await w.say(DEAN, '@trav dinner was 30'))).toBe(
+      'change the €46 dinner to €30, or a new one?',
+    );
+    expect(first(await w.say(DEAN, 'new'))).toBe(
+      'logged: €30 dinner on Dean · €76 of €1,500 so far',
+    );
+    expect(loggedOf(w).map((e) => e.amount.amountMinor)).toEqual([4600, 3000]);
+    // the next trip day there is no "lunch" yet: a new expense, as before
+    w.clock.set('2026-04-16T20:30:00+01:00');
+    expect(first(await w.say(DAD, '@trav lunch was 22'))).toMatch(/^logged: €22 lunch on Dad/);
+    w.runtime.close();
+  });
+
+  it('#4: an edit, a refund and a delete are each undone by 👎, a reply "undo" or "@trav undo"', async () => {
+    const w = world();
+    w.clock.set('2026-04-15T11:00:00+01:00');
+    await w.say(DAD, '@trav I paid €12 for the museum');
+    w.clock.set('2026-04-15T12:00:00+01:00');
+    // "@trav undo" while the edit is the latest ledger change
+    expect(textOf(await w.say(DEAN, '@trav actually the museum was €18'))).toBe(
+      'fixed: museum €12 → €18 · €18 of €1,500 so far',
+    );
+    expect(textOf(await w.say(DEAN, '@trav undo'))).toBe(
+      'put back: museum €12 · €12 of €1,500 so far',
+    );
+    expect(amounts(w)).toEqual({ museum: 1200 });
+    // a reply "undo" on the "fixed:" line, hours later
+    const fix = await w.say(DEAN, '@trav actually the museum was €18');
+    w.clock.set('2026-04-15T15:00:00+01:00');
+    expect(textOf(await w.say(DEAN, 'undo', undefined, lineOf(fix).id))).toBe(
+      'put back: museum €12 · €12 of €1,500 so far',
+    );
+    // 👎 on the "fixed:" line
+    const fix2 = await w.say(DEAN, '@trav actually the museum was €18');
+    expect(textOf(await w.react(DAD, lineOf(fix2).id, '👎'))).toBe(
+      'put back: museum €12 · €12 of €1,500 so far',
+    );
+    // a second 👎 does nothing more
+    expect(textOf(await w.react(DAD, lineOf(fix2).id, '👎'))).toBe('');
+    expect(amounts(w)).toEqual({ museum: 1200 });
+    // a delete, then "@trav undo"
+    expect(textOf(await w.say(DEAN, '@trav delete the museum'))).toBe(
+      "undone: €12 museum on Dad, it's off the tab · €0 of €1,500 so far",
+    );
+    expect(textOf(await w.say(DEAN, '@trav undo'))).toBe(
+      'put back: €12 museum on Dad · €12 of €1,500 so far',
+    );
+    // a refund, then 👎 on its line
+    const refund = await w.say(DAD, '@trav got €2 back on the museum');
+    expect(textOf(refund)).toBe('refund: museum €12 → €10 · €10 of €1,500 so far');
+    expect(textOf(await w.react(DEAN, lineOf(refund).id, '👎'))).toBe(
+      'put back: museum €12 · €12 of €1,500 so far',
+    );
+    // every undo is audited
+    const undos = w.runtime.stores.group.audit
+      .listByGroup(GROUP)
+      .filter((e) => e.payload['cause'] === 'undo');
+    expect(undos).toHaveLength(5);
+    // an undo never clobbers a later change
+    const a = await w.say(DEAN, '@trav actually the museum was €20');
+    await w.say(DEAN, '@trav change the museum to €25');
+    expect(textOf(await w.say(DEAN, 'undo', undefined, lineOf(a).id))).toBe(
+      'that one changed again since, so i left it as it is',
+    );
+    expect(amounts(w)).toEqual({ museum: 2500 });
+    w.runtime.close();
+  });
+
+  it('#5: "delete" only deletes an expense of exactly that name; other deletes are not ours', async () => {
+    const w = world();
+    await w.say(DEAN, '@trav I paid €15 for esim data');
+    for (const t of [
+      '@trav delete my data',
+      '@trav remove me',
+      '@trav remove my card',
+      '@trav delete the album',
+      '@trav delete my email',
+    ])
+      expect(parseCorrection(t), t).toBeUndefined();
+    // a word inside a longer name is asked about, never deleted outright
+    expect(textOf(await w.say(DEAN, '@trav delete the data'))).toBe(
+      'you mean the esim data €15 on Dean, 10am? "yes" and i\'ll take off that one',
+    );
+    expect(amounts(w)).toEqual({ 'esim data': 1500 });
+    expect(textOf(await w.say(DEAN, 'yes'))).toBe(
+      "undone: €15 esim data on Dean, it's off the tab · €0 of €1,500 so far",
+    );
+    expect(amounts(w)).toEqual({});
+    await w.say(DEAN, '@trav undo');
+    expect(amounts(w)).toEqual({ 'esim data': 1500 });
+    // a delete naming nothing on the tab is not the expense question
+    expect(textOf(await w.say(DEAN, '@trav delete the photos'))).not.toMatch(/which one/);
+    expect(amounts(w)).toEqual({ 'esim data': 1500 });
+    w.runtime.close();
+  });
+
+  it('#6: a bare number with a unit is no expense, on the pot', async () => {
+    const w = world();
+    for (const t of ['@trav it was 30 degrees today', '@trav that is 2 km away']) {
+      expect(textOf(await w.say(DEAN, t)), t).not.toContain('logged:');
+    }
+    expect(loggedOf(w)).toHaveLength(0);
+    w.runtime.close();
+  });
+
+  it('#7: "make it 8" names nothing: asked, unless it replies to the logged line', async () => {
+    const w = world();
+    const taxi = await w.say(DEAN, '@trav I paid €9 for the taxi');
+    expect(first(await w.say(DEAN, '@trav make it 8'))).toBe(
+      'which one? say it like "@trav the taxi was €40", or reply to its logged line',
+    );
+    expect(amounts(w)).toEqual({ taxi: 900 });
+    expect(textOf(await w.say(DEAN, '@trav make it 8', undefined, lineOf(taxi).id))).toBe(
+      'fixed: taxi €9 → €8 · €8 of €1,500 so far',
+    );
     w.runtime.close();
   });
 });

@@ -436,7 +436,7 @@ const MONEY_BEFORE =
   /(?:owes? me(?: back)?|paid|pay|pays|paying|owe|owes|owed|was|were|is|are|cost|costs|came to|comes to|total(?:l?ed)?|log|add|put|spent|venmo me|zelle me|cash ?app me|pay me|send me|give me|charged?|=|split)\s*$/;
 const MONEY_AFTER = /^\s*(?:for|each|total|in total|on (?:the|my|me)|split|between|with)\b/;
 const NOT_MONEY_AFTER =
-  /^\s*(?:of\s+(?:us|you|them)|ways?\b|x\b|×|people|ppl|persons?|times|pm\b|am\b|h\b|hrs?\b|hours?|mins?\b|minutes?|%|\/|-\d|th\b|st\b|nd\b|rd\b|nights?|days?|tickets?\b|beers?|drinks?|waters?|rounds?|coffees?|shots?|bottles?|kebabs?|of the)/;
+  /^\s*(?:of\s+(?:us|you|them)|ways?\b|x\b|×|people|ppl|persons?|times|pm\b|am\b|h\b|hrs?\b|hours?|mins?\b|minutes?|%|\/|-\d|th\b|st\b|nd\b|rd\b|nights?|days?|tickets?\b|beers?|drinks?|waters?|rounds?|coffees?|shots?|bottles?|kebabs?|of the|degrees?\b|°|kms?\b|kilomet(?:er|re)s?\b|miles?\b|mi\b|m\b|met(?:er|re)s?\b|stops?\b|floors?\b|percent\b|per ?cent\b|steps?\b|blocks?\b)/;
 
 function scanAmounts(low: string, members: readonly ParseMember[]): AmountTok[] {
   const parens = parenRanges(low);

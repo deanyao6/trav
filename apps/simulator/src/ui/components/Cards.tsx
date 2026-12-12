@@ -622,10 +622,12 @@ function WrappedBody({ card, group }: { card: WrappedCard; group: SimGroup }) {
           <div className="big">{formatMoney(card.totals.spent)}</div>
           <div className="muted small">spent</div>
         </div>
-        <div className="stat">
-          <div className="big">{formatMoney(card.totals.perPerson)}</div>
-          <div className="muted small">each</div>
-        </div>
+        {card.totals.perPerson !== undefined ? (
+          <div className="stat">
+            <div className="big">{formatMoney(card.totals.perPerson)}</div>
+            <div className="muted small">each</div>
+          </div>
+        ) : null}
         {card.stats.map((s, i) => (
           <div key={i} className="stat">
             <div className="big">{s.value}</div>

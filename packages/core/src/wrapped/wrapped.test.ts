@@ -162,6 +162,9 @@ describe('Wrapped awards on the Barcelona fixture (T-016)', () => {
     expect(result.awards.some((a) => a.id === 'most_fronted')).toBe(true);
     const pot = computeAwards(bcnInput({ familyPot: true }));
     expect(pot.awards.some((a) => a.id === 'most_fronted')).toBe(false);
+    // r4 #8: nobody ranked by spend on one pot
+    expect(result.awards.some((a) => a.id === 'mvp_spender')).toBe(true);
+    expect(pot.awards.some((a) => a.id === 'mvp_spender')).toBe(false);
     const counts = new Set(['planner', 'uber_captain', 'early_bird', 'photographer']);
     for (const a of pot.awards)
       if (counts.has(a.id)) expect(a.value, a.title).toBeGreaterThanOrEqual(2);
