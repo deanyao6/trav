@@ -18,7 +18,12 @@ import type {
   Stores,
   Trip,
 } from '@trav/core';
-import { createDeterministicIdGenerator, createSimulatedClock, isReaction } from '@trav/core';
+import {
+  createDeterministicIdGenerator,
+  createSimulatedClock,
+  isReaction,
+  ledger,
+} from '@trav/core';
 import { createMemoryStores, createSqliteStores } from '@trav/core/storage';
 import { createSimulatorChannel, type SimulatorChannel } from '@trav/adapters';
 import { createTravRuntime, type TravRuntime } from '../compose.js';
@@ -31,6 +36,8 @@ import { composeWrapped } from '../recaps/wrapped.js';
 import { offlineModel, tempStateDir } from '../runtime.testkit.js';
 import { journalView, visitedPlaces, journalForDay } from './index.js';
 import { JOURNAL_NOTE } from './service.js';
+import { WEB_SEARCH_SECTION } from '../prompts/index.js';
+import { WEB_SEARCH_OFF, type WebSearchConfig } from '../websearch/index.js';
 
 interface Fixture {
   readonly group: Group;
@@ -55,10 +62,10 @@ interface World {
   dm(from: string, text: string, at?: string): Promise<TurnResult>;
 }
 
-function seedLisbon(stores: Stores): void {
+function seedLisbon(stores: Stores, trip: Trip = LIS.trip, members = LIS.members): void {
   stores.group.groups.create(LIS.group);
-  for (const m of LIS.members) stores.group.members.upsert(m);
-  stores.group.trips.create(LIS.trip);
+  for (const m of members) stores.group.members.upsert(m);
+  stores.group.trips.create(trip);
 }
 
 function world(
@@ -70,6 +77,11 @@ function world(
     readonly bookings?: 'off';
     /** Inbound message ids (a second world over the same stores needs fresh ones). */
     readonly prefix?: string;
+    /** A different trip or roster for the seed (family pot, a minor). */
+    readonly trip?: Trip;
+    readonly members?: Member[];
+    readonly webSearch?: WebSearchConfig;
+    readonly dmHold?: (memberId: string) => boolean;
   } = {},
 ): World {
   let n = 0;
@@ -77,14 +89,15 @@ function world(
   const clock = opts.clock ?? createSimulatedClock(t(16, '10:00'));
   const ids = opts.ids ?? createDeterministicIdGenerator('lis');
   const stores = opts.stores ?? createMemoryStores({ clock, ids });
-  if (stores.group.groups.get(LIS.group.groupId) === undefined) seedLisbon(stores);
+  if (stores.group.groups.get(LIS.group.groupId) === undefined)
+    seedLisbon(stores, opts.trip, opts.members);
   const channel = createSimulatorChannel({
     clock,
     conversations: [
       {
         conversationId: LIS.group.conversationId,
         participants: [
-          ...LIS.members.map((m) => ({
+          ...(opts.members ?? LIS.members).map((m) => ({
             handle: m.senderId,
             displayName: m.displayName,
             memberId: m.memberId,
@@ -105,6 +118,8 @@ function world(
     model: opts.model ?? offlineModel(clock),
     voice: 'strict',
     ...(opts.bookings !== undefined ? { bookings: opts.bookings } : {}),
+    ...(opts.webSearch !== undefined ? { webSearch: opts.webSearch } : {}),
+    ...(opts.dmHold !== undefined ? { dmHold: opts.dmHold } : {}),
   });
   const at = (iso?: string): void => {
     if (iso !== undefined) clock.set(iso);
@@ -217,55 +232,75 @@ describe('Lisbon, two days (offline)', () => {
     again.stores.close();
   });
 
-  it('day 2, live, bookings off: a suggestion ask reaches the model with the journal, so Ramiro is not suggested again', async () => {
-    const chats: CompletionRequest[] = [];
-    const clock = createSimulatedClock(t(16, '10:00'));
-    const ids = createDeterministicIdGenerator('lis');
-    const stores = createMemoryStores({ clock, ids });
-    await dayOne(world({ stores, clock, ids }));
-    const inner = offlineModel(clock);
-    const reply = (text: string): CompletionResponse => ({
-      text,
-      toolCalls: [],
-      usage: { inputTokens: 1, outputTokens: 1 },
-      source: 'live',
-      scriptKey: 'live',
-    });
-    const live: ModelClient = {
-      mode: 'live',
-      async complete(req) {
-        if (req.systemPromptId === INTERPRET_PROMPT_ID)
-          return {
-            ...reply(''),
-            toolCalls: [{ id: 'toolu_0', name: 'pass_to_chat', input: { about: 'other' } }],
-          };
-        if (req.systemPromptId === 'group_chat_v1') {
-          chats.push(structuredClone(req));
-          return reply(
-            'a few ideas: Taberna da Rua das Flores · Zé da Mouraria · something in Alfama',
-          );
-        }
-        if (req.systemPromptId === 'journal_extract_v1')
-          return { ...reply('{}'), json: { entries: [] } };
-        return inner.complete(req);
-      },
-      classify: (req) => inner.classify(req),
-    };
-    const w = world({ stores, clock, ids, model: live, bookings: 'off', prefix: 'live' });
-    const turn = await w.say('h_dean', '@trav where should we eat tonight', t(17, '18:00'));
-    expect(texts(turn), String(turn.note)).toHaveLength(1);
-    expect(chats).toHaveLength(1);
-    const system = chats[0]!.system;
-    expect(system).toContain('trip_journal');
-    expect(system).toContain('ramiro');
-    expect(system).toContain('unreal');
-    expect(system).toContain("don't repeat a place they already went to");
-    expect(JOURNAL_NOTE).toContain("don't repeat a place");
-    // Live, the journal question is the model's too (no rule-made line).
-    const q = await w.say('h_dad', '@trav where did we eat last night', t(17, '18:05'));
-    expect(q.note).not.toMatch(/^journal:/);
-    expect(chats.at(-1)!.system).toContain('ramiro');
-  });
+  it.each([
+    ['web search off', false],
+    ['web search on (T-233: read-only tools, rewritten prompt)', true],
+  ] as const)(
+    'day 2, live, bookings off, %s: a suggestion ask reaches the model with the journal, so Ramiro is not suggested again',
+    async (_label, web) => {
+      const chats: CompletionRequest[] = [];
+      const clock = createSimulatedClock(t(16, '10:00'));
+      const ids = createDeterministicIdGenerator('lis');
+      const stores = createMemoryStores({ clock, ids });
+      await dayOne(world({ stores, clock, ids }));
+      const inner = offlineModel(clock);
+      const reply = (text: string): CompletionResponse => ({
+        text,
+        toolCalls: [],
+        usage: { inputTokens: 1, outputTokens: 1 },
+        source: 'live',
+        scriptKey: 'live',
+      });
+      const live: ModelClient = {
+        mode: 'live',
+        async complete(req) {
+          if (req.systemPromptId === INTERPRET_PROMPT_ID)
+            return {
+              ...reply(''),
+              toolCalls: [{ id: 'toolu_0', name: 'pass_to_chat', input: { about: 'other' } }],
+            };
+          if (req.systemPromptId === 'group_chat_v1') {
+            chats.push(structuredClone(req));
+            return reply(
+              'a few ideas: Taberna da Rua das Flores · Zé da Mouraria · something in Alfama',
+            );
+          }
+          if (req.systemPromptId === 'journal_extract_v1')
+            return { ...reply('{}'), json: { entries: [] } };
+          return inner.complete(req);
+        },
+        classify: (req) => inner.classify(req),
+      };
+      const w = world({
+        stores,
+        clock,
+        ids,
+        model: live,
+        bookings: 'off',
+        prefix: 'live',
+        ...(web ? { webSearch: { ...WEB_SEARCH_OFF, enabled: true } } : {}),
+      });
+      const turn = await w.say('h_dean', '@trav where should we eat tonight', t(17, '18:00'));
+      expect(texts(turn), String(turn.note)).toHaveLength(1);
+      expect(chats).toHaveLength(1);
+      const system = chats[0]!.system;
+      // A web search turn keeps the whole group context, the journal included.
+      expect(chats[0]!.webSearch !== undefined).toBe(web);
+      if (web) {
+        expect(system).toContain(WEB_SEARCH_SECTION);
+        expect(system).toContain("never a member's name or their quoted words");
+      }
+      expect(system).toContain('trip_journal');
+      expect(system).toContain('ramiro');
+      expect(system).toContain('unreal');
+      expect(system).toContain("don't repeat a place they already went to");
+      expect(JOURNAL_NOTE).toContain("don't repeat a place");
+      // Live, the journal question is the model's too (no rule-made line).
+      const q = await w.say('h_dad', '@trav where did we eat last night', t(17, '18:05'));
+      expect(q.note).not.toMatch(/^journal:/);
+      expect(chats.at(-1)!.system).toContain('ramiro');
+    },
+  );
 });
 
 describe('journal controls and privacy', () => {
@@ -298,6 +333,36 @@ describe('journal controls and privacy', () => {
       t(16, '12:03'),
     );
     expect(w.stores.group.journal.listByTrip(TRIP)).toEqual([]);
+  });
+
+  it('STOP backstop: an opted-out member reaching the agent anyway is not journaled', async () => {
+    const w = world({ dmHold: (id) => id === DAD });
+    await w.say('h_dad', 'just left the tile museum, so good', t(16, '12:00'));
+    expect(w.stores.group.journal.listByTrip(TRIP)).toEqual([]);
+    await w.say('h_dean', 'just left the tile museum, so good', t(16, '12:01'));
+    expect(w.stores.group.journal.listByTrip(TRIP).map((r) => r.saidBy)).toEqual([
+      ['mem_lis_dean'],
+    ]);
+  });
+
+  it('a late-photo follow-up (T-229 r2) of a line already read adds nothing', async () => {
+    const w = world();
+    const first = await w.channel.injectMessage({
+      from: 'h_dad',
+      text: 'just left the tile museum, so good',
+      messageId: 'msg_photo',
+    });
+    w.clock.set(t(16, '12:40'));
+    await w.runtime.agent.handleInbound(first);
+    const before = w.stores.group.journal.listByTrip(TRIP);
+    expect(before).toHaveLength(1);
+    await w.runtime.agent.handleInbound({
+      ...first,
+      messageId: 'msg_photo/at_0',
+      attachments: [],
+      attachmentFollowUp: true,
+    });
+    expect(w.stores.group.journal.listByTrip(TRIP)).toEqual(before);
   });
 
   it('"delete my data" takes the member\'s words out; "@trav leave" and forget-this-trip take the rows', async () => {
@@ -357,5 +422,44 @@ describe('Morning After and Wrapped read the journal', () => {
     expect(out.kind).toBe('ok');
     if (out.kind !== 'ok') return;
     expect(out.render.message.text).toContain('places: tile museum · time out market · ramiro');
+  });
+});
+
+describe('family pot (T-226): one recap, one list per day', () => {
+  const potTrip = (): Trip => ledger.withSplitStyle(LIS.trip, 'family');
+
+  it('Morning After: the pot list keeps its amounts; places with no expense follow as "also:"', async () => {
+    const w = world({ trip: potTrip() });
+    await dayOne(w);
+    w.clock.set(t(17, '10:00'));
+    const turn = await w.runtime.agent.runScheduled(morningAfterJobFor(potTrip(), '2026-04-17'));
+    const lines = texts(turn).join('\n').split('\n');
+    const list = lines.filter((l) => l.startsWith('yesterday:'));
+    expect(list, lines.join('\n')).toHaveLength(1);
+    expect(list[0]).toContain('€38');
+    expect(list[0]).toContain('€84');
+    const at = lines.indexOf(list[0]!);
+    expect(lines[at + 1]).toBe('also: tile museum');
+    // Time Out Market and Ramiro are on the list with their amounts, never twice.
+    expect(lines.join('\n').match(/ramiro/gi)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(lines.some((l) => l.startsWith('also yesterday:'))).toBe(false);
+  });
+
+  it('Wrapped: one "places:" line next to the pot totals', async () => {
+    const w = world({ trip: potTrip() });
+    await dayOne(w);
+    w.clock.set(t(21, '10:00'));
+    const out = await composeWrapped(
+      { stores: w.stores, clock: w.clock, ids: createDeterministicIdGenerator('wr') },
+      LIS.group.groupId,
+      TRIP,
+    );
+    expect(out.kind).toBe('ok');
+    if (out.kind !== 'ok') return;
+    const text = out.render.message.text;
+    expect(text).toContain('on the family tab');
+    expect(text.split('\n').filter((l) => l.startsWith('places:'))).toEqual([
+      'places: tile museum · time out market · ramiro',
+    ]);
   });
 });

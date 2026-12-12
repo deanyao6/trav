@@ -40,8 +40,63 @@ import type {
   MessageId,
   TripId,
 } from '@trav/core';
-import { journal } from '@trav/core';
+import { journal, safety } from '@trav/core';
+import { sanitizeInline } from '../context/groupContext.js';
 import type { JournalFact } from './reader.js';
+
+/**
+ * GroupStore runtime namespace of the lines waiting for the live journal read
+ * (one entry per line, keyed by message id, tied to the trip; deleted once
+ * sent). "@trav leave", forget-this-trip and "delete my data" delete them.
+ */
+export const JOURNAL_PENDING_NAMESPACE = 'journal_pending';
+/** GroupStore runtime namespace of the live read's call times (the hourly cap survives a restart). */
+export const JOURNAL_CALLS_NAMESPACE = 'journal_calls';
+
+/**
+ * Names for journal text (the prompt block, the offline answers). A minor who
+ * gave their age in their own setup DM is never named (T-170 r3, D-055): not
+ * in "with", and their quotes are left out. Unknown ids are "someone".
+ */
+export function journalNamer(
+  members: readonly Member[],
+  now: IsoDateTime,
+): (id: MemberId) => string | undefined {
+  const byId = new Map(members.map((m) => [m.memberId, m] as const));
+  return (id) => {
+    const m = byId.get(id);
+    if (m === undefined) return 'someone';
+    if (m.ageSelfAttested === true && safety.isMinor(m, now)) return undefined;
+    return sanitizeInline(m.displayName, 40);
+  };
+}
+
+/**
+ * The items with every trace of a never-named member taken out (T-170 r3):
+ * their id from "with", their quotes, any quote that names them, and any
+ * item whose place names them. Use before rendering for a prompt or a reply.
+ */
+export function withoutUnnamed(
+  items: readonly JournalItem[],
+  members: readonly Member[],
+  now: IsoDateTime,
+): JournalItem[] {
+  const hidden = members.filter((m) => m.ageSelfAttested === true && safety.isMinor(m, now));
+  if (hidden.length === 0) return [...items];
+  const ids = new Set(hidden.map((m) => m.memberId));
+  const names = hidden.map((m) => m.displayName.trim().toLowerCase()).filter((n) => n.length > 1);
+  const names_ = (text: string): boolean => {
+    const lower = text.toLowerCase();
+    return names.some((n) => lower.includes(n));
+  };
+  return items
+    .filter((i) => !names_(i.place))
+    .map((i) => ({
+      ...i,
+      memberIds: i.memberIds.filter((id) => !ids.has(id)),
+      notes: i.notes.filter((n) => !ids.has(n.memberId) && !names_(n.text)),
+    }));
+}
 
 export type JournalItem = journal.JournalItem;
 export type VisitedPlace = journal.VisitedPlace;
@@ -279,13 +334,22 @@ export function forgetPlace(
  * "delete my data": the member's words leave the journal. A row only they
  * wrote is deleted; on a shared row their notes, their name in "who was
  * there" and their authorship go. Expense-derived items stay with the ledger.
+ * Their lines still waiting for the live read (`JOURNAL_PENDING_NAMESPACE`)
+ * are deleted unread.
  */
 export function forgetMemberJournal(
-  store: Pick<GroupStore, 'journal'>,
+  store: Pick<GroupStore, 'journal' | 'runtime'>,
   groupId: GroupId,
   memberId: MemberId,
 ): number {
   let changed = 0;
+  for (const e of store.runtime.list(JOURNAL_PENDING_NAMESPACE, { groupId })) {
+    const v = e.value as { readonly memberId?: unknown } | null;
+    if (v !== null && typeof v === 'object' && v.memberId === memberId) {
+      store.runtime.delete(JOURNAL_PENDING_NAMESPACE, groupId, e.key);
+      changed += 1;
+    }
+  }
   for (const r of store.journal.listByGroup(groupId)) {
     if (r.status === 'forgotten') continue;
     const mine =

@@ -571,7 +571,11 @@ export function resolveDay(
 export interface JournalBlockOptions {
   readonly now: IsoDateTime;
   readonly timeZone: TimeZone;
-  readonly name: (id: MemberId) => string;
+  /**
+   * A member's name for the block. `undefined` ⇒ never named: left out of
+   * "with" and their quotes dropped (T-170 r3: a self-attested minor).
+   */
+  readonly name: (id: MemberId) => string | undefined;
   /** Days before today shown in full (default 2: yesterday and the day before). */
   readonly detailDays?: number;
   /** Total characters across lines (default 1400). Oldest summary lines go first. */
@@ -588,11 +592,16 @@ function dayWord(date: IsoDate, today: IsoDate): string {
   return `${weekdayName(date).slice(0, 3)} ${date}`;
 }
 
-function itemLine(i: JournalItem, name: (id: MemberId) => string): string {
+function itemLine(i: JournalItem, name: (id: MemberId) => string | undefined): string {
   const parts = [`${i.timeOfDay ?? 'sometime'} ${i.place} (${i.kind})`];
   if (i.status === 'planned') parts.push('planned');
-  if (i.memberIds.length > 0) parts.push(`with ${i.memberIds.map(name).join(', ')}`);
-  for (const n of i.notes) parts.push(`${name(n.memberId)} said "${n.text}"`);
+  // A member `name` won't name (undefined) is left out of "with", and their quotes too.
+  const withNames = i.memberIds.flatMap((id) => name(id) ?? []);
+  if (withNames.length > 0) parts.push(`with ${withNames.join(', ')}`);
+  for (const n of i.notes) {
+    const who = name(n.memberId);
+    if (who !== undefined) parts.push(`${who} said "${n.text}"`);
+  }
   return parts.join(', ');
 }
 

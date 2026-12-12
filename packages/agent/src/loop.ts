@@ -290,7 +290,14 @@ import {
 } from './prefs/text.js';
 // T-234 (D-064): the trip journal.
 import { createJournalService } from './journal/service.js';
-import { forgetMemberJournal, forgetPlace, journalView, visitedPlaces } from './journal/index.js';
+import {
+  forgetMemberJournal,
+  forgetPlace,
+  journalNamer,
+  journalView,
+  visitedPlaces,
+  withoutUnnamed,
+} from './journal/index.js';
 import {
   answerJournalAsk,
   forgetText,
@@ -2884,6 +2891,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         messageId: event.messageId,
         at: event.receivedAt,
         forwarded: event.forwarded === true,
+        attachmentFollowUp: followUp,
+        // STOP: the server drops an opted-out number before the agent; this is the backstop.
+        optedOut: deps.dmHold?.(me.memberId) === true,
         travLines: (recent.get(groupKey) ?? [])
           .filter((m) => m.fromTrav && parseIso(r.now) - parseIso(m.at) <= 6 * 60 * 60_000)
           .map((m) => m.text),
@@ -3820,12 +3830,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (model.mode === 'live') return undefined;
     const ask = parseJournalAsk(text);
     if (ask === undefined) return undefined;
-    const names = new Map(r.members.map((m) => [m.memberId, m.displayName] as const));
-    const line = answerJournalAsk(ask, journalView(stores.group, trip.tripId, { now: r.now }), {
+    const items = withoutUnnamed(
+      journalView(stores.group, trip.tripId, { now: r.now }),
+      r.members,
+      r.now,
+    );
+    const line = answerJournalAsk(ask, items, {
       now: r.now,
       timeZone: trip.timeZone,
       tripStart: trip.startDate,
-      name: (id) => sanitizeInline(names.get(id) ?? 'someone', 40),
+      name: journalNamer(r.members, r.now),
       familyMode: safety.isFamilyMode(r.group, r.members, r.now),
     });
     return { text: line, note: `journal:${ask.kind}` };

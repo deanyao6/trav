@@ -82,12 +82,26 @@ export function withJournalLine<M extends OutboundMessage>(
   const places = journalYesterdayLine(stores, tripId, date, now, familyMode, listedExpenseIds);
   if (places === undefined) return message;
   const lines = message.text.split('\n');
-  // After the recap's own "yesterday:" lines if it has any, else after the opener.
+  // After the recap's own expense list if it has one, else after the opener.
+  // The list already says "yesterday:" (a daily recap, T-226's family pot:
+  // "yesterday: dinner €84 on Dean · ..."), so the places with no expense on
+  // it follow as "also: ..."; after a "last night:" list they are the rest of
+  // the day, "also yesterday: ...". One day is never listed twice.
   let at = 0;
+  let listLabel: string | undefined;
   lines.forEach((l, i) => {
-    if (/^(?:yesterday|last night):/.test(l)) at = i;
+    const m = /^(yesterday|last night):/.exec(l);
+    if (m !== null) {
+      at = i;
+      listLabel = m[1];
+    }
   });
-  const label = at > 0 ? 'also yesterday' : 'yesterday';
+  const label =
+    listLabel === 'yesterday'
+      ? 'also'
+      : listLabel === 'last night'
+        ? 'also yesterday'
+        : 'yesterday';
   const text = [...lines.slice(0, at + 1), `${label}: ${places}`, ...lines.slice(at + 1)].join(
     '\n',
   );

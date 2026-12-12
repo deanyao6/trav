@@ -96,7 +96,8 @@ export interface AnswerContext {
   readonly now: IsoDateTime;
   readonly timeZone: TimeZone;
   readonly tripStart?: IsoDate;
-  readonly name: (id: MemberId) => string;
+  /** undefined: never named (their quotes are left out). */
+  readonly name: (id: MemberId) => string | undefined;
   readonly familyMode: boolean;
 }
 
@@ -113,9 +114,13 @@ function occasion(i: JournalItem): string | undefined {
   return i.timeOfDay === null ? undefined : byTod[i.timeOfDay];
 }
 
-function notesText(i: JournalItem, name: (id: MemberId) => string): string {
-  const n = i.notes[0];
-  return n === undefined ? '' : ` (${name(n.memberId)} said "${n.text}")`;
+function notesText(i: JournalItem, name: (id: MemberId) => string | undefined): string {
+  // The first quote by someone Trav may name (never a self-attested minor's, T-170 r3).
+  for (const n of i.notes) {
+    const who = name(n.memberId);
+    if (who !== undefined) return ` (${who} said "${n.text}")`;
+  }
+  return '';
 }
 
 function itemText(i: JournalItem, ctx: AnswerContext): string {
