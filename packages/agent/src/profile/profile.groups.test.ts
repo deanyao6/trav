@@ -454,6 +454,12 @@ describe('T-304 r2: the caution flag', () => {
     'my daughter is 16',
     'bringing my 2 kids',
     'my nephew is coming with us',
+    // a joke marker never hides an explicit age in the same line
+    "my daughter is 16 jk she's 15",
+    "she's 15 lol jk not really",
+    'jk my daughter is 12 and she is coming',
+    'my daughter is 12, just kidding about the hotel though',
+    'i was kidding about bars, my son is 14',
   ])('an age shape or a child here on this trip sets it: %s', (text) => {
     expect(hint(text)).toBe(true);
   });

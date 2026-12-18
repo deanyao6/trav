@@ -511,7 +511,7 @@ const AGE_NOUN = new RegExp(
  */
 const DAYS = String.raw`(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|the weekend)`;
 const MONTHS = String.raw`(?:january|february|march|april|may|june|july|august|september|october|november|december)`;
-const AGE_AFTER = String.raw`(?=\s*(?:$|[,.!?;)]|(?:years?|yrs?)\b|yo\b|y\/o|now\b|and\b(?!\s+\d)(?!\s+a\s+half\s+(?:hours?|hrs?|minutes?|mins?|days?|weeks?|months?|miles?|km|kilometers?))|so\b|but\b|too\b|btw\b|lol\b|haha\b|tomorrow\b|today\b|soon\b|on\s+${DAYS}\b|in\s+${MONTHS}\b|next\s+(?:week|month|year|${DAYS})\b|this\s+(?:week|month|year|${DAYS})\b))`;
+const AGE_AFTER = String.raw`(?=\s*(?:$|[,.!?;)]|(?:years?|yrs?)\b|yo\b|y\/o|now\b|and\b(?!\s+\d)(?!\s+a\s+half\s+(?:hours?|hrs?|minutes?|mins?|days?|weeks?|months?|miles?|km|kilometers?))|so\b|but\b|too\b|btw\b|lol\b|haha\b|jk\b|tomorrow\b|today\b|soon\b|on\s+${DAYS}\b|in\s+${MONTHS}\b|next\s+(?:week|month|year|${DAYS})\b|this\s+(?:week|month|year|${DAYS})\b))`;
 
 /** Ages said as words: only ten to seventeen are read (smaller numbers are too often counts). */
 const AGE_WORDS: Readonly<Record<string, number>> = {
@@ -597,11 +597,9 @@ const MINOR_WORDS =
 const JOKING = /\b(?:jk|j\/k|just\s+kidding|kidding)\b/u;
 
 function minorHint(t: string, msg: ProfileMessage): boolean {
-  if (JOKING.test(t)) return false;
-  if (CHILD_HERE.test(t)) return true;
+  // Explicit ages first: a joke marker never hides one ("my daughter is 16 jk
+  // she's 15", "i was kidding about bars, my son is 14"). When unsure: set it.
   if (MINOR_WORDS.test(t)) return true;
-  const school = SCHOOL.exec(t);
-  if (school !== null && (school[1] === undefined || Number(school[1]) <= 12)) return true;
   for (const m of t.matchAll(AGE_NOUN)) {
     const n = Number(m[1] ?? m[2]);
     if (Number.isFinite(n) && n >= 0 && n < 18) return true;
@@ -627,7 +625,12 @@ function minorHint(t: string, msg: ProfileMessage): boolean {
     const n = ageOf(m[1] ?? '');
     if (Number.isFinite(n) && n >= 1 && n < 18) return true;
   }
-  return false;
+  // Shapes with no explicit age: an explicit joke marker vetoes them only
+  // ("we're in high school lol jk").
+  if (JOKING.test(t)) return false;
+  if (CHILD_HERE.test(t)) return true;
+  const school = SCHOOL.exec(t);
+  return school !== null && (school[1] === undefined || Number(school[1]) <= 12);
 }
 
 // ---------- the reader ----------
