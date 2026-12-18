@@ -35,6 +35,7 @@ import * as prefsText from '../prefs/text.js';
 import { readPrefsRules } from '../prefs/read.js';
 import * as settingsText from '../settings/text.js';
 import { familyAnswerText } from './refusals.js';
+import * as ticketsText from '../tickets/index.js';
 import { ESSENTIALS, essentialsLine, urgentLine } from '../essentials/index.js';
 import type { EssentialsAsk } from '../essentials/index.js';
 import { rideAskFor, rideTurnText } from '../rides/index.js'; // T-253
@@ -270,6 +271,25 @@ const T240_LINES: [string, string][] = [
   ['TASTES_HELD_TEXT', settingsText.TASTES_HELD_TEXT],
 ];
 
+/**
+ * T-243: the tickets lines with their real inputs (the sweep also calls
+ * `ticketSellerLine` with the sample arguments). Seller labels are the
+ * allowlist's own names, with and without "(resale)"; prices come from
+ * `formatMoney`.
+ */
+const T243_LINES: [string, string][] = [
+  ['TICKETS_CANT_CHECK_TEXT', ticketsText.TICKETS_CANT_CHECK_TEXT],
+  ['TICKETS_NOT_FOUND_TEXT', ticketsText.TICKETS_NOT_FOUND_TEXT],
+  ['TICKETS_NO_LINKS_TEXT', ticketsText.TICKETS_NO_LINKS_TEXT],
+  ['TICKETS_RESALE_ONLY_TEXT', ticketsText.TICKETS_RESALE_ONLY_TEXT],
+  ...ticketsText.TICKET_SELLERS.flatMap((s): [string, string][] => [
+    [`ticketSellerLine(${s.name})`, ticketsText.ticketSellerLine(s.name, undefined, s.resale)],
+    [
+      `ticketSellerLine(${s.name}, $25)`,
+      ticketsText.ticketSellerLine(s.name, { amountMinor: 2500, currency: 'USD' }, s.resale),
+    ],
+  ]),
+];
 /** T-271: every essentials line, for every country in the table and a country with no facts. */
 const T271_ASKS: readonly EssentialsAsk[] = [
   { topic: 'emergency' },
@@ -360,6 +380,11 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       expect(held(t)).toEqual([]);
       expect(safety.drinkShaped(t)).toBe(false);
     }
+  });
+
+  it('T-243: the tickets lines, with their real inputs, are never held', () => {
+    expect(T243_LINES.length).toBeGreaterThan(30);
+    for (const [name, text] of T243_LINES) expect(held(text), name).toEqual([]);
   });
 
   it('T-271: every essentials line and the emergency number line, with real inputs, are never held', () => {

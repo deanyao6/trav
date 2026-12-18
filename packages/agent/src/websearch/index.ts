@@ -61,6 +61,7 @@ import {
 } from '../model/webSearch.js';
 import { withWebSearchPrompt } from '../prompts/index.js';
 import { parseSuggestAsk } from '../tiers/suggest.js';
+import { ticketsGateText, ticketsInfoAsk } from '../tickets/ask.js'; // T-243
 import type { WebSearchEvent } from './screen.js';
 import { finishWebSearchReply, screenWebSearchReport } from './screen.js';
 
@@ -465,6 +466,8 @@ function askKindOf(
 ): WebSearchAskKind | undefined {
   // r3: directions win over the booking reader ("... from the hotel" is not a booking)
   if (DIRECTIONS.test(t)) return 'current_info';
+  // T-243: "where can we buy tickets for the benfica game?", "tickets and prices?": a lookup, never a buy
+  if (ticketsInfoAsk(text)) return 'current_info';
   if (isBookingAsk(text)) return undefined;
   if (CURRENT_INFO.some((re) => re.test(t))) return 'current_info';
   if (
@@ -499,6 +502,24 @@ function foldAsk(text: string): string {
     .replace(VOCATIVE_LEAD, '')
     .replace(VOCATIVE_TAIL, '$1')
     .trim();
+}
+
+/**
+ * T-243: the folded text the deny rules read. For a tickets ask only, the
+ * info frames' buy and book verbs read as "find" ("where can we buy tickets"
+ * is a lookup); every other message is read exactly as before.
+ */
+function gateFold(text: string, t: string): string {
+  return ticketsInfoAsk(text) ? ticketsGateText(t) : t;
+}
+
+/**
+ * T-243 (last pass): whether the deny rules hold on a tickets ask as the gate
+ * reads it. `ticketsInfoAsk` is vetoed when they do, so "where can i confirm
+ * tickets prices for benfica?" keeps main's turn exactly.
+ */
+export function ticketsAskChangesState(text: string): boolean {
+  return changesState(text, ticketsGateText(foldAsk(text)));
 }
 
 // ---------- T-238: the length rule ----------
@@ -761,7 +782,7 @@ export function webSearchAskKind(
 ): WebSearchAskKind | undefined {
   const t = foldAsk(text);
   if (!withinLength(text, t)) return undefined;
-  if (changesState(text, t)) return undefined;
+  if (changesState(text, gateFold(text, t))) return undefined;
   // T-238: Trav itself is never a web question, whatever rule fires. (r2: Trav's
   // own features and records veto only the open path, so "a budget dinner near
   // alfama" and "our photos at sunset" still search.)
@@ -807,7 +828,7 @@ export function webSearchHeldBack(text: string, memberNames?: readonly string[])
     !CONTROL.test(t) &&
     !SELF.test(t) &&
     !TRAV_DOMAIN.test(t) &&
-    changesState(text, t) &&
+    changesState(text, gateFold(text, t)) && // T-243
     askKindOf(text, t, nameWords(memberNames)) !== undefined
   );
 }
@@ -1041,7 +1062,7 @@ export function askEvidence(
 ): { readonly named: boolean; readonly outside: boolean; readonly travDomain: boolean } {
   const t = foldAsk(text);
   const names = nameWords(memberNames);
-  const open = withinLength(text, t) && !changesState(text, t) && !SELF.test(t);
+  const open = withinLength(text, t) && !changesState(text, gateFold(text, t)) && !SELF.test(t);
   const named = open && askKindOf(text, t, names) !== undefined;
   return {
     named,

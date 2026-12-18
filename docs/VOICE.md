@@ -869,6 +869,37 @@ Card: none. Notes: every number is a table figure or computed from one (`rides/s
 
 Card: none. Notes: the place answer's shape (§3.8): one or two short lines on the way to go, roughly how far and how long, said as rough; then the directions link, bare on its own last line, one per message (two destinations are two messages, each with its own link). Code builds the link from the destination's name and street or neighbourhood plus the trip's city, sanitised as for the search link; the model never writes it. No `origin`: Maps starts from the phone's own location, so nobody's hotel, villa, home or address is ever in a link. The travel mode comes from the answer's own words (walk → `walking`; drive, car, taxi, cab → `driving`; bus, metro, train, tram, ferry → `transit`; bike → `bicycling`), and only when the answer names exactly one of those, with no "not", "no", "isn't", "if", "too far", "long walk", "better to", "bad idea" or the like anywhere, and not from a name ("the ferry building", "bus stop café"); with two places in one answer, each place's mode comes only from its own lines. Otherwise no `travelmode`, and Maps picks. No link when the destination is where the group is staying ("the villa", "our hotel", the trip's lodging) or someone's home ("mom's", "grandma's house", a member's place; a venue like "Mom's Kitchen" still gets one) or names a member, a handle, a phone or an email: the words still go. In a group with anyone under 18 or not confirmed 18+, the same rules as a place link (§3.8, SAFETY §2.7.1 E): only a family-safe kind gets a link, a nightlife venue never does, and a night-out ask or answer is never split and carries no link. An ask that names a nightlife venue or drinks, a bar or a club at all ("how do we get to razzmatazz?", "the sunset drinks cruise", "the tasting", "a pint") counts as a night-out ask, for place links too; a golf or yacht club, a coffee bar or a birthday party does not. With no destination marked, the answer is one ordinary message with no link.
 
+### 4.18 Tickets and prices (T-243, D-078)
+
+**Trigger:** an ask about where tickets are sold or what they cost, with a sold or price cue ("tickets and prices?" right after an answer, "where can we buy tickets for the lisbon strings?", "who sells tickets for the derby?"), or "how much" with a named event ("how much are razzmatazz tickets?"). Never an ask to buy, anywhere in the message ("get us 4 tickets", "how much are tickets, book if cheap", "any left? grab 5"): those keep the bookings-off line on a live line ("i can't book from this chat yet, so nothing's held or bought. …", D-058) and the booking flow with bookings on. Never the ledger ("how much do i owe for tickets?", "what did the tickets cost?") or the group's own tickets ("tickets?", "who has the tickets?", "where can i download the tickets"): those answer as before. Trav cannot buy, hold or book from a live line and never says it can.
+
+**Example A (live search found sellers):** one message per seller, at most 3, primary sellers first, then resale marketplaces labelled "(resale)", each ending in its link. Every word is code's; nothing the model writes is sent.
+
+> **trav:**
+> tickets on Ticketline: from about €25 as of today, check the page before you buy
+> https://ticketline.sapo.pt/evento/the-lisbon-strings-coliseu-81234
+
+> **trav:**
+> tickets on BOL. no price i could check, so look on the page before you buy
+> https://www.bol.pt/Comprar/Bilhetes/81234-the-lisbon-strings-coliseu
+
+> **trav:**
+> tickets on StubHub (resale): from about €40 as of today, check the page before you buy
+> https://www.stubhub.com/the-lisbon-strings-tickets/event/99123
+
+**Example B (no live search this turn: switched off, offline, the day's search cap, a DM):**
+
+> **trav:**
+> can't check tickets or prices from here right now. the event's own site or box office is the safest place to look
+
+**Example C (searched, but no seller page Trav can link to):** `couldn't find a ticket page i trust for that. the event's own site or box office is the safest place to look`
+
+**Example D (a football match where the only sellers Trav may link are resale; resale is never linked for football):** `the only ticket sites i can link for this are resale, and resold match tickets often get cancelled. the team's own site or box office is the safest place to look`
+
+**Example E (a group with anyone under 18 or not confirmed 18+, and the event's kind is not museum, attraction, theme park, zoo, aquarium, landmark, family show or a sports match):** `the event's own site or box office is the safest place to look for tickets and prices`, text only, no link, no price (a show, festival, concert, theatre or tour too). A club night, a bar crawl, a tasting, a brewery, a wine cellar, port lodge or adega, a hen or stag party, a drag brunch, an 18+/21+ or "by night" event (in the page words or the link's path), or a known nightlife venue gets nothing in the group: the screen holds it and the family answer goes instead; an adult's adults-only ask ("tickets for a club night for me and dad?") is answered in their DM (SAFETY §2.7.1).
+
+Card: none. Notes: every line and link is written by code. A seller is named the way it spells itself (`StubHub`, `Ticketline`) and only sellers on the code's list are ever named or linked; nothing is ever called "official". The link is the page this turn's own search returned, never a homepage or a path that reads as a payment or DM ask, with no query string, tracking or affiliate code. A price is said only when that same amount is in the text of the very page that is linked, never a fee, deposit, parking, membership, season pass, child, VIP, hospitality, package or old price, always as "from about €25 as of today, check the page before you buy" (`formatMoney`); otherwise "no price i could check". Never "available", "held", "left", "selling fast", "i can book" or "want me to", never an amount the model wrote, and never a request for card or payment details.
+
 ---
 
 ## 5. Rich cards: machine-readable shapes
