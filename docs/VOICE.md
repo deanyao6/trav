@@ -125,7 +125,7 @@ Trav **sends** tapbacks instead of messages when a message would add nothing: �
 - **Group thread:** bookings, shared expenses, balances, recaps, anything about group money.
 - **Private DM (Trav ↔ one member):** that person's QR ticket, their card transactions, their email receipts, "looks shared?" prompts, their personal budget, anything they asked Trav privately.
 - When a private confirmation turns into a shared expense, the group gets **one ledger notice line** (§4.13: who, what, how much, the split, nothing else) right after the owner's 👍, and it shows up in the next recap or settle-up. Never before the owner's 👍, and never with anything from the card or email itself (no time, route, statement text, card digits). (T-165 replaced the earlier "recap only" rule: the group should see every expense land, whatever its source.)
-- A booking turn can produce one group message plus N private DMs (tickets). The only other sanctioned multi-message turn is a place answer (§3.8, T-237): when Trav names specific places in the group thread, each place is its own message, at most 3, in order.
+- A booking turn can produce one group message plus N private DMs (tickets). The only other sanctioned multi-message turn is a place answer (§3.8, T-237): when Trav names specific places in the group thread, each place is its own message, at most 3, in order. A ride answer in Lisbon or Barcelona (§4.16, T-274) is two messages: the figures, then the Uber link message (the link alone is ~150 to 175 characters and cannot share a §3.1 message with the figures).
 
 ### 3.8 Links and images
 - Max one link per message, bare URL, on its own last line (both platforms auto-preview it). Never "click here".
@@ -848,6 +848,33 @@ With a listed leg named ("call us a taxi to grace bay"), the figure lines follow
 > i don't have taxi fares for Barcelona, so no figure from me. the taxi rank or your hotel can give you a rough total
 
 Card: none. Notes: every number is a table figure or computed from one (`rides/say.ts`): the listed fare covers two, each extra rider pays half of it, children 2 and up pay the full fare, under 2s ride free. The count is the people going (the roster minus anyone out of the plan in play) unless the line says "for 5". Figures only for a fare ask or a named listed leg; a fare ask with no place gets the airport to Grace Bay leg as the example. Every figure says it is Provo's and dated. Always "typically" and "confirm the total with the driver"; never a quote, never an app or maps link, never "booked" or "on its way". The extra-rider price is written "per extra rider", never "$14 each" after another amount (the family pot screen reads that as a share). No drink or nightlife words, so the line is the same in a family-mode group. On a trip with no table, only a fare ask is answered (G), and only when the turn would not offer live web search; a search turn is left alone so a grounded answer is never replaced. Every other ride ask there is the turn it was.
+
+#### Rides in Lisbon and Barcelona (T-274, D-0xx (T-274))
+
+**Trigger:** the same whole-line ride asks as above, on a trip in Barcelona or Lisbon: a fare ask, an app or taxi question, or an ask to act. "how do we get to X" and "how do we get around" keep their own turns (§4.17 directions, the normal turn). A place must be one Trav's bundled gazetteer knows (the airport, the centre, well-known sights and venues); any other place, or anything more in the line, is the turn it was. Nothing typed goes in a link.
+
+**Example H (fare ask to a known place, five going, Saturday night in Barcelona):** two messages.
+
+> **trav:**
+> taxi from the centre to Sagrada Família: about €6 to €8 (weekend rate)
+> an estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it, and it's per taxi (most take 4)
+
+> **trav:**
+> an Uber link with the dropoff set, you book it in the app:
+> https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=41.4036&dropoff%5Blongitude%5D=2.1744&dropoff%5Bnickname%5D=Sagrada%20Fam%C3%ADlia
+
+An ask to act starts the first message with "i can't book rides, nothing's booked or on its way"; an app question with a place starts it with the apps line. A start the member names replaces "the centre" ("taxi from the airport to Sagrada Família: about €34 to €41 (day rate)"). Lisbon, from the airport into the city, from 15 oct 2026: "taxi from the airport to Alfama: about €16 to €23 if the driver offers the fixed fare / fixed fares from Lisbon's airport (since oct 2026) vary by zone and time, not a quote". No figure Trav can stand behind: "i don't have a taxi figure for that ride in Lisbon, so no estimate from me", then the link.
+
+**Example I (app question, no place):**
+
+> **trav:**
+> in Barcelona it's metered taxis, or Uber, Cabify and FREENOW in the apps. tell me where to and i'll send an Uber link
+
+**Example J (asked to book, no place):** "i can't book rides, nothing's booked or on its way. in Barcelona it's metered taxis, or Uber, Cabify and FREENOW in the apps".
+
+**Example K (Barcelona fare ask, no place):** "taxis in Barcelona are metered: €2.80 to start, then €1.35 a km weekdays 8am to 8pm, €1.66 a km otherwise / the airport adds €4.60, €21 minimum from there (Barcelona's 2026 tariff). tell me where to for an estimate". Lisbon has no per-km figure Trav can confirm, so its no-place fare ask is Example G.
+
+Card: none. Notes: every figure is the dated table's or computed from it in whole cents (`rides/cityFares.ts`): flag fall plus the straight-line distance × 1.3 to × 1.6 at the rate for the local hour and day (day: weekdays 8am to 8pm; night; weekend), the airport supplement either way, the €21 minimum from the airport, low end rounded down and high end up to whole euros; never outside the tariff's dates. Always "an estimate, not a quote". Never an app's price, never a comparison of apps or of an app with a taxi (Uber's terms forbid price comparison). The Uber link: pickup is always the phone's own location (never the group's lodging), the dropoff the gazetteer's own name and coordinates; it goes only to a confirmed adult asker (Uber accounts are 18+), so a minor or an unconfirmed age gets the figures alone and no "i'll send an Uber link". In a group with anyone under 18 or not confirmed 18+, a nightlife place (Razzmatazz, Sala Apolo, any venue the inventories mark) gets no ride answer of Trav's at all: the turn is the one it was. Switch: `rideLinks: 'off'`.
 
 ### 4.17 Directions (T-254, D-077)
 

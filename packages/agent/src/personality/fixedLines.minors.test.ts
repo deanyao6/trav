@@ -39,6 +39,7 @@ import * as ticketsText from '../tickets/index.js';
 import { ESSENTIALS, essentialsLine, urgentLine } from '../essentials/index.js';
 import type { EssentialsAsk } from '../essentials/index.js';
 import { rideAskFor, rideTurnText } from '../rides/index.js'; // T-253
+import { CITY_RIDES, cityRideFor } from '../rides/index.js'; // T-274
 
 interface GroupFixture {
   readonly group: Group;
@@ -148,6 +149,10 @@ const NOT_CALLED = [
   'retargetGateText',
   // T-253: needs a parsed ride ask and a trip; every line it makes is screened in T253_LINES below
   'rideTurnText',
+  // T-274: need a city entry (and places); every line they make is screened in T274_LINES below
+  'cityAppsLine',
+  'cityEstimateLines',
+  'cityTariffLines',
   'saidHereThenPrivateText',
   'savedText',
   'settingsText',
@@ -333,6 +338,37 @@ const T253_LINES: [string, string][] = [
   ]),
 );
 
+// T-274: every Lisbon and Barcelona ride line shape, as a family group would get it (age
+// restricted; an adult and a minor asking), for every place in each city's gazetteer.
+const T274_LINES: [string, string][] = CITY_RIDES.flatMap((city) => {
+  const trip = { city: city.name, countryCode: city.countryCode };
+  const asks = ['how expensive are taxis here', 'want an uber', 'book an uber'];
+  for (const p of city.places)
+    asks.push(
+      `how much is a taxi to ${p.aliases[0]!}`,
+      `get us an uber to ${p.aliases[0]!}`,
+      `should we get a taxi to ${p.aliases[0]!}`,
+      `how much is a taxi from the airport to ${p.aliases[0]!}`,
+    );
+  const out: [string, string][] = [];
+  for (const now of [
+    '2026-03-14T21:40:00+01:00',
+    '2026-03-16T10:00:00+01:00',
+    '2026-11-02T10:00:00+00:00',
+  ])
+    for (const askerAdult of [true, false])
+      for (const a of asks)
+        for (const m of cityRideFor(`@trav ${a}`, [], {
+          trip,
+          now,
+          goingCount: () => 5,
+          ageRestricted: true,
+          askerAdult,
+        })?.messages ?? [])
+          out.push([`cityRideFor(${city.id}, ${a}, ${now}, adult=${String(askerAdult)})`, m]);
+  return out;
+});
+
 describe('T-240: every fixed Trav line in the agent package passes the minors screen in a family group', () => {
   it('the family group is in family mode (Lily, 14)', () => {
     expect(safety.isFamilyMode(TCI.group, TCI.members, NOW)).toBe(true);
@@ -366,6 +402,13 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       expect(text, name).not.toBe('');
       expect(held(text), name).toEqual([]);
     }
+  });
+
+  it('T-274: every Lisbon and Barcelona ride line, as a family group gets it, is never held', () => {
+    expect(T274_LINES.length).toBeGreaterThan(300);
+    // a nightlife place is never answered in an age-restricted group
+    expect(T274_LINES.map(([, t]) => t).join('\n')).not.toMatch(/razzmatazz|apolo/iu);
+    for (const [name, text] of T274_LINES) expect(held(text), name).toEqual([]);
   });
 
   it('the T-240 lines, with their real inputs, are never held', () => {

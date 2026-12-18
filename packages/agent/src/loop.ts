@@ -610,6 +610,12 @@ export interface AgentDeps {
 
   /** T-253: `'off'` turns off the rule-made ride lines (`rides/`); default on. */
   readonly rides?: 'off';
+  /**
+   * T-274: `'off'` turns off the Lisbon and Barcelona ride answers (taxi
+   * estimates, the apps there, Uber links); every line is then the turn it
+   * was on main. Default on. `rides: 'off'` turns these off too.
+   */
+  readonly rideLinks?: 'off';
 }
 
 export interface TurnResult {
@@ -5330,6 +5336,41 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       pendingFor(r).length === 0 &&
       !chatExpenses.awaiting(r.group.groupId, me.memberId)
     ) {
+      // T-274: Lisbon and Barcelona: estimates, the apps there, an Uber link (adults only)
+      const city =
+        deps.rideLinks === 'off'
+          ? undefined
+          : ridesMod.cityRideFor(
+              text,
+              r.members.map((m) => m.displayName),
+              {
+                trip: r.trip,
+                now: r.now,
+                goingCount: () => goingNow({ stores, ...r, me, lane: 'group' }).length,
+                ageRestricted:
+                  safety.isFamilyMode(r.group, r.members, r.now) ||
+                  safety.groupAgeUnconfirmed(r.group, r.members, r.now),
+                askerAdult: safety.isConfirmedAdult(me, r.now),
+              },
+            );
+      if (city !== undefined) {
+        // the figures, then the link message: one send each (VOICE §3.7, as a place answer)
+        const sent: Outbound[] = [];
+        for (const t of city.messages) {
+          const out = await send(r, [message(r, t)]);
+          sent.push(...out);
+          if (out.length === 0) break; // a held figures line never leaves the link alone
+        }
+        return withEssentials({
+          outbound: sent,
+          toolCalls: [],
+          auditEventIds: [],
+          silent: sent.length === 0,
+          modelSources: [],
+          note: city.note,
+        });
+      }
+      // ---- end T-274 ----
       const rideAsk = ridesMod.rideAskFor(
         text,
         r.members.map((m) => m.displayName),

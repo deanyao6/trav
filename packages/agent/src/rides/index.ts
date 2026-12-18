@@ -18,11 +18,17 @@ import { isControlText } from '../websearch/index.js';
 import { rideAskOf, type RideAsk } from './ask.js';
 import { fareTableFor } from './fares.js';
 import { countRiders, noTableText, rideReply, type RiderCount } from './say.js';
+import { cityRidesFor } from './cityFares.js';
+import { cityRideTurn, type CityRideInput, type CityRideTurn } from './cityRides.js';
 
 export * from './ask.js';
 export * from './fares.js';
 export * from './say.js';
 export { ridesPromptRules } from './prompt.js';
+// T-274: Lisbon and Barcelona (dated tariffs, the apps there, Uber links)
+export * from './cityFares.js';
+export * from './cityRides.js';
+export * from './uberLink.js';
 
 /**
  * The ride ask in an addressed line, or undefined. On top of the whole-line
@@ -74,4 +80,23 @@ export function rideTurnText(ask: RideAsk, input: RideTurnInput): RideTurnText |
       : countRiders(input.going, localDate(input.now, input.trip.timeZone), table);
   const text = rideReply(ask, riders, table, { lane: input.lane ?? 'group' });
   return text === undefined ? undefined : { text, note: `rides:${ask.kind}` };
+}
+
+/**
+ * T-274: the Lisbon or Barcelona answer to an addressed line, or undefined
+ * (the line goes on to the T-253 path exactly as before). The line is read
+ * with its accents folded ("sagrada família" is "sagrada familia"), so a
+ * place typed either way is found in the gazetteer; nothing typed reaches a
+ * URL (the link is built from the gazetteer's own name and coordinates).
+ */
+export function cityRideFor(
+  text: string,
+  memberNames: readonly string[],
+  input: CityRideInput,
+): CityRideTurn | undefined {
+  if (cityRidesFor(input.trip) === undefined) return undefined;
+  // accents only: line breaks and everything else stay as typed
+  const unaccent = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '');
+  const ask = rideAskFor(unaccent(text), memberNames.map(unaccent));
+  return ask === undefined ? undefined : cityRideTurn(ask, input);
 }
