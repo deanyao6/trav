@@ -155,6 +155,12 @@ export function isAgeUnknown(member: Member, now: IsoDateTime): boolean {
   return true;
 }
 
+/** T-305: a readable birth date that says 18 or over (the age band alone is not enough). */
+function hasAdultBirthDate(member: Member, now: IsoDateTime): boolean {
+  const age = ageOn(member, now);
+  return age !== undefined && age >= ADULT_AGE && member.ageBand !== 'under18';
+}
+
 function activeMembers(members: readonly Member[]): readonly Member[] {
   return members.filter((m) => m.active && m.leftAt === undefined);
 }
@@ -168,13 +174,17 @@ export function groupHasMinor(members: readonly Member[], now: IsoDateTime): boo
  * is 18+. A newcomer still in Trav's setup DM (T-170, `isOnboardingPending`)
  * is in the chat with an age nobody has stated, and a lead's attestation only
  * covers the roster it was given for (§2.7), so they count whatever it says.
+ * T-305 (correctness review B): a newcomer whose provisioned birth date reads
+ * 18 or over is a known adult and does not count; one with no birth date (or
+ * an unreadable or under-18 one) still does, `allAdultsConfirmed` or not.
+ * Roast mode keeps its own newcomer block (`groupRoastBlock`).
  */
 export function groupAgeUnconfirmed(
   group: Group,
   members: readonly Member[],
   now: IsoDateTime,
 ): boolean {
-  if (members.some((m) => isOnboardingPending(m))) return true;
+  if (members.some((m) => isOnboardingPending(m) && !hasAdultBirthDate(m, now))) return true;
   if (group.settings.allAdultsConfirmed) return false;
   return activeMembers(members).some((m) => isAgeUnknown(m, now));
 }

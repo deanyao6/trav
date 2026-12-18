@@ -160,6 +160,45 @@ describe('group predicates', () => {
     ).toBe(false);
   });
 
+  it('T-305 (correctness review B): a newcomer in setup with a provisioned birth date', () => {
+    const pending = (birthDate?: string) => ({
+      ...member({
+        memberId: 'n',
+        displayName: 'new',
+        role: 'guest',
+        active: false,
+        ageBand: 'unknown',
+        ...(birthDate !== undefined ? { birthDate } : {}),
+      }),
+      onboarding: 'pending' as const,
+    });
+    // an adult birth date: a known age, so not unconfirmed (with or without allAdults)
+    expect(groupAgeUnconfirmed(group(), [dad, pending('1990-04-02')], NOW)).toBe(false);
+    expect(
+      groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [dad, pending('1990-04-02')], NOW),
+    ).toBe(false);
+    // ...but it does not hide another member's unknown age
+    expect(groupAgeUnconfirmed(group(), [dad, unknown, pending('1990-04-02')], NOW)).toBe(true);
+    // no birth date: unconfirmed, even over allAdults (fail closed)
+    expect(groupAgeUnconfirmed(group(), [dad, pending()], NOW)).toBe(true);
+    expect(groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [dad, pending()], NOW)).toBe(
+      true,
+    );
+    // an unreadable (future) birth date: unconfirmed
+    expect(
+      groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [dad, pending('2099-01-01')], NOW),
+    ).toBe(true);
+    // a minor's birth date: as before (unconfirmed, whatever the attestation says)
+    const kid = pending('2012-06-10');
+    expect(isMinor(kid, NOW)).toBe(true);
+    expect(groupAgeUnconfirmed(group(), [dad, kid], NOW)).toBe(true);
+    expect(groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [dad, kid], NOW)).toBe(true);
+    // an under18 band next to an adult birth date: never an adult
+    expect(
+      groupAgeUnconfirmed(group(), [dad, { ...pending('1990-04-02'), ageBand: 'under18' }], NOW),
+    ).toBe(true);
+  });
+
   it('audienceIncludesMinor fails closed on unknown ids', () => {
     expect(audienceIncludesMinor(['dad'], [dad, lily], NOW)).toBe(false);
     expect(audienceIncludesMinor(['dad', 'lily'], [dad, lily], NOW)).toBe(true);
