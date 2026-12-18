@@ -7,6 +7,11 @@
  *   template for, or one the outbound screen would drop or change, is never
  *   sent: the ask falls to the normal turn instead (never a dropped reply,
  *   never a line the screen did not pass as it is).
+ * - `heldBack`: whether the send path held a draft back, read from the
+ *   audit log (`content.suppressed` / `roast.suppressed` naming the draft
+ *   id), so `send()` itself is unchanged.
+ * - `demoUnlabelled`: made-up (fixture) weather that would steer the morning
+ *   ideas while its labelled clause is not in the message.
  * - `weatherFallthrough`: the note in the runtime log when that happens
  *   (a reason code only, never the ask or the reply).
  */
@@ -24,8 +29,8 @@ import type {
 import type { DayWeather } from '@trav/adapters';
 import type { WeatherAsk } from './ask.js';
 import { tripDayOf } from './index.js';
-import { weatherReply } from './say.js';
-import type { WeatherEvent } from './source.js';
+import { morningWeatherClause, weatherReply } from './say.js';
+import type { WeatherEvent, WeatherSource } from './source.js';
 
 /** Why a weather ask went to the normal turn. */
 export type WeatherFallthroughReason =
@@ -33,8 +38,13 @@ export type WeatherFallthroughReason =
   | 'no_template'
   /** The outbound screen would drop the reply or change its words. */
   | 'screened'
-  /** The send path delivered nothing. */
-  | 'not_sent';
+  /**
+   * The send path held the reply back (a screen or lane suppression audited
+   * for this draft). A channel failure is never this: the line may have
+   * reached the chat ("timeout (may have been sent)"), so the weather turn
+   * stands and nothing more is said.
+   */
+  | 'held_back';
 
 export type WeatherAskAnswer =
   | { readonly kind: 'reply'; readonly text: string }
@@ -106,4 +116,32 @@ export function weatherFallthrough(
     // the log never costs the turn
   }
   return undefined;
+}
+
+/** The audit rows the send path writes when it holds a draft back (never for a channel failure). */
+const HELD_BACK_EVENTS: ReadonlySet<string> = new Set(['content.suppressed', 'roast.suppressed']);
+
+/** True when the audit log says the send path held back the draft `draftId`. */
+export function heldBack(
+  events: readonly { readonly type: string; readonly payload: Readonly<Record<string, unknown>> }[],
+  draftId: string,
+): boolean {
+  return events.some(
+    (e) => HELD_BACK_EVENTS.has(e.type) && e.payload['messageDraftId'] === draftId,
+  );
+}
+
+/**
+ * T-280: made-up weather that steers the morning ideas (the day has a
+ * clause) while the message does not carry it with its label. The caller
+ * then makes the ideas again without the weather.
+ */
+export function demoUnlabelled(
+  source: Pick<WeatherSource, 'demo' | 'sourceLabel'> | undefined,
+  day: DayWeather | undefined,
+  ctx: { readonly city: string; readonly countryCode: string },
+  text: string,
+): boolean {
+  if (source?.demo !== true || morningWeatherClause(day, ctx) === undefined) return false;
+  return !text.includes(`(via ${source.sourceLabel})`);
 }

@@ -38,6 +38,8 @@ export interface WeatherEvent {
 
 export interface WeatherSource {
   readonly sourceLabel: string;
+  /** T-280: made-up days (a mock adapter): never said or used without their label. */
+  readonly demo: boolean;
   /** Today's forecast days for the trip's city, or undefined (no weather). */
   forecast(
     groupId: GroupId,
@@ -208,6 +210,7 @@ export function createWeatherSource(deps: {
 
   return {
     sourceLabel: adapter.sourceLabel,
+    demo: adapter.info.mode === 'mock',
     async forecast(groupId, trip, now) {
       try {
         const day = localDate(now, trip.timeZone);

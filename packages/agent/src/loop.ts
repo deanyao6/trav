@@ -2703,8 +2703,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const night = read.ask.day.kind === 'offset' && read.ask.day.night === true;
     if (night && weatherMod.inSmallHours(r.now, trip.timeZone))
       return weatherMod.weatherFallthrough(deps.onWeatherEvent, r.group.groupId, 'no_template'); // T-280
-    // T-280: no template, a reply the screen would change or drop, or nothing
-    // sent: the normal turn, with a note in the log (never a dropped reply)
+    // T-280: no template, a reply the screen would change or drop, or one the
+    // send path held back: the normal turn, with a note in the log (never a
+    // dropped reply). A channel failure keeps the weather turn: it may have gone out.
     const got = weatherMod.weatherAskAnswer(read.ask, days, {
       ...r,
       trip,
@@ -2713,9 +2714,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     });
     if (got.kind === 'fallthrough')
       return weatherMod.weatherFallthrough(deps.onWeatherEvent, r.group.groupId, got.reason);
-    const sent = await send(r, [message(r, got.text)]);
-    if (sent.length === 0)
-      return weatherMod.weatherFallthrough(deps.onWeatherEvent, r.group.groupId, 'not_sent');
+    const draft = message(r, got.text);
+    const sent = await send(r, [draft]);
+    if (
+      sent.length === 0 &&
+      weatherMod.heldBack(stores.group.audit.listByGroup(r.group.groupId), draft.id)
+    )
+      return weatherMod.weatherFallthrough(deps.onWeatherEvent, r.group.groupId, 'held_back');
     return {
       outbound: sent,
       toolCalls: [],
@@ -2732,7 +2737,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     trip: Trip,
     date: string,
     now: IsoDateTime,
+    withWeather = true, // T-280: false when made-up weather could not be labelled
   ): Promise<Pick<ideasMod.MorningIdeasInput, 'weather' | 'countryCode'>> {
+    if (!withWeather) return {};
     const day = await morningWeatherFor(group, trip, date, now);
     return day === undefined ? {} : { weather: day, countryCode: trip.countryCode };
   }
@@ -2761,16 +2768,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     roastLines: readonly string[],
   ): OutboundMessage {
     if (r.trip === null) return msg;
-    const clause = weatherMod.morningClauseWithSource(
-      day,
-      { city: r.trip.city, countryCode: r.trip.countryCode },
-      weatherSource?.sourceLabel ?? '',
-    );
-    const next =
-      clause === undefined
-        ? undefined
-        : weatherMod.withWeatherClause(msg, clause, { rainy: weatherMod.isRainyDay(day) });
-    if (next === undefined) return msg;
     const ctx = {
       group: r.group,
       members: r.members,
@@ -2778,12 +2775,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       consent: (memberId: MemberId) => stores.private.getConsent(memberId, r.group.groupId),
       now: r.now,
     };
-    const screened = safety.screenOutbound(next, { ...ctx, roastLines });
-    return screened.outbound === null ||
-      isReaction(screened.outbound) ||
-      screened.outbound.text !== next.text
-      ? msg
-      : next;
+    // T-280: the full clause, else the shorter one; each carries its source
+    for (const clause of weatherMod.morningClausesWithSource(
+      day,
+      { city: r.trip.city, countryCode: r.trip.countryCode },
+      weatherSource?.sourceLabel ?? '',
+    )) {
+      const next = weatherMod.withWeatherClause(msg, clause, { rainy: weatherMod.isRainyDay(day) });
+      if (next === undefined) continue;
+      const screened = safety.screenOutbound(next, { ...ctx, roastLines });
+      if (
+        screened.outbound !== null &&
+        !isReaction(screened.outbound) &&
+        screened.outbound.text === next.text
+      )
+        return next;
+    }
+    return msg;
+  }
+
+  /** T-280: made-up weather steered the ideas but its labelled clause is not in `text`. */
+  function demoWeatherUnlabelled(trip: Trip, day: DayWeather | undefined, text: string): boolean {
+    return weatherMod.demoUnlabelled(weatherSource, day, trip, text);
   }
 
   // ---------- end T-260 ----------
@@ -7471,13 +7484,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     date: string,
     now: IsoDateTime,
     sentIdeas: { ideas: readonly ideasMod.Idea[] },
+    withWeather = true, // T-280
   ): Promise<TurnResult> {
     const wantIdeas = ideasMod.ideasWanted(group, trip, date);
     const before = snapshotAudit(group.groupId);
     // T-234: lines still waiting for the live journal read go first.
     await tripJournal.flush(group.groupId);
     if (wantIdeas && date === trip.startDate)
-      return morningIdeasOnlyTurn(group, trip, date, now, before, true, sentIdeas);
+      return morningIdeasOnlyTurn(group, trip, date, now, before, true, sentIdeas, withWeather);
     // ---- end T-232
     const composed = await composeMorningAfter(
       {
@@ -7494,7 +7508,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (composed.kind === 'no_trip') return silent('scheduled:morning_after:no_trip');
     if (composed.kind === 'silent') {
       // T-232: nothing to recap, but the day still gets its ideas.
-      if (wantIdeas) return morningIdeasOnlyTurn(group, trip, date, now, before, false, sentIdeas);
+      if (wantIdeas)
+        return morningIdeasOnlyTurn(group, trip, date, now, before, false, sentIdeas, withWeather);
       return silent('scheduled:morning_after:silent');
     }
     const r: Resolved = {
@@ -7525,7 +7540,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         : undefined;
     if (wantIdeas && composed.kind === 'ok') {
       // r2 #5: a throw while composing the ideas costs the ideas, never the recap.
-      const res = await safeMorningIdeasFor(group, trip, date, now);
+      const res = await safeMorningIdeasFor(group, trip, date, now, withWeather);
       const withIdeas =
         res.kind === 'ok'
           ? ideasMod.appendIdeas(composed.message, res.ideas, holiday?.line) // T-262
@@ -7544,13 +7559,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-262: the holiday line goes before the weather clause (it wins when both don't fit).
     if (composed.kind === 'ok') draft = holidaysMod.withMorningHoliday(draft, holiday);
     // T-260: one weather clause for the day (nothing when weather is off).
-    if (composed.kind === 'ok')
-      draft = withMorningWeather(
-        r,
-        draft,
-        await morningWeatherFor(group, trip, date, now),
-        roastLines,
-      );
+    const day =
+      composed.kind === 'ok' ? await morningWeatherFor(group, trip, date, now) : undefined;
+    if (composed.kind === 'ok') draft = withMorningWeather(r, draft, day, roastLines);
+    // T-280: made-up weather never steers ideas the message doesn't label: again without it
+    if (withWeather && ideasNote === '+ideas' && demoWeatherUnlabelled(trip, day, draft.text))
+      return morningAfterBody(group, trip, date, now, sentIdeas, false);
     const extra = composed.kind === 'needs_guardian' ? composed.dms : [];
     // SAFETY §2.8: a candidate roast line the gates dropped is audited (cause only, never the line).
     for (const s of composed.kind === 'ok' ? composed.suppressedRoast : []) {
@@ -7591,9 +7605,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     trip: Trip,
     date: string,
     now: IsoDateTime,
+    withWeather = true, // T-280
   ): Promise<ideasMod.IdeasResult> {
     try {
-      return await morningIdeasFor(group, trip, date, now);
+      return await morningIdeasFor(group, trip, date, now, withWeather);
     } catch {
       return { kind: 'none', reason: 'error' };
     }
@@ -7605,6 +7620,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     trip: Trip,
     date: string,
     now: IsoDateTime,
+    withWeather = true, // T-280
   ): Promise<ideasMod.IdeasResult> {
     const members = stores.group.members.listByGroup(group.groupId);
     const roster = presentRoster(members).filter((m) => !isOnboardingPending(m));
@@ -7687,7 +7703,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // r2 #2: never the same idea (or place) as the last few mornings.
       recentIdeas: ideasMod.recentIdeasFor(stores, group.groupId, date),
       // T-260: the day's weather (numbers only), so a rainy day leans indoors.
-      ...(await morningIdeasWeather(group, trip, date, now)),
+      ...(await morningIdeasWeather(group, trip, date, now, withWeather)),
     };
     // T-233 (D-062) reuse contract: same switch, per-group daily cap, spend and screens.
     const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
@@ -7799,8 +7815,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     before: ReadonlySet<string>,
     first: boolean,
     sentIdeas: { ideas: readonly ideasMod.Idea[] },
+    withWeather = true, // T-280
   ): Promise<TurnResult> {
-    const res = await safeMorningIdeasFor(group, trip, date, now);
+    const res = await safeMorningIdeasFor(group, trip, date, now, withWeather);
     if (res.kind !== 'ok') return silent(`scheduled:morning_ideas:none:${res.reason}`);
     const members = stores.group.members.listByGroup(group.groupId);
     const holiday = await holidaysMod.morningHolidayNote(
@@ -7834,7 +7851,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (await ideasHeld(r, msg, res.ideas)) return silent('scheduled:morning_ideas:none:held');
     sentIdeas.ideas = ideasMod.ideasIn(msg.text, res.ideas);
     // T-260: one weather clause on the header line (nothing when weather is off).
-    const out = withMorningWeather(r, msg, await morningWeatherFor(group, trip, date, now), []);
+    const day = await morningWeatherFor(group, trip, date, now);
+    const out = withMorningWeather(r, msg, day, []);
+    // T-280: made-up weather never steers ideas the message doesn't label: again without it
+    if (withWeather && demoWeatherUnlabelled(trip, day, out.text))
+      return morningIdeasOnlyTurn(group, trip, date, now, before, first, sentIdeas, false);
     const sent = await send(r, [out]);
     holidaysMod.markHolidaySaid(stores, group.groupId, trip.tripId, holiday, sent); // T-262
     return turnOf(

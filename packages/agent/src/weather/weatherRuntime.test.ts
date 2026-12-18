@@ -14,7 +14,7 @@ import {
   isReaction,
 } from '@trav/core';
 import { createMemoryStores } from '@trav/core/storage';
-import type { WeatherAdapter, WeatherFetch } from '@trav/adapters';
+import type { ChannelAdapter, WeatherAdapter, WeatherFetch } from '@trav/adapters';
 import {
   createMockWeather,
   createOpenMeteoWeather,
@@ -22,7 +22,9 @@ import {
   parseMockWeatherTable,
 } from '@trav/adapters';
 import { readFileSync } from 'node:fs';
-import { createTravRuntime } from '../compose.js';
+import { createSendPathSender, createTravRuntime } from '../compose.js';
+import type { TurnSender } from '../loop.js';
+import { morningClausesWithSource } from './say.js';
 import type { TurnResult } from '../loop.js';
 import { offlineModel, spyModel, tempStateDir } from '../runtime.testkit.js';
 
@@ -41,6 +43,10 @@ interface Opts {
   readonly minor?: boolean;
   readonly ideas?: boolean;
   readonly familyTab?: boolean;
+  /** T-280: the send path holds back (audited, as a screen would) a group line matching this. */
+  readonly holdBack?: RegExp;
+  /** T-280: the channel delivers a group line matching this, then reports a timeout. */
+  readonly timeoutAfterSend?: RegExp;
 }
 
 function member(
@@ -126,13 +132,64 @@ function build(o: Opts = {}, now = at(DAY1, '12:00')) {
     clock,
     conversations: [{ conversationId: CONV, participants: handles }],
   });
+  const timeoutAfter = o.timeoutAfterSend;
+  const wire: ChannelAdapter =
+    timeoutAfter === undefined
+      ? channel
+      : {
+          ...channel,
+          async sendGroup(conversationId, message, opts) {
+            const res = await channel.sendGroup(conversationId, message, opts);
+            if (!res.ok || !timeoutAfter.test(message.text)) return res;
+            return {
+              ok: false,
+              error: {
+                code: 'provider_unavailable',
+                message: 'timeout (may have been sent)',
+                retryable: false,
+              },
+            };
+          },
+        };
+  const real = createSendPathSender(wire, stores, clock, { ids, voice: 'strict' });
+  const hold = o.holdBack;
+  const sendTurn: TurnSender | undefined =
+    hold === undefined
+      ? undefined
+      : (outbounds, ctx) => {
+          const held = outbounds.filter(
+            (x) => !isReaction(x) && x.to.kind === 'group' && hold.test(x.text),
+          );
+          for (const x of held)
+            stores.group.audit.append({
+              groupId: ctx.group.groupId,
+              tripId: ctx.trip?.tripId ?? null,
+              type: 'content.suppressed',
+              actor: { kind: 'trav', id: 'trav' },
+              visibility: 'group',
+              payload: { cause: 'family_pot_debt', messageDraftId: x.id },
+            });
+          const rest = outbounds.filter((x) => !held.includes(x));
+          return real(rest, ctx).then((sent) => [
+            ...held.map((x) => ({
+              outbound: x,
+              sent: null,
+              suppressed: true,
+              degraded: false,
+              suppressions: [],
+              violations: [],
+            })),
+            ...sent,
+          ]);
+        };
   const spy = spyModel(offlineModel(clock));
   const inner = o.weather === 'mock' ? createMockWeather({ clock }) : o.weather;
   const c = inner === undefined ? undefined : counted(inner);
   const events: string[] = [];
   const unanswered: string[] = [];
   const runtime = createTravRuntime({
-    channel,
+    channel: wire,
+    ...(sendTurn !== undefined ? { sendTurn } : {}),
     clock,
     ids,
     stores,
@@ -163,6 +220,11 @@ function build(o: Opts = {}, now = at(DAY1, '12:00')) {
     events,
     unanswered,
     calls: c?.calls ?? [],
+    groupLines: () =>
+      channel
+        .groupTranscript()
+        .filter((e) => e.direction === 'outbound')
+        .map((e) => ('text' in e ? e.text : '')),
     async say(from: string, text: string) {
       const event = await channel.injectMessage({ from, text });
       const turn = await runtime.agent.handleInbound(event);
@@ -345,6 +407,32 @@ describe('T-280: a weather ask Trav cannot answer as it is goes to the normal tu
     expect(w.events).toEqual(['weather.fetched', 'weather.unanswered']);
   });
 
+  it('a reply the send path holds back: the normal turn runs, once, and it is logged', async () => {
+    const DEMO = /made-up demo forecast/u;
+    const w = build({ weather: 'mock', holdBack: DEMO });
+    const off = build();
+    const a = await w.say('h_dean', "@trav what's the weather tomorrow");
+    const b = await off.say('h_dean', "@trav what's the weather tomorrow");
+    expect(a.turn.note).toBe(b.turn.note);
+    expect(a.texts).toEqual(b.texts);
+    expect(w.groupLines()).toEqual(off.groupLines());
+    expect(w.groupLines().join('\n')).not.toMatch(DEMO);
+    expect(w.unanswered).toEqual(['held_back']);
+    expect(w.spy.completions).toHaveLength(off.spy.completions.length);
+  });
+
+  it('a channel timeout after delivery: one weather line in the chat, no second turn, no model call', async () => {
+    const w = build({ weather: 'mock', timeoutAfterSend: /made-up demo forecast/u });
+    const a = await w.say('h_dean', "@trav what's the weather tomorrow");
+    expect(a.turn.note).toBe('weather:general');
+    expect(a.turn.outbound).toEqual([]);
+    expect(w.groupLines()).toEqual([
+      'tomorrow in Lisbon: high 16°C, low 12°C, 80% chance of rain, windy (up to 32 km/h)\nvia a made-up demo forecast',
+    ]);
+    expect(w.spy.completions).toHaveLength(0);
+    expect(w.unanswered).toEqual([]);
+  });
+
   it('"tonight" in the small hours is the weather-off turn, logged', async () => {
     const w = build({ weather: 'mock' }, at(DAY2, '02:00'));
     const off = build({}, at(DAY2, '02:00'));
@@ -483,6 +571,44 @@ describe('the morning message', () => {
     expect(w.calls.length).toBe(2); // one per day
   });
 
+  it('T-280: made-up weather that cannot be labelled never steers the ideas', async () => {
+    const table = parseMockWeatherTable({
+      cities: {
+        lisbon: {
+          daily: {
+            time: ['2026-01-01'],
+            temperature_2m_max: [14.2],
+            precipitation_probability_max: [90],
+          },
+        },
+      },
+    });
+    const rainy = createMockWeather({ clock: createSimulatedClock(at(DAY1, '08:00')), table });
+    // the same made-up days under a label too long for any clause to fit the header
+    const long =
+      `a made-up demo forecast ${'far too long to fit any morning message, '.repeat(16)}`.trim();
+    const unfit = build({ weather: { ...rainy, sourceLabel: long } }, at(DAY1, '08:00'));
+    const off = build({}, at(DAY1, '08:00'));
+    const on = (await unfit.morning(at(DAY1, '10:00'))).texts;
+    const plain = (await off.morning(at(DAY1, '10:00'))).texts;
+    expect(on.join('\n')).not.toMatch(/demo forecast|chance of rain/u);
+    // the ideas are the weather-off ideas: nothing leans indoors on unlabelled made-up rain
+    expect(on).toEqual(plain);
+    // with the real fixture label it fits: labelled, and the ideas lean indoors
+    const fits = build({ weather: rainy }, at(DAY1, '08:00'));
+    const shown = (await fits.morning(at(DAY1, '10:00'))).texts[0]!;
+    expect(shown).toMatch(/\(via a made-up demo forecast\)/u);
+    expect(shown).not.toEqual(plain[0]);
+    // a recap morning too: the recap with weather-off ideas, never unlabelled rain ideas
+    for (const b of [unfit, off]) {
+      b.clock.set(at(DAY1, '21:00'));
+      await b.say('h_dean', '@trav i paid €84 for dinner, split with everyone');
+    }
+    const recapOn = (await unfit.morning(at(DAY2, '10:00'))).texts;
+    const recapOff = (await off.morning(at(DAY2, '10:00'))).texts;
+    expect(recapOn).toEqual(recapOff);
+  });
+
   it('weather off: the morning is exactly as before', async () => {
     const off = build();
     const t = await off.morning(at(DAY1, '10:00'));
@@ -490,11 +616,10 @@ describe('the morning message', () => {
   });
 
   it('a beach trip adds UV; family-safe and minors rules hold; the sea is a hint, not a safety call', async () => {
-    const mock = createMockWeather({ clock: createSimulatedClock(at(DAY1, '08:00')) });
     const w = build(
       {
-        // a short source label, so the beach clause fits the ideas-only header
-        weather: { ...mock, sourceLabel: 'Open-Meteo' },
+        // T-280: the fixture keeps its own demo label (never a live provider's name)
+        weather: 'mock',
         city: 'Providenciales',
         countryCode: 'TC',
         timeZone: 'America/Grand_Turk',
@@ -504,33 +629,32 @@ describe('the morning message', () => {
       at(DAY1, '08:00'),
     );
     const m = await w.morning(at(DAY1, '15:00'));
+    // the UV part gives way so the labelled clause fits the ideas-only header
     expect(m.texts[0]!.split('\n')[0]).toBe(
-      'morning, day 1 in Providenciales ☀️ high 85°F, 20% chance of rain, UV 10 (via Open-Meteo). ideas for today:',
+      'morning, day 1 in Providenciales ☀️ high 85°F, 20% chance of rain (via a made-up demo forecast). ideas for today:',
     );
+    expect([...m.texts[0]!].length).toBeLessThanOrEqual(279);
     expect(m.texts.join('\n')).not.toMatch(
       /\b(?:bar|bars|club|clubs|drinks?|cocktails?|beer|wine|nightlife)\b/iu,
     );
     const sea = await w.say('h_dean', '@trav is the sea calm tomorrow?');
     expect(sea.texts).toEqual([
-      'sea at Providenciales looks choppy tomorrow per the forecast, waves up to 5 ft, water around 79°F\nvia Open-Meteo. a forecast, not a safety call',
+      'sea at Providenciales looks choppy tomorrow per the forecast, waves up to 5 ft, water around 79°F\nvia a made-up demo forecast. a forecast, not a safety call',
     ]);
     expect((await w.say('h_dean', '@trav is it safe to snorkel tomorrow?')).turn.note).not.toMatch(
       /^weather/u,
     );
-    // r2 #7: with the longer demo label the clause doesn't fit: no clause, never over the limit
-    const demo = build(
-      {
-        weather: 'mock',
-        city: 'Providenciales',
-        countryCode: 'TC',
-        timeZone: 'America/Grand_Turk',
-      },
-      at(DAY1, '08:00'),
-    );
-    const d = (await demo.morning(at(DAY1, '15:00'))).texts[0]!;
-    expect(d.split('\n')[0]).toBe('morning, day 1 in Providenciales ☀️ ideas for today:');
-    expect(d.split('\n').length).toBeLessThanOrEqual(4);
-    expect([...d].length).toBeLessThanOrEqual(279);
+    // the full clause with UV, where it fits (a recap morning has room)
+    expect(
+      morningClausesWithSource(
+        { date: DAY1, highC: 29.4, rainChancePct: 20, uvIndexMax: 10 },
+        { city: 'Providenciales', countryCode: 'TC' },
+        'a made-up demo forecast',
+      ),
+    ).toEqual([
+      'high 85°F, 20% chance of rain, UV 10 (via a made-up demo forecast)',
+      'high 85°F, 20% chance of rain (via a made-up demo forecast)',
+    ]);
     // a member under 18 asking gets the same weather line
     expect((await w.say('h_lily', '@trav is it going to rain?')).turn.note).toBe('weather:rain');
   });
