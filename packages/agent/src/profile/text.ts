@@ -88,23 +88,29 @@ export function profileSummaryText(v: ProfileView): string {
 
 const KINDS = new Set<string>(['family', 'friends', 'couple', 'work', 'mixed']);
 
+/** Kinds that may be said back where ages are restricted (the view's rule). */
+const RESTRICTED_SAID = new Set<string>(['family', 'mixed']);
+
 /**
  * The ack to "@trav we're not a family, just friends" / "@trav we're coworkers".
  * In family mode it says the all-ages plans stay: a chat line never changes that.
+ * Where ages are restricted, only family or mixed is ever said back.
  */
 export function profileKindAckText(
   kind: StatedGroupKind | string | undefined,
   not?: StatedGroupKind | string,
   familyMode = false,
+  ageRestricted = familyMode,
 ): string {
   const label = (k: string): string =>
     k === 'family' ? 'a family' : KIND_LABEL[k as StatedGroupKind];
-  const head =
-    kind !== undefined && KINDS.has(kind)
-      ? `got it, ${label(kind)}`
-      : not !== undefined && KINDS.has(not)
-        ? `got it, not ${label(not)}`
-        : 'got it';
+  const sayable = (k: string | undefined): k is string =>
+    k !== undefined && KINDS.has(k) && (!ageRestricted || RESTRICTED_SAID.has(k));
+  const head = sayable(kind)
+    ? `got it, ${label(kind)}`
+    : sayable(not)
+      ? `got it, not ${label(not)}`
+      : 'got it';
   return familyMode ? `${head}. all-ages plans stay on, that's set for the group` : head;
 }
 
@@ -128,6 +134,7 @@ export function droppedLabels(dropped: readonly string[], ageRestricted: boolean
     } else if (kind === 'budget' && value in BUDGET_LABEL) {
       out.push(`the ${BUDGET_LABEL[value as keyof typeof BUDGET_LABEL]} budget`);
     } else if (kind === 'kind' && KINDS.has(value)) {
+      if (ageRestricted && !RESTRICTED_SAID.has(value)) continue;
       out.push(
         value === 'family' ? 'the family part' : `the ${KIND_LABEL[value as StatedGroupKind]} part`,
       );

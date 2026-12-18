@@ -8,9 +8,13 @@
  *   replaces an earlier one;
  * - inferred items show only after `PROFILE_INFERRED_MIN` messages;
  * - a forgotten item never comes back by inference, only by being said again;
- * - `minorHint` is only ever set, never cleared by anything said in chat;
- * - where ages are restricted (family mode, ages not confirmed, or the hint),
- *   nightlife interests and night-out occasions are never in the view.
+ * - `minorHint` is only ever set by chat; only a lead's "everyone's 18+"
+ *   clears it. It adds a caution line and never gates anything by itself;
+ * - where ages are restricted (family mode, ages not confirmed, a known minor),
+ *   nightlife interests, night-out and romance occasions, and any group kind
+ *   but family or mixed are never in the view, and relationships about anyone
+ *   are kin words only;
+ * - partner words are never a relationship about anyone.
  */
 import type {
   GroupKindRead,
@@ -32,7 +36,9 @@ import {
   ADULT_INTERESTS,
   emptyGroupProfile,
   isOnboardingPending,
+  KIN_WORDS,
   NIGHT_OUT_OCCASIONS,
+  ROMANCE_OCCASIONS,
   PROFILE_EVIDENCE_CAP,
   PROFILE_INFERRED_MIN,
   PROFILE_MAX_FORGOTTEN,
@@ -42,14 +48,17 @@ import {
   STATED_GROUP_KINDS,
 } from '@trav/core';
 import type { ProfileObservation, Stated } from './extract.js';
-import { kindOfRelationship } from './extract.js';
+import { kindOfRelationship, readProfileMessage } from './extract.js';
 
 export interface ObservationMeta {
   readonly fromMemberId: MemberId;
   readonly messageId: MessageId;
   readonly now: IsoDateTime;
-  /** Active, set-up, non-guest members (a partner word in a group of two: a couple). */
-  readonly rosterSize: number;
+  /**
+   * The roster is exactly two confirmed adults: only then may a partner word
+   * count toward "couple". A partner word is never stored about anyone.
+   */
+  readonly coupleOk: boolean;
 }
 
 const cap = (n: number): number => Math.min(PROFILE_EVIDENCE_CAP, Math.max(0, n));
@@ -143,7 +152,11 @@ export function applyObservation(
   obs: ProfileObservation,
   meta: ObservationMeta,
 ): GroupProfile {
-  if (obs.skipped !== undefined) return p;
+  if (obs.skipped !== undefined) {
+    // a skipped message teaches nothing, but its caution flag still counts
+    if (!obs.minorHint || p.minorHint) return p;
+    return { ...p, minorHint: true, updatedAt: meta.now };
+  }
   let forgotten: readonly string[] = p.forgotten;
   let statedKind = p.statedKind;
   const kindEvidence: Partial<Record<StatedGroupKind, number>> = { ...p.kindEvidence };
@@ -155,11 +168,15 @@ export function applyObservation(
   }
   const kindHits: Stated<StatedGroupKind>[] = [...obs.kinds];
   for (const r of obs.relationships) {
-    const k = kindOfRelationship(r.word, meta.rosterSize);
+    const k = kindOfRelationship(r.word);
     if (k !== undefined && !kindHits.some((x) => x.value === k))
       kindHits.push({ value: k, stated: false });
   }
+  if (obs.partner === true && !kindHits.some((x) => x.value === 'couple'))
+    kindHits.push({ value: 'couple', stated: false });
   for (const k of kindHits) {
+    // "couple" only for exactly two confirmed adults, stated or not
+    if (k.value === 'couple' && !meta.coupleOk) continue;
     const key = `kind:${k.value}`;
     if (k.stated) {
       statedKind = learn(statedKind, k, meta);
@@ -296,6 +313,23 @@ export function forgetMentioned(
     forgotten = forget(forgotten, `relationship:${fromMemberId}:${r.to}`);
     dropped.push(`relationship:${r.to}`);
   }
+  // The person a relationship is about can drop it too ("forget that i'm
+  // dean's cousin"), as can the one who said it ("forget that henry's my …").
+  if (target.relationTalk === true) {
+    const named = new Set(target.named ?? []);
+    for (const x of [...rels]) {
+      const other =
+        x.toMemberId === fromMemberId
+          ? x.fromMemberId
+          : x.fromMemberId === fromMemberId
+            ? x.toMemberId
+            : undefined;
+      if (other === undefined || !named.has(other)) continue;
+      rels = rels.filter((y) => y !== x);
+      forgotten = forget(forgotten, `relationship:${x.fromMemberId}:${x.toMemberId}`);
+      dropped.push(`relationship:${other}`);
+    }
+  }
   if (dropped.length === 0) return { profile: p, dropped };
   const { statedKind: _s, occasion: _o, budget: _b, ...rest } = p;
   return {
@@ -395,8 +429,36 @@ export interface ProfileView {
 export interface ViewContext {
   readonly members: readonly Member[];
   readonly now: IsoDateTime;
-  /** Family mode, an unconfirmed age, a known minor, or the hint: no nightlife in the view. */
+  /**
+   * Family mode, an unconfirmed age or a known minor: no nightlife,
+   * night-out or romance occasion, and no group kind but family or mixed.
+   */
   readonly ageRestricted: boolean;
+  /** The group's "everyone is 18+" attestation (a member with no age is then not "unconfirmed"). */
+  readonly allAdultsConfirmed?: boolean;
+}
+
+/** Kinds that are withheld wherever ages are restricted: only family or mixed are said. */
+const RESTRICTED_SHOWN_KINDS = new Set<string>(['family', 'mixed']);
+
+/**
+ * May a relationship between these two members be stored or shown? Never a
+ * partner word (the type has none). Where either member is a minor or of
+ * unconfirmed age: kin words only.
+ */
+export function relationshipAllowed(
+  word: RelationshipWord,
+  from: Member | undefined,
+  to: Member | undefined,
+  ctx: { readonly now: IsoDateTime; readonly allAdultsConfirmed: boolean },
+): boolean {
+  if (KIN_WORDS.includes(word)) return true;
+  const adult = (m: Member | undefined): boolean =>
+    m !== undefined &&
+    !isOnboardingPending(m) &&
+    !safety.isMinor(m, ctx.now) &&
+    (safety.isConfirmedAdult(m, ctx.now) || ctx.allAdultsConfirmed);
+  return adult(from) && adult(to);
 }
 
 const shown = <T>(v: LearnedValue<T>): boolean =>
@@ -419,19 +481,36 @@ function nameable(m: Member | undefined, now: IsoDateTime): m is Member {
 
 /** What may be shown or given to the model, given the group's age state. */
 export function profileView(p: GroupProfile, ctx: ViewContext): ProfileView {
-  const restricted = ctx.ageRestricted || p.minorHint;
+  // The caution flag is not a gate here (D-xxx r2): ages come from the roster.
+  const restricted = ctx.ageRestricted;
   const byId = new Map(ctx.members.map((m) => [m.memberId, m] as const));
   const occasion =
     p.occasion !== undefined &&
     shown(p.occasion) &&
-    !(restricted && NIGHT_OUT_OCCASIONS.includes(p.occasion.value))
+    !(
+      restricted &&
+      (NIGHT_OUT_OCCASIONS.includes(p.occasion.value) ||
+        ROMANCE_OCCASIONS.includes(p.occasion.value))
+    )
       ? { value: p.occasion.value, stated: p.occasion.source === 'stated' }
       : undefined;
   const relationships = p.relationships.flatMap((r) => {
     const from = byId.get(r.fromMemberId);
     const to = byId.get(r.toMemberId);
-    return nameable(from, ctx.now) && nameable(to, ctx.now) ? [{ from, to, word: r.word }] : [];
+    return nameable(from, ctx.now) &&
+      nameable(to, ctx.now) &&
+      relationshipAllowed(r.word, from, to, {
+        now: ctx.now,
+        allAdultsConfirmed: ctx.allAdultsConfirmed === true,
+      })
+      ? [{ from, to, word: r.word }]
+      : [];
   });
+  const read = readGroupKind(p);
+  const kind: GroupKindRead =
+    restricted && !RESTRICTED_SHOWN_KINDS.has(read.kind)
+      ? { kind: 'unknown', source: 'none', evidence: 0, confidence: 'none' }
+      : read;
   const interests = [...p.interests]
     .filter(shown)
     .filter((i) => !(restricted && ADULT_INTERESTS.includes(i.value)))
@@ -451,7 +530,7 @@ export function profileView(p: GroupProfile, ctx: ViewContext): ProfileView {
         }
       : undefined;
   return {
-    kind: readGroupKind(p),
+    kind,
     ...(occasion !== undefined ? { occasion } : {}),
     relationships,
     interests,
@@ -473,4 +552,59 @@ export function isEmptyView(v: ProfileView): boolean {
     v.budget === undefined &&
     v.talk === undefined
   );
+}
+
+/** Exactly two people, both confirmed adults: only then can the group be a couple. */
+export function coupleOk(members: readonly Member[], now: IsoDateTime): boolean {
+  const roster = members.filter(
+    (m) => m.active && m.leftAt === undefined && m.role !== 'guest' && !isOnboardingPending(m),
+  );
+  return roster.length === 2 && roster.every((m) => safety.isConfirmedAdult(m, now));
+}
+
+export interface LearnInput {
+  readonly text: string;
+  readonly sender: Member;
+  readonly members: readonly Member[];
+  readonly allAdultsConfirmed: boolean;
+  readonly messageId: MessageId;
+  readonly now: IsoDateTime;
+}
+
+/**
+ * One member's own group-lane line, read and folded in. A relationship about
+ * a minor or someone of unconfirmed age is kept only when it is a kin word
+ * (never stored, not just hidden). Returns the same object when nothing changed.
+ */
+export function learnFromMessage(
+  p: GroupProfile,
+  input: LearnInput,
+): { readonly profile: GroupProfile; readonly observation: ProfileObservation } {
+  const read = readProfileMessage({
+    text: input.text,
+    sender: input.sender,
+    members: input.members,
+  });
+  const byId = new Map(input.members.map((m) => [m.memberId, m] as const));
+  const ages = { now: input.now, allAdultsConfirmed: input.allAdultsConfirmed };
+  const observation: ProfileObservation = {
+    ...read,
+    relationships: read.relationships.filter((r) =>
+      relationshipAllowed(r.word, input.sender, byId.get(r.to), ages),
+    ),
+  };
+  return {
+    profile: applyObservation(p, observation, {
+      fromMemberId: input.sender.memberId,
+      messageId: input.messageId,
+      now: input.now,
+      coupleOk: coupleOk(input.members, input.now),
+    }),
+    observation,
+  };
+}
+
+/** A lead's "everyone's 18+": the only thing that clears the caution flag. */
+export function clearMinorHint(p: GroupProfile, now: IsoDateTime): GroupProfile {
+  return p.minorHint ? { ...p, minorHint: false, updatedAt: now } : p;
 }

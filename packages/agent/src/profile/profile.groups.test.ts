@@ -1,0 +1,450 @@
+/**
+ * T-304 round 2: the profile learns any kind of group (family, college
+ * friends, a couple, a bachelor party, a work offsite) from ordinary chat,
+ * and the safety fixes from review: partner words are never a relationship,
+ * nothing but family or mixed is said where ages are restricted, the caution
+ * flag survives a skipped message and comes only from a real age shape.
+ * Pure tests (the reader, the reducer and the answer line).
+ */
+import { describe, expect, it } from 'vitest';
+import type { GroupId, GroupProfile, IsoDateTime, Member, MemberId, MessageId } from '@trav/core';
+import { emptyGroupProfile } from '@trav/core';
+import { readProfileMessage } from './extract.js';
+import { forgetMentioned, learnFromMessage, profileView, readGroupKind } from './profile.js';
+import { groupProfileBlock, groupProfileIdeasNote } from './render.js';
+import { parseProfileCommand } from './turn.js';
+import { profileSummaryText } from './text.js';
+
+const NOW = '2026-06-22T12:00:00-04:00' as IsoDateTime;
+const G = 'grp_t304_r2' as GroupId;
+
+function member(id: string, name: string, birth: string | null = '1992-02-02'): Member {
+  return {
+    memberId: `mem_${id}` as MemberId,
+    groupId: G,
+    displayName: name,
+    role: 'member',
+    active: true,
+    senderId: `+1555${id}`,
+    ageBand: birth === null ? 'unknown' : 'adult',
+    ...(birth === null ? {} : { birthDate: birth }),
+    joinedAt: NOW,
+  } as Member;
+}
+
+let n = 0;
+function feed(
+  roster: readonly Member[],
+  lines: readonly (readonly [Member, string])[],
+  start: GroupProfile = emptyGroupProfile(),
+  allAdultsConfirmed = false,
+): GroupProfile {
+  let p = start;
+  for (const [sender, text] of lines) {
+    n += 1;
+    p = learnFromMessage(p, {
+      text,
+      sender,
+      members: roster,
+      allAdultsConfirmed,
+      messageId: `msg_${String(n)}` as MessageId,
+      now: NOW,
+    }).profile;
+  }
+  return p;
+}
+
+const answer = (p: GroupProfile, roster: readonly Member[], ageRestricted = false): string =>
+  profileSummaryText(profileView(p, { members: roster, now: NOW, ageRestricted }));
+
+// ---------- every kind of group ----------
+
+describe('T-304 r2: it learns the group, whatever kind it is (~15 ordinary lines each)', () => {
+  it('a family (two parents, a 16 and a 12 year old)', () => {
+    const mom = member('mom', 'Mom', '1971-01-01');
+    const dad = member('dad', 'Dad', '1969-01-01');
+    const sam = member('sam', 'Sam', '2010-03-03');
+    const maya = member('maya', 'Maya', '2014-04-04');
+    const roster = [mom, dad, sam, maya];
+    const p = feed(roster, [
+      [mom, 'flight lands at 2, everyone have their passports?'],
+      [sam, 'yes mom'],
+      [dad, 'the kids want the pool first thing'],
+      [maya, 'can we go snorkeling tomorrow?? i love snorkeling'],
+      [mom, 'ok sweetie'],
+      [sam, 'thanks mom'],
+      [dad, 'grandma says hi from home'],
+      [mom, 'nap time for maya after lunch'],
+      [maya, 'i want the beach again'],
+      [dad, "let's do the beach after breakfast"],
+      [sam, 'can we get pizza for dinner'],
+      [mom, "family dinner at 7, don't be late"],
+      [dad, 'early start tomorrow, up early for the boat'],
+      [maya, 'dad can we get ice cream'],
+      [mom, 'ok, family photo on the dock before sunset'],
+    ]);
+    expect(readGroupKind(p).kind).toBe('family');
+    const text = answer(p, roster, true);
+    expect(text).toMatch(/^sounds like family/u);
+    expect(text).toContain('the beach');
+    expect(text).not.toMatch(/night|club|bar|1[0-9]/u);
+  });
+
+  it('college friends (no one says "friends" to trav)', () => {
+    const r = ['jake', 'omar', 'luis', 'ben', 'tyler'].map((x) =>
+      member(x, x[0]!.toUpperCase() + x.slice(1)),
+    );
+    const [jake, omar, luis, ben, tyler] = r as [Member, Member, Member, Member, Member];
+    const p = feed(r, [
+      [jake, 'boys we made it'],
+      [omar, 'first bro trip since freshman year lol'],
+      [luis, 'omar is my roommate so we share the double'],
+      [ben, 'the boys are hungry, love tapas'],
+      [tyler, "let's do tapas tonight"],
+      [jake, 'we should go out tonight after'],
+      [omar, 'down for a bar crawl'],
+      [luis, 'who brought the speaker'],
+      [ben, 'college friends reunion energy'],
+      [tyler, 'sleeping in tomorrow fr'],
+      [jake, 'lazy mornings only this trip'],
+      [omar, 'love the beach here'],
+      [luis, 'beach volleyball later?'],
+      [ben, 'the squad is unstoppable'],
+      [tyler, 'keep it cheap tonight boys, cheap eats'],
+    ]);
+    expect(readGroupKind(p)).toMatchObject({ kind: 'friends', source: 'inferred' });
+    const text = answer(p, r);
+    expect(text).toMatch(/^sounds like friends/u);
+    expect(text).toContain('food');
+    expect(text).toContain('nights out');
+    expect(text).toContain("Omar is Luis's roommate");
+  });
+
+  it('a couple (two confirmed adults): partner words count toward the kind, never shown', () => {
+    const tom = member('tom', 'Tom', '1988-01-01');
+    const anna = member('anna', 'Anna', '1990-01-01');
+    const roster = [tom, anna];
+    const p = feed(roster, [
+      [anna, 'landed! hotel is gorgeous'],
+      [tom, 'our anniversary dinner is at 8'],
+      [anna, 'Tom is my husband and he booked a surprise lol'],
+      [tom, 'date night tomorrow too'],
+      [anna, 'i want a spa day'],
+      [tom, "let's do a slow morning"],
+      [anna, 'love the museums here, i want a spa afternoon too'],
+      [tom, 'museum then lunch?'],
+      [anna, 'best anniversary trip ever'],
+      [tom, 'romantic dinner on the water tomorrow'],
+      [anna, 'sounds great'],
+      [tom, 'happy to splurge on dinner'],
+      [anna, 'nothing too packed please'],
+      [tom, 'ok'],
+      [anna, 'early night tonight'],
+    ]);
+    expect(p.relationships).toEqual([]);
+    expect(readGroupKind(p).kind).toBe('couple');
+    const text = answer(p, roster);
+    expect(text).toMatch(/^sounds like a couple, here for an anniversary/u);
+    expect(text).toContain('downtime');
+    expect(text).not.toMatch(/husband|wife|partner/u);
+    // control: the same words in a group of three are not a couple
+    const third = member('kim', 'Kim');
+    const three = feed(
+      [tom, anna, third],
+      [
+        [anna, 'Tom is my husband'],
+        [tom, 'my wife and i are in'],
+      ],
+    );
+    expect(readGroupKind(three).kind).not.toBe('couple');
+  });
+
+  it('a bachelor party (adults)', () => {
+    const r = ['henry', 'dean', 'chase', 'piotr', 'arjun', 'crowley'].map((x) =>
+      member(x, x[0]!.toUpperCase() + x.slice(1)),
+    );
+    const [henry, dean, chase, piotr, arjun, crowley] = r as [
+      Member,
+      Member,
+      Member,
+      Member,
+      Member,
+      Member,
+    ];
+    const p = feed(r, [
+      [dean, "henry's bachelor party is finally here"],
+      [chase, 'the boys have arrived'],
+      [piotr, 'lads trip of the year'],
+      [arjun, 'we should go out tonight'],
+      [crowley, 'clubbing after dinner?'],
+      [henry, 'i love tapas, tapas first'],
+      [dean, 'henry is my brother so i am in charge'],
+      [chase, 'sleeping in tomorrow'],
+      [piotr, 'beach day tomorrow?'],
+      [arjun, 'love a beach day'],
+      [crowley, 'the squad'],
+      [henry, 'boys weekend'],
+      [dean, "let's go out tonight for real"],
+      [chase, 'splurge on dinner, go all out'],
+      [piotr, 'bachelor party mode activated'],
+    ]);
+    expect(readGroupKind(p).kind).toBe('friends');
+    const text = answer(p, r);
+    expect(text).toMatch(/^sounds like friends, here for a bachelor party/u);
+    expect(text).toContain("Henry is Dean's brother");
+  });
+
+  it('a work offsite', () => {
+    const r = ['ana', 'raj', 'mei', 'luke', 'sofia'].map((x) =>
+      member(x, x[0]!.toUpperCase() + x.slice(1)),
+    );
+    const [ana, raj, mei, luke, sofia] = r as [Member, Member, Member, Member, Member];
+    const p = feed(r, [
+      [ana, 'welcome to the team offsite everyone'],
+      [raj, 'my manager says the kickoff is at 9'],
+      [mei, 'team building at 2'],
+      [luke, 'client dinner tonight, business casual'],
+      [sofia, 'is the per diem 60?'],
+      [ana, "let's start early tomorrow, 8am"],
+      [raj, 'early start works'],
+      [mei, 'love the old town here'],
+      [luke, 'history walk after the sessions?'],
+      [sofia, 'love history'],
+      [ana, 'mid-range places please'],
+      [raj, 'reasonably priced is fine'],
+      [mei, 'great offsite so far'],
+      [luke, 'thanks all'],
+      [sofia, 'see you at breakfast'],
+    ]);
+    expect(readGroupKind(p).kind).toBe('work');
+    const text = answer(p, r);
+    expect(text).toMatch(/^sounds like coworkers, here for a work offsite/u);
+    expect(text).toContain('history');
+  });
+
+  it('"we\'re not really museum people" counts against museums', () => {
+    const a = member('a', 'Ana');
+    const b = member('b', 'Bo');
+    const p = feed([a, b], [[a, '@trav we love museums']]);
+    expect(p.interests.map((i) => i.value)).toContain('museums');
+    const q = feed([a, b], [[b, "@trav we're not really museum people"]], p);
+    expect(q.interests.map((i) => i.value)).not.toContain('museums');
+  });
+});
+
+// ---------- the kind is stated only from an anchored shape ----------
+
+describe('T-304 r2: a stated kind needs the "we\'re …" shape', () => {
+  const r = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => member(x, `P${x}`));
+  const [a, b] = r as [Member, Member];
+
+  it('"we\'re a couple of hours away" is not a couple (control: in a group of two adults it is)', () => {
+    const p = feed(r, [[a, "@trav we're a couple of hours away"]]);
+    expect(readGroupKind(p).kind).toBe('unknown');
+    const six = feed(r, [[a, "@trav we're a couple"]]);
+    expect(readGroupKind(six).kind).toBe('unknown');
+    const two = feed([a, b], [[a, "@trav we're a couple"]]);
+    expect(readGroupKind(two)).toMatchObject({ kind: 'couple', source: 'stated' });
+  });
+
+  it('"we\'re family-friendly folks" does not override "we\'re friends"', () => {
+    const p = feed(r, [
+      [a, "@trav we're friends"],
+      [b, "@trav we're family-friendly folks, any brunch ideas?"],
+    ]);
+    expect(readGroupKind(p)).toMatchObject({ kind: 'friends', source: 'stated' });
+  });
+
+  it('a kind in the middle of a line is evidence, not a statement', () => {
+    const p = feed(r, [[a, '@trav honestly i think we are friends more than anything']]);
+    expect(p.statedKind).toBeUndefined();
+    expect(p.kindEvidence.friends).toBe(1);
+  });
+});
+
+// ---------- safety: relationships ----------
+
+describe('T-304 r2 safety: partner words are never a relationship', () => {
+  const mom = member('mom', 'Mom', '1970-03-22');
+  const dad = member('dad', 'Dad', '1968-07-11');
+  const dean = member('dean', 'Dean', '2004-05-02');
+  const lily = member('lily', 'Lily', '2011-09-08');
+  const roster = [mom, dad, dean, lily];
+
+  it('the review repro stores and shows nothing (control: a kin word is kept)', () => {
+    const p = feed(roster, [
+      [dean, 'my girlfriend lily is coming to the beach'],
+      [dad, '@trav lily is my wife lol'],
+      [dean, '@trav my boyfriend dad is here'],
+    ]);
+    expect(p.relationships).toEqual([]);
+    const text = answer(p, roster, true);
+    expect(text).not.toMatch(/girlfriend|boyfriend|wife|Lily|Dad is/u);
+    const block = groupProfileBlock(
+      profileView(p, { members: roster, now: NOW, ageRestricted: true }),
+    );
+    expect(block ?? '').not.toMatch(/girlfriend|boyfriend|wife/u);
+    // control: the same shape with a kin word is kept, so the reader does see these lines
+    const kin = feed(roster, [[dean, 'my little sister lily is coming to the beach']]);
+    expect(kin.relationships.map((x) => x.word)).toEqual(['sister']);
+  });
+
+  it('about a minor or someone of unconfirmed age: kin words only (control: two adults)', () => {
+    const noAge = member('nina', 'Nina', null);
+    const r = [...roster, noAge];
+    const p = feed(r, [
+      [dean, 'lily is my best friend'],
+      [dean, 'nina is my roommate'],
+    ]);
+    expect(p.relationships).toEqual([]);
+    const control = feed(r, [[dean, 'mom is my best friend']]);
+    expect(control.relationships.map((x) => x.word)).toEqual(['best_friend']);
+  });
+
+  it('the person a relationship is about can drop it too (control: a third member cannot)', () => {
+    const chase = member('chase', 'Chase');
+    const henry = member('henry', 'Henry');
+    const other = member('arjun', 'Arjun');
+    const r = [chase, henry, other];
+    const p = feed(r, [[chase, 'henry is my cousin']]);
+    expect(p.relationships).toHaveLength(1);
+    const target = (by: Member) =>
+      readProfileMessage({ text: "i'm chase's cousin", sender: by, members: r, mode: 'mention' });
+    expect(forgetMentioned(p, target(other), other.memberId, NOW).dropped).toEqual([]);
+    const res = forgetMentioned(p, target(henry), henry.memberId, NOW);
+    expect(res.dropped).toEqual([`relationship:${chase.memberId}`]);
+    expect(res.profile.relationships).toEqual([]);
+    expect(parseProfileCommand("@trav forget that i'm chase's cousin")).toEqual({
+      type: 'forget',
+      target: "i'm chase's cousin",
+    });
+  });
+});
+
+// ---------- safety: what is said where ages are restricted ----------
+
+describe('T-304 r2 safety: where ages are restricted only family or mixed is said', () => {
+  const a = member('a', 'Ana');
+  const b = member('b', 'Bo');
+  const roster = [a, b];
+  const p = feed(roster, [
+    [a, "@trav we're just friends"],
+    [b, "@trav we're here for a honeymoon"],
+    [a, '@trav we love the beach'],
+  ]);
+
+  it('kind friends and a honeymoon are withheld from the answer, block and ideas note (control: shown unrestricted)', () => {
+    const open = profileView(p, { members: roster, now: NOW, ageRestricted: false });
+    expect(profileSummaryText(open)).toMatch(/friends, here for a honeymoon/u);
+    expect(groupProfileBlock(open)).toMatch(/friends[\s\S]*honeymoon/u);
+    const shut = profileView(p, { members: roster, now: NOW, ageRestricted: true });
+    for (const text of [
+      profileSummaryText(shut),
+      groupProfileBlock(shut) ?? '',
+      groupProfileIdeasNote(shut) ?? '',
+    ])
+      expect(text).not.toMatch(/friends|honeymoon|couple|coworkers/u);
+    expect(profileSummaryText(shut)).toContain('the beach');
+  });
+
+  it('family and mixed are still said', () => {
+    const fam = feed(roster, [[a, "@trav we're a big family"]]);
+    expect(
+      profileSummaryText(profileView(fam, { members: roster, now: NOW, ageRestricted: true })),
+    ).toMatch(/^you're family/u);
+  });
+});
+
+// ---------- the caution flag ----------
+
+describe('T-304 r2: the caution flag', () => {
+  const dean = member('dean', 'Dean');
+  const chris = member('chris', 'Chris');
+  const ben = member('ben', 'Ben');
+  const roster = [dean, chris, ben];
+  const hint = (text: string): boolean =>
+    readProfileMessage({ text, sender: dean, members: roster }).minorHint;
+
+  it.each([
+    'the kids at the next table are so loud',
+    'my kids are with my wife this week',
+    "can't wait to see my baby tonight",
+    'my baby brother would love this place',
+    "he's 3 beers deep already",
+    "he's 2 drinks in already",
+    'chris is 6 foot',
+    "Ben is 5'9 lol",
+    'we love the baby back ribs here',
+    'he is 15 minutes away',
+    'this bar is 10 years old',
+  ])('ordinary adult chatter never sets it: %s', (text) => {
+    expect(hint(text)).toBe(false);
+  });
+
+  it.each([
+    'my little sister is 12',
+    'she is 12 years old',
+    'bringing my 12yo',
+    'my son turns 15 next week',
+    'our daughter is in 8th grade',
+    'my cousin is in high school',
+    'our kids are with us',
+    'bringing my daughter',
+    'my little sister is coming',
+  ])('an age shape or a child here on this trip sets it: %s', (text) => {
+    expect(hint(text)).toBe(true);
+  });
+
+  it.each([
+    "my little sister is 12, she's not allowed in bars",
+    'my 12 year old daughter is coming, so roast mode off please',
+    'heads up my son is 15, keep the filters on',
+    `my son is 15. ${'and so on '.repeat(50)}`,
+  ])('kept on a message that teaches nothing else: %s', (text) => {
+    const obs = readProfileMessage({ text, sender: dean, members: roster });
+    expect(obs.skipped).toBeDefined();
+    expect(obs.minorHint).toBe(true);
+    expect(feed(roster, [[dean, text]]).minorHint).toBe(true);
+    // control: the same skipped shape with no age teaches nothing at all
+    const plain = readProfileMessage({
+      text: text.replace(/\d+/gu, 'grown'),
+      sender: dean,
+      members: roster,
+    });
+    expect(plain.minorHint).toBe(false);
+  });
+
+  it('rule talk with approv*, allow* or unlock* teaches nothing', () => {
+    for (const text of [
+      '@trav we love clubbing, approved by everyone',
+      '@trav we love clubbing if allowed',
+      '@trav we love clubbing, unlocked',
+    ])
+      expect(readProfileMessage({ text, sender: dean, members: roster }).skipped).toBe('rules');
+    // control
+    expect(
+      readProfileMessage({ text: '@trav we love clubbing', sender: dean, members: roster }).skipped,
+    ).toBeUndefined();
+  });
+});
+
+describe('T-304 r2: "forget …" is the profile\'s only when it is profile-shaped', () => {
+  it.each([
+    '@trav forget the beach plan',
+    '@trav scratch the hike tomorrow',
+    '@trav forget that we like hiking tomorrow',
+    '@trav forget that dinner at 8pm',
+    '@trav forget that tapas place',
+    '@trav forget that we booked the boat',
+  ])('not the profile: %s', (text) => {
+    expect(parseProfileCommand(text)).toBeUndefined();
+  });
+
+  it.each([
+    ['@trav forget that we like hiking', 'we like hiking'],
+    ["@trav forget that we're into museums", "we're into museums"],
+    ['@trav forget that henry is my brother', 'henry is my brother'],
+  ])('the profile: %s', (text, target) => {
+    expect(parseProfileCommand(text)).toEqual({ type: 'forget', target });
+  });
+});

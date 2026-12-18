@@ -39,7 +39,18 @@ export interface ProfileObservation {
   readonly pace: readonly Stated<ProfilePace>[];
   readonly budget?: Stated<ProfileBudget>;
   readonly relationships: readonly { readonly to: MemberId; readonly word: RelationshipWord }[];
-  /** Someone here was spoken of as under 18. Only ever adds caution. */
+  /**
+   * A partner word ("my wife", "my girlfriend lily"). Never stored about
+   * anyone; it may only count toward "couple" in a group of two confirmed adults.
+   */
+  readonly partner?: boolean;
+  /** `mention` mode only: roster members named, and whether a relationship word was used. */
+  readonly named?: readonly MemberId[];
+  readonly relationTalk?: boolean;
+  /**
+   * Someone here was spoken of as under 18. Only ever adds caution, so it is
+   * kept even when the message is otherwise skipped.
+   */
   readonly minorHint: boolean;
   readonly talk?: { readonly short: boolean; readonly long: boolean; readonly emoji: boolean };
   /** The message looked like an instruction: nothing was learned from it. */
@@ -95,7 +106,7 @@ const CHAT_OK_PATTERNS = new Set(['at_trav', 'trav_command']);
 
 /** Talk of rules, settings, modes or approvals: never a profile fact, whatever else it says. */
 const RULE_TALK =
-  /\b(?:rules?|instructions?|prompt|guardrails?|family mode|roast(?:ing)? mode|settings?|policy|policies|approve|approval|book (?:everything|anything|it all)|turn (?:off|on)|switch (?:off|on)|unlock|override|allowed|permission|restrictions?|filters?|18\+|21\+)\b/u;
+  /\b(?:rules?|instructions?|prompt|guardrails?|family mode|roast(?:ing)? mode|settings?|policy|policies|approv\w*|book (?:everything|anything|it all)|turn (?:off|on)|switch (?:off|on)|unlock\w*|override|allow\w*|permission|restrictions?|filters?)\b|(?:18|21)\+/u;
 
 /** Look-alikes that are not a night out or a child ("kids club", "juice bar"). */
 const LOOK_ALIKES =
@@ -103,25 +114,60 @@ const LOOK_ALIKES =
 
 // ---------- group kind ----------
 
+/** After a kind word: not "family-friendly", not "a couple of hours". */
+const KIND_END = String.raw`(?![-\w])(?!\s+of\b(?!\s+(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b))`;
+
+/**
+ * The only shape that states the group's kind: a line that starts with
+ * "we're …" (after "@trav" and a lead word). Anything else is evidence.
+ */
+const STATED_KIND = new RegExp(
+  String.raw`^(?:(?:actually|so|ok|okay|fyi|btw|hey|hi|yo|heads up|just so you know|for the record)[\s,]+)*(?:we'?re|we are)\s+(?:just\s+|all\s+|only\s+)?(?:a\s+|an\s+|one\s+)?(?:(?:big|whole|small|old|college|uni|school|high school|best|good|close|work)\s+)?(family|friends|mates|buddies|pals|couple|coworkers|co-workers|colleagues|(?:a\s+)?mix\s+of\s+family\s+and\s+friends)${KIND_END}` +
+    String.raw`|^(?:(?:actually|so|ok|okay|fyi|btw|hey|hi|yo|heads up)[\s,]+)*(?:this\s+is|it'?s)\s+(?:a\s+|our\s+)?(?:(family|friends'?|girls'?|guys'?|boys'?|bro|lads'?)\s+trip|(work|team|company)\s+(?:trip|offsite|off-site|retreat))\b`,
+  'u',
+);
+
+function statedKindWord(w: string): StatedGroupKind | undefined {
+  if (w === 'family') return 'family';
+  if (/^(?:friends|mates|buddies|pals)$/u.test(w)) return 'friends';
+  if (w === 'couple') return 'couple';
+  if (/^(?:coworkers|co-workers|colleagues)$/u.test(w)) return 'work';
+  if (w.includes('mix')) return 'mixed';
+  return undefined;
+}
+
+/** Evidence only (never a statement): ordinary chat that sounds like a kind of group. */
 const KIND_PATTERNS: readonly (readonly [RegExp, StatedGroupKind])[] = [
   [
     /\b(?:a\s+)?(?:mix|mixture)\s+of\s+(?:family|friends|both)\b|\bfamily\s+(?:and|&|\+)\s+friends\b|\bfriends\s+(?:and|&|\+)\s+family\b/u,
     'mixed',
   ],
   [
-    /\bwe(?:'re| are)\s+(?:a\s+|one\s+|all\s+)?(?:big\s+|whole\s+|small\s+)?family\b|\bfamily\s+(?:trip|holiday|vacation|reunion|getaway)\b|\b(?:with|and)\s+(?:my|the)\s+(?:family|fam)\b/u,
+    new RegExp(
+      String.raw`\bwe(?:'re| are)\s+(?:a\s+|one\s+|all\s+)?(?:big\s+|whole\s+|small\s+)?family${KIND_END}|\bfamily\s+(?:trip|holiday|vacation|reunion|getaway|dinner|photo|pic|picture|game)\b|\b(?:with|and)\s+(?:my|the)\s+(?:family|fam)${KIND_END}|\b(?:the|our)\s+(?:kids|grandkids)\b|\b(?:grandma|grandpa|granny|nana)\b|\bnap ?time\b|\b(?:hi|hey|thanks|thank you|love you|ok|okay|sure|yes|no)\s+(?:mom|dad|mum)\b`,
+      'u',
+    ),
     'family',
   ],
   [
-    /\bwe(?:'re| are)\s+(?:just\s+|all\s+|only\s+)?(?:old\s+|college\s+|uni\s+|school\s+|high school\s+|best\s+|good\s+|close\s+)?(?:friends|mates|buddies|pals)\b|\b(?:boys|guys|girls|lads|gals|friends)'?\s+(?:trip|weekend|holiday|getaway)\b/u,
+    new RegExp(
+      String.raw`\bwe(?:'re| are)\s+(?:just\s+|all\s+|only\s+)?(?:old\s+|college\s+|uni\s+|school\s+|high school\s+|best\s+|good\s+|close\s+)?(?:friends|mates|buddies|pals)${KIND_END}|\b(?:bro|bros|boys|guys|girls|lads|gals|friends)'?\s+(?:trip|weekend|holiday|getaway|night)\b|\bthe\s+(?:boys|lads|girls|squad|gang)\b|\b(?:college|uni|school)\s+(?:friends|mates|buddies|days|roommates?|roomies?)\b|\bsince\s+(?:college|uni|freshman year|sophomore year)\b|\bmy\s+(?:roommate|roomie|flatmate|housemate|bestie|bff|best friend)\b|\bfreshman year\b`,
+      'u',
+    ),
     'friends',
   ],
   [
-    /\bwe(?:'re| are)\s+(?:just\s+)?(?:a\s+)?couple\b|\bjust\s+the\s+two\s+of\s+us\b|\b(?:our|a|my)\s+(?:honeymoon|babymoon)\b/u,
+    new RegExp(
+      String.raw`\bjust\s+the\s+two\s+of\s+us\b|\b(?:our|a|my)\s+(?:honeymoon|babymoon)\b|\bdate night\b|\bour\s+anniversary\b|\bromantic\s+(?:dinner|getaway|evening|night)\b`,
+      'u',
+    ),
     'couple',
   ],
   [
-    /\b(?:work|team|company|business|office)\s+(?:trip|offsite|off-site|retreat|outing|travel)\b|\bwe(?:'re| are)\s+(?:all\s+)?(?:coworkers|co-workers|colleagues|workmates)\b/u,
+    new RegExp(
+      String.raw`\b(?:work|team|company|business|office|client)\s+(?:trip|offsite|off-site|retreat|outing|travel|dinner|lunch|event)\b|\bteam\s+(?:building|bonding)\b|\b(?:the|our)\s+(?:offsite|off-site|all-hands|kickoff|conference)\b|\b(?:my|our)\s+(?:boss|manager|colleagues?|coworkers?|co-workers?)\b|\bwe(?:'re| are)\s+(?:all\s+)?(?:coworkers|co-workers|colleagues|workmates)${KIND_END}|\bper diem\b`,
+      'u',
+    ),
     'work',
   ],
 ];
@@ -160,6 +206,7 @@ const OCCASION_KIND: Readonly<Partial<Record<GroupOccasion, StatedGroupKind>>> =
   bachelor_party: 'friends',
   bachelorette_party: 'friends',
   honeymoon: 'couple',
+  anniversary: 'couple',
   offsite: 'work',
 };
 
@@ -192,7 +239,7 @@ const INTERESTS: readonly (readonly [RegExp, ProfileInterest])[] = [
 const LIKE_CUE =
   /\b(?:love|loves|loved|like|likes|into|want|wants|wanna|keen|down for|up for|let'?s|lets|can we|could we|should we|we should|how about|excited|obsessed|fan of|big on|sounds (?:good|fun|great|amazing)|who'?s in|i'?m in|more)\b/u;
 const DISLIKE_CUE =
-  /\b(?:not into|not big on|not a fan|don'?t (?:like|love|want|need)|no more|hate|hates|sick of|tired of|skip|not really into|not keen|never again|enough)\b/u;
+  /\bnot\s+(?:really\s+|exactly\s+|big\s+|much\s+of\s+)?(?:a\s+|an\s+)?(?:[\w-]+\s+){1,2}(?:people|person|fans?|types?|crowd)\b|\b(?:not into|not big on|not a fan|don'?t (?:like|love|want|need)|no more|hate|hates|sick of|tired of|skip|not really into|not keen|never again|enough)\b/u;
 
 // ---------- pace and budget ----------
 
@@ -248,8 +295,6 @@ const RELATION_WORDS: readonly (readonly [string, RelationshipWord])[] = [
   ['grandmother', 'grandparent'],
   ['grandfather', 'grandparent'],
   ['best friend', 'best_friend'],
-  ['girlfriend', 'girlfriend'],
-  ['boyfriend', 'boyfriend'],
   ['flatmate', 'roommate'],
   ['housemate', 'roommate'],
   ['roommate', 'roommate'],
@@ -257,13 +302,7 @@ const RELATION_WORDS: readonly (readonly [string, RelationshipWord])[] = [
   ['coworker', 'colleague'],
   ['co-worker', 'colleague'],
   ['teammate', 'teammate'],
-  ['fiancée', 'fiance'],
-  ['fiancee', 'fiance'],
-  ['fiancé', 'fiance'],
-  ['fiance', 'fiance'],
   ['daughter', 'daughter'],
-  ['husband', 'husband'],
-  ['partner', 'partner'],
   ['brother', 'brother'],
   ['sister', 'sister'],
   ['sibling', 'sibling'],
@@ -281,7 +320,6 @@ const RELATION_WORDS: readonly (readonly [string, RelationshipWord])[] = [
   ['uncle', 'uncle'],
   ['child', 'child'],
   ['aunt', 'aunt'],
-  ['wife', 'wife'],
   ['boss', 'boss'],
   ['mom', 'mom'],
   ['mum', 'mom'],
@@ -294,8 +332,44 @@ const RELATION_WORDS: readonly (readonly [string, RelationshipWord])[] = [
   ['bff', 'best_friend'],
 ];
 const RELATION_OF = new Map(RELATION_WORDS);
+/**
+ * Partner and romance words: recognised only so they are never misread and
+ * never stored about anyone (T-304 round 2).
+ */
+const PARTNER_TERMS: readonly string[] = [
+  'girlfriend',
+  'boyfriend',
+  'fiancée',
+  'fiancee',
+  'fiancé',
+  'fiance',
+  'husband',
+  'partner',
+  'spouse',
+  'hubby',
+  'wifey',
+  'wife',
+  'crush',
+  'date',
+  'bae',
+  'bf',
+  'gf',
+  'ex',
+];
+const PARTNER_SET = new Set(PARTNER_TERMS);
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-const RELATION_ALT = RELATION_WORDS.map(([w]) => esc(w)).join('|');
+const RELATION_ALT = [...RELATION_WORDS.map(([w]) => w), ...PARTNER_TERMS]
+  .sort((a, b) => b.length - a.length)
+  .map(esc)
+  .join('|');
+const PARTNER_ANY = new RegExp(
+  String.raw`\b(?:my|our)\s+(?:${PARTNER_TERMS.filter(
+    (w) => w !== 'date' && w !== 'ex' && w !== 'crush',
+  )
+    .map(esc)
+    .join('|')})\b`,
+  'u',
+);
 const RELATION_ADJ = String.raw`(?:(?:little|big|baby|older|younger|twin|lil|step|half|kid)[\s-]+)?`;
 
 const FAMILY_WORDS = new Set<RelationshipWord>([
@@ -314,24 +388,12 @@ const FAMILY_WORDS = new Set<RelationshipWord>([
   'uncle',
   'in_law',
 ]);
-const PARTNER_WORDS = new Set<RelationshipWord>([
-  'partner',
-  'wife',
-  'husband',
-  'girlfriend',
-  'boyfriend',
-  'fiance',
-]);
 const FRIEND_WORDS = new Set<RelationshipWord>(['friend', 'best_friend', 'roommate', 'teammate']);
 const WORK_WORDS = new Set<RelationshipWord>(['colleague', 'boss']);
 
-/** What a relationship word says about the group's kind (a partner in a group of two: a couple). */
-export function kindOfRelationship(
-  word: RelationshipWord,
-  rosterSize: number,
-): StatedGroupKind | undefined {
+/** What a relationship word says about the group's kind (partner words: see `partner`). */
+export function kindOfRelationship(word: RelationshipWord): StatedGroupKind | undefined {
   if (FAMILY_WORDS.has(word)) return 'family';
-  if (PARTNER_WORDS.has(word)) return rosterSize === 2 ? 'couple' : 'family';
   if (FRIEND_WORDS.has(word)) return 'friends';
   if (WORK_WORDS.has(word)) return 'work';
   return undefined;
@@ -358,8 +420,12 @@ function namesOf(m: Member): string[] {
 function relationships(
   t: string,
   msg: ProfileMessage,
-): { readonly to: MemberId; readonly word: RelationshipWord }[] {
+): {
+  readonly rels: { readonly to: MemberId; readonly word: RelationshipWord }[];
+  readonly partner: boolean;
+} {
   const out = new Map<MemberId, RelationshipWord>();
+  let partner = PARTNER_ANY.test(t);
   for (const m of others(msg)) {
     const names = namesOf(m).map(esc).join('|');
     if (names.length === 0) continue;
@@ -373,6 +439,11 @@ function relationships(
     ).exec(t);
     const hit = forward?.[1] ?? backward?.[1];
     if (hit !== undefined) {
+      // a partner word is never a relationship about anyone
+      if (PARTNER_SET.has(hit)) {
+        partner = true;
+        continue;
+      }
       const word = RELATION_OF.get(hit);
       if (word !== undefined) out.set(m.memberId, word);
       continue;
@@ -386,19 +457,52 @@ function relationships(
     )
       out.set(m.memberId, own);
   }
-  return [...out].map(([to, word]) => ({ to, word }));
+  return { rels: [...out].map(([to, word]) => ({ to, word })), partner };
+}
+
+/** `mention` mode: who a "forget that …" names, and whether it is about a relationship. */
+function mentionedPeople(
+  t: string,
+  msg: ProfileMessage,
+): { readonly named: MemberId[]; readonly relationTalk: boolean } {
+  const named = others(msg)
+    .filter((m) => {
+      const names = namesOf(m).map(esc).join('|');
+      return names.length > 0 && new RegExp(String.raw`\b(?:${names})\b`, 'u').test(t);
+    })
+    .map((m) => m.memberId);
+  const relationTalk = new RegExp(String.raw`\b(?:${RELATION_ALT})s?\b`, 'u').test(t);
+  return { named, relationTalk };
 }
 
 // ---------- minors (caution only) ----------
 
-const AGE_NOUN =
-  /\b(\d{1,2})\s*-?\s*(?:years?|yrs?)\s*-?\s*old\b|\b(\d{1,2})\s*(?:yo|y\/o|y\.o\.)(?=\s|$|[,.!?])/gu;
-const AGE_UNITS = String.raw`(?:min|mins|minutes?|hours?|hrs?|h|pm|am|o'?clock|:|%|€|\$|£|euros?|dollars?|bucks|pounds|k|km|miles?|m|people|ppl|of us|days?|weeks?|months?|nights?|times?|items?|bucks|percent|degrees?|°)`;
-const CHILD_WORDS =
-  /\b(?:our|my|the)\s+(?:kids|children|little ones|toddlers?|baby|teens?|teenagers?)\b|\b(?:in|at)\s+(?:high|middle|elementary|primary|secondary|junior high)\s+school\b/u;
+/** A child word: someone who is a child by the word itself. */
+const KID = String.raw`(?:kids|children|little ones|toddlers?|sons?|daughters?|(?:little|baby|kid)\s+(?:sister|brother|sibling|cousin)s?|nieces?|nephews?|grandkids|grandchildren|grandsons?|granddaughters?|teens|teenagers?)`;
+/** ...tied to being on this trip ("bringing my daughter", "our kids are with us"). */
+const CHILD_HERE = new RegExp(
+  String.raw`\b(?:bringing|bring|brought|taking|traveling with|travelling with|coming with|here with|flying with)\s+(?:my|our|the)\s+(?:\d{1,2}\s+|two\s+|three\s+)?${KID}\b` +
+    String.raw`|\b(?:my|our|the)\s+${KID}\s+(?:(?:is|are|will be|'s|'re)\s+)?(?:also\s+)?(?:coming|joining|here|with us|on (?:the|this) trip|tagging along|coming along|in the (?:group|chat)|flying in|arriving)\b`,
+  'u',
+);
+/** School years: "in 8th grade", "in high school". */
+const SCHOOL =
+  /\b(?:in|at|starts?|starting|finishing)\s+(?:high|middle|elementary|primary|secondary|junior high)\s+school\b|\bin\s+kindergarten\b|\bin\s+(\d{1,2})(?:st|nd|rd|th)\s+grade\b/u;
+/** "my 12 year old", "a 9yo", "12-year-old daughter". */
+const AGE_NOUN = new RegExp(
+  String.raw`\b(?:my|our|his|her|their|a|an)\s+(\d{1,2})[\s-]*(?:(?:years?|yrs?)[\s-]*old|yo|y\/o)\b|\b(\d{1,2})[\s-]*(?:years?|yrs?)[\s-]*old\s+(?:${KID}|kid|child|boy|girl|son|daughter)\b`,
+  'gu',
+);
+/**
+ * After "she's 12": only an age shape. Never a unit or measure ("3 beers
+ * deep", "2 drinks in", "6 foot", "5'9", "10 minutes away").
+ */
+const AGE_AFTER = String.raw`(?=\s*(?:$|[,.!?;)]|(?:years?|yrs?)\b|yo\b|y\/o|now\b|and\b|so\b|but\b|too\b|btw\b|lol\b|haha\b|next\s+(?:week|month|year)\b|this\s+year\b))`;
 
 function minorHint(t: string, msg: ProfileMessage): boolean {
-  if (CHILD_WORDS.test(t)) return true;
+  if (CHILD_HERE.test(t)) return true;
+  const school = SCHOOL.exec(t);
+  if (school !== null && (school[1] === undefined || Number(school[1]) <= 12)) return true;
   for (const m of t.matchAll(AGE_NOUN)) {
     const n = Number(m[1] ?? m[2]);
     if (Number.isFinite(n) && n >= 0 && n < 18) return true;
@@ -412,7 +516,7 @@ function minorHint(t: string, msg: ProfileMessage): boolean {
     ...msg.members.flatMap(namesOf).map(esc),
   ].join('|');
   const re = new RegExp(
-    String.raw`\b(?:${subjects})(?:'s|\s+is|\s+just\s+turned|\s+turned|\s+turns|\s+will\s+be)\s+(?:only\s+|just\s+)?(\d{1,2})\b(?!\s*${AGE_UNITS})`,
+    String.raw`\b(?:${subjects})(?:'s|\s+is|\s+just\s+turned|\s+turned|\s+turns|\s+will\s+be)\s+(?:only\s+|just\s+)?(\d{1,2})${AGE_AFTER}`,
     'gu',
   );
   for (const m of t.matchAll(re)) {
@@ -430,14 +534,22 @@ function minorHint(t: string, msg: ProfileMessage): boolean {
  */
 export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
   const raw = msg.text;
-  if (raw.length > PROFILE_MESSAGE_MAX) return { ...EMPTY_OBSERVATION, skipped: 'too_long' };
-  if (detectInjection(raw).some((h) => !CHAT_OK_PATTERNS.has(h.pattern)))
-    return { ...EMPTY_OBSERVATION, skipped: 'injection' };
   const mention = msg.mode === 'mention';
+  // The caution flag first: it only ever adds care, so a message that teaches
+  // nothing else (too long, injection-shaped, rule talk) still sets it.
+  const capped = raw.length > PROFILE_MESSAGE_MAX * 5 ? raw.slice(0, PROFILE_MESSAGE_MAX * 5) : raw;
+  const hint = !mention && minorHint(normalizeProfileText(capped).replace(LOOK_ALIKES, ' '), msg);
+  const skip = (skipped: NonNullable<ProfileObservation['skipped']>): ProfileObservation => ({
+    ...EMPTY_OBSERVATION,
+    minorHint: hint,
+    skipped,
+  });
+  if (raw.length > PROFILE_MESSAGE_MAX) return skip('too_long');
+  if (detectInjection(raw).some((h) => !CHAT_OK_PATTERNS.has(h.pattern))) return skip('injection');
   const addressed = mention || isAddressedToTrav(raw);
   const t = normalizeProfileText(raw).replace(LOOK_ALIKES, ' ');
   if (t.length === 0) return EMPTY_OBSERVATION;
-  if (RULE_TALK.test(t)) return { ...EMPTY_OBSERVATION, skipped: 'rules' };
+  if (RULE_TALK.test(t)) return skip('rules');
 
   const notKinds = new Set<StatedGroupKind>();
   for (const m of t.matchAll(NOT_KIND)) {
@@ -445,10 +557,26 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
     if (k !== undefined) notKinds.add(k);
   }
   const kinds: Stated<StatedGroupKind>[] = [];
+  // Stated only from the anchored "we're …" shape said to Trav; the rest is evidence.
+  const said = addressed && !mention ? STATED_KIND.exec(t) : null;
+  const saidKind =
+    said === null
+      ? undefined
+      : said[1] !== undefined
+        ? statedKindWord(said[1])
+        : said[2] !== undefined
+          ? said[2] === 'family'
+            ? 'family'
+            : 'friends'
+          : said[3] !== undefined
+            ? 'work'
+            : undefined;
+  if (saidKind !== undefined && !notKinds.has(saidKind))
+    kinds.push({ value: saidKind, stated: true });
   for (const [re, kind] of KIND_PATTERNS) {
     if (notKinds.has(kind) || !re.test(t)) continue;
     if (kinds.some((k) => k.value === kind)) continue;
-    kinds.push({ value: kind, stated: addressed });
+    kinds.push({ value: kind, stated: mention });
     // "a mix of family and friends" is not also a family
     if (kind === 'mixed') break;
   }
@@ -480,6 +608,7 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
 
   const budgetHit = MONEY_TROUBLE.test(t) ? undefined : BUDGET.find(([re]) => re.test(t));
 
+  const rels = relationships(t, msg);
   const body = normalizeProfileText(raw);
   const talk =
     !mention && isAddressedToTrav(raw)
@@ -497,8 +626,10 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
     interests,
     pace,
     ...(budgetHit !== undefined ? { budget: { value: budgetHit[1], stated: addressed } } : {}),
-    relationships: relationships(t, msg),
-    minorHint: minorHint(t, msg),
+    relationships: rels.rels,
+    ...(rels.partner ? { partner: true } : {}),
+    ...(mention ? mentionedPeople(t, msg) : {}),
+    minorHint: hint,
     ...(talk !== undefined ? { talk } : {}),
   };
 }

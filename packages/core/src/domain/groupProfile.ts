@@ -40,6 +40,29 @@ export const NIGHT_OUT_OCCASIONS: readonly GroupOccasion[] = [
   'bachelorette_party',
 ];
 
+/** Romance occasions: also dropped wherever ages are restricted (T-304 round 2). */
+export const ROMANCE_OCCASIONS: readonly GroupOccasion[] = ['honeymoon', 'anniversary'];
+
+/**
+ * Kin words: the only relationships kept about a minor or anyone whose age is
+ * not confirmed (in-laws imply a marriage, so they are not here).
+ */
+export const KIN_WORDS: readonly RelationshipWord[] = [
+  'parent',
+  'mom',
+  'dad',
+  'child',
+  'son',
+  'daughter',
+  'sibling',
+  'sister',
+  'brother',
+  'grandparent',
+  'cousin',
+  'aunt',
+  'uncle',
+];
+
 export type ProfileInterest =
   | 'beach'
   | 'food'
@@ -65,7 +88,9 @@ export type ProfileBudget = 'cheap' | 'mid' | 'splurge';
 
 /**
  * Words a member used about someone else in the chat ("my sister", "my
- * wife", "my roommate"): kin, partner, friend and colleague words only.
+ * roommate"): kin, friend and colleague words only. Partner and romance words
+ * (wife, girlfriend, fiancé, date, crush, ex) are never stored about anyone
+ * (T-304 round 2): at most they count toward a two-adult "couple".
  */
 export type RelationshipWord =
   | 'parent'
@@ -82,12 +107,6 @@ export type RelationshipWord =
   | 'aunt'
   | 'uncle'
   | 'in_law'
-  | 'partner'
-  | 'wife'
-  | 'husband'
-  | 'girlfriend'
-  | 'boyfriend'
-  | 'fiance'
   | 'friend'
   | 'best_friend'
   | 'roommate'

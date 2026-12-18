@@ -2931,13 +2931,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const adults = turnOpts.adults;
     /** The group-lane turn of an adults-only ask: its answer is the asker's private lane. */
     const routed = adults !== undefined && r.lane === 'group';
-    const profileHint = !routed && groupProfile.profileMinorHint(stores.group, r.group); // T-304: only adds care
+    const profileHint = !routed && groupProfile.profileMinorHint(stores.group, r.group); // T-304: the caution line
+    // T-304: the caution flag gates only where ages are unconfirmed (never an adult group)
+    const hintGates = profileHint && groupProfile.profileHintGates(stores.group, r.group, r.members, r.now); // prettier-ignore
     /** Family mode or an age not confirmed (D-067 r2); never for an adult's own DM answer. */
     const ageRestricted =
       !routed &&
       (safety.isFamilyMode(r.group, r.members, r.now) ||
         safety.groupAgeUnconfirmed(r.group, r.members, r.now) ||
-        profileHint); // T-304
+        hintGates); // T-304
     const key = laneKey(r.group.groupId, r.lane, me.memberId);
     const template = r.lane === 'dm' ? prompts.dm : prompts.group;
 
@@ -4878,6 +4880,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       );
       if (out !== undefined) {
         recordInbound();
+        // T-304: a lead's "everyone's 18+" also clears the profile's caution flag
+        if (/^settings:(?:adults(?::already)?|roast_on)$/u.test(out.note))
+          groupProfile.clearProfileMinorHint(stores.group, r.group.groupId, r.now); // T-304
         return settingsTurn(r, out, before);
       }
     }
@@ -7857,7 +7862,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const blend = prefs.blendOf(group, going, now);
     const familySafe =
       safety.isFamilyMode(group, members, now) ||
-      groupProfile.profileMinorHint(stores.group, group) || // T-304: only adds care
+      groupProfile.profileHintGates(stores.group, group, members, now) || // T-304: only where ages are unconfirmed
       going.some(
         (m) =>
           safety.isMinor(m, now) ||

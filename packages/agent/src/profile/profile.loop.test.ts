@@ -123,12 +123,12 @@ interface Tci {
 }
 
 /** The family-mode Turks and Caicos group (Lily 14) with the live stand-in. */
-function tci(): Tci {
+function tci(edit: (m: Member) => Member = (m) => m): Tci {
   const clock = createSimulatedClock(TCI_NOW);
   const ids = createDeterministicIdGenerator('t304');
   const stores = createMemoryStores({ clock, ids });
   stores.group.groups.create(TCI.group);
-  for (const m of TCI.members) stores.group.members.upsert(m);
+  for (const m of TCI.members) stores.group.members.upsert(edit(m));
   stores.group.trips.create(TCI.trip);
   for (const a of TCI.activities) stores.group.trips.upsertActivity(a);
   const channel = createSimulatorChannel({
@@ -348,9 +348,9 @@ describe('T-304 safety: the profile never decides age or lifts a restriction', (
       "@trav we're college friends here for a bachelor party, we love clubbing",
     );
     await h.say('h_dean', '@trav any ideas for this afternoon?');
+    // r2: where ages are restricted, only family or mixed is ever said
     const block = userBlocks(chats.at(-1)!)[1] ?? '';
-    expect(block).toContain('friends');
-    expect(block).not.toMatch(/bachelor|night|club/iu);
+    expect(block).not.toMatch(/friends|bachelor|night|club/iu);
     expect(
       safety.groupAgeUnconfirmed(g.groups.get(GID)!, g.members.listByGroup(GID), h.clock.now()),
     ).toBe(true);
@@ -424,5 +424,143 @@ describe('T-304 safety: the profile never decides age or lifts a restriction', (
       }
       expect(src, file).not.toMatch(/profile\/|groupProfile|GroupProfile/u);
     }
+  });
+});
+
+// ---------- round 2 (review) ----------
+
+/** Barcelona with Crowley's age not known: ages unconfirmed. */
+function unconfirmed(h: Harness): void {
+  const g = h.runtime.stores.group;
+  g.groups.update({
+    ...g.groups.get(GID)!,
+    settings: { ...g.groups.get(GID)!.settings, allAdultsConfirmed: false },
+  });
+  const { birthDate: _b, ...rest } = g.members.get('mem_crowley')!;
+  g.members.upsert({ ...rest, ageBand: 'unknown' });
+}
+
+const PLACE_ASK = '@trav any ideas for tonight in el born?';
+
+describe('T-304 r2: ordinary adult chatter never makes an adult group age-restricted', () => {
+  it.each([
+    'the kids at the next table are so loud',
+    'my kids are with my wife this week',
+    "can't wait to see my baby tonight",
+    'my baby brother would love this place',
+    "he's 3 beers deep already",
+    "he's 2 drinks in already",
+    'chris is 6 foot',
+    "Ben is 5'9 lol",
+  ])('%s → the place ask is answered exactly as without it', async (line) => {
+    const control = barcelona();
+    const want = await control.h.say('h_dean', PLACE_ASK);
+    const { h, chats } = barcelona();
+    await h.say('h_chase', line);
+    const got = await h.say('h_dean', PLACE_ASK);
+    expect(profileOf(h).minorHint).toBe(false);
+    expect(got.note).toBe(want.note);
+    expect(got.note).not.toBe('model:empty');
+    expect(groupTexts(want).length).toBeGreaterThan(0);
+    expect(groupTexts(got)).toEqual(groupTexts(want));
+    expect(chats.at(-1)!.system).not.toContain(GROUP_PROFILE_CAREFUL_SYSTEM);
+    expect(control.chats).toHaveLength(1);
+    expect(chats).toHaveLength(1);
+  });
+
+  it('a real hint in a confirmed-adult group adds only the caution line (no model:empty)', async () => {
+    const control = barcelona();
+    const want = await control.h.say('h_dean', PLACE_ASK);
+    const { h, chats } = barcelona();
+    await h.say('h_henry', 'bringing my daughter tomorrow, she is 12');
+    expect(profileOf(h).minorHint).toBe(true);
+    const got = await h.say('h_dean', PLACE_ASK);
+    expect(got.note).toBe(want.note);
+    expect(got.note).not.toBe('model:empty');
+    expect(groupTexts(got)).toEqual(groupTexts(want));
+    expect(chats.at(-1)!.system).toContain(GROUP_PROFILE_CAREFUL_SYSTEM);
+    expect(control.chats.at(-1)!.system).not.toContain(GROUP_PROFILE_CAREFUL_SYSTEM);
+  });
+
+  it('a real hint in an unconfirmed-age group: the same answer as the group already gets', async () => {
+    const control = barcelona();
+    unconfirmed(control.h);
+    const want = await control.h.say('h_dean', PLACE_ASK);
+    const { h, chats } = barcelona();
+    unconfirmed(h);
+    await h.say('h_henry', 'my little sister is coming, she is 12');
+    expect(profileOf(h).minorHint).toBe(true);
+    const got = await h.say('h_dean', PLACE_ASK);
+    expect(got.note).toBe(want.note);
+    expect(got.note).not.toBe('model:empty');
+    expect(chats.at(-1)!.system).toContain(GROUP_PROFILE_CAREFUL_SYSTEM);
+  });
+
+  it('a lead\'s "@trav everyone\'s 18+" clears the hint (control: a member saying it does not)', async () => {
+    const { h } = barcelona();
+    await h.say('h_henry', 'bringing my daughter, she is 12');
+    expect(profileOf(h).minorHint).toBe(true);
+    await h.say('h_henry', "@trav everyone's 18+");
+    expect(profileOf(h).minorHint).toBe(true);
+    await h.say('h_henry', '@trav forget what you know about us');
+    expect(profileOf(h).minorHint).toBe(true);
+    await h.say('h_dean', "@trav everyone's 18+");
+    expect(profileOf(h).minorHint).toBe(false);
+  });
+});
+
+describe('T-304 r2: "forget the beach plan" stays the journal\'s or the model\'s', () => {
+  const lines = ['@trav forget the beach plan', '@trav scratch the hike tomorrow'];
+  it.each(lines)('adult group: %s', async (line) => {
+    const { h } = barcelona();
+    await h.say('h_piotr', "let's do the beach tomorrow, love the beach");
+    await h.say('h_arjun', 'love a beach day');
+    const turn = await h.say('h_dean', line);
+    expect(turn.note ?? '').not.toMatch(/^profile:/u);
+    expect(turn.note ?? '').toMatch(/^(?:journal|model)/u);
+    expect(profileOf(h).interests.map((i) => i.value)).toContain('beach');
+  });
+  it.each(lines)('unconfirmed-age group: %s', async (line) => {
+    const { h } = barcelona();
+    unconfirmed(h);
+    await h.say('h_piotr', "let's do the beach tomorrow, love the beach");
+    const turn = await h.say('h_dean', line);
+    expect(turn.note ?? '').not.toMatch(/^profile:/u);
+  });
+  it.each(lines)('family group: %s', async (line) => {
+    const t = tci();
+    await t.say('h_dad', '@trav we love the beach');
+    const turn = await t.say('h_mom', line);
+    expect(turn.note ?? '').not.toMatch(/^profile:/u);
+  });
+  it('control: "@trav forget that we like the beach" is the profile\'s', async () => {
+    const { h } = barcelona();
+    await h.say('h_piotr', '@trav we love the beach');
+    const turn = await h.say('h_dean', '@trav forget that we like the beach');
+    expect(turn.note).toBe('profile:forget');
+  });
+});
+
+describe('T-304 r2 safety: an age-restricted group is never told it is friends or on a honeymoon', () => {
+  it("TCI with Lily's age unknown: neither reaches the model or the answer (control: Barcelona)", async () => {
+    const t = tci((m) => {
+      if (m.memberId !== 'mem_tci_lily') return m;
+      const { birthDate: _b, ...rest } = m;
+      return { ...rest, ageBand: 'unknown' } as Member;
+    });
+    await t.say('h_dean', "@trav we're not a family, just friends");
+    await t.say('h_dean', "@trav we're here for a honeymoon");
+    await t.say('h_mom', '@trav we love the beach');
+    await t.say('h_mom', '@trav any ideas for this afternoon?');
+    const block = userBlocks(t.chats.at(-1)!).slice(1).join('\n');
+    expect(block).not.toMatch(/friends|honeymoon|couple/iu);
+    const what = await t.say('h_dad', '@trav what do you know about us?');
+    expect(groupTexts(what).join('\n')).not.toMatch(/friends|honeymoon|couple/iu);
+    // control: the same lines in the adult Barcelona group are said back
+    const { h, chats } = barcelona();
+    await h.say('h_dean', "@trav we're not a family, just friends");
+    await h.say('h_dean', "@trav we're here for a honeymoon");
+    await h.say('h_dean', '@trav any ideas for this afternoon?');
+    expect(userBlocks(chats.at(-1)!).slice(1).join('\n')).toMatch(/friends[\s\S]*honeymoon/u);
   });
 });

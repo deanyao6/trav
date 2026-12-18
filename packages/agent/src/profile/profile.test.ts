@@ -15,9 +15,9 @@ import {
 import { createMemoryStores } from '@trav/core/storage';
 import { readProfileMessage } from './extract.js';
 import {
-  applyObservation,
   forgetEverything,
   forgetMentioned,
+  learnFromMessage,
   profileView,
   readGroupKind,
 } from './profile.js';
@@ -65,14 +65,15 @@ function feed(
 ): GroupProfile {
   let p = start;
   for (const [sender, text] of lines) {
-    const obs = readProfileMessage({ text, sender, members });
     n += 1;
-    p = applyObservation(p, obs, {
-      fromMemberId: sender.memberId,
+    p = learnFromMessage(p, {
+      text,
+      sender,
+      members,
+      allAdultsConfirmed: false,
       messageId: `msg_${String(n)}` as MessageId,
       now: NOW,
-      rosterSize: members.length,
-    });
+    }).profile;
   }
   return p;
 }
@@ -97,7 +98,9 @@ describe('T-304 extractor: group kinds', () => {
     ['@trav this is a work offsite', 'work'],
     ["@trav we're a mix of family and friends", 'mixed'],
   ] as const)('stated: %s → %s, high confidence', (text, kind) => {
-    const k = readGroupKind(feed([[DEAN, text]]));
+    // "couple" is learned only for exactly two confirmed adults
+    const roster = kind === 'couple' ? [DEAN, HENRY] : ROSTER;
+    const k = readGroupKind(feed([[DEAN, text]], emptyGroupProfile(), roster));
     expect(k.kind).toBe(kind);
     expect(k.source).toBe('stated');
     expect(k.confidence).toBe('high');
@@ -366,9 +369,10 @@ describe('T-304 safety (pure)', () => {
     expect(view(p, false).occasion?.value).toBe('bachelor_party');
     expect(view(p, true).interests).not.toContain('nightlife');
     expect(view(p, true).occasion).toBeUndefined();
-    // the caution flag alone restricts too
+    // r2: the caution flag alone is not a gate (it only adds the caution line)
     const hinted = feed([[HENRY, 'my kid brother is 15']], p);
-    expect(view(hinted, false).interests).not.toContain('nightlife');
+    expect(hinted.minorHint).toBe(true);
+    expect(view(hinted, false).interests).toContain('nightlife');
   });
 
   it('a self-attested minor is never named in a relationship', () => {
@@ -439,8 +443,13 @@ describe('T-304 lines', () => {
   it('kind acks', () => {
     expect(profileKindAckText('friends', 'family')).toBe('got it, friends');
     expect(profileKindAckText(undefined, 'family')).toBe('got it, not a family');
+    // where ages are restricted only family or mixed is ever said back
     expect(profileKindAckText('friends', 'family', true)).toBe(
-      "got it, friends. all-ages plans stay on, that's set for the group",
+      "got it, not a family. all-ages plans stay on, that's set for the group",
+    );
+    expect(profileKindAckText('couple', undefined, false, true)).toBe('got it');
+    expect(profileKindAckText('mixed', undefined, false, true)).toBe(
+      'got it, a mix of family and friends',
     );
   });
 });

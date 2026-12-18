@@ -22,14 +22,17 @@ import type {
   MessageId,
   StatedGroupKind,
 } from '@trav/core';
-import { isOnboardingPending, safety } from '@trav/core';
+import { safety } from '@trav/core';
 import { readProfileMessage, normalizeProfileText } from './extract.js';
 import type { ProfileObservation } from './extract.js';
 import {
   applyObservation,
   forgetEverything,
   forgetMemberInProfile,
+  clearMinorHint,
+  coupleOk,
   forgetMentioned,
+  learnFromMessage,
   profileView,
 } from './profile.js';
 import type { ProfileView } from './profile.js';
@@ -68,8 +71,18 @@ const FORGET_ALL = new RegExp(
   'u',
 );
 
+/**
+ * "forget that we like hiking": only a profile-shaped target ("we like / we're
+ * into / we're X / i'm dean's cousin / henry is my brother"). Anything about
+ * a plan, a day, a booking, money or a time ("forget the beach plan", "scratch
+ * the hike tomorrow") is never the profile's: the journal and the model get it.
+ */
 const FORGET =
-  /^(?:please\s+)?(?:forget|drop|scratch)\s+(?:that\s+|about\s+|the\s+part\s+about\s+|the\s+bit\s+about\s+)?(.{2,120}?)(?:\s+please)?\s*[.!]?$/u;
+  /^(?:please\s+)?forget\s+(?:that\s+|about\s+how\s+|the\s+(?:part|bit)\s+(?:about|where)\s+)(.{2,120}?)(?:\s+please)?\s*[.!]?$/u;
+const PROFILE_SHAPED =
+  /^(?:(?:we|we're|we are|we've|i|i'm|i am|the group|our group|everyone|all of us)\b|my\s+[\p{L}-]+\s+[\p{L}-]+|[\p{L}-]+(?:'s|\s+is)\s+my\b)/u;
+const NOT_PROFILE =
+  /\b(?:plans?|booking|booked|book|reservations?|reserved|tickets?|expenses?|payments?|paid|pay|owe|owes|receipts?|flights?|hotels?|itinerary|schedule|tomorrow|tonight|today|yesterday|morning|afternoon|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday|o'clock|day\s+\d+)\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|[€$£]/u;
 
 const KIND_WORD = String.raw`(?:(?:a|an|one)\s+)?(?:big\s+|whole\s+|old\s+|college\s+|uni\s+|school\s+|best\s+|good\s+|close\s+|work\s+)?(family|friends|mates|buddies|pals|couple|coworkers|co-workers|colleagues|team|mix(?:\s+of\s+family\s+and\s+friends)?|mixed\s+group)(?:\s+(?:group|trip|crew))?(?:\s+of\s+(?:\d+|two|three|four|five|six|seven|eight|nine|ten))?`;
 const LEAD = String.raw`^(?:actually|no|nah|fyi|btw|just\s+so\s+you\s+know|for\s+the\s+record)?[\s,]*`;
@@ -113,7 +126,8 @@ export function parseProfileCommand(text: string): ProfileCommand | undefined {
       return { type: 'kind', kind: yes, ...(no !== undefined && no !== yes ? { not: no } : {}) };
   }
   const f = FORGET.exec(t);
-  if (f?.[1] !== undefined) return { type: 'forget', target: f[1] };
+  if (f?.[1] !== undefined && PROFILE_SHAPED.test(f[1]) && !NOT_PROFILE.test(f[1]))
+    return { type: 'forget', target: f[1] };
   return undefined;
 }
 
@@ -139,28 +153,22 @@ export function groupAgeRestricted(
   );
 }
 
-function rosterSize(members: readonly Member[]): number {
-  return members.filter(
-    (m) => m.active && m.leftAt === undefined && m.role !== 'guest' && !isOnboardingPending(m),
-  ).length;
-}
-
 /** Folds one member's own group-lane line into the profile (never throws past the caller's guard). */
 export function observeGroupMessage(
   input: ProfileTurnInput & { readonly text: string },
 ): ProfileObservation {
   if (parseProfileCommand(input.text) !== undefined) return emptyObs();
-  const obs = readProfileMessage({ text: input.text, sender: input.me, members: input.members });
-  if (obs.skipped !== undefined) return obs;
   const before = loadGroupProfile(input.store, input.group.groupId);
-  const after = applyObservation(before, obs, {
-    fromMemberId: input.me.memberId,
+  const { profile: after, observation } = learnFromMessage(before, {
+    text: input.text,
+    sender: input.me,
+    members: input.members,
+    allAdultsConfirmed: input.group.settings.allAdultsConfirmed === true,
     messageId: input.messageId,
     now: input.now,
-    rosterSize: rosterSize(input.members),
   });
   if (after !== before) saveGroupProfile(input.store, input.group.groupId, after);
-  return obs;
+  return observation;
 }
 
 function emptyObs(): ProfileObservation {
@@ -186,12 +194,39 @@ export function groupProfileViewOf(
     members,
     now,
     ageRestricted: groupAgeRestricted(group, members, now),
+    allAdultsConfirmed: group.settings.allAdultsConfirmed === true,
   });
 }
 
-/** The caution flag: someone in the chat spoke of a person here as under 18. Only adds care. */
+/** The caution flag: someone in the chat spoke of a person here as under 18. */
 export function profileMinorHint(store: Pick<GroupStore, 'runtime'>, group: Group): boolean {
   return loadGroupProfile(store, group.groupId).minorHint;
+}
+
+/**
+ * Does the caution flag gate anything (age-restricted turns, family-safe
+ * ideas)? Only where ages are already unconfirmed (D-xxx r2): in a group whose
+ * every member is a confirmed adult it only adds the fixed caution line, and
+ * never loosens or silences anything.
+ */
+export function profileHintGates(
+  store: Pick<GroupStore, 'runtime'>,
+  group: Group,
+  members: readonly Member[],
+  now: IsoDateTime,
+): boolean {
+  return profileMinorHint(store, group) && safety.groupAgeUnconfirmed(group, members, now);
+}
+
+/** A lead's "@trav everyone's 18+" went through: the caution flag goes too. */
+export function clearProfileMinorHint(
+  store: Pick<GroupStore, 'runtime'>,
+  groupId: Group['groupId'],
+  now: IsoDateTime,
+): void {
+  const p = loadGroupProfile(store, groupId);
+  const next = clearMinorHint(p, now);
+  if (next !== p) saveGroupProfile(store, groupId, next);
 }
 
 export interface ProfileTurnOut {
@@ -228,7 +263,7 @@ export function runProfileCommand(
       if (res.dropped.length === 0) return undefined;
       saveGroupProfile(store, group.groupId, res.profile);
       return {
-        text: profileForgotText(droppedLabels(res.dropped, restricted || profile.minorHint)),
+        text: profileForgotText(droppedLabels(res.dropped, restricted)),
         note: 'profile:forget',
       };
     }
@@ -242,7 +277,7 @@ export function runProfileCommand(
             fromMemberId: me.memberId,
             messageId: input.messageId,
             now,
-            rosterSize: rosterSize(members),
+            coupleOk: coupleOk(members, now),
           },
         );
       if (cmd.kind !== undefined)
@@ -253,12 +288,18 @@ export function runProfileCommand(
             fromMemberId: me.memberId,
             messageId: input.messageId,
             now,
-            rosterSize: rosterSize(members),
+            coupleOk: coupleOk(members, now),
           },
         );
       if (next !== profile) saveGroupProfile(store, group.groupId, next);
       return {
-        text: profileKindAckText(cmd.kind, cmd.not, safety.isFamilyMode(group, members, now)),
+        text: profileKindAckText(
+          // "couple" is learned only for two confirmed adults: never said back otherwise
+          cmd.kind === 'couple' && !coupleOk(members, now) ? undefined : cmd.kind,
+          cmd.not,
+          safety.isFamilyMode(group, members, now),
+          restricted,
+        ),
         note: 'profile:kind',
       };
     }
