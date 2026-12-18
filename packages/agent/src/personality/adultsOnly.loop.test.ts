@@ -1213,10 +1213,11 @@ describe('T-240 r3: roll calls and the wider allowlist through the loop', () => 
     expect(out).toHaveLength(1);
     expect(out[0]).toMatch(/^for the four of you: /u);
     expect(out.join('\n')).not.toMatch(/rum|punch|danny/iu);
+    // SC-20: Danny Buoy's is a listed pub now, so the nightlife tag (which outranks alcohol) is the cause
     expect(
       w
         .audit()
-        .some((e) => e.type === 'content.suppressed' && e.payload['cause'] === 'minor_alcohol'),
+        .some((e) => e.type === 'content.suppressed' && e.payload['cause'] === 'minor_nightlife'),
     ).toBe(true);
   });
 

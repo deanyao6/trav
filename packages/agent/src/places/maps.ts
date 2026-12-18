@@ -29,6 +29,11 @@
  *   "open late", "late night", dj, dance floor, ...), after blanking daytime
  *   phrases ("late lunch", "dancing fountains", "midnight snack"); a bare
  *   "late", "midnight" or "dancing" no longer stops the split.
+ * - SC-20 (§2.7.1 E): the kind is the model's word, so the NAME is read too.
+ *   A venue on a bundled per-country list (`restrictedVenues.ts`) or the
+ *   inventories, or a bar-shaped name (`nameShapeRestricted`), drops the
+ *   place whatever kind it was given; when every place is dropped the
+ *   opener goes too.
  * - No marker, no split: the caller sends the reply as ordinary text.
  */
 import type { Member } from '@trav/core';
@@ -36,6 +41,7 @@ import { safety } from '@trav/core';
 import { loadAllTicketInventories } from '@trav/adapters';
 import { stripInvisible } from '../untrusted.js';
 import { cleanLinks, screenQueries } from '../websearch/screen.js';
+import { blankBenignPlaceNames, restrictedVenueIn } from './restrictedVenues.js';
 
 /** At most this many place messages per answer. */
 export const MAX_PLACES = 3;
@@ -468,18 +474,116 @@ export function readsAsNightOut(
   if (safety.isRestrictedContent(safety.detectContentTags(t))) return true;
   if (STRONG_NIGHT_WORDING.test(t)) return true;
   if (opts.bareLateHour !== false && BARE_LATE_HOUR.test(t)) return true;
-  const f = ` ${fold(t)} `;
-  return restrictedVenueNames().some((v) => f.includes(` ${v} `));
+  return namesNightlifeVenue(t);
 }
 
 /**
  * T-278 r2 (review r1 #4): `text` names a venue the bundled inventories mark
  * nightlife, alcohol or 18+ ("razzmatazz is about 20 min by metro"), with or
  * without a place marker. Whole folded words only.
+ * SC-20: or a venue on a bundled per-country restricted list
+ * (`restrictedVenues.ts`: "danny buoys is a 10 minute walk"), whatever the
+ * trip's country.
  */
 export function namesNightlifeVenue(text: string): boolean {
   const f = ` ${fold(text)} `;
-  return restrictedVenueNames().some((v) => f.includes(` ${v} `));
+  if (restrictedVenueNames().some((v) => f.includes(` ${v} `))) return true;
+  return restrictedVenueIn(text) !== undefined;
+}
+
+// ---------- SC-20: a place's name says what it is (SAFETY §2.7.1 E) ----------
+
+/**
+ * Everyday bars and clubs that are not one, blanked from a place NAME before
+ * its shape is read: the T-240 and T-254 lists (juice, snack, salad bars;
+ * coffee, espresso and raw bars; golf, yacht, boat, sailing, country, tennis
+ * and kids' clubs) plus a sushi bar. A beach club is NOT blanked: on a
+ * holiday island it is as often a day-drinking venue as a resort's pool
+ * area, and a beach bar is a restricted kind (§2.7.1 E), so it holds.
+ */
+const NAME_BENIGN = /\bsushi bars?\b/gi;
+
+/** Name words the core tagger does not have on their own ("Tiki Hut", "the swim-up"). */
+const NAME_SHAPE_EXTRA =
+  /\b(?:tiki|swim[- ]?up|ale ?house|tap ?house|tap ?room|gastro ?pubs?|brewing|distilling)\b/i;
+
+/**
+ * SC-20 (§2.7.1 E, layer 2): a place NAME shaped like a bar, whatever kind
+ * the model wrote: a word the shared content tagger reads as nightlife, a
+ * bar, alcohol, gambling or 18+ ("Sharkbite Bar & Grill", "The Rum Shack",
+ * "Somewhere Cafe & Lounge", "Casablanca Casino", "Wine Bar 22", "Club
+ * Sodax"), or "tiki", "swim-up", "alehouse", "taphouse", "gastropub",
+ * "brewing", "distilling". The everyday bars and clubs above are blanked
+ * first ("The Juice Bar", "Snack Bar at the pool", "Provo Golf Club", "the
+ * kids club"); "bar & grill" stays held. Fails closed: an over-hold only
+ * ever costs a link in an age-restricted group.
+ */
+export function nameShapeRestricted(name: string): boolean {
+  // SC-20 r2: a benign resort or restaurant name ("Grace Bay Club") stops counting first
+  return shapeRestricted(blankBenignPlaceNames(name));
+}
+
+function shapeRestricted(folded: string): boolean {
+  const t = folded
+    .replace(BENIGN_ASK_PHRASES, ' ')
+    .replace(BENIGN_BAR_CLUB, ' ')
+    .replace(NAME_BENIGN, ' ');
+  if (safety.isRestrictedContent(safety.detectContentTags(t))) return true;
+  return NAME_SHAPE_EXTRA.test(t);
+}
+
+/**
+ * SC-20 r2 (review flaw 1): "bar" next to a food word in a name: "… Bar &
+ * Grill", "… Bar and Restaurant", "… Restaurant & Bar", "… Grill & Bar", "…
+ * Conch Bar". Read on folded text ("&" is gone). Not after a drink or night
+ * word ("Sports Bar & Grill", "Rum Bar & Grill", "Tiki Bar & Grill", "Beach
+ * Bar & Grill" stay bars).
+ */
+const FOOD_BAR =
+  /\bbar (?:and )?(?:island )?(?:grill|restaurant|kitchen|bistro|eatery)\b|\b(?:restaurant|grill|kitchen|bistro|cafe|eatery) (?:and )?bar\b|\bconch bar\b/g;
+const DRINK_BAR =
+  /\b(?:sports|wine|rum|cocktail|tiki|beach|swim up|piano|karaoke|hookah|shisha|cigar|cave|lobby|pink|ice|beer|whisk(?:e)?y|gin|tequila|champagne|vodka|martini|cantina|pool) bar\b/;
+
+/**
+ * SC-20 r2: a restaurant that has a bar ("Salt Bar & Grill", "Las Brisas
+ * Restaurant & Bar", "19 Bar and Restaurant"), on no restricted list: with
+ * its bar-and-food phrase taken out, nothing else in the name reads as a bar.
+ * Marked with a restaurant-like kind, such a place keeps its text and gets
+ * no link, as before SC-20 (`placeKindOf` returns `unknown`). A bare "X
+ * Bar", "X Pub", "X Lounge" or "X Sports Bar" is not one.
+ */
+export function foodBarName(name: string): boolean {
+  const f = blankBenignPlaceNames(name);
+  FOOD_BAR.lastIndex = 0;
+  if (!FOOD_BAR.test(f) || DRINK_BAR.test(f)) return false;
+  if (namesNightlifeVenue(name)) return false;
+  return !shapeRestricted(f.replace(FOOD_BAR, ' '));
+}
+
+/** Kinds a food-bar name may carry and still keep its text (`foodBarName`). */
+const RESTAURANT_LIKE_KINDS: ReadonlySet<string> = new Set(['restaurant', 'cafe', 'bakery']);
+
+/**
+ * SC-20: a place name that is a restricted venue in an age-restricted group:
+ * a nightlife venue from the bundled inventories or the per-country lists
+ * (`namesNightlifeVenue`), or a bar-shaped name (`nameShapeRestricted`).
+ */
+export function restrictedPlaceName(name: string): boolean {
+  return namesNightlifeVenue(name) || nameShapeRestricted(name);
+}
+
+/**
+ * SC-20: the one check a family-mode ride, directions or city-rides answer
+ * (T-253, T-254, and T-274's city rides when it lands) calls on a
+ * destination or origin before naming it, quoting a fare to it or linking
+ * it: true when the place is a restricted venue by name or shape
+ * (`restrictedPlaceName`) or reads as a night out (`readsAsNightOut`). A
+ * caller that gets true says nothing about the place: the turn goes on to
+ * the model turn, whose drafts are held and answered with the family answer.
+ */
+export function familyBlockedDestination(place: string): boolean {
+  // SC-20 r2: a benign resort name ("a taxi to the ocean club") is not a bar destination
+  return restrictedPlaceName(place) || readsAsNightOut(blankBenignPlaceNames(place));
 }
 
 // ---------- place kinds in age-restricted groups (T-240, SAFETY §2.7.1 E) ----------
@@ -554,19 +658,31 @@ export function placeKindOf(place: string): {
   readonly verdict: PlaceKindVerdict;
 } {
   const parts = place.split(',').map((p) => p.trim());
+  // SC-20 (layers 1 and 2): a listed venue anywhere in the marker, or a
+  // bar-shaped name, is restricted whatever kind the model wrote
+  const name = parts[0] ?? '';
   if (parts.length < 2) {
     // no kind: only a place that reads as restricted on its own is dropped
-    return { place, verdict: readsAsNightOut(place) ? 'restricted' : 'unknown' };
+    return {
+      place,
+      verdict: readsAsNightOut(place) || restrictedPlaceName(name) ? 'restricted' : 'unknown',
+    };
   }
   const raw = parts.at(-1) ?? '';
   const kind = foldKind(raw);
   const cleaned = safety.normalizeText(raw).replace(BENIGN_BAR_CLUB, ' ');
+  // SC-20 r2: a restaurant with a bar in its name ("Salt Bar & Grill"), on no list and
+  // marked restaurant-like: its text goes, no link (as before SC-20)
+  const foodBar = RESTAURANT_LIKE_KINDS.has(kind) && foodBarName(name);
   if (
+    namesNightlifeVenue(parts.slice(0, -1).join(', ')) ||
+    (nameShapeRestricted(name) && !foodBar) ||
     RESTRICTED_KINDS.includes(kind) ||
     RESTRICTED_KIND_WORD.test(cleaned.toLowerCase()) ||
     readsAsNightOut(raw)
   )
     return { place: parts.slice(0, -1).join(', '), verdict: 'restricted' };
+  if (foodBar) return { place: parts.slice(0, -1).join(', '), verdict: 'unknown' };
   if (SAFE_KIND_SET.has(kind)) return { place: parts.slice(0, -1).join(', '), verdict: 'safe' };
   return { place, verdict: 'unknown' };
 }
@@ -583,11 +699,20 @@ export function screenPlaceKinds(text: string): {
   readonly text: string;
   readonly linkable: (place: string) => boolean;
   readonly dropped: number;
+  /**
+   * SC-20: the marker's place text as the model wrote it, kind included
+   * ("Aziza, Grace Bay, restaurant"), for a kept place: the meaning
+   * check reads it with the place's message (the kind is gone from the text).
+   */
+  readonly original: (place: string) => string | undefined;
 } {
   const safe = new Set<string>();
+  const originals = new Map<string, string>();
   const out: string[] = [];
   let dropping = false;
   let dropped = 0;
+  /** SC-20: a marker line was kept (some place is left to send). */
+  let keptPlace = false;
   for (const line of text.split('\n')) {
     const spans = markerSpans(line);
     if (spans.length === 0) {
@@ -602,20 +727,25 @@ export function screenPlaceKinds(text: string): {
       continue;
     }
     dropping = false;
+    keptPlace = true;
     let rewritten = line;
     for (let i = spans.length - 1; i >= 0; i -= 1) {
       const s = spans[i]!;
       const v = read[i];
       if (v === undefined) continue;
       if (v.verdict === 'safe') safe.add(fold(sanitizePlaceText(v.place)));
+      if (s.place !== undefined) originals.set(fold(sanitizePlaceText(v.place)), s.place.trim());
       rewritten = `${rewritten.slice(0, s.start)}[map: ${v.place.replace(/[[\]]/g, ' ')}]${rewritten.slice(s.end)}`;
     }
     out.push(rewritten);
   }
   return {
-    text: out.join('\n'),
+    // SC-20: every place was dropped: the opener and any other words were about them ("two good
+    // ones for you and Dad tonight:"), so nothing of the reply is left (the caller's fallback goes)
+    text: dropped > 0 && !keptPlace ? '' : out.join('\n'),
     linkable: (place) => safe.has(fold(sanitizePlaceText(place))),
     dropped,
+    original: (place) => originals.get(fold(sanitizePlaceText(place))),
   };
 }
 
@@ -645,7 +775,8 @@ export function askBlocksLinks(ask: string): boolean {
   const t = ask.replace(BENIGN_ASK_PHRASES, ' ');
   if (askIsNightOut(t) || readsAsNightOut(t)) return true;
   const u = t.replace(DAYTIME_PHRASES, ' ').replace(BENIGN_BAR_CLUB, ' ');
-  return NIGHT_ASK.test(u) || ASK_ONLY_DRINK.test(u);
+  // SC-20: a name the ask gives that is bar-shaped by the extra name words ("the tiki hut")
+  return NIGHT_ASK.test(u) || ASK_ONLY_DRINK.test(u) || NAME_SHAPE_EXTRA.test(u);
 }
 
 /**
@@ -765,12 +896,30 @@ export function placeLink(
  * marker or nothing is left to send (the caller then sends it as plain text).
  */
 export function placeMessages(text: string, opts: PlaceMessageOptions): string[] | undefined {
+  return placeMessagesWithPlaces(text, opts)?.map((m) => m.text);
+}
+
+/** One place message and the marker place it is about (none for a fixed line). */
+export interface PlaceMessage {
+  readonly text: string;
+  /** The marker's place text (kind already taken out by `screenPlaceKinds`). */
+  readonly place?: string;
+}
+
+/**
+ * `placeMessages`, with each message's place kept beside it (SC-20: the
+ * meaning check reads a message with the name and kind of its place).
+ */
+export function placeMessagesWithPlaces(
+  text: string,
+  opts: PlaceMessageOptions,
+): PlaceMessage[] | undefined {
   const all = parsePlaceAnswer(text);
   if (all === undefined) return undefined;
   const kept =
     opts.skipPlace === undefined ? all.blocks : all.blocks.filter((b) => !opts.skipPlace!(b.place));
   // r2 flaw 5: every place was one to leave out; none of them is named
-  if (kept.length === 0) return [ALL_PLACES_DONE_TEXT];
+  if (kept.length === 0) return [{ text: ALL_PLACES_DONE_TEXT }];
   const parsed: PlaceAnswer = { intro: all.intro, blocks: kept };
   // Age-restricted group (r2 flaw 1): any night-out reading anywhere in the
   // reply (an opener like "three rooftop bars for tonight:", a later place)
@@ -804,6 +953,8 @@ export function placeMessages(text: string, opts: PlaceMessageOptions): string[]
     );
   const restore = placeNameRestore(opts.ageRestricted);
   const out: string[] = [];
+  /** SC-20: `out[i]`'s place. */
+  const outPlace: string[] = [];
   /** r2 flaw 4: keyed on the folded place, so "Manteigaria" and "MANTEIGARIA" link once. */
   const usedPlaces = new Set<string>();
   // the model already said it (in its own words): no second note
@@ -849,9 +1000,14 @@ export function placeMessages(text: string, opts: PlaceMessageOptions): string[]
     }
     if (link !== undefined) usedPlaces.add(placeKey);
     const msg = parts.join('\n');
-    if (!out.includes(msg)) out.push(msg);
+    if (!out.includes(msg)) {
+      out.push(msg);
+      outPlace.push(b.place);
+    }
   });
-  const final = out.map((m) => scrubMarkerRemnants(m, restore)).filter((m) => m.length > 0);
+  const final = out
+    .map((m, i) => ({ text: scrubMarkerRemnants(m, restore), place: outPlace[i]! }))
+    .filter((m) => m.text.length > 0);
   return final.length > 0 ? final : undefined;
 }
 
