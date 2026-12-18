@@ -201,7 +201,7 @@ describe('the morning line on the server', () => {
     const on = await firstMorning({ TRAV_HOLIDAYS: 'static' });
     expect(on.mornings).toHaveLength(1);
     expect(on.mornings[0]!.split('\n').at(-1)).toBe(
-      "heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. book or stock up today",
+      "heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. stock up or book today",
     );
     expect(on.server.health().holidays).toBe('static');
     expect(on.server.holidays).toBe('static');

@@ -2,7 +2,7 @@
  * T-262: the words. Every line here is built by code from a vetted holiday
  * name and fixed text (docs/VOICE.md §4.7 "Public holidays"):
  *
- * - eve:  "heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. book or stock up today"
+ * - eve:  "heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. stock up or book today"
  * - day:  "today's Boxing Day, a public holiday here, so check hours before you head out"
  * - both: "heads up: today's Christmas Day, tomorrow's Boxing Day, both public holidays here. check hours and stock up today"
  *
@@ -201,8 +201,8 @@ export function morningHolidayLine(opts: {
   if (tomorrow !== undefined) {
     const b = named('tomorrow', tomorrow);
     return b !== undefined
-      ? `heads up: ${b}, a public holiday here, so lots of places close. book or stock up today`
-      : "heads up: tomorrow's a public holiday here, so lots of places close. book or stock up today";
+      ? `heads up: ${b}, a public holiday here, so lots of places close. stock up or book today`
+      : "heads up: tomorrow's a public holiday here, so lots of places close. stock up or book today";
   }
   if (today !== undefined) {
     const a = named('today', today);
@@ -234,7 +234,7 @@ export function holidayAskReply(opts: {
         : `yes, ${when}'s a public holiday here`;
     const tail =
       when === 'tomorrow'
-        ? 'lots of places close, so book or stock up today'
+        ? 'lots of places close, so stock up or book today'
         : 'lots of places close, so check hours before you head out';
     return `${head}. ${tail}${via}`;
   }

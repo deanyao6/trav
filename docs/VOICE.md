@@ -489,6 +489,16 @@ Card: `recap` with `photos[]` (may be empty). Notes: one ☀️, that's the emoj
 > lunch · a long, slow lunch somewhere local
 > evening · sunset somewhere with a view, then dinner
 
+**Public holidays (T-262; servers with `TRAV_HOLIDAYS` on):** when today or tomorrow (the morning's trip-local day) is a nationwide public holiday in the trip's country, one line at the end of the morning message, after the ideas. Said once per holiday per kind (the eve, the day) per group. Generic: "lots of places close", "check hours"; never that a specific place is closed, nothing about drinks or nights out. The name is said only when it reads as a holiday name; otherwise "a public holiday". The line wins over the weather clause and over a third idea when the message is full; it never breaks the limits (if it can't fit, it isn't said).
+
+> **trav:**
+> morning, day 2 ☀️ ideas for today:
+> morning · a slow breakfast, then wander
+> lunch · lunch at a market, pick and share
+> heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. stock up or book today
+
+The day itself: `today's Boxing Day, a public holiday here, so check hours before you head out`. Both at once: `heads up: today's Christmas Day, tomorrow's Boxing Day, both public holidays here. check hours and stock up today`. Asked "@trav is tomorrow a public holiday?": `yes, tomorrow's Christmas Day, a public holiday here. lots of places close, so stock up or book today` (a "no" only from the live provider's full list, with a `via Nager.Date` line).
+
 ### 4.8 End-of-trip Wrapped
 
 **Trigger:** the day after the last departure, or "@trav wrapped". Shareable card. Final settle attached.

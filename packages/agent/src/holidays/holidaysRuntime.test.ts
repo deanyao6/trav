@@ -176,7 +176,7 @@ function build(o: Opts) {
 
 const lastLine = (t: string): string => t.split('\n').at(-1) ?? '';
 const EVE_XMAS =
-  "heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. book or stock up today";
+  "heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. stock up or book today";
 const BOTH_XMAS =
   "heads up: today's Christmas Day, tomorrow's Boxing Day, both public holidays here. check hours and stock up today";
 const DAY_BOXING = "today's Boxing Day, a public holiday here, so check hours before you head out";
@@ -273,13 +273,13 @@ describe('the morning line: Portugal, December 2026', () => {
       seen[date] = lastLine(await w.morning(date));
     }
     expect(seen['2026-11-30']).toBe(
-      "heads up: tomorrow's Restoration of Independence, a public holiday here, so lots of places close. book or stock up today",
+      "heads up: tomorrow's Restoration of Independence, a public holiday here, so lots of places close. stock up or book today",
     );
     expect(seen['2026-12-01']).toBe(
       "today's Restoration of Independence, a public holiday here, so check hours before you head out",
     );
     expect(seen['2026-12-07']).toBe(
-      "heads up: tomorrow's Immaculate Conception, a public holiday here, so lots of places close. book or stock up today",
+      "heads up: tomorrow's Immaculate Conception, a public holiday here, so lots of places close. stock up or book today",
     );
     expect(seen['2026-12-08']).toBe(
       "today's Immaculate Conception, a public holiday here, so check hours before you head out",
@@ -374,7 +374,7 @@ describe('the ask: "is tomorrow a public holiday?"', () => {
     );
     expect(r.turn.note).toBe('holiday:yes');
     expect(r.texts).toEqual([
-      "yes, tomorrow's Christmas Day, a public holiday here. lots of places close, so book or stock up today",
+      "yes, tomorrow's Christmas Day, a public holiday here. lots of places close, so stock up or book today",
     ]);
     const t = await w.say('h_dad', '@trav is it a bank holiday today', '2026-12-26T17:00:00+00:00');
     expect(t.texts).toEqual([
