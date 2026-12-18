@@ -124,6 +124,11 @@ Run `architect`. It writes `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, and type
 3. If `CHANGES_REQUESTED`, send the list back to `builder`. **Cap: 3 builder↔reviewer rounds per task.** If round 3 still isn't approved, keep the best passing version and log the open issues in `tasks/done/T-xxx.md` and `docs/QUESTIONS.md`. Move on.
 4. On `APPROVE`: commit (`T-xxx: <title>`), write `tasks/done/T-xxx.md`, and update `docs/PROGRESS.md`.
 
+**Two review tiers (Dean, 2026-12-18, to speed the loop up):**
+- **Full tier:** any task that can affect minors or family mode, money (ledger, bookings, approval policy, spend guard), or privacy. The loop above applies unchanged.
+- **Light tier:** everything else (wording, fare tables, doctor output, docs, read-only lookups that go through an existing screened path). One reviewer round; the builder and reviewer run only the tests for what changed plus typecheck and lint. One fix pass if the reviewer finds flaws, then it goes to the batch. If unsure which tier a task is, it is full tier.
+- **Batch merge and holistic check:** approved branches are stacked into one integration branch. The full suite, demo and offline eval run once there, with one review of the combined result, before it merges to main. After a big change lands (a batch merge, or a feature that touches the agent loop broadly), run the holistic check: `qa-tester` on the journeys and `safety-reviewer` over the diff.
+
 Independent tasks can run builder loops in parallel **only if they touch disjoint packages**. Use git worktrees if available; otherwise run them sequentially.
 
 ### Phase 3: Data and evals (start once core types and the agent loop exist, around after the first 4–6 P0 tasks)
