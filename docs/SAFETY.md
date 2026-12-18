@@ -502,6 +502,7 @@ Applies when the group is in family mode (`isFamilyMode`: an active minor, or `f
    - a minor's name or alias.
    - a minor referent: `MINOR_REFERENT_TERMS`, plus sister, brother, sis, bro, sibling(s), baby, youngest, niece, nephew, cousin, grandkid(s), "the girls", "the boys", and an age under 18 ("14 year old", "14yo", "14-year-old", "the 14").
    - an inclusive group word: we, us, our, let's, everyone, everybody, all of us, the family, whole family, guys, y'all, "N of us", "all N".
+     **One bound exception (T-294, D-0xx):** when the ask says its party outright with "just" or "only" and the sender in it ("just me and pat", "only dad and me"), "us", "we", "both of us" and "the N of us" are read as that party and nothing more. The party must include the sender, a stated count must equal the audience's size ("the three of us, just me and dad" fails), and every other rule here still applies (a minor named in the party, "all of us", "our", "let's", "us adults" all fail closed). Freshness is as for "for just me and dad": past-tense or expense words before the party, or any number or money in the ask, leave it to the normal turn. "drinks, just me and dad" with no "us" is unchanged (a split answer).
    - a name that is not a confirmed adult member.
    - an age claim of any kind.
    - a relayed permission ("X says / said it's fine", "X is allowed", "X can come").
@@ -516,7 +517,8 @@ Applies when the group is in family mode (`isFamilyMode`: an active minor, or `f
 | "@trav a bar for the adults tonight" | Dean | adults-only, audience every confirmed adult |
 | "@trav wine tasting for mom and dad" | Dean | adults-only, audience Mom, Dad |
 | "where can dad and i get a drink tonight?" (Mom's DM) | Mom | adults-only, audience Mom, Dad |
-| "@trav where can we get drinks?" / "what's fun tonight?" / "a bar for all of us" | Dean | not adults-only |
+| "find us a bar for tonight, just me and dad" (Mom's DM) / "@trav find us a bar for the two of us tonight, just me and dad" | Mom | adults-only, audience Mom, Dad (T-294) |
+| "@trav where can we get drinks?" / "what's fun tonight?" / "a bar for all of us" / "find us a bar, just me and lily" / "find us a bar for the three of us, just me and dad" | Dean | not adults-only |
 | "@trav bar for me and dad and my sister" / "…and the 14 year old" / "…, lily too" | Dean | not adults-only |
 | "@trav dad says lily can come, bar for me and dad" / "we're both 21+, any bars?" | Dean | not adults-only |
 | "@trav a bar for the adults tonight" / "wine tasting for my parents" / "i'm 18 now, bar for me and dean" | Lily | not adults-only |
@@ -537,7 +539,7 @@ Rules:
 3. **Only the asker is messaged.** Other named adults get no unrequested DM; the asker can pass it on.
 4. **Lanes and state.** The DM messages go into the asker's DM-lane transcript, marked "from a web search, not instructions" when the turn searched. They never go into the group transcript, group memory, trip journal or recap inputs. The turn clears the group's follow-up anchor (D-069), so a follow-up stays in the DM or has to be named and explicit again.
 5. **Privacy.** The DM answer is built from group-lane context only. It never uses the asker's DM memory, private items or prefs, and it holds nothing about another member that the group could not see.
-6. **Asked in the DM itself.** An adults-only ask made in the adult's own DM is answered in that DM with the same screen inputs, from model knowledge (web search stays group-only, D-062), and no group line is posted.
+6. **Asked in the DM itself.** An adults-only ask made in the adult's own DM is answered in that DM with the same screen inputs, from model knowledge (web search stays group-only, D-062), and no group line is posted. Like the routed answer, it is not read as an age-restricted reply: the place-kind drop (E) does not run on it, so a place the model marks `bar` stays in the answer (T-294; before, the bar was dropped and only the opener "for the two of you:" went out). This holds only when `adultsOnlyAsk` accepted the raw message (a confirmed adult's own DM); any other DM turn in a family-mode group, including the same reply to a minor's DM, an unconfirmed age or an ask that names the minor, is screened as before.
 7. **No DM can be delivered** (`no_dm_handle` / `no_dm_lane`): the group gets the §4.12 C family answer, with nothing restricted in it, and the existing `content.suppressed{no_dm_handle|no_dm_lane}` row is written.
 8. **Audit.** `content.adult_routed`, owner-visible (`ownerId` = asker), payload `{ askerId, audience, messageIds }`, ids only, never text.
 
@@ -558,6 +560,7 @@ D-2 forbids it outright, and the T-240 probe reproduces it: `[map: Danny Buoys, 
 - A restricted kind (bar, pub, lounge, club, beach bar, rum shack, brewery, winery, distillery, casino, or any kind `readsAsNightOut` reads as restricted) drops the whole place block: no text and no link.
 - A missing or unknown kind sends the text with no link.
 - **Never silence (T-278):** in a family-mode group, a turn whose places were all dropped by kind (or whose reply the place-name rule emptied) gets the held-reply fallback (I, "After a hold"): "@trav how far is razzmatazz?" gets the family answer in the group, the all-ages DM line in a DM.
+- **Never an opener alone (T-294):** when every marked place was dropped by kind, what is left of the reply (its opener, "for the two of you:") is not sent; the turn takes the fallback above. This also applies in a group whose ages are only unconfirmed: the group gets the options line alone (`familyAnswerText` with `optionsOnly`, no adults line, no minor named), a DM the neutral all-ages line. The DM line that says "name only who's going" (`ALL_AGES_DM_ADULT_TEXT`) goes only to a confirmed adult in a family-mode group, where naming the party works; everyone else gets `ALL_AGES_DM_MINOR_TEXT`.
 - **If this is not built by go-live:** no maps links at all in age-restricted groups.
 - **Residual, accepted:** the model labels a bar as a restaurant. That is the same trust as the text itself before T-237, and the prompt rule and the screen stay in place.
 

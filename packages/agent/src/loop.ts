@@ -264,6 +264,7 @@ import {
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
+  markerPlaces, // T-294
   namesNightlifeVenue,
   placeMessages,
   placeNameRestore,
@@ -1990,14 +1991,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             draftIds.has(String(e.payload['messageDraftId'])),
         );
     if (!wasHeld) return [];
-    if (r.lane !== 'dm' && !safety.isFamilyMode(r.group, r.members, r.now)) return [];
+    const family = safety.isFamilyMode(r.group, r.members, r.now);
+    // T-294: a forced fallback (places dropped by kind) also answers in a group whose ages are unconfirmed
+    if (r.lane !== 'dm' && !family && !force) return [];
     if (held.kind === 'journal') return send(r, [message(r, TRIP_LOG_HELD_TEXT)]);
     if (held.kind === 'tastes') return send(r, [message(r, TASTES_HELD_TEXT)]);
     if (r.lane === 'dm')
       return send(r, [
         message(
           r,
-          isConfirmedAdultForAsk(me, r.now) ? ALL_AGES_DM_ADULT_TEXT : ALL_AGES_DM_MINOR_TEXT,
+          // T-294: "name only who's going" only where that works (family mode, D-070)
+          family && isConfirmedAdultForAsk(me, r.now)
+            ? ALL_AGES_DM_ADULT_TEXT
+            : ALL_AGES_DM_MINOR_TEXT,
         ),
       ]);
     return send(r, [
@@ -2012,7 +2018,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             now: r.now,
             me,
           },
-          nightlifeOrDrinkAsk(held.text) ? {} : { optionsOnly: true },
+          // T-294: no minor, no adults line (an unconfirmed group's forced fallback)
+          family && nightlifeOrDrinkAsk(held.text) ? {} : { optionsOnly: true },
         ),
       ),
     ]);
@@ -2932,7 +2939,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const routed = adults !== undefined && r.lane === 'group';
     /** Family mode or an age not confirmed (D-067 r2); never for an adult's own DM answer. */
     const ageRestricted =
-      !routed &&
+      adults === undefined && // T-294: routed, or asked in the adult's own DM (§2.7.1 C6)
       (safety.isFamilyMode(r.group, r.members, r.now) ||
         safety.groupAgeUnconfirmed(r.group, r.members, r.now));
     const key = laneKey(r.group.groupId, r.lane, me.memberId);
@@ -3609,6 +3616,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // T-240 (§2.7.1 E): a place marked with a restricted kind never goes out
       const screened = ageRestricted ? screenPlaceKinds(given) : undefined;
       if ((screened?.dropped ?? 0) > 0) placesDropped = true;
+      // T-294: every place dropped by kind leaves only the opener ("for the two of you:"),
+      // which never goes out alone; the held-reply fallback answers instead
+      if (
+        screened !== undefined &&
+        screened.dropped > 0 &&
+        !screened.text.split('\n').some((l) => markerPlaces(l).length > 0)
+      )
+        return '';
       const reply = screened?.text ?? given;
       if (alreadyDone.length === 0) {
         const out = stripPlaceMarkers(reply, ageRule);
@@ -3835,7 +3850,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-278 #4: a family-mode turn whose places were all dropped by kind (or
     // whose reply the age rule emptied) is never silence either: "@trav how
     // far is razzmatazz?" gets the family answer, not nothing.
-    const droppedWhole = placesDropped && familyGroup;
+    const droppedWhole = placesDropped && (familyGroup || ageRestricted); // T-294: ages unconfirmed too
     if (!routed && sent.length === 0 && (drafts.length > 0 || droppedWhole))
       sent.push(
         ...(await heldFallback(r, me, drafts, before, { kind: 'ask', text }, droppedWhole)),

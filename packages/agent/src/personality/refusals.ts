@@ -366,6 +366,45 @@ const MINOR_AGE =
 const INCLUSIVE =
   /\b(?:we|we're|we'll|we've|we'd|us|our|ours|let's|lets|everyone|everybody|all of us|the family|whole family|guys|y'?all|ya'?ll)\b|\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten) of us\b|\ball (?:\d+|two|three|four|five|six|seven|eight|nine|ten)\b/u;
 
+/**
+ * T-294 (D-0xx, §2.7.1 B6): "find us a bar for tonight, just me and pat" or
+ * "a bar for the two of us, only dad and me". A closed party said outright
+ * with "just / only", the sender in it ("just me and X", "just X and me"),
+ * fixes who "us" / "we" are. Only then are "us", "we", "both of us" and "the
+ * N of us" read as that party (blanked here; the count is kept and checked
+ * against the audience). Every other inclusive word still fails closed.
+ */
+const JUST_ME_AND =
+  /\b(?:just|only)\s+(?:(?:me|i|myself)\s+(?:and|&)\s+\S|(?:my\s+)?\p{L}+\s+(?:and|&)\s+(?:me|i|myself)\b)/u;
+const BOUND_US =
+  /\b(?:(?:the\s+)?(\d+|two|three|four|five|six|seven|eight|nine|ten)\s+of\s+us|(both)\s+of\s+us|us|we)\b/gu;
+const COUNT_OF: Readonly<Record<string, number>> = {
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  both: 2,
+};
+
+/** The ask with its bound "us" words blanked, and the count it states; undefined: no bound party. */
+function boundUs(rest: string): { readonly text: string; readonly count?: number } | undefined {
+  if (!JUST_ME_AND.test(rest)) return undefined;
+  const counts = new Set<number>();
+  const text = rest.replace(BOUND_US, (_m, n?: string, both?: string) => {
+    const word = n ?? both;
+    if (word !== undefined) counts.add(COUNT_OF[word] ?? Number(word));
+    return ' ';
+  });
+  if (counts.size > 1) return { text, count: -1 };
+  const [count] = [...counts];
+  return count === undefined ? { text } : { text, count };
+}
+
 /** B6: an age claim of any kind ("we're both 21+", "i'm 18 now", "she turned 18", "18+"). */
 const AGE_CLAIM =
   /\d\s*\+|\+\s*\d|\b(?:over|under|above)\s+\d{1,2}\b|\b\d{1,2}\s*(?:and|&)\s*(?:over|up|older)\b|\b\d{1,2}\s*-?\s*(?:years?|yrs?|y\/?o)\b|\b(?:i'?m|im|i am|we'?re|we are|she'?s|he'?s|they'?re|turned|turning|turns|is|are|both|aged?)\s+\d{1,2}\b|\b(?:of age|legal age|drinking age|legal|old enough|adult now|grown up now)\b/u;
@@ -783,6 +822,27 @@ function gateTextOf(raw: string): string {
 }
 
 /**
+ * T-294: the search gate reads "just me and dad" as an answer to Trav's split
+ * question and "the two of us" as a roll-call answer. In a fresh suggestion
+ * ask whose party is bound (`boundUs`), the gate reads the ask without the
+ * "just / only" and the bound "us" words; the same freshness rules as
+ * `gateTextOf` apply (nothing past-tense or expense-like before the party, no
+ * number or money anywhere), otherwise the full text.
+ */
+function boundGateText(raw: string): string {
+  const lower = raw.toLowerCase();
+  const m = JUST_ME_AND.exec(lower);
+  // only an ask that says "us": a bare "drinks, just me and dad" stays a split answer
+  if (m === null || lower.match(BOUND_US) === null) return raw;
+  const before = commandText(lower.slice(0, m.index));
+  if (NOT_FRESH_BEFORE_FOR.test(before) || ANY_NUMBER_OR_MONEY.test(raw)) return raw;
+  return `${lower.slice(0, m.index)}${lower.slice(m.index).replace(/^(?:just|only)\s+/u, '')}`.replace(
+    BOUND_US,
+    ' ',
+  );
+}
+
+/**
  * SAFETY §2.7.1 A-B (D-070): who an adults-only ask in a family-mode group is
  * for, or undefined. Pure, rules only, on the raw inbound message before any
  * model runs; it is the only thing that sets `explicitAdultRequest`, and its
@@ -847,7 +907,7 @@ export function adultsOnlyAsk(
   // "a bar for just me and dad": the gate reads a bare "just me and X" as an
   // answer to Trav's own split question. In a fresh suggestion ask it only
   // narrows the party (`gateTextOf`); the audience rules read the full text.
-  const gateText = gateTextOf(raw);
+  const gateText = boundGateText(gateTextOf(raw)); // T-294
   if (
     opts.suggestionOnly !== false &&
     (deniedForSearch(gateText) || parseSettingsCommand(raw) !== undefined)
@@ -867,10 +927,13 @@ export function adultsOnlyAsk(
   )
     return undefined;
   if (MINOR_AGE.test(rest) || AGE_CLAIM.test(rest)) return undefined;
-  if (INCLUSIVE.test(rest) || RELAYED_PERMISSION.test(rest)) return undefined;
+  // T-294: "us" / "the two of us" bound by "just me and X" are that party, nothing more
+  const bound = boundUs(rest);
+  const said = bound?.text ?? rest;
+  if (INCLUSIVE.test(said) || RELAYED_PERMISSION.test(rest)) return undefined;
   if (
     !onlyAdultsNamed(
-      rest,
+      said,
       adults,
       event.city ?? '',
       areaWordsOf(event.areas ?? [], event.venues ?? [], members),
@@ -892,6 +955,13 @@ export function adultsOnlyAsk(
   }
   const audience = [...new Set(ids)];
   if (audience.length === 0 || safety.audienceIncludesMinor(audience, members, now))
+    return undefined;
+  // T-294: a bound "us" includes the sender, and a stated count is the party's size
+  if (
+    bound !== undefined &&
+    (!audience.includes(me.memberId) ||
+      (bound.count !== undefined && bound.count !== audience.length))
+  )
     return undefined;
   return { audience };
 }
