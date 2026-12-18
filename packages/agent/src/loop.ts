@@ -234,7 +234,14 @@ import { composeMorningAfter, nextMorningAfterJob, RECAP_STALE_MS } from './reca
 import * as ideasMod from './recaps/morningIdeas.js';
 import { parseMorningCommand, runMorningCommand } from './recaps/morningCommand.js';
 import { dropRecapPhoto, parseDropPhoto, type DropPhotoRequest } from './recaps/dropPhoto.js';
-import { DM_CHAT_PROMPT, GROUP_CHAT_PROMPT, type PromptTemplate } from './prompts/index.js';
+import {
+  DM_CHAT_PROMPT,
+  GROUP_CHAT_PROMPT,
+  withPlaceLinksPrompt,
+  type PromptTemplate,
+} from './prompts/index.js';
+// T-237 (D-067): one message per place, each ending in a code-built maps link.
+import { placeMessages, stripPlaceMarkers } from './places/maps.js';
 import {
   detectMention,
   detectMentionRules,
@@ -356,11 +363,13 @@ import type { GroupLine, TravelFact } from './tiers/signals.js';
 // T-233 (D-062): live web search on suggestion and current-info asks.
 import {
   afterWebSearch,
+  COULDNT_CHECK_LIVE_TEXT,
   finishWebSearchReply,
   isWebSearchTurnError,
   markWebSearchTurnError,
   readOnlyToolSpecs,
   recordWebSearches,
+  replyWithholdPattern,
   suggestionModelOptions,
   webSearchAskKind,
   webSearchHeldBack,
@@ -954,6 +963,11 @@ function dedupeKey(event: InboundEvent): string {
     case 'member_left':
       return `${event.conversationId}:${event.type}:${event.participant.handle}:${event.receivedAt}`;
   }
+}
+
+/** T-237: a finished web-search reply that came from memory (the search failed or found nothing). */
+function webDegraded(done: AfterWebSearch | undefined): boolean {
+  return done?.degraded === true;
 }
 
 function stripMarkdown(text: string): string {
@@ -2310,6 +2324,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // read-only client tools (checked again before each tool runs below and
     // in the live client). Otherwise `ask` is exactly the call it always was.
     const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
+    // T-237 r2: "is dad any good at fado" is about a member, never a place review
+    const memberNames = r.members.map((m) => m.displayName);
     const webCtx = {
       config: webCfg,
       modelMode: model.mode,
@@ -2324,7 +2340,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       r.lane === 'group' &&
       reason !== 'reply_window' &&
       bookingReader === undefined &&
-      webSearchAskKind(text) !== undefined &&
+      webSearchAskKind(text, memberNames) !== undefined &&
       suggestionModelOptions(webCtx) !== undefined;
     // r3: search is on, but this message also logs or changes something, so
     // the normal turn runs with its write tools and says to ask on its own.
@@ -2335,7 +2351,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       r.lane === 'group' &&
       reason !== 'reply_window' &&
       bookingReader === undefined &&
-      webSearchHeldBack(text);
+      webSearchHeldBack(text, memberNames);
+    // T-237 (D-067): an ask for places or current info in the group, search
+    // or not: the model marks each place it names and code sends one message
+    // per place, each ending in a maps link it builds. A message that logs,
+    // pays or changes anything never gets here (`webSearchAskKind`).
+    const placeTurn =
+      r.lane === 'group' &&
+      reason !== 'reply_window' &&
+      bookingReader === undefined &&
+      webSearchAskKind(text, memberNames) !== undefined;
+    if (placeTurn) system = withPlaceLinksPrompt(system, webTurn);
+    /** The model's own reply text, before any finishing (the place split reads its markers). */
+    let rawReply = '';
     let webUsed = 0;
     let webDone: AfterWebSearch | undefined;
     let webFailed = false;
@@ -2435,6 +2463,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       sources.push(res.source);
       if (res.toolCalls.length === 0) {
         modelText = res.text;
+        rawReply = res.text;
         // T-233: this response's own finished reply (`webAfter` just ran on it).
         if (res.webSearch !== undefined && webDone !== undefined) {
           modelText = webDone.text;
@@ -2531,6 +2560,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           });
         sources.push(res.source);
         modelText = res.toolCalls.length === 0 ? res.text : '';
+        rawReply = modelText;
         webFailed = true;
         webFinished = false;
         deps.onWebSearchEvent?.({
@@ -2586,19 +2616,55 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       return { ...out, toolCalls, modelSources: sources, note: `tool:${out.note}` };
     }
 
+    // T-237 (D-067): a marked place answer is one message per place, each
+    // ending in its maps link. Only on a place turn whose tools only read,
+    // and never for a search reply the web screen withheld (that one goes
+    // out as the withheld line, below). Each place's text is cleaned of
+    // every model- or page-written link before code adds its own.
+    const placeTexts =
+      terminal === undefined &&
+      placeTurn &&
+      toolCalls.every((n) => WEB_SEARCH_READ_ONLY_TOOLS.has(n)) &&
+      !(webTurn && replyWithholdPattern(rawReply) !== undefined)
+        ? placeMessages(stripMarkdown(rawReply), {
+            ...(r.trip !== null ? { city: r.trip.city } : {}),
+            maxLines: REPLY_MAX_LINES,
+            maxChars: REPLY_MAX_CHARS,
+            members: r.members,
+            ageRestricted:
+              safety.isFamilyMode(r.group, r.members, r.now) ||
+              safety.groupAgeUnconfirmed(r.group, r.members),
+            privateLeak: (t) => laneText.leaks(r.group.groupId, t, 'strict').length > 0,
+            ask: text,
+            ...(webTurn && (webFailed || (webFinished && webDegraded(webDone)))
+              ? { note: COULDNT_CHECK_LIVE_TEXT }
+              : {}),
+          })
+        : undefined;
+
     const drafts: Outbound[] = [];
     let note = 'model:text';
     if (terminal !== undefined) {
       note = `tool:${terminal.name}:${String((terminal.value as Record<string, unknown>)['kind'])}`;
       drafts.push(...(await renderTerminal(r, terminal.value, me, event.messageId, before)));
+    } else if (placeTexts !== undefined) {
+      note = 'model:places';
+      for (const t of placeTexts) {
+        const draft = message(r, t);
+        // T-213: each is model-written, held to the strict private-wording check.
+        modelReplyIds.add(draft.id);
+        if (webTurn) webReplyIds.add(draft.id);
+        drafts.push(draft);
+      }
     } else {
       // T-227 r2 #5: the offline not-sure line asks for "the thing you want
       // booked"; with bookings off it never mentions booking.
+      // T-237: a marker the place split did not take is never shown.
       let text = clampReply(
         stripMarkdown(
           !bookingsOn && modelText.trim() === OFFLINE_NOT_SURE_TEXT
             ? OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT
-            : modelText,
+            : stripPlaceMarkers(modelText),
         ),
       );
       const lastTool = results.at(-1);
@@ -2693,7 +2759,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // answer still goes out after it, so a change never happens unsaid.
     if (settingsOutcome !== undefined) drafts.push(...settingsOutcome.drafts);
 
-    const sent = await send(r, drafts);
+    // T-237 (VOICE §3.7): the place messages are the one other sanctioned
+    // multi-message turn. Each goes through the whole send path on its own,
+    // in order (screen, private-wording guard, voice lint, pacing, audit).
+    const sent: Outbound[] = [];
+    if (placeTexts !== undefined && terminal === undefined) {
+      for (const d of drafts) sent.push(...(await send(r, [d])));
+    } else {
+      sent.push(...(await send(r, drafts)));
+    }
     settingsOutcome?.afterSend?.(sent);
     if (terminal !== undefined) noteRosterCheck(r, me, terminal, sent);
     return {

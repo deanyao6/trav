@@ -123,12 +123,24 @@ Trav **sends** tapbacks instead of messages when a message would add nothing: �
 - **Group thread:** bookings, shared expenses, balances, recaps, anything about group money.
 - **Private DM (Trav ↔ one member):** that person's QR ticket, their card transactions, their email receipts, "looks shared?" prompts, their personal budget, anything they asked Trav privately.
 - When a private confirmation turns into a shared expense, the group gets **one ledger notice line** (§4.13: who, what, how much, the split, nothing else) right after the owner's 👍, and it shows up in the next recap or settle-up. Never before the owner's 👍, and never with anything from the card or email itself (no time, route, statement text, card digits). (T-165 replaced the earlier "recap only" rule: the group should see every expense land, whatever its source.)
-- A booking turn can produce one group message plus N private DMs (tickets). That's the only sanctioned multi-message turn.
+- A booking turn can produce one group message plus N private DMs (tickets). The only other sanctioned multi-message turn is a place answer (§3.8, T-237): when Trav names specific places in the group thread, each place is its own message, at most 3, in order.
 
 ### 3.8 Links and images
 - Max one link per message, bare URL, on its own last line (both platforms auto-preview it). Never "click here".
+- Place answers (T-237, D-067): when Trav names specific places to go in the group thread (an ideas ask, a "what are people saying" ask, with or without live search), each place is its own message, at most 3, and ends with a Google Maps link for that place, bare on its own last line, so the preview card is tappable. An opener line rides with the first place; a "couldn't check live" note rides with the last, above its link. Each message keeps the §3.1 limits with the link counted. The link is built by code from the place's name and street or neighbourhood plus the trip's city (`https://www.google.com/maps/search/<place>`, no query string), never written by the model or taken from a page; any other link in a place message is cut. A link is a way to find the place, not a booking or an availability claim. No link for a place that names a member or anything from a private thread. In a group with anyone under 18 or not confirmed 18+, a reply or ask that reads as a night out (bars, clubs, drinks, late hours) is never split and carries no links: it goes out as one message and the usual screen decides. A 4th place onward rides with the 3rd message, with no link of its own.
 - Receipts and QR codes are **images** in text-only channels, **cards** in the simulator. The text above the image stands alone if the image fails to load.
 - Photos pulled from the shared album (opt-in only) attach to recaps as images, max 3 per recap, 6 in Wrapped.
+
+**Example (place answer, T-237):** two messages, in order.
+
+> **trav:**
+> two worth the walk from alfama:
+> manteigaria in chiado: reviewers call the custard the best in town, the line moves fast (per time out)
+> https://www.google.com/maps/search/Manteigaria,+Rua+do+Loreto,+Lisbon
+
+> **trav:**
+> santo antónio in alfama: people say it's less touristy and the nata comes out warm
+> https://www.google.com/maps/search/Pastelaria+Santo+Ant%C3%B3nio,+Alfama,+Lisbon
 
 ### 3.9 Time
 - `9:30pm`, `12am`, lowercase, local trip time. "tonight", "tomorrow", "last night" when within 48 hours; otherwise `sat mar 14`.

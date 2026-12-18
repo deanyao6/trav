@@ -11,6 +11,9 @@ Merged 2026-10-22 ~03:45 from the research sprint. Proposal IDs in brackets (M =
 
 ## Prioritized
 
+- [x] T-237 | P0 | `[agent]` Place answers people can act on (Dean, live dogfood 2026-12-18): (a) review and "what people say" asks get a search turn (rules + prompt line, already in the tree, needs review); (b) when Trav names specific places, each place gets a Google Maps link built by code, never by the model or a web page: one message per place (at most 3), the link bare on its own last line as `https://www.google.com/maps/search/<name+area+city>` (no query string), so iMessage shows a tappable preview; VOICE §3.8 updated | source: Dean | acceptance: the two live review asks in websearch.test.ts search; a 2-place answer goes out as 2 messages each ending in its maps link; the place text in a link is sanitised (letters, digits, spaces, commas, apostrophes, hyphens; capped) and a model- or page-written URL is still cleaned as before; no maps link for a place in a group with a minor when the place is nightlife; state-change turns unchanged; works with TRAV_OFFLINE=1; `pnpm check` green
+- [ ] T-247 | P1 | `[agent]` T-237 r2 review minors: (1) the no-split fallback keeps text written after a malformed `[map:` marker on its line (cut through the marker's closing bracket, not the line end); (2) when a mid-sentence marker forces no split, the marker is replaced by its sanitised place name, not a space | source: review (T-237) | acceptance: the reviewer's two repro strings in tasks/done/T-237.md send every word the model wrote and the place names; no `[map:` text ever shown; tests
+
 ### P0 — Lisbon dogfood on the Mac mini (Dean, 2026-12-12; leaves 2026-12-13, group = Dean + Dad on a BlueBubbles line)
 
 Dean's decisions: bookings off for now; who-owes-whom matters little with Dad, total trip spend is what counts (T-226 `family`); preferences are asked in onboarding at the start. Trav runs on a Mac mini Dean is setting up; this Mac is not it.

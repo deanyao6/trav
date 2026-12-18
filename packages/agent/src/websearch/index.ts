@@ -229,7 +229,96 @@ const CURRENT_INFO: readonly RegExp[] = [
   /\b(?:is|are)\b[^?.!\n]{1,60}\b(?:busy|crowded|packed|quiet|worth it|worth (?:a|the) (?:visit|trip|wait|money))\b/,
   /\brainy day\b|\bif it rains\b/,
   /\b(?:find|recommend) (?:us|me)\b/,
+  // live dogfood (2026-12-18): what people say about a place is on the web, not in the model.
+  // "what are the reviews for manteigaria", "a couple of spots for pastel de nata near alfama
+  // and what people are saying", "is manteigaria any good"
+  // T-237 review: "review" alone is also a verb ("review the rules"); only the noun counts
+  /\b(?:reviews|reviewers?|ratings?|rated)\b|\b(?:a|any|the|good|bad|great|mixed|google|tripadvisor|yelp|recent|latest) review\b/,
+  // "what did everyone think of dinner", "what are others saying": the group's own talk, not
+  // the web. r2: "people" needs a place or food, never the group's own meal or day ("what did
+  // people think of dinner"); "where do people say the best nata is" counts.
+  /\b(?:what|where) (?:do |are |did |does |would )?(?:people|folks|locals|reviewers|tourists|travell?ers|critics)\b[^?.!\n]{0,20}?\b(?:say|says|saying|said|think|thinks|thought|reckon|recommend|go)\b(?!\s+(?:of|about|on|abt|ab)\s+(?:(?:the|our|my|your|his|her|their|last night'?s|tonight'?s|today'?s|yesterday'?s|this morning'?s)\s+)?(?:dinner|lunch|breakfast|brunch|meal|food|trip|day|night|evening|morning|plan|plans|idea|it|that|this|us|me|him|her)\b)/,
+  // "which places in alfama have we visited", "what places have dad and i been to": the trip
+  // journal, not the web
+  /\b(?![^?.!\n]*\b(?:(?:did|have|had)\b[^?.!\n]{0,30}\b(?:been|gone|go|went|visit|visited|see|seen|try|tried)|(?:we|i) (?:went|visited|were)|we'?ve been)\b)(?:a couple(?: of)?|couple of|a few|any|which|what|top)\s+(?:\w+\s+){0,2}?(?:spots?|places?)\b[^?.!\n]{0,60}\b(?:for|near|around|in|by|close to)\b/,
 ];
+
+/**
+ * T-237 r2: a verdict on a place ("is manteigaria any good", "is time out
+ * market good", "is ramiro worth the hype", "thoughts on cervejaria
+ * ramiro?", "what's the word on ramiro"). Never when the subject is a person
+ * ("is dad any good at fado", "was chase overrated as a cook"): a member's
+ * name, a family word or a pronoun, or a skill ("any good at", "as a").
+ */
+const VERDICT_ANY =
+  /\b(?:is|are|was|were)\s+([^?.!\n]{1,60}?)\s+(?:any good|overrated|overhyped|underrated|touristy|a tourist trap|tourist traps|worth the hype)\b(?!\s+(?:at|as|with|to|for (?:a|an))\b)/;
+const VERDICT_GOOD =
+  /\b(?:is|are)\s+([^?.!\n]{1,60}?)\s+(?:actually |really |even )?good\s*(?:[?.!]|$)/;
+const THOUGHTS_ON = /^(?:any |your |ur )?thoughts on\s+([^?.!\n]{1,60})/;
+const WORD_ON = /\bwhat(?:'s| is|s) the (?:word|verdict|consensus|buzz) on\s+([^?.!\n]{1,60})/;
+const PERSON_WORDS: ReadonlySet<string> = new Set([
+  'dad',
+  'mom',
+  'mum',
+  'mother',
+  'father',
+  'sister',
+  'brother',
+  'bro',
+  'sis',
+  'wife',
+  'husband',
+  'son',
+  'daughter',
+  'kid',
+  'kids',
+  'grandma',
+  'grandpa',
+  'aunt',
+  'uncle',
+  'cousin',
+  'friend',
+  'boyfriend',
+  'girlfriend',
+  'partner',
+  'he',
+  'she',
+  'they',
+  'it',
+  'that',
+  'this',
+  'i',
+  'we',
+  'you',
+  'everyone',
+  'anyone',
+  'someone',
+  'everybody',
+  'him',
+  'her',
+  'them',
+  'me',
+  'us',
+]);
+
+function namesPerson(phrase: string, names: readonly string[]): boolean {
+  const w = phrase.trim().replace(/^(?:my|your|our|his|her|their|the|ur)\s+/, '');
+  const first = w.split(/[\s']/)[0] ?? '';
+  return PERSON_WORDS.has(first) || names.includes(first);
+}
+
+function verdictAsk(t: string, names: readonly string[]): boolean {
+  for (const re of [VERDICT_ANY, VERDICT_GOOD, THOUGHTS_ON, WORD_ON]) {
+    const m = re.exec(t);
+    if (m !== null && !namesPerson(m[1] ?? '', names)) return true;
+  }
+  return false;
+}
+
+/** First names of the group's members, lowercased, for the verdict ask's subject check. */
+function nameWords(names: readonly string[] | undefined): string[] {
+  return (names ?? []).flatMap((n) => n.toLowerCase().split(/\s+/)).filter((w) => w.length >= 2);
+}
 
 /** "how do we get to belem from the hotel": directions, even when a hotel is named (r3). */
 const DIRECTIONS =
@@ -265,12 +354,17 @@ const STATE_CHANGE: readonly RegExp[] = [
   /\b(?:note|noted|notes that|jot|save that|keep in mind|fyi)\b/,
   /\b(?:is|are|am|'s|'re|'m|went|gone|turned|now|still) (?:now |still |also |a |an )?(?:vegetarian|veggie|vegan|pescatarian|gluten[- ]free|coeliac|celiac|lactose[- ]intolerant|kosher|halal|teetotal|sober|allergic)\b/,
   /\b(?:allergic|allergy|allergies|intolerant|intolerance)\b/,
+  // T-237 r2: who is out ("dad's not coming tonight", "henry is sick", "dad flew home")
+  /(?:\bnot|n't|\bnever) coming\b|\b(?:is|are|am|'s|'re|'m|feeling|feels|got|gotten|fell) (?:so |really |still |too )?(?:sick|ill|unwell|poorly|hungover|rough)\b|\b(?:flew|flown|flying|went|gone|headed|heading|going|left for|leaving for) home\b|\bflew back\b/,
   /\b(?:hates|loves|dislikes|prefers|can'?t stand|can'?t eat|doesn'?t eat|won'?t eat|doesn'?t drink|don'?t eat|can'?t have)\b/,
+  // T-237 r2: "dad doesn't like touristy spots", "we hate chains": a preference to keep;
+  // "move dinner to 9", "mark it as done": the plan
+  /\b(?:doesn'?t like|don'?t like|do not like|does not like|isn'?t into|not a fan of|(?:we|i|they) hate)\b|\b(?:move|moving|push|pushing|shift|shifting) (?:it|that|this|dinner|lunch|breakfast|the \w+) (?:to|back|forward|later|earlier)\b|\bmark (?:\w+ )?(?:as )?(?:done|visited)\b/,
 ];
 
 /** Asks about what Trav itself sends ("stop sending ideas in the morning"): a setting, never a lookup. */
 const CONTROL =
-  /\bstop (?:sending|posting|messaging|doing|the)\b|\bdon'?t send\b|\bno more (?:ideas|messages|suggestions|recaps)\b|\b(?:turn|switch) (?:on|off)\b|\bmute\b|\bunsubscribe\b/;
+  /\bfrom now on\b|\bno (?:more )?(?:reviews?|ratings?|stars)\b|\bgoing forward\b|\bstop with\b|\b(?:less|fewer) (?:reviews?|ratings?|messages?|texts?|links?|emojis?|ideas?|suggestions?|recaps?|pics?|photos?|words|detail)\b|\bkeep (?:the |your |ur )?(?:reviews?|ratings?|replies|messages|answers|texts) (?:to|under|short|shorter)\b|\bstop (?:sending|posting|messaging|doing|the)\b|\bdon'?t send\b|\bno more (?:ideas|messages|suggestions|recaps)\b|\b(?:turn|switch) (?:on|off)\b|\bmute\b|\bunsubscribe\b/;
 
 /**
  * r3: a money amount means the message logs (or may log) spend, so it keeps
@@ -307,11 +401,16 @@ function changesState(text: string, t: string): boolean {
 }
 
 /** The search kind the ask's wording has, before the state-change gate. */
-function askKindOf(text: string, t: string): WebSearchAskKind | undefined {
+function askKindOf(
+  text: string,
+  t: string,
+  names: readonly string[] = [],
+): WebSearchAskKind | undefined {
   // r3: directions win over the booking reader ("... from the hotel" is not a booking)
   if (DIRECTIONS.test(t)) return 'current_info';
   if (isBookingAsk(text)) return undefined;
   if (CURRENT_INFO.some((re) => re.test(t))) return 'current_info';
+  if (verdictAsk(t, names)) return 'current_info';
   if (
     isIdeasAsk(text) ||
     parseSuggestAsk(text) !== undefined ||
@@ -336,11 +435,14 @@ function foldAsk(text: string): string {
  * kind. Rules, never the model. Undefined for anything that logs, pays,
  * settles, changes a setting, answers an approval or books.
  */
-export function webSearchAskKind(text: string): WebSearchAskKind | undefined {
+export function webSearchAskKind(
+  text: string,
+  memberNames?: readonly string[],
+): WebSearchAskKind | undefined {
   const t = foldAsk(text);
   if (t.length === 0 || t.length > 300) return undefined;
   if (changesState(text, t)) return undefined;
-  return askKindOf(text, t);
+  return askKindOf(text, t, nameWords(memberNames));
 }
 
 /**
@@ -348,10 +450,14 @@ export function webSearchAskKind(text: string): WebSearchAskKind | undefined {
  * ("dinner was 64, what's on tonight"). The turn runs as usual, write tools
  * and all, with `WEB_SEARCH_HELD_BACK_LINE` in its prompt.
  */
-export function webSearchHeldBack(text: string): boolean {
+export function webSearchHeldBack(text: string, memberNames?: readonly string[]): boolean {
   const t = foldAsk(text);
   if (t.length === 0 || t.length > 300) return false;
-  return !CONTROL.test(t) && changesState(text, t) && askKindOf(text, t) !== undefined;
+  return (
+    !CONTROL.test(t) &&
+    changesState(text, t) &&
+    askKindOf(text, t, nameWords(memberNames)) !== undefined
+  );
 }
 
 /** Prompt line for a held-back turn (VOICE: one short clause, after the state change). */

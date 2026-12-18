@@ -15,6 +15,8 @@ export default tseslint.config(
       'logs/**',
       'qa/**',
       '.claude/**',
+      // a gitignored tool runtime dropped there outside this repo's code (T-237 r2)
+      '.github/modernize/**',
     ],
   },
   js.configs.recommended,
