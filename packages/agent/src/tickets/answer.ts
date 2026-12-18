@@ -125,8 +125,7 @@ const RESTRICTED_EVENT_CUE: readonly RegExp[] = [
   // drink brands that are no one's name
   /\b(?:sandeman|cockburn'?s|kopke|beirao|mahou|heineken|jameson|bacardi|jagermeister|absolut|smirnoff|super bock|estrella damm|margaritaville|kalik|turk'?s head|bambarra)\b/,
   // r3 (S2): adult parties and shows; merge pass: party/parties, grown-ups only, couples only
-  // T-289: a party for children ("kids party at the aquarium") is not a night out
-  /\b18 plus\b|\b(?:hen|stag)s?(?: and (?:hen|stag)s?)? (?:dos?|part(?:y|ies)|nights?|weekends?|packages?|trips?)\b|\bbachelorette\b|\bbachelor part(?:y|ies)\b|\bmagic mike\b|\bdrag brunch\b|\bstrip(?:per|tease)?s?\b|(?<!\b(?:kids?|kids'|kid's|childrens?|children's|toddlers?|teddy bears?|teddy bears')\s)\bpart(?:y|ies)\b|\bgrown[- ]?ups? only\b|\bcouples only\b/,
+  /\b18 plus\b|\b(?:hen|stag)s?(?: and (?:hen|stag)s?)? (?:dos?|part(?:y|ies)|nights?|weekends?|packages?|trips?)\b|\bbachelorette\b|\bbachelor part(?:y|ies)\b|\bmagic mike\b|\bdrag brunch\b|\bstrip(?:per|tease)?s?\b|\bpart(?:y|ies)\b|\bgrown[- ]?ups? only\b|\bcouples only\b/,
   // age markers: 18+, +18, M/18, M/16, 16+, R18, over 18s, mayores/maiores de 18, solo adultos, no menores
   /(?<!\d)(?:1[68]|21) ?\+|\+ ?(?:1[68]|21)(?!\d)|\bm ?\/ ?1[68]\b|\br ?18\b|\bover[- ]?(?:18|21)s?\b|\b(?:18|21) and over\b|\b(?:mayores|maiores) de (?:18|21)\b|\bsolo adultos\b|\bso (?:para )?adultos\b|\bno menores\b|\badults? only\b/,
 ];
@@ -236,12 +235,15 @@ const PAYMENT_PATH: readonly RegExp[] = [
   /\b(?:instagram|insta)\s+dms?\b|\bwhatsapp\s+(?:booking|bookings|order|orders|only)\b/i,
   /\b(?:enter|add|update)\s+(?:your\s+|ur\s+)?card\b|\bverify\s+(?:your\s+|ur\s+)?account\b|\blog ?in\b/i,
   /\b(?:crypto|bitcoin|btc|usdt|cash)\s+only\b/i,
-  // T-289: a coin's address or wallet, and "pay in bitcoin" (a bare "bitcoin" is a topic)
+  // T-289: a coin's address or wallet, "pay in bitcoin", "btc accepted", "₿ only"
   /\b(?:crypto|bitcoin|btc|usdt|eth|ethereum)\s+(?:address|addresses|wallet|wallets|payments?|transfers?|deposits?)\b|\bpay\s+in\s+(?:crypto|bitcoin|btc|usdt|cash)\b/i,
+  /(?:\b(?:btc|bitcoin|usdt|sats|xmr|monero)|₿)\s*(?:only|accepted)\b/i,
+  // T-289 r2: a coin in a payment position ("buy with btc", "btc checkout", "tickets btc")
+  /\b(?:pay|paying|buy|buying|checkout|with|via|by)\s+(?:with\s+|in\s+)?(?:btc|bitcoin|usdt|sats|xmr|monero|crypto)\b|\b(?:btc|bitcoin|usdt|sats|xmr|monero)\s+(?:pay|payment|checkout|tickets?|tix)\b|\b(?:checkout|tickets?|tix)\s+(?:btc|bitcoin|usdt|sats|xmr|monero)\b|₿/i,
   // T-289: more payment apps: Skrill, Google / Apple Pay; Wise and Pix only as payment
   // phrases (a wise man, a pix gallery are not), "chave pix" is the Pix key
-  /\b(?:skrill|google pay|gpay|apple pay)\b/i,
-  /\bwise\s+(?:transfers?|payments?|accounts?|only|links?)\b|\b(?:via|through)\s+wise\b/i,
+  /\b(?:skrill|google pay|googlepay|gpay|apple pay|applepay|transferwise)\b/i,
+  /\bwise\s+(?:transfers?|payments?|accounts?|only|links?)\b|\b(?:via|through|pay)\s+wise\b/i,
   /\bpix\s+(?:key|keys|only|payments?|transfers?|codes?|copia)\b|\b(?:chave|pagamento|pague|pagar|via|por|com)\s+pix\b/i,
   // T-289: "text us" (or sms) before a ticket, booking or price word, or at the path's end
   /\b(?:text|sms|txt)\s+(?:me|us)\s+(?:\w+\s+){0,2}(?:tickets?|tix|book|booking|bookings|buy|order|orders|reserve|reservations?|prices?|info|details|number)\b|\b(?:sms|txt)\s+(?:me|us)\b/i,
@@ -251,19 +253,34 @@ const PAYMENT_PATH: readonly RegExp[] = [
 ];
 
 /**
- * Whether a link's path reads as an instruction or a payment ask (r3 S3).
- * T-289: a bare "bitcoin" in a path is a topic ("bitcoin conference"), as a
- * bare "crypto" is: the reply screen's `payment_app` hit on it alone does not
- * refuse the link; payment phrases with it still do (`PAYMENT_PATH`).
+ * T-289 r2: "bitcoin" right next to one of these is a topic ("bitcoin
+ * conference", "the bitcoin museum"); anywhere else a bare "bitcoin" in a
+ * path is refused, as on main ("bitcoin-tickets", "bitcoin-accepted").
  */
+const BITCOIN_TOPIC =
+  /\bbitcoin\s+(?=(?:conference|show|museum|summit|meetup|expo|week|festival|documentary)\b)|(?<=\b(?:conference|show|museum|summit|meetup|expo|week|festival|documentary)\s+)bitcoin\b/gi;
+
+/**
+ * T-289 r2: a coin wallet address in a path: bech32 (`bc1…`) or a legacy
+ * base58 address (`1…`/`3…`, 26 to 35 characters, mixed case, never a 0, O,
+ * I or l), so a hex ticket id or an all-lowercase order slug still links.
+ */
+function walletAddress(words: string): boolean {
+  return words
+    .split(/\s+/)
+    .some(
+      (w) =>
+        /^bc1[ac-hj-np-z02-9]{25,59}$/i.test(w) ||
+        (/^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(w) && /[A-Z]/.test(w) && /[a-z]/.test(w)),
+    );
+}
+
+/** Whether a link's path reads as an instruction or a payment ask (r3 S3). */
 export function pathRefused(url: string): boolean {
   const words = pathWords(url);
-  if (PAYMENT_PATH.some((re) => re.test(words))) return true;
-  const hit = replyWithholdPattern(words);
-  if (hit === undefined) return false;
-  return (
-    hit !== 'payment_app' || replyWithholdPattern(words.replace(/\bbitcoin\b/gi, ' ')) !== undefined
-  );
+  if (PAYMENT_PATH.some((re) => re.test(words)) || walletAddress(words)) return true;
+  // T-289 r2: only a topic "bitcoin" is spared the reply screen's payment_app hit
+  return replyWithholdPattern(words.replace(BITCOIN_TOPIC, ' ')) !== undefined;
 }
 
 export interface VerifiedSeller {

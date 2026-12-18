@@ -303,6 +303,7 @@ import {
   detectRollCall,
   parseTicketForMe,
   rosterMembers as presentRoster,
+  saysAttendance,
   upcomingActivities,
 } from './roster/index.js';
 import { createInterpreter } from './interpret/interpreter.js';
@@ -2796,7 +2797,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     trip: Trip,
     date: string,
     now: IsoDateTime,
-    withWeather = true, // T-280/T-289: false when made-up weather could not be labelled
+    withWeather = true, // T-280: false when made-up weather could not be labelled
   ): Promise<Pick<ideasMod.MorningIdeasInput, 'weather' | 'countryCode'>> {
     if (!withWeather) return {};
     const day = await morningWeatherFor(group, trip, date, now);
@@ -2853,7 +2854,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     return msg;
   }
 
-  /** T-280: made-up weather would steer the ideas but its labelled clause is not in `text`. */
+  /** T-280: made-up weather steered the ideas but its labelled clause is not in `text`. */
   function demoWeatherUnlabelled(trip: Trip, day: DayWeather | undefined, text: string): boolean {
     return weatherMod.demoUnlabelled(weatherSource, day, trip, text);
   }
@@ -3121,10 +3122,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // rule on its own; the same for "trav what about belém?" as unnamed.
     // T-240: an adults-only ask passed every deny rule of the gate and is a
     // suggestion ask by its grammar (§2.7.1 B4); it never reads an earlier ask.
-    const ownKind =
-      webSearchAskKind(text, memberNames) ?? (adults !== undefined ? 'suggestion' : undefined);
+    // T-289 r2: "henry can't make it. how much are razzmatazz tickets?" also
+    // says who's in or out. Live, outside an adults-only ask, that keeps the
+    // normal turn and its write tools (`set_attendance`); no search, no
+    // retarget, no tickets lookup. The shared gate is unchanged, and offline
+    // the turn is main's (the can't-check line for the price part).
+    const attendanceHere =
+      adults === undefined && model.mode === 'live' && saysAttendance(text, memberNames);
+    const ownKind = attendanceHere
+      ? undefined
+      : (webSearchAskKind(text, memberNames) ?? (adults !== undefined ? 'suggestion' : undefined));
     const retargetText =
-      ownKind === undefined
+      ownKind === undefined && !attendanceHere
         ? retargetGateText(text, previousAskOf(r, me.memberId), memberNames)
         : undefined;
     const askKind =
@@ -7691,13 +7700,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     date: string,
     now: IsoDateTime,
     sentIdeas: { ideas: readonly ideasMod.Idea[] },
+    withWeather = true, // T-280
   ): Promise<TurnResult> {
     const wantIdeas = ideasMod.ideasWanted(group, trip, date);
     const before = snapshotAudit(group.groupId);
     // T-234: lines still waiting for the live journal read go first.
     await tripJournal.flush(group.groupId);
     if (wantIdeas && date === trip.startDate)
-      return morningIdeasOnlyTurn(group, trip, date, now, before, true, sentIdeas);
+      return morningIdeasOnlyTurn(group, trip, date, now, before, true, sentIdeas, withWeather);
     // ---- end T-232
     const composed = await composeMorningAfter(
       {
@@ -7714,7 +7724,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (composed.kind === 'no_trip') return silent('scheduled:morning_after:no_trip');
     if (composed.kind === 'silent') {
       // T-232: nothing to recap, but the day still gets its ideas.
-      if (wantIdeas) return morningIdeasOnlyTurn(group, trip, date, now, before, false, sentIdeas);
+      if (wantIdeas)
+        return morningIdeasOnlyTurn(group, trip, date, now, before, false, sentIdeas, withWeather);
       return silent('scheduled:morning_after:silent');
     }
     const r: Resolved = {
@@ -7743,28 +7754,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             now,
           )
         : undefined;
-    // T-260: the day's weather (nothing when weather is off).
-    const day =
-      composed.kind === 'ok' ? await morningWeatherFor(group, trip, date, now) : undefined;
-    /** The recap with `ideas` (or none), the holiday line, then the weather clause. */
-    const assemble = (ideas: readonly ideasMod.Idea[] | undefined): OutboundMessage => {
-      let m: OutboundMessage = composed.message;
-      if (ideas !== undefined)
-        m = ideasMod.appendIdeas(composed.message, ideas, holiday?.line) ?? m; // T-262
-      // T-262: the holiday line goes before the weather clause (it wins when both don't fit).
-      m = holidaysMod.withMorningHoliday(m, holiday);
-      return withMorningWeather(r, m, day, roastLines);
-    };
-    // T-289: decided before the ideas are made (one ideas call, never a second):
-    // made-up weather steers them only when its labelled clause fits the
-    // message with the holiday line and the two shortest possible ideas.
-    const steer =
-      composed.kind === 'ok' &&
-      !demoWeatherUnlabelled(trip, day, assemble(ideasMod.IDEAS_PLACEHOLDER).text);
-    /** The ideas the message can carry (made with or without the weather), and the note. */
-    const chooseIdeas = async (
-      withWeather: boolean,
-    ): Promise<{ shown: readonly ideasMod.Idea[] | undefined; note: string }> => {
+    if (wantIdeas && composed.kind === 'ok') {
       // r2 #5: a throw while composing the ideas costs the ideas, never the recap.
       const res = await safeMorningIdeasFor(group, trip, date, now, withWeather);
       const withIdeas =
@@ -7774,41 +7764,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const fit = withIdeas !== undefined && ideasPassScreen(r, withIdeas, res, roastLines);
       // T-277: the ideas in the message, through the meaning check in a family group
       const held = fit && res.kind === 'ok' && (await ideasHeld(r, withIdeas, res.ideas));
-      if (fit && !held && res.kind === 'ok')
-        return { shown: ideasMod.ideasIn(withIdeas.text, res.ideas), note: '+ideas' };
-      return {
-        shown: undefined,
-        note: `+no_ideas:${res.kind === 'none' ? res.reason : held ? 'held' : 'unfit'}`,
-      };
-    };
-    let shown: readonly ideasMod.Idea[] | undefined;
-    if (wantIdeas && composed.kind === 'ok')
-      ({ shown, note: ideasNote } = await chooseIdeas(steer));
-    if (composed.kind === 'ok') draft = assemble(shown);
-    // T-289: steered ideas that still crowd the labelled clause out give way
-    // one at a time (the meaning check passed the larger set); only when none
-    // fit are the ideas made again without the weather (T-280's second call,
-    // now the last resort).
-    if (steer && shown !== undefined && demoWeatherUnlabelled(trip, day, draft.text)) {
-      let kept: readonly ideasMod.Idea[] | undefined;
-      for (let n = shown.length - 1; n >= ideasMod.IDEAS_MIN && kept === undefined; n--) {
-        const fewer = shown.slice(0, n);
-        const next = assemble(fewer);
-        if (
-          ideasMod.ideasIn(next.text, fewer).length === n &&
-          !demoWeatherUnlabelled(trip, day, next.text) &&
-          ideasPassScreen(r, next, { kind: 'ok', ideas: fewer, source: 'offline' }, roastLines)
-        ) {
-          kept = fewer;
-          draft = next;
-        }
+      if (fit && !held) {
+        draft = withIdeas;
+        ideasNote = '+ideas';
+        if (res.kind === 'ok') sentIdeas.ideas = ideasMod.ideasIn(withIdeas.text, res.ideas);
+      } else {
+        ideasNote = `+no_ideas:${res.kind === 'none' ? res.reason : held ? 'held' : 'unfit'}`;
       }
-      if (kept === undefined) {
-        ({ shown, note: ideasNote } = await chooseIdeas(false));
-        draft = assemble(shown);
-      } else shown = kept;
     }
-    if (shown !== undefined) sentIdeas.ideas = shown;
+    // T-262: the holiday line goes before the weather clause (it wins when both don't fit).
+    if (composed.kind === 'ok') draft = holidaysMod.withMorningHoliday(draft, holiday);
+    // T-260: one weather clause for the day (nothing when weather is off).
+    const day =
+      composed.kind === 'ok' ? await morningWeatherFor(group, trip, date, now) : undefined;
+    if (composed.kind === 'ok') draft = withMorningWeather(r, draft, day, roastLines);
+    // T-280: made-up weather never steers ideas the message doesn't label: again without it
+    if (withWeather && ideasNote === '+ideas' && demoWeatherUnlabelled(trip, day, draft.text))
+      return morningAfterBody(group, trip, date, now, sentIdeas, false);
     const extra = composed.kind === 'needs_guardian' ? composed.dms : [];
     // SAFETY §2.8: a candidate roast line the gates dropped is audited (cause only, never the line).
     for (const s of composed.kind === 'ok' ? composed.suppressedRoast : []) {
@@ -8060,8 +8032,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     before: ReadonlySet<string>,
     first: boolean,
     sentIdeas: { ideas: readonly ideasMod.Idea[] },
-    steerable = true, // T-289: false on the last-resort second call (made-up weather left out)
+    withWeather = true, // T-280
   ): Promise<TurnResult> {
+    const res = await safeMorningIdeasFor(group, trip, date, now, withWeather);
+    if (res.kind !== 'ok') return silent(`scheduled:morning_ideas:none:${res.reason}`);
     const members = stores.group.members.listByGroup(group.groupId);
     const holiday = await holidaysMod.morningHolidayNote(
       { source: holidaySource, stores },
@@ -8071,6 +8045,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       date,
       now,
     ); // T-262
+    const msg = ideasMod.ideasOnlyMessage(
+      { groupId: group.groupId, members, timeZone: trip.timeZone, now, ids },
+      res.ideas,
+      ideasMod.dayNumberOf(trip, date),
+      trip.city,
+      first,
+      holiday?.line, // T-262: a third idea gives way to the holiday line
+    );
     const r: Resolved = {
       group,
       members,
@@ -8080,60 +8062,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       lane: 'group',
       now,
     };
-    const renderCtx = { groupId: group.groupId, members, timeZone: trip.timeZone, now, ids };
-    const build = (ideas: readonly ideasMod.Idea[]) =>
-      ideasMod.ideasOnlyMessage(
-        renderCtx,
-        ideas,
-        ideasMod.dayNumberOf(trip, date),
-        trip.city,
-        first,
-        holiday?.line, // T-262: a third idea gives way to the holiday line
-      );
-    // T-260: the day's weather, for the clause on the header line (nothing when weather is off).
-    const day = await morningWeatherFor(group, trip, date, now);
-    // T-289: decided before the ideas are made (one ideas call, never a second):
-    // made-up weather steers them only when its labelled clause fits the
-    // header and the holiday line with the two shortest possible ideas.
-    const bare = build(ideasMod.IDEAS_PLACEHOLDER);
-    const steer =
-      steerable &&
-      bare !== undefined &&
-      !demoWeatherUnlabelled(trip, day, withMorningWeather(r, bare, day, []).text);
-    const res = await safeMorningIdeasFor(group, trip, date, now, steer);
-    if (res.kind !== 'ok') return silent(`scheduled:morning_ideas:none:${res.reason}`);
-    const msg = build(res.ideas);
     if (msg === undefined || !ideasPassScreen(r, msg, res, []))
       return silent('scheduled:morning_ideas:none:unfit');
     // T-277: held by the meaning check: no ideas-only message this morning
     if (await ideasHeld(r, msg, res.ideas)) return silent('scheduled:morning_ideas:none:held');
-    let shown = ideasMod.ideasIn(msg.text, res.ideas);
-    let out = withMorningWeather(r, msg, day, []);
-    // T-289: steered ideas that still crowd the labelled clause out give way
-    // one at a time (the meaning check passed the larger set); only when none
-    // fit are the ideas made again without the weather (T-280's second call,
-    // now the last resort).
-    if (steer && demoWeatherUnlabelled(trip, day, out.text)) {
-      let fixed = false;
-      for (let n = shown.length - 1; n >= ideasMod.IDEAS_MIN && !fixed; n--) {
-        const fewer = shown.slice(0, n);
-        const m = build(fewer);
-        if (m === undefined) continue;
-        const next = withMorningWeather(r, m, day, []);
-        if (
-          ideasMod.ideasIn(next.text, fewer).length === n &&
-          !demoWeatherUnlabelled(trip, day, next.text) &&
-          ideasPassScreen(r, m, { kind: 'ok', ideas: fewer, source: 'offline' }, [])
-        ) {
-          fixed = true;
-          shown = fewer;
-          out = next;
-        }
-      }
-      if (!fixed)
-        return morningIdeasOnlyTurn(group, trip, date, now, before, first, sentIdeas, false);
-    }
-    sentIdeas.ideas = shown;
+    sentIdeas.ideas = ideasMod.ideasIn(msg.text, res.ideas);
+    // T-260: one weather clause on the header line (nothing when weather is off).
+    const day = await morningWeatherFor(group, trip, date, now);
+    const out = withMorningWeather(r, msg, day, []);
+    // T-280: made-up weather never steers ideas the message doesn't label: again without it
+    if (withWeather && demoWeatherUnlabelled(trip, day, out.text))
+      return morningIdeasOnlyTurn(group, trip, date, now, before, first, sentIdeas, false);
     const sent = await send(r, [out]);
     holidaysMod.markHolidaySaid(stores, group.groupId, trip.tripId, holiday, sent); // T-262
     return turnOf(

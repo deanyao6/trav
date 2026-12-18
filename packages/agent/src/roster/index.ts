@@ -545,24 +545,36 @@ export function parseRosterUpdate(text: string): RosterUpdate | undefined {
 
 // ---------- T-289: who's in or out, as one clause of a longer message ----------
 
-/** Words that start a clause of an ask, never a name ("sold out", "any left", "going out tonight"). */
-const NOT_A_SUBJECT =
-  /^(?:sold|sell|sells|selling|tickets?|tix|prices?|any|still|is|are|it|that|this|what|who|how|where|when|which|there|they|all|them|sale|seats?|going|get|go|come|coming|so|and|or|but|then|now|ok|okay|yes|no|show|game|match|doors|anyone|anybody|someone|somebody)$/;
+/** T-289 r2: subjects that are always a person ("me and dad", "we", "i'm"). */
+const PRONOUN_SUBJECT =
+  /^(?:(?:me|i) and [a-z]+|[a-z]+ and (?:me|i)|i|i'm|im|we|we're|he|he's|she|she's)$/;
+
+/** T-289 r2: words for people in a group chat, besides the roster's names. */
+const PERSON_WORDS: ReadonlySet<string> = new Set(
+  (
+    'dad mum mom mother father mama papa grandma grandpa granny gran nan nana grandad ' +
+    'brother sister bro sis wife husband son daughter uncle aunt auntie cousin kids kid ' +
+    'boys girls everyone everybody parents baby partner hubby'
+  ).split(' '),
+);
 
 /** "dad can't make it", "me and dad are in", "lily's going too", "henry is out sick": a whole clause. */
 const ATTENDANCE_CLAUSE =
-  /^((?:me|i) and [a-z]+|[a-z]+ and (?:me|i)|i|i'm|im|we|we're|[a-z]+)(?:'s|'re| is| are| am)?\s+(?:not\s+|also\s+|now\s+)?(?:in|out|going|coming|joining(?: us)?|sick|out sick|can'?t (?:make it|come|go)|cannot (?:make it|come|go)|won'?t (?:make it|come|go|be coming)|isn'?t coming|aren'?t coming|not coming)(?:\s+(?:too|as well|now|tonight|today|after all|either))?$/;
+  /^((?:me|i) and [a-z]+|[a-z]+ and (?:me|i)|i'm|we're|he's|she's|(?:the |my |our )?[a-z]+)(?:'s|'re| is| are| am)?\s+(?:not\s+|also\s+|now\s+)?(?:in|out|going|coming|joining(?: us)?|sick|out sick|can'?t (?:make it|come|go)|cannot (?:make it|come|go)|won'?t (?:make it|come|go|be coming)|isn'?t coming|aren'?t coming|not coming)(?:\s+(?:too|as well|now|tonight|today|after all|either))?$/;
 
 /**
  * T-289: whether any clause of the message (split at , . ; ! ? and " - ")
  * says who's in or out ("dad can't make it. how much are benfica tickets?",
  * "…? lily's going too"). Read whole per clause, so a clause that goes on
- * ("i'm going to sintra tomorrow") is not one; the subject is a pronoun or a
- * name, never a word of the ask ("sold out", "any left"). The roster
- * handler's own sentences ("lily's staying in") are left to their turns
- * (`parseRosterUpdate` on the whole message, T-240's adults-only ask).
+ * ("i'm going to sintra tomorrow") is not one. r2: the subject must be a
+ * person: a pronoun, "me and X", a word for a person (dad, mum, the kids,
+ * everyone) or a word of a roster name, so "results are in", "sun is out",
+ * "tide is out" and "lol sick" are not attendance.
  */
-export function saysAttendance(text: string): boolean {
+export function saysAttendance(text: string, memberNames: readonly string[] = []): boolean {
+  const names = new Set(
+    memberNames.flatMap((n) => n.toLowerCase().split(/[^a-z']+/u)).filter((w) => w.length >= 2),
+  );
   const t = stripInvisible(text)
     .replace(/@trav\b/gi, ' ')
     .replace(/[\u2018\u2019]/g, "'")
@@ -573,8 +585,11 @@ export function saysAttendance(text: string): boolean {
     .map((c) => c.trim())
     .filter((c) => c.length > 0)
     .some((c) => {
-      const m = ATTENDANCE_CLAUSE.exec(c);
-      return m !== null && !NOT_A_SUBJECT.test(m[1] ?? '');
+      const subject = ATTENDANCE_CLAUSE.exec(c)?.[1];
+      if (subject === undefined) return false;
+      if (PRONOUN_SUBJECT.test(subject)) return true;
+      const word = subject.replace(/^(?:the|my|our) /, '');
+      return PERSON_WORDS.has(word) || names.has(word);
     });
 }
 

@@ -1021,4 +1021,33 @@ describe('T-289: who is in or out, said with a price ask', () => {
     expect(l2.chats[0]?.system).toContain(TICKETS_SECTION);
     expect(toolNames(l2.chats[0]!)).not.toContain('set_attendance');
   });
+
+  it("r2: offline, bookings off: the can't-check line for the price part, as on main (attendance is not recorded offline)", async () => {
+    const h = harness({ runtime: { bookings: 'off' } });
+    const audit0 = h.runtime.stores.group.audit.listByGroup(G).length;
+    const turn = await h.say(
+      'h_dean',
+      "@trav henry can't make it. how much are razzmatazz tickets?",
+    );
+    expect(groupTexts(turn)).toEqual([TICKETS_CANT_CHECK_TEXT]);
+    expect(turn.note).toBe('tickets:no_search');
+    // pinned (docs/QUESTIONS.md): offline, henry's "can't make it" is not written
+    expect(turn.toolCalls).not.toContain('set_attendance');
+    noPurchaseTrail(h, audit0);
+  });
+
+  it('r2: live, search off: the normal turn too, with the roster tool, not the code line', async () => {
+    const l = live(() => text('noted'));
+    const h = setup(l.model, undefined);
+    const turn = await h.say(
+      'h_dean',
+      "@trav henry can't make it. how much are razzmatazz tickets?",
+    );
+    expect(groupTexts(turn)).not.toContain(TICKETS_CANT_CHECK_TEXT);
+    expect(l.chats.length).toBeGreaterThan(0);
+    for (const p of l.chats) {
+      expect(hasSearchTool(p)).toBe(false);
+      expect(toolNames(p)).toContain('set_attendance');
+    }
+  });
 });

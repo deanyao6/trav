@@ -466,4 +466,31 @@ describe('T-289: the follow-ups from the T-272 review', () => {
       expect(kept(item, [])).toHaveLength(2);
     },
   );
+  it.each(['1ily bar', '11ly bars', 'l1ly pub', '1i1y drinks', 'gr4ce bar crawl', '1ILY BAR'])(
+    'r2: each "1" read as i and as l: %s',
+    (item) => {
+      expect(kept(item, ['Lily', 'Grace'])).toEqual(['sapodilla bay']);
+    },
+  );
+
+  it.each([
+    'kidsclub bar crawl',
+    'the kidsclub pub',
+    'teenclub cocktails',
+    'kidclub beers',
+    'k1dsclub bar crawl',
+  ])('r2: a glued "kidsclub" in a nightlife item is a minor: %s', (item) => {
+    expect(kept(item, [])).toEqual(['sapodilla bay']);
+  });
+
+  it.each([
+    ['kidsclub', ['Lily']],
+    ['the teenclub', ['Lily']],
+    ['pier 11', ['Lily']],
+    ['route 1 lookout', ['Lily']],
+    ['1ily pond', ['Bob']],
+    ['the 1st bay', ['Lily']],
+  ])('r2: still kept: %s', (item, names) => {
+    expect(kept(item, names)).toHaveLength(2);
+  });
 });

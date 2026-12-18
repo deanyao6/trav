@@ -42,7 +42,7 @@ import { detectInjection } from '../untrusted.js';
 import { alreadyDoneScan, NO_ALREADY_DONE, type AlreadyDoneScan } from '../places/alreadyDone.js';
 import { parseBalanceAsk } from '../balances/ask.js';
 import { isBookingAsk, isIdeasAsk } from '../booking/disabled.js';
-import { detectRollCall, parseRosterUpdate, saysAttendance } from '../roster/index.js';
+import { detectRollCall, parseRosterUpdate } from '../roster/index.js';
 import type {
   CompletionRequest,
   CompletionResponse,
@@ -454,7 +454,6 @@ function changesState(text: string, t: string): boolean {
     parseBalanceAsk(text) !== undefined ||
     classifyApprovalText(text) !== undefined ||
     parseRosterUpdate(text) !== undefined ||
-    saysAttendance(text) || // T-289: "dad can't make it. how much are benfica tickets?"
     detectRollCall(text) !== undefined
   );
 }

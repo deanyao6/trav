@@ -1329,3 +1329,42 @@ describe('T-243: ticket links and prices for a club night in a family group', ()
     familySafe(w.groupOut());
   });
 });
+
+// ---------- T-289 r2: who's in or out next to an adults-only ask ----------
+
+/** Barcelona in family mode: Henry is 13 (born 2012-06-10). */
+const BCN = fixture('barcelona');
+const BCN_FAMILY: GroupFixture = {
+  ...BCN,
+  members: BCN.members.map((m) =>
+    m.memberId === 'mem_henry' ? { ...m, birthDate: '2012-06-10', ageBand: 'under18' } : m,
+  ),
+};
+const BCN_NOW: IsoDateTime = '2026-03-14T19:00:00+01:00';
+const BCN_BARS =
+  '[map: Bar Marsella, El Raval]\nbar marsella: absinthe in a room that has not changed in a century';
+
+describe('T-289 r2: attendance said with an adults-only ask keeps the T-240 routing', () => {
+  it.each([
+    '@trav me and dean are in, any good bars for me and dean?',
+    '@trav dean is in, any wine bars nearby?',
+  ])('Chase says "%s": routed to his DM, as on main', async (text) => {
+    const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: BCN_BARS });
+    const turn = await w.say('h_chase', text);
+    expect(turn.note).toMatch(/^adult_routed:/u);
+    expect(routedRows(w)).toHaveLength(1);
+    expect(groupTexts(turn)).toEqual([adultRoutedGroupText('Chase')]);
+    expect(dmTexts(turn, 'mem_chase').length).toBeGreaterThan(0);
+    expect(dmTexts(turn, 'mem_henry')).toEqual([]);
+    familySafe(w.groupOut());
+  });
+
+  it('"henry is in, any good bars?": still the minor refusal, nothing nightlife in the group', async () => {
+    const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: BCN_BARS });
+    const turn = await w.say('h_chase', '@trav henry is in, any good bars?');
+    expect(turn.note).toBe('refusal:minor_nightlife');
+    expect(routedRows(w)).toEqual([]);
+    expect(dmTexts(turn)).toEqual([]);
+    familySafe(w.groupOut());
+  });
+});

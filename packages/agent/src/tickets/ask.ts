@@ -240,7 +240,6 @@ export function ticketsInfoAsk(text: string): boolean {
     (named && PRICE_WORD.test(t)) ||
     (named && (NOUN_FRAGMENT.test(t) || NAMED_FRAGMENT.test(t)));
   // last pass: a message the gate reads as a state change keeps main's turn
-  // (T-289: that includes who's in or out said next to the ask, `saysAttendance`)
   return lookup && !ticketsAskChangesState(text);
 }
 

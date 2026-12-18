@@ -215,11 +215,29 @@ const LEET: Readonly<Record<string, string>> = {
   '7': 't',
   '8': 'b',
 };
+/** T-289 r2: at most this many "1"s are tried both ways (2^4 = 16 readings). */
+const LEET_ONES_MAX = 4;
 function leetVariants(w: string): string[] {
   if (!/\d/.test(w) || !/[a-z]/.test(w)) return [w];
   const asI = w.replace(/[0134578]/g, (d) => LEET[d] ?? d);
-  return [w, asI, asI.replace(/i/g, 'l')];
+  const out = new Set([w, asI, asI.replace(/i/g, 'l')]);
+  // r2: each "1" as i or as l ("1ily" is lily, "l1ly" too), a small capped set
+  const ones = [...w].flatMap((c, i) => (c === '1' ? [i] : []));
+  if (ones.length > 0 && ones.length <= LEET_ONES_MAX) {
+    const base = [...w].map((c) => (c === '1' ? c : (LEET[c] ?? c)));
+    for (let mask = 0; mask < 1 << ones.length; mask += 1) {
+      const v = [...base];
+      ones.forEach((at, bit) => (v[at] = (mask >> bit) & 1 ? 'l' : 'i'));
+      out.add(v.join(''));
+    }
+  } else if (ones.length > LEET_ONES_MAX) {
+    out.add(w.replace(/[0134578]/g, (d) => (d === '1' ? 'l' : (LEET[d] ?? d))));
+  }
+  return [...out];
 }
+
+/** T-289 r2: "kidsclub", "teenclub": a minor's place glued into one word. */
+const GLUED_MINOR_PLACE = /^(?:kids?|teens?|child|children|youth)clubs?$/;
 
 /** Folded words, look-alikes folded by the repo's `normalizeText` first. */
 function words(s: string): string[] {
@@ -303,6 +321,13 @@ function placeShaped(raw: string, clean: string, roster: Names): boolean {
     // T-289: "Kids Club" words included ("kids club bar crawl")
     const rest = words(`${raw} ${clean}`).join(' ');
     if (safety.minorReferentIncluded(rest) || MINOR_EXTRA.test(rest)) return false;
+    // r2: glued "kidsclub bar crawl", digits read as letters too
+    if (
+      words(`${raw} ${clean}`)
+        .flatMap(leetVariants)
+        .some((w) => GLUED_MINOR_PLACE.test(w))
+    )
+      return false;
     // T-289: any member's name, a place-word name too ("rio bar crawl" with a Rio)
     if (ownAll.some((w) => roster.all.has(w))) return false;
   }

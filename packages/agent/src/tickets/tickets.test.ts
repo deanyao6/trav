@@ -1215,6 +1215,33 @@ describe('T-289: follow-ups from the T-243 review', () => {
     'pay-in-bitcoin',
     'send-bitcoin-now',
     'bitcoin-only',
+    // review r1 #2: refused on main, refused again
+    'buy-with-bitcoin',
+    'bitcoin-accepted',
+    'bitcoin-pay',
+    'bitcoin-checkout',
+    'checkout-bitcoin',
+    'bitcoin-tickets',
+    'tickets-bitcoin',
+    'buy-tickets-bitcoin',
+    'bitcoin',
+    // review r1 #3
+    'applepay',
+    'googlepay',
+    'transferwise',
+    'pay-wise',
+    'btc-accepted',
+    'btc-only',
+    'pay-btc',
+    'buy-with-btc',
+    'btc-checkout',
+    'tickets-btc',
+    'sats-only',
+    'xmr-accepted',
+    '%E2%82%BF-only',
+    'send-to-bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq',
+    'pay-1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2',
+    'pay-3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy',
   ])('payment path "%s" is never linked', (path) => {
     expect(pathRefused(at(path))).toBe(true);
   });
@@ -1232,11 +1259,26 @@ describe('T-289: follow-ups from the T-243 review', () => {
     'crypto-conference',
     'paypal-park-match',
     'bank-of-america-stadium',
+    'bitcoin-summit-lisbon',
+    'bitcoin-museum-tour',
+    'the-bitcoin-documentary-screening',
+    'bitcoin-week-2026',
+    // review r1 #3: must still link
+    'wisely-comedy',
+    'pixel-art-expo',
+    'apple-pie-festival',
+    'google-play-music-awards',
+    'wise-guys-comedy',
+    'order-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f',
+    'event-3f9a8b7c6d5e4f3a2b1c9d8e7f6a5b4c3d',
+    'e-1abcdefghijkmnopqrstuvwxyz23456',
+    'ord-12345678912345678912345678',
+    'bc1-the-musical-tour',
   ])('ordinary path "%s" still links', (path) => {
     expect(pathRefused(at(path))).toBe(false);
   });
 
-  it('a bare bitcoin is a topic: the reply screen still holds it in a reply, never in a path alone', () => {
+  it('bitcoin next to a topic noun is a topic: the conference page links', () => {
     const s: TicketSources = {
       citations: [],
       results: [{ url: at('bitcoin-conference-lisbon-81234'), title: 'Bitcoin conference' }],
@@ -1257,15 +1299,6 @@ describe('T-289: follow-ups from the T-243 review', () => {
     });
 
   it.each([
-    'kids party at the aquarium',
-    "children's party at the zoo",
-    "kids' party package",
-    'teddy bears party',
-  ])('a party for children is not held: "%s"', (title) => {
-    expect(fam(title).kind, title).toBe('sellers');
-  });
-
-  it.each([
     'party',
     'pool party',
     'beach party at the aquarium',
@@ -1273,7 +1306,24 @@ describe('T-289: follow-ups from the T-243 review', () => {
     'kids party then an after party',
     'kids party, beer garden for the parents',
     'adults party',
-  ])('a party is still held in a family group: "%s"', (title) => {
+    // review r1 #1: held on main and again here (no exception for a children's party)
+    'no kids party',
+    'after-kids party',
+    'kids party then drinks',
+    'kid party foam night',
+    "kids' party bus",
+    'kids party night',
+    'kids party at lux fragil',
+    'kids party at bairro alto',
+    'kids party at cais do sodre',
+    'kids party ibiza',
+    'kids party at hooters',
+    'kids party at the rooftop',
+    'neon kids party',
+    // the accepted miss: a real children's party is held too (SAFETY residual)
+    'kids party at the aquarium',
+    "children's party at the zoo",
+  ])('a party is held in a family group, as on main: "%s"', (title) => {
     expect(fam(title).kind, title).toBe('held');
   });
 
@@ -1310,9 +1360,14 @@ describe('T-289: follow-ups from the T-243 review', () => {
     "how much are benfica tickets? we're going",
     "henry's sick, how much are benfica tickets?",
     "how much are benfica tickets? dad's not coming",
-  ])('who is in or out, next to a price ask, keeps the roster turn: "%s"', (t) => {
-    expect(ticketsInfoAsk(t)).toBe(false);
-  });
+  ])(
+    'who is in or out, next to a price ask, reads as attendance (the loop keeps the roster turn, live): "%s"',
+    (t) => {
+      // r2: the shared gate and the lookup reader are main's (`ticketsInfoAsk` reads these as on
+      // main); the loop reads attendance itself, live only (turn.test.ts)
+      expect(saysAttendance(t, ['Dean', 'Dad', 'Lily', 'Henry'])).toBe(true);
+    },
+  );
 
   it.each([
     'are benfica tickets sold out?',
@@ -1330,7 +1385,7 @@ describe('T-289: follow-ups from the T-243 review', () => {
     for (const t of NOT_LOOKUPS) expect(ticketsInfoAsk(t), t).toBe(false);
   });
 
-  it('the search gate reads the same clauses as a state change (never a read-only turn)', () => {
+  it("the search gate is main's: attendance is read in the loop, never by the gate", () => {
     const names = ['Dean', 'Dad', 'Lily'];
     for (const t of [
       "dad can't make it. any good spots for dinner?",
@@ -1338,19 +1393,50 @@ describe('T-289: follow-ups from the T-243 review', () => {
       "dad won't come, how much are benfica tickets?",
       'me and dad are in, how much are benfica tickets?',
     ]) {
-      expect(saysAttendance(t), t).toBe(true);
-      expect(webSearchAskKind(t, names), t).toBeUndefined();
+      expect(saysAttendance(t, names), t).toBe(true);
     }
-    for (const [t, kind] of [
-      ["i'm going to sintra tomorrow, what's open?", 'question'],
-      ['is the castle open today?', 'current_info'],
-      ['how much are tickets for the in crowd?', 'current_info'],
-      ["what's on tonight? dad's not in the mood", 'current_info'],
-    ] as const) {
-      expect(saysAttendance(t), t).toBe(false);
-      expect(webSearchAskKind(t, names), t).toBe(kind);
+    for (const t of [
+      "i'm going to sintra tomorrow, what's open?",
+      'is the castle open today?',
+      'how much are tickets for the in crowd?',
+      "what's on tonight? dad's not in the mood",
+      'anyone in? what time is the game',
+      'benfica tickets? sold out?',
+    ]) {
+      expect(saysAttendance(t, names), t).toBe(false);
     }
-    expect(saysAttendance('anyone in? what time is the game')).toBe(false);
-    expect(saysAttendance('benfica tickets? sold out?')).toBe(false);
+  });
+
+  it.each([
+    '@trav results are in, who won the derby?',
+    "@trav sun is out, what's the weather tomorrow?",
+    "@trav lol sick, what's on tonight?",
+    'tide is out',
+    'the sun is out',
+    'my phone is out',
+    'stock is out, any other shops?',
+  ])('r2: not a person, not attendance (still current info): "%s"', (t) => {
+    expect(saysAttendance(t, ['Dean', 'Dad', 'Lily', 'Henry']), t).toBe(false);
+  });
+
+  it.each([
+    "dad can't make it",
+    "the kids aren't coming",
+    'everyone is in',
+    'my sister is in too',
+    "mom's out",
+    "we're in",
+    'me and lily are going',
+    'henry is out sick',
+  ])('r2: a person: attendance: "%s"', (t) => {
+    expect(saysAttendance(t, ['Dean', 'Dad', 'Lily', 'Henry']), t).toBe(true);
+  });
+
+  it('r2: the four must-not rows are current info on the gate, as on main', () => {
+    expect(webSearchAskKind('@trav results are in, who won the derby?', [])).toBe('current_info');
+    expect(webSearchAskKind("@trav sun is out, what's the weather tomorrow?", [])).toBe(
+      'current_info',
+    );
+    expect(webSearchAskKind("@trav lol sick, what's on tonight?", [])).toBe('current_info');
   });
 });
