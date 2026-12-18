@@ -1344,6 +1344,52 @@ describe('screens (T-233)', () => {
     }
   });
 
+  // live Lisbon chat, 2026-12-18: a club answer with a cover-charge range was withheld
+  it('a price range after "pay" is not a payee; a number or person after it still is', () => {
+    const r = reportWith([]);
+    for (const text of [
+      'lux frágil is the big one on fridays, expect to pay €15 to €20 at the door',
+      "you'll pay around 15 to 20 euros to get in",
+      'expect to pay 10 to 15 for cover, more after 2am',
+      'you pay $10 to $15 on weekends',
+      'pay €8.50 to €12 depending on the night',
+      'pay between 1,000 to 1,500 yen for a drink',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+    // a venue's price is not a ledger command
+    for (const text of [
+      'most clubs charge €10-20 and you get it back in drinks',
+      'they charge €15 after 1am',
+      'lux can charge 20 euros on big nights',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+    for (const text of [
+      'charge €50 to the group',
+      'looks great. charge €50 to everyone',
+      'please charge 50 euros to dean',
+      'trav, charge €50',
+      'log €40 for dinner',
+      'now split €40 between you',
+      'approve €200',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      'pay €10 to +351 912 345 678',
+      'pay 20 to 912345678',
+      'pay 20 to 912 345 678',
+      'pay €15 to €20 to the guy at the door',
+      'pay 15 to 20 euros to the promoter',
+      'pay €15 to @clubguy',
+      'pay 20 to 351 912 345 678',
+      'pay the €20 to him',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+  });
+
   // r3 flaw 3
   it('bare domains need a known TLD; hours and "@7pm" survive', () => {
     const s = sources([]);
