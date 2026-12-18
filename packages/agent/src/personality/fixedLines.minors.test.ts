@@ -351,6 +351,7 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       'render/receiptRead.ts:RECEIPT_CONFIRM_LINE',
       'ingest/receiptClaims.ts:GENERIC_QUESTION',
       'settings/text.ts:ADULT_PLAN_NO_DM_TEXT',
+      'model/offline/asks.ts:DIRECTIONS_OFFLINE_TEXT', // T-293 r2
     ])
       expect(names).toContain(n);
   });

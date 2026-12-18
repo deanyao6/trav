@@ -18,11 +18,13 @@ import {
   rideTurnText,
   ridesPromptRules,
   stayRoute,
+  isOwnStay,
   TCI_FARES,
   typicalFare,
   type RiderCount,
 } from './index.js';
 import { screenFamilyPotDebt } from '../outbound/familyPotScreen.js';
+import { DIRECTIONS_OFFLINE_TEXT } from '../model/offline/asks.js';
 
 const T = TCI_FARES;
 const route = (id: string) => T.routes.find((r) => r.id === id)!;
@@ -630,5 +632,93 @@ describe('T-293 (QA Q4): a way-there ask names the airport to get a fare', () =>
       rideTurnText(villa, { trip: PROVO, going: [{}, {}], now: NOW, stays: lazy })?.text,
     ).toContain('airport to Grace Bay for the 2 of you');
     expect(reads).toBe(1);
+  });
+
+  // T-293 r2 (review #1): only the group's own stay resolves; anyone else's place never does
+  const VILLA_TRIP = ['the villa', 'Grace Bay Road, Providenciales'];
+  const HOTEL_TRIP = ['Grace Bay Hotel', 'Grace Bay Road, Providenciales'];
+  const OTHERS = [
+    "@trav how much is a taxi to grandma's house",
+    "@trav how much is a cab to henry's house",
+    '@trav how much is a taxi to your place',
+    "@trav how much is a taxi to my brother's house",
+    "@trav how much is a taxi to someone's apartment",
+    '@trav how much is a taxi to the hostel',
+    '@trav call us a taxi to the hotel',
+  ];
+
+  it("r2 #1: anyone else's place, or a lodging word the stay is not, is never the stay", () => {
+    for (const t of OTHERS) {
+      const a = ask(t);
+      expect(a, t).toBeDefined();
+      const main = rideReply(a, riders(4), T);
+      expect(main, t).toBeUndefined();
+      expect(rideReply(a, riders(4), T, { stays: VILLA_TRIP }), t).toBe(main);
+      expect(
+        rideTurnText(a, {
+          trip: PROVO,
+          going: [{}, {}, {}, {}],
+          now: NOW,
+          stays: () => VILLA_TRIP,
+        }),
+        t,
+      ).toBeUndefined();
+    }
+    // on a hotel trip, "the hotel" is the group's own stay; the others still are not
+    expect(
+      rideReply(ask('@trav call us a taxi to the hotel'), riders(4), T, { stays: HOTEL_TRIP }),
+    ).toBe(
+      `i can't book rides. no Uber or Lyft here, call a taxi\nairport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider)\n${TAIL}`,
+    );
+    for (const t of OTHERS.filter((x) => !x.endsWith('the hotel')))
+      expect(rideReply(ask(t), riders(4), T, { stays: HOTEL_TRIP }), t).toBeUndefined();
+  });
+
+  it("isOwnStay: the/our/my + the kind of stay the lodging is, or the lodging's own string", () => {
+    for (const p of ['the villa', 'our villa', 'my villa', 'the grace bay road, providenciales'])
+      expect(isOwnStay(p, VILLA_TRIP), p).toBe(true);
+    for (const p of [
+      'the hotel',
+      'our resort',
+      'my hotel',
+      'the inn',
+      'grace bay hotel',
+      'the grace bay hotel',
+    ])
+      expect(isOwnStay(p, HOTEL_TRIP), p).toBe(true);
+    for (const p of [
+      'the hotel',
+      'our resort',
+      'the hostel',
+      'our airbnb',
+      "grandma's house",
+      "henry's house",
+      'your place',
+      'your villa',
+      'his villa',
+      'their villa',
+      "my brother's house",
+      "someone's apartment",
+      'our place',
+      'home',
+      'providenciales',
+      'grace bay road',
+      'the',
+      '',
+    ])
+      expect(isOwnStay(p, VILLA_TRIP), p).toBe(false);
+    expect(isOwnStay('the villa', HOTEL_TRIP)).toBe(false);
+    expect(isOwnStay('the villa', [])).toBe(false);
+    expect(isOwnStay('our airbnb', ['Airbnb on Chalk Sound Drive'])).toBe(true);
+  });
+
+  it('r2 #2: the offline directions line passes the voice lint and names no app, figure or link', () => {
+    expect(DIRECTIONS_OFFLINE_TEXT).toBe(
+      "i can't look up the way there right now. a maps app from where you are will have it",
+    );
+    expect(
+      safety.lintVoice(DIRECTIONS_OFFLINE_TEXT, { kind: 'reply', properNouns: PROPER }).violations,
+    ).toEqual([]);
+    expect(DIRECTIONS_OFFLINE_TEXT).not.toMatch(/\d|https?:|uber|lyft|tab/iu);
   });
 });

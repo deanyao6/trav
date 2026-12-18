@@ -35,6 +35,7 @@ import { createTravRuntime } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import type { CompletionResponse, ModelClient } from '../model/client.js';
 import { offlineModel, tempStateDir } from '../runtime.testkit.js';
+import { DIRECTIONS_OFFLINE_TEXT } from '../model/offline/asks.js';
 
 const G = 'grp_tci';
 const CONV = 'conv_tci';
@@ -75,12 +76,15 @@ interface Stand {
   readonly model: ModelClient;
   /** How many chat (non-interpreter) calls the model got. */
   readonly chatCalls: () => number;
+  /** The system prompt of each chat call. */
+  readonly systems: string[];
 }
 
 /** A stand-in model: the interpreter hands the turn to chat; every chat call answers `reply`. */
 function stand(reply: string, now: IsoDateTime): Stand {
   const inner = offlineModel(createSimulatedClock(now));
   let calls = 0;
+  const systems: string[] = [];
   const model: ModelClient = {
     mode: 'offline',
     async complete(req): Promise<CompletionResponse> {
@@ -93,6 +97,7 @@ function stand(reply: string, now: IsoDateTime): Stand {
           scriptKey: 'x',
         };
       calls++;
+      systems.push(req.system);
       return {
         text: reply,
         toolCalls: [],
@@ -103,7 +108,7 @@ function stand(reply: string, now: IsoDateTime): Stand {
     },
     classify: (req) => inner.classify(req),
   };
-  return { model, chatCalls: () => calls };
+  return { model, chatCalls: () => calls, systems };
 }
 
 interface Opts {
@@ -111,6 +116,12 @@ interface Opts {
   readonly reply?: string;
   /** A lodging activity with this address. */
   readonly lodging?: string;
+  /** The lodging's name (default "the villa"). */
+  readonly lodgingName?: string;
+  /** An all-adults group (Kit is 26, and Henry, 30, comes too): no family mode. */
+  readonly adults?: boolean;
+  /** The real offline model (TRAV_OFFLINE=1 scripts and fallbacks) instead of the stand-in. */
+  readonly offlineScripts?: boolean;
 }
 
 function seed(stores: Stores, o: Opts): void {
@@ -129,7 +140,8 @@ function seed(stores: Stores, o: Opts): void {
     member('mem_pat', 'Pat', '1972-03-14'),
     member('mem_sam', 'Sam', '1970-11-02'),
     member('mem_robin', 'Robin', '2003-06-30'),
-    member('mem_kit', 'Kit', '2012-01-20'),
+    member('mem_kit', 'Kit', o.adults === true ? '2000-01-20' : '2012-01-20'),
+    ...(o.adults === true ? [member('mem_henry', 'Henry', '1996-05-05')] : []),
   ])
     stores.group.members.upsert(m);
   const trip: Trip = {
@@ -155,7 +167,7 @@ function seed(stores: Stores, o: Opts): void {
       tripId: 'trip_tci',
       groupId: G,
       kind: 'lodging',
-      name: 'the villa',
+      name: o.lodgingName ?? 'the villa',
       address: o.lodging,
       startsAt: `${START}T15:00:00-05:00`,
       contentTags: [],
@@ -180,6 +192,9 @@ function build(o: Opts = {}) {
           { handle: 'h_sam', displayName: 'Sam', memberId: 'mem_sam' },
           { handle: 'h_robin', displayName: 'Robin', memberId: 'mem_robin' },
           { handle: 'h_kit', displayName: 'Kit', memberId: 'mem_kit' },
+          ...(o.adults === true
+            ? [{ handle: 'h_henry', displayName: 'Henry', memberId: 'mem_henry' }]
+            : []),
         ],
       },
     ],
@@ -193,7 +208,7 @@ function build(o: Opts = {}) {
     seed: 'none',
     offline: true,
     env: { TRAV_OFFLINE: '1', TRAV_STATE_DIR: tempStateDir() },
-    model: s.model,
+    model: o.offlineScripts === true ? offlineModel(clock) : s.model,
     voice: 'strict',
     transactions: false,
     bookings: 'off',
@@ -205,6 +220,7 @@ function build(o: Opts = {}) {
   return {
     stores,
     chatCalls: s.chatCalls,
+    systems: s.systems,
     async say(from: string, text: string) {
       const event = await channel.injectMessage({ from, text });
       const turn = await runtime.agent.handleInbound(event);
@@ -327,8 +343,89 @@ describe('T-293: a way-there ask on a Provo trip is a directions ask, not the ai
 
   it('family mode unchanged: a nightlife destination named in a way-there ask gets no link', async () => {
     const h = build({ reply: "[map: Danny Buoy's, Grace Bay, pub]\n10 min by taxi" });
-    await h.say('h_robin', "@trav how do we get to danny buoy's?");
+    const pub = await h.say('h_robin', "@trav how do we get to danny buoy's?");
+    expect(pub.turn.note).not.toMatch(/^rides:/u);
+    expect(pub.texts.length).toBeGreaterThan(0);
+    for (const t of pub.texts) {
+      expect(t).not.toContain('https://');
+      expect(t.toLowerCase()).not.toContain('danny');
+    }
+    // the all-ages line, as on main (QA M4b / T-278)
+    expect(pub.texts).toEqual(['nothing on the plan for the four of you that fits yet']);
     const { texts } = await h.say('h_robin', '@trav how do we get to the casino');
     for (const t of texts) expect(t).not.toContain('https://');
+  });
+});
+
+describe("T-293 r2: only the group's own stay resolves to a fare row", () => {
+  const OTHERS = [
+    "@trav how much is a taxi to grandma's house",
+    "@trav how much is a cab to henry's house",
+    '@trav how much is a taxi to your place',
+    "@trav how much is a taxi to my brother's house",
+    "@trav how much is a taxi to someone's apartment",
+    '@trav how much is a taxi to the hostel',
+    '@trav call us a taxi to the hotel',
+  ];
+  const ANSWER = 'about 10 min by car, the driver will know it';
+
+  it("anyone else's place, in a family and an adults group: the same turn as with no lodging (main's path)", async () => {
+    for (const adults of [false, true])
+      for (const t of OTHERS) {
+        const withStay = build({
+          adults,
+          reply: ANSWER,
+          lodging: 'Grace Bay Road, Providenciales',
+        });
+        const without = build({ adults, reply: ANSWER });
+        const a = await withStay.say('h_pat', t);
+        const b = await without.say('h_pat', t);
+        const label = `${adults ? 'adults' : 'family'}: ${t}`;
+        expect(a.turn.note, label).not.toMatch(/^rides:/u);
+        expect(a.turn.note, label).toBe(b.turn.note);
+        expect(a.texts, label).toEqual(b.texts);
+        noFare(a.texts);
+      }
+  });
+
+  it('"call us a taxi to the hotel" on a hotel trip is the own stay; on a villa trip it is not', async () => {
+    const hotel = build({
+      lodgingName: 'Grace Bay Hotel',
+      lodging: 'Grace Bay Road, Providenciales',
+    });
+    const h1 = await hotel.say('h_pat', '@trav call us a taxi to the hotel');
+    expect(h1.turn.note).toBe('rides:ride_action');
+    expect(h1.texts[0]).toContain('airport to Grace Bay for the 4 of you: typically $56');
+    const villa = build({ lodging: 'Grace Bay Road, Providenciales', reply: ANSWER });
+    const v1 = await villa.say('h_pat', '@trav call us a taxi to the hotel');
+    expect(v1.turn.note).not.toMatch(/^rides:/u);
+    noFare(v1.texts);
+  });
+});
+
+describe('T-293 r2: the directions turn on a fare-table trip', () => {
+  it('its system prompt carries the no-Uber rule (group context, T-253), adults and family alike', async () => {
+    for (const adults of [false, true]) {
+      const h = build({ adults });
+      await h.say('h_pat', '@trav how do we get to chalk sound');
+      expect(h.systems).toHaveLength(1);
+      expect(h.systems[0]).toContain('directions, this turn:');
+      expect(h.systems[0]).toContain(
+        "there is no Uber or Lyft here. rides are taxis with no meters that charge per person, or a rental car. you can't book, call or pay for a ride",
+      );
+    }
+  });
+
+  it('offline (the real scripts): a way-there ask gets the neutral directions line, never the tab line', async () => {
+    for (const t of [
+      '@trav how do we get to chalk sound',
+      '@trav how do we get to the airport',
+      '@trav how do we get to grace bay?',
+    ]) {
+      const h = build({ offlineScripts: true });
+      const { turn, texts } = await h.say('h_pat', t);
+      expect(turn.note, t).not.toMatch(/^rides:/u);
+      expect(texts, t).toEqual([DIRECTIONS_OFFLINE_TEXT]);
+    }
   });
 });

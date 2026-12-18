@@ -65,6 +65,7 @@ import {
 } from '../../memory/budget.js';
 import type { BudgetBound, BudgetFigure } from '../../memory/budget.js';
 import { deriveScriptKey } from './scripts.js';
+import { DIRECTIONS_SECTION, DIRECTIONS_SECTION_KINDS } from '../../prompts/index.js';
 
 const ZERO_USAGE = { inputTokens: 0, outputTokens: 0 } as const;
 
@@ -78,6 +79,16 @@ export const SHARE_CAP_TEXT =
   "i can't hold a personal cap yet. anything over the group's per-person cap already needs your own 👍 before i book it";
 export const ONE_TOO_TEXT =
   'which one? @ me with the name and "for me", and i\'ll price a ticket just for you';
+/**
+ * T-293 r2: a directions ask offline (the turn's system prompt carries the
+ * code-added T-254 directions section). No route is made up and no link is
+ * built: one honest line instead of the "not sure" line.
+ */
+/** The group-context rule a bookings-off turn carries (context/groupContext.ts). */
+const BOOKINGS_OFF_PROMPT_RULE =
+  "bookings are off in this chat: you can't book, hold or buy anything here.";
+export const DIRECTIONS_OFFLINE_TEXT =
+  "i can't look up the way there right now. a maps app from where you are will have it";
 export const EXPENSE_RESTATE_TEXT =
   "nothing's logged yet, i need the total. say it in one line: what it was, how much, and who was in";
 export const HEALTH_MEMORY_TEXT = "i'll leave that one out, i don't keep notes on health stuff";
@@ -1555,6 +1566,15 @@ export const honestGapsResponder: FallbackResponder = {
     // Nothing is logged; ask for the whole thing in one line (VOICE §4.11).
     if (PAID_NO_AMOUNT_RE.test(t) && !/\d/.test(t)) return response(req, EXPENSE_RESTATE_TEXT, []);
     if (SPEND_RE.test(t)) return undefined;
+    // T-293 r2: on a bookings-off line (the live line), a turn carrying the
+    // code-added directions section (T-254) gets the honest line, never the
+    // "put it on the tab" not-sure line. Both are code's text, never the
+    // member's words. With bookings on, offline answers stay as they were.
+    if (
+      req.system.includes(BOOKINGS_OFF_PROMPT_RULE) &&
+      (req.system.includes(DIRECTIONS_SECTION) || req.system.includes(DIRECTIONS_SECTION_KINDS))
+    )
+      return response(req, DIRECTIONS_OFFLINE_TEXT, []);
     if (SHARE_CAP_RE.test(t)) return response(req, SHARE_CAP_TEXT, []);
     if (TABLE_RE.test(t)) return response(req, TABLE_TEXT, []);
     if (RESTAURANT_RE.test(t)) return response(req, RESTAURANT_TEXT, []);

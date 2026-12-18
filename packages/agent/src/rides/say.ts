@@ -7,7 +7,6 @@ import { formatMoney, money } from '@trav/core';
 import type { IsoDate, Money } from '@trav/core';
 import type { FareRoute, FareTable } from './fares.js';
 import { MAX_RIDERS, namesPlace, type RideAsk } from './ask.js';
-import { isStayDestination } from '../places/directions.js';
 
 /** Who rides, as far as the fare is concerned. */
 export interface RiderCount {
@@ -120,12 +119,50 @@ export function stayRoute(stays: readonly string[], table: FareTable): FareRoute
 }
 
 /**
+ * T-293 r2: lodging words by kind of stay. "the hotel" is the group's own
+ * stay only when the trip's lodging is that kind ("… Hotel", "… Resort");
+ * on a villa trip it is some other hotel.
+ */
+const STAY_KINDS: readonly (readonly string[])[] = [
+  ['villa', 'villas'],
+  ['hotel', 'resort', 'inn', 'suites'],
+  ['airbnb', 'vrbo', 'rental'],
+  ['condo', 'apartment', 'apartments', 'apt', 'flat'],
+  ['house', 'cottage', 'cabin', 'bungalow'],
+  ['hostel'],
+];
+
+/**
+ * T-293 r2: a destination that is the group's OWN stay, narrowly:
+ * - "the", "our" or "my" plus one lodging word whose kind the trip's lodging
+ *   text names as a whole word ("the villa" when a lodging string says
+ *   "villa"; "our hotel" when one says "hotel", "resort", "inn" or "suites");
+ * - or the phrase is exactly one of the lodging's own strings (name, venue
+ *   or address), a leading "the" aside ("the grace bay club").
+ * Never anyone else's place ("grandma's house", "your place", "someone's
+ * apartment"), never a lodging word the trip's stay is not ("the hostel" on
+ * a villa trip), never a part of an address ("providenciales").
+ */
+export function isOwnStay(phrase: string, stays: readonly string[]): boolean {
+  const p = foldWords(phrase).trim();
+  const bareP = p.replace(/^the\s+/u, '');
+  if (bareP.length === 0) return false;
+  const lodging = stays.map(foldWords);
+  if (lodging.some((l) => l.trim().replace(/^the\s+/u, '') === bareP)) return true;
+  const m = /^(?:the|our|my) ([a-z]+)$/u.exec(p);
+  if (m === null) return false;
+  const kind = STAY_KINDS.find((k) => k.includes(m[1]!));
+  if (kind === undefined) return false;
+  return lodging.some((l) => kind.some((w) => l.includes(` ${w} `)));
+}
+
+/**
  * The leg an ask names. r2 #1: a "to" or "from" the table does not know
  * ("the hospital", "miami", "bed", "pay") is `unresolved`: the ask is not
  * a ride ask Trav answers by rule. r2 #7: only a fare ask with no place gets
- * the example leg. T-293: a "to" that is where the group is staying ("the
- * villa", the lodging's name) is the listed leg the trip's lodging is on
- * (`stayRoute`), when exactly one is.
+ * the example leg. T-293: a "to" that is the group's own stay (`isOwnStay`:
+ * "the villa", the lodging's name) is the listed leg the trip's lodging is
+ * on (`stayRoute`), when exactly one is.
  */
 export function legOf(
   ask: Pick<RideAsk, 'to' | 'from' | 'kind'>,
@@ -135,7 +172,7 @@ export function legOf(
 ): Leg {
   let to = ask.to === undefined ? undefined : placeOf(ask.to, table);
   if (to === undefined && ask.to !== undefined && stays.length > 0) {
-    const route = isStayDestination(ask.to, stays) ? stayRoute(stays, table) : undefined;
+    const route = isOwnStay(ask.to, stays) ? stayRoute(stays, table) : undefined;
     if (route !== undefined) to = { route };
   }
   const from = ask.from === undefined ? undefined : placeOf(ask.from, table);
