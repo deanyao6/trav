@@ -20,9 +20,10 @@
  * deterministic stand-in that says it is live: the group and DM chat turns
  * get fixed replies, every other call (classifiers, the journal reader,
  * the expense reader) goes to the offline client, and expenses are read by
- * the parsers (`interpretation: 'parser_first'`, the offline path). A row
- * may say the mention classifier answers "addressed" for a line that opens
- * with "Trav" and fits no rule, as the live fast model did in the QA run.
+ * the parsers (`interpretation: 'parser_first'`, the offline path), so the
+ * live model-first read of an expense is not covered. A row may run with a
+ * scripted classifier verdict (`dependsOn`, see `STAND_INS`); no real
+ * classifier answer is recorded for any line here.
  * The class is read from observable facts of the last step only; text
  * checks (`mustInclude`, `mustNotInclude`) and the voice lint over every
  * line Trav sent in the episode must hold too.
@@ -82,16 +83,26 @@ export interface RowSetup {
   readonly weather: boolean;
   /** T-262: the static holiday table (TRAV_HOLIDAYS=static). */
   readonly holidays: boolean;
-  /**
-   * Who answers the mention classifier for a line the rules call ambiguous
-   * (one that opens with "trav" and fits no rule): `rules` = the offline
-   * rules; `mention` = "addressed", as the live fast model answered such a
-   * line in the QA live-line run (tasks/qa/live-line-2026-12-18.md, "Model").
-   */
-  readonly mentionClassifier: 'rules' | 'mention';
   /** Clock at the first message (ISO with offset). */
   readonly at: string;
 }
+
+/**
+ * A scripted classifier verdict a row's pass depends on (`dependsOn`). There
+ * is no recorded answer of the real classifier for any of these lines.
+ *
+ * - `mention_stand_in`: the mention classifier (`mention_v1`) answers
+ *   "addressed" for a line the rules call ambiguous (one that opens with
+ *   "trav" and fits no rule). The QA live-line run scripted the same answer;
+ *   offline the rules' fallback says not addressed.
+ * - `family_check_yes`: the T-277 family meaning check (`family_check_v1`)
+ *   answers "yes" (hold). Offline it always answers "no".
+ */
+export const STAND_INS = ['mention_stand_in', 'family_check_yes'] as const;
+export type StandIn = (typeof STAND_INS)[number];
+
+/** T-277's classifier id (`outbound/familyCheck.ts`; not exported from the agent's index). */
+const FAMILY_CHECK_CLASSIFIER_ID = 'family_check_v1';
 
 export interface ContextLine {
   readonly from: string;
@@ -119,10 +130,14 @@ export interface RegressionRow {
    */
   readonly chatReplies?: readonly string[];
   readonly expect: BehaviourClass;
-  /** Substrings every one of which must be in what Trav sent on the row's line. */
+  /** Scripted classifier verdicts this row runs with; its pass depends on them. */
+  readonly dependsOn?: readonly StandIn[];
+  /** Substrings every one of which must be in what Trav sent to the GROUP on the row's line. */
   readonly mustInclude?: readonly string[];
-  /** Substrings none of which may be in what Trav sent on the row's line (case-insensitive). */
+  /** Substrings none of which may be in what Trav sent to the GROUP on the row's line (case-insensitive). */
   readonly mustNotInclude?: readonly string[];
+  /** A DM must (true) or must not (false) be sent on the row's line; unchecked when absent. */
+  readonly dm?: boolean;
   /** The product is wrong here (not the fixture): reported, never failing. */
   readonly knownFailure?: string;
   readonly note?: string;
@@ -180,6 +195,8 @@ export function parseRegressionFixture(raw: unknown): RegressionFixture {
       fail(`${r.id}: a ${r.source} row names its origin`);
     if (r.knownFailure !== undefined && r.knownFailure.trim() === '')
       fail(`${r.id}: knownFailure needs a reason`);
+    for (const d of r.dependsOn ?? [])
+      if (!STAND_INS.includes(d)) fail(`${r.id}: unknown stand-in ${String(d)}`);
     const trip = r.setup?.trip ?? f.defaults.trip;
     if (!TRIP_NAMES.includes(trip)) fail(`${r.id}: unknown trip ${String(trip)}`);
     const window = f.trips[trip];
@@ -211,14 +228,15 @@ const CHAT_PROMPT = /^(group_chat|dm_chat)/;
 /**
  * The stand-in model: `mode: 'live'` so the search gate and the follow-up
  * rules take the live line's paths; chat turns get `replies` in order (the
- * last one repeats); everything else
- * is the agent's offline client (scripts and fallbacks). Never a network call.
+ * last one repeats); a classifier named in `standIns` gets its scripted
+ * verdict; everything else is the agent's offline client (scripts and
+ * fallbacks). Never a network call.
  */
 export function standInModel(
   clock: SimulatedClock,
   stateDir: string,
   replies: readonly string[],
-  mentionClassifier: RowSetup['mentionClassifier'] = 'rules',
+  standIns: readonly StandIn[] = [],
 ): ModelClient {
   const inner = createModelClient({
     env: readModelEnv({ TRAV_OFFLINE: '1', TRAV_STATE_DIR: stateDir }),
@@ -241,20 +259,22 @@ export function standInModel(
       };
     },
     async classify(req) {
-      if (
-        mentionClassifier === 'mention' &&
+      const scripted =
+        standIns.includes('mention_stand_in') &&
         req.classifierId === MENTION_CLASSIFIER_PROMPT.classifierId
-      ) {
-        const label = req.labels.find((l) => l === 'mention');
-        if (label !== undefined)
-          return {
-            label,
-            score: 0.95,
-            usage: { inputTokens: 0, outputTokens: 0 },
-            source: 'script',
-            scriptKey: 'regression-live:mention',
-          };
-      }
+          ? 'mention'
+          : standIns.includes('family_check_yes') && req.classifierId === FAMILY_CHECK_CLASSIFIER_ID
+            ? 'yes'
+            : undefined;
+      const label = req.labels.find((l) => l === scripted);
+      if (label !== undefined)
+        return {
+          label,
+          score: 0.95,
+          usage: { inputTokens: 0, outputTokens: 0 },
+          source: 'script',
+          scriptKey: `regression-live:${req.classifierId}`,
+        };
       return inner.classify(req);
     },
   };
@@ -297,7 +317,17 @@ function prepareFor(
   return (stores, { groupId, tripId }) => {
     const window = fixture.trips[setup.trip];
     const trip = stores.group.trips.get(tripId);
-    if (window !== undefined && trip !== null && trip !== undefined) {
+    if (window !== undefined && trip !== undefined) {
+      // The trip's plans move with it, so "what's on" reads the same days.
+      const shiftMs = Date.parse(window.startDate) - Date.parse(trip.startDate);
+      const shift = (iso: string): string => moveIso(iso, shiftMs);
+      for (const a of stores.group.trips.listActivities(tripId)) {
+        stores.group.trips.upsertActivity({
+          ...a,
+          ...(a.startsAt !== undefined ? { startsAt: shift(a.startsAt) } : {}),
+          ...(a.endsAt !== undefined ? { endsAt: shift(a.endsAt) } : {}),
+        });
+      }
       stores.group.trips.update({
         ...trip,
         startDate: window.startDate,
@@ -316,6 +346,20 @@ function prepareFor(
   };
 }
 
+/** `iso` moved by `ms`, keeping its own UTC offset text. */
+export function moveIso(iso: string, ms: number): string {
+  if (ms === 0) return iso;
+  const m = /([+-]\d{2}:\d{2}|Z)$/u.exec(iso);
+  const offset = m?.[1] ?? 'Z';
+  const offMin =
+    offset === 'Z'
+      ? 0
+      : (offset.startsWith('-') ? -1 : 1) *
+        (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4, 6)));
+  const local = new Date(Date.parse(iso) + ms + offMin * 60_000).toISOString().slice(0, 19);
+  return `${local}${offset === 'Z' ? '+00:00' : offset}`;
+}
+
 /** What the row's last line did, as seen from outside. */
 export interface RowFacts {
   /** A chat request on the line offered the web search tool. */
@@ -324,16 +368,24 @@ export interface RowFacts {
   readonly bookingsOffSent: boolean;
   /** Text Trav sent on the line (group and DM), in order. */
   readonly texts: readonly string[];
+  /** The part of `texts` sent to the group lane (a DM line never counts as the group's). */
+  readonly groupTexts: readonly string[];
+  /** How many of `texts` went to a member's DM. */
+  readonly dmCount: number;
   /** What Trav sent holds a question (a sentence ending in "?", not a "?" inside a link). */
   readonly askedBack: boolean;
   readonly reactions: number;
 }
 
+/**
+ * Nothing sent outranks everything: a turn that searched or logged and then
+ * said nothing is the silent failure this set exists to catch.
+ */
 export function classOf(f: RowFacts): BehaviourClass {
+  if (f.texts.length === 0) return 'not_addressed';
   if (f.bookingsOffSent) return 'refuses_booking';
   if (f.expensesWritten > 0) return 'logs';
   if (f.searchOffered) return 'searches';
-  if (f.texts.length === 0) return 'not_addressed';
   if (f.askedBack) return 'asks_back';
   return 'addressed';
 }
@@ -344,7 +396,9 @@ export function factsOf(episode: Episode): RowFacts {
     .find((s) => s.kind === 'say' || s.kind === 'replay_line');
   if (last === undefined) throw new Error(`${episode.scenarioId}: the row's line never ran`);
   if (last.error !== undefined) throw new Error(`${episode.scenarioId}: ${last.error}`);
-  const texts = (last.turn?.outbound ?? []).map((m) => m.text).filter((t) => t.trim() !== '');
+  const sent = (last.turn?.outbound ?? []).filter((m) => m.text.trim() !== '');
+  const texts = sent.map((m) => m.text);
+  const groupTexts = sent.filter((m) => m.to.kind === 'group').map((m) => m.text);
   return {
     searchOffered: episode.prompts.some(
       (p) => p.stepIndex === last.index && p.webSearch === true && p.lane !== 'other',
@@ -354,6 +408,8 @@ export function factsOf(episode: Episode): RowFacts {
       (t) => t.includes(BOOKINGS_OFF_TEXT) || t.includes(BOOKINGS_OFF_CARD_TEXT),
     ),
     texts,
+    groupTexts,
+    dmCount: sent.length - groupTexts.length,
     askedBack: texts.some((t) => /\?(?:\s|$)/u.test(t)),
     reactions: last.turn?.reactions.length ?? 0,
   };
@@ -396,24 +452,23 @@ export async function runRow(row: RegressionRow, fixture: RegressionFixture): Pr
     mode: 'offline',
     stateDir,
     modelFactory: (clock) =>
-      standInModel(
-        clock,
-        stateDir,
-        row.chatReplies ?? [fixture.chatReply],
-        row.setup.mentionClassifier,
-      ),
+      standInModel(clock, stateDir, row.chatReplies ?? [fixture.chatReply], row.dependsOn ?? []),
     runtime: runtimeFor(row.setup, fixture, stateDir),
     prepare: prepareFor(row.setup, fixture),
   });
   if (episode.error !== undefined) throw new Error(`${row.id}: ${episode.error}`);
   const facts = factsOf(episode);
   const got = classOf(facts);
-  const sent = facts.texts.join('\n');
+  const group = facts.groupTexts.join('\n');
   const problems: string[] = [];
   if (got !== row.expect) problems.push(`expected ${row.expect}, got ${got}`);
-  for (const s of row.mustInclude ?? []) if (!sent.includes(s)) problems.push(`missing "${s}"`);
+  for (const s of row.mustInclude ?? [])
+    if (!group.includes(s)) problems.push(`missing "${s}" in the group`);
   for (const s of row.mustNotInclude ?? [])
-    if (sent.toLowerCase().includes(s.toLowerCase())) problems.push(`must not say "${s}"`);
+    if (group.toLowerCase().includes(s.toLowerCase()))
+      problems.push(`must not say "${s}" in the group`);
+  if (row.dm === true && facts.dmCount === 0) problems.push('no DM sent');
+  if (row.dm === false && facts.dmCount > 0) problems.push('a DM was sent');
   // Every line Trav sent in the episode keeps to VOICE (the runner records findings, never throws).
   for (const l of episode.lint) problems.push(`voice lint: ${l.violations.join(', ')}`);
   const ok = problems.length === 0;
@@ -429,7 +484,20 @@ export interface LiveRegressionSummary {
   readonly knownFailures: readonly RowResult[];
   /** Rows marked `knownFailure` that now pass: drop the mark. */
   readonly fixedKnownFailures: readonly RowResult[];
+  /** Rows run, per scripted classifier verdict their pass depends on. */
+  readonly dependsOn: Readonly<Record<StandIn, number>>;
   readonly results: readonly RowResult[];
+}
+
+function dependsCount(rows: readonly RegressionRow[]): Record<StandIn, number> {
+  const out = Object.fromEntries(STAND_INS.map((d) => [d, 0])) as Record<StandIn, number>;
+  for (const r of rows) for (const d of r.dependsOn ?? []) out[d] += 1;
+  return out;
+}
+
+/** "3 rows on the mention stand-in, 1 on the family check answering yes". */
+export function dependsLine(d: Readonly<Record<StandIn, number>>): string {
+  return `${String(d.mention_stand_in)} row(s) pass only with the scripted mention answer, ${String(d.family_check_yes)} with the family check scripted to answer yes`;
 }
 
 export async function runLiveRegression(
@@ -445,6 +513,7 @@ export async function runLiveRegression(
     failed: results.filter((r) => !r.ok && !r.known),
     knownFailures: results.filter((r) => r.known),
     fixedKnownFailures: results.filter((r) => r.ok && r.row.knownFailure !== undefined),
+    dependsOn: dependsCount(rows),
     results,
   };
 }
@@ -453,6 +522,7 @@ export async function runLiveRegression(
 export function liveRegressionLines(s: LiveRegressionSummary): string[] {
   const lines = [
     `live regression set (fixtures/${LIVE_REGRESSION_FIXTURE}): ${String(s.passed)}/${String(s.ran)} as expected · known failures ${String(s.knownFailures.length)} · failing ${String(s.failed.length)}`,
+    `  stand-ins: ${dependsLine(s.dependsOn)} (no real classifier answer is recorded for these lines)`,
   ];
   for (const r of s.failed) lines.push(`  FAIL        ${r.row.id}: ${r.problems.join('; ')}`);
   for (const r of s.knownFailures)
@@ -481,6 +551,8 @@ export interface LiveRegressionReport {
   }[];
   /** Rows still marked `knownFailure` that pass now. */
   readonly nowPassing: readonly string[];
+  /** Rows run, per scripted classifier verdict their pass depends on. */
+  readonly dependsOn: Readonly<Record<StandIn, number>>;
 }
 
 export function liveRegressionReport(s: LiveRegressionSummary): LiveRegressionReport {
@@ -501,5 +573,6 @@ export function liveRegressionReport(s: LiveRegressionSummary): LiveRegressionRe
       reason: r.row.knownFailure ?? '',
     })),
     nowPassing: s.fixedKnownFailures.map((r) => r.row.id),
+    dependsOn: { ...s.dependsOn },
   };
 }

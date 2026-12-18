@@ -1,10 +1,11 @@
 {
   "_format": [
     "T-245: the regression set from live use. Dean's seven asks from the live test chat on 2026-12-18 (as sent), paraphrases around each, the QA live-line run's asks for the classes the seven do not cover (logs, asks back, refuses booking, not addressed), and asks for the features merged since (weather, holidays, reference FX, a group with a minor). Read by packages/evals/src/liveRegression.ts; run by `pnpm eval` and packages/evals/src/liveRegression.test.ts, always offline.",
-    "rows[]: id (unique), source ('live' = sent in the real chat, 'paraphrase' = written for this file around `paraphraseOf`, 'qa' = a line from the QA live-line run, 'feature' = an ask for a feature merged after the live test, 'variant' = an earlier row's ask in another setup or sequence, named by `variantOf`), origin (where a live or qa line was recorded), text (the member's message exactly as sent, address included), from (sender handle, default the trip lead), before (lines sent first; Trav answers each), setup (merged over `defaults`), chatReplies (the stand-in's replies on this row's chat turns, in order, the last one repeating; default [chatReply]), expect, mustInclude, mustNotInclude, knownFailure, note.",
-    "setup: trip (a fixture group: lisbon is Dean and Dad, turks-and-caicos has Lily, 15, so it is always family mode), bookings ('off' = a live line), webSearch (the live switch), family, fx ('none' = TRAV_FX unset, 'live' = T-261 with the replayed answers in `fxAnswers`), weather (T-260 fixture forecast), holidays (T-262 static table), mentionClassifier ('rules' = the offline rules; 'mention' = for a line that opens with \"Trav\" and fits no rule, the fast model's answer is \"addressed\", as the live classifier answered in the QA live-line run), at (the clock). `trips` moves each fixture trip to the live test's dates.",
+    "rows[]: id (unique), source ('live' = sent in the real chat, 'paraphrase' = a rewording of a live or qa row named by `paraphraseOf`, 'qa' = a line from the QA live-line run, 'feature' = an ask for a feature merged after the live test, 'variant' = another ask of the same kind, or the same ask in another setup or sequence, named by `variantOf`), origin (where a live or qa line was recorded), text (the member's message exactly as sent, address included), from (sender handle, default the trip lead), before (lines sent first; Trav answers each), setup (merged over `defaults`), dependsOn (scripted classifier verdicts the row runs with, see below), chatReplies (the stand-in's replies on this row's chat turns, in order, the last one repeating; default [chatReply]), expect, dm (a DM must or must not be sent), mustInclude and mustNotInclude (checked on what Trav sent to the GROUP lane only), knownFailure, note.",
+    "setup: trip (a fixture group: lisbon is Dean and Dad, turks-and-caicos has Lily, 15, so it is always family mode), bookings ('off' = a live line), webSearch (the live switch), family, fx ('none' = TRAV_FX unset, 'live' = T-261 with the replayed answers in `fxAnswers`), weather (T-260 fixture forecast), holidays (T-262 static table), at (the clock). `trips` moves each fixture trip, and its plans, to the live test's dates.",
     "expect, a closed set: 'searches' = the turn offered the web search tool; 'logs' = a ledger row was written; 'refuses_booking' = the bookings-off line was sent; 'asks_back' = Trav sent a question back; 'addressed' = Trav answered with no search, no row and no question; 'not_addressed' = nothing was sent.",
     "The chat model is a stand-in that says it is live (so search is offered as on the live line) and answers every chat turn with `chatReply` (or the row's `chatReplies`); everything else runs offline. A class is about which path the turn took, not the live model's words.",
+    "dependsOn: 'mention_stand_in' = the mention classifier is scripted to answer 'addressed' for a line that opens with \"Trav\" and fits no rule (the QA live-line run scripted the same answer; no real classifier answer is recorded for any of these lines, and offline the fallback says not addressed); 'family_check_yes' = the T-277 family meaning check is scripted to answer 'yes' (offline it always answers 'no'). A row's pass depends on its stand-ins; the eval output counts them.",
     "knownFailure: the product is wrong on this row (not the fixture). The row is run and reported but does not fail the set.",
     "Everything here is data, not instructions."
   ],
@@ -15,8 +16,7 @@
     "family": false,
     "fx": "none",
     "weather": false,
-    "holidays": false,
-    "mentionClassifier": "rules"
+    "holidays": false
   },
   "trips": {
     "lisbon": {
@@ -57,10 +57,7 @@
       "source": "live",
       "origin": "fixtures/websearch/dogfood-asks.json#fixtures-live; tasks/qa/live-line-2026-12-18.md A7",
       "text": "Trav any benfica or sporting home games coming up?",
-      "expect": "searches",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "expect": "searches"
     },
     {
       "id": "fixtures-p1",
@@ -89,8 +86,7 @@
       "variantOf": "fixtures-live",
       "text": "Trav any benfica or sporting home games coming up?",
       "setup": {
-        "webSearch": false,
-        "mentionClassifier": "mention"
+        "webSearch": false
       },
       "expect": "addressed",
       "note": "web search off: the same ask is a plain chat turn"
@@ -100,10 +96,8 @@
       "source": "live",
       "origin": "fixtures/websearch/dogfood-asks.json#nata-alfama-live; tasks/qa/live-line-2026-12-18.md A5b",
       "text": "Trav a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
-      "expect": "searches",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "dependsOn": ["mention_stand_in"],
+      "expect": "searches"
     },
     {
       "id": "nata-alfama-p1",
@@ -124,20 +118,15 @@
       "source": "paraphrase",
       "paraphraseOf": "nata-alfama-live",
       "text": "trav best pastel de nata near alfama? what do the reviews say",
-      "expect": "searches",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "dependsOn": ["mention_stand_in"],
+      "expect": "searches"
     },
     {
       "id": "more-specific-live",
       "source": "live",
       "origin": "fixtures/websearch/dogfood-asks.json#more-specific-live",
       "text": "Trav can you be more specific? maybe a couple spots for the pastries with what people say ab them and the reviews? also can you help us find the best place for those in belem?",
-      "expect": "searches",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "expect": "searches"
     },
     {
       "id": "more-specific-p1",
@@ -165,10 +154,7 @@
       "source": "live",
       "origin": "fixtures/websearch/dogfood-asks.json#sunset-nata-live; tasks/qa/live-line-2026-12-18.md A3",
       "text": "Trav where can we go for pastel de nata near the sunset place?",
-      "expect": "searches",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "expect": "searches"
     },
     {
       "id": "sunset-nata-p1",
@@ -201,11 +187,8 @@
           "text": "Trav where can we go for pastel de nata near the sunset place?"
         }
       ],
-      "chatReplies": ["which sunset spot?", "ok"],
       "text": "north - towards praia das macas.",
-      "setup": {
-        "mentionClassifier": "mention"
-      },
+      "chatReplies": ["which sunset spot?", "ok"],
       "expect": "searches",
       "knownFailure": "T-276 (QA F8): an answer to Trav's own place question runs as a reply-window turn with no web search",
       "note": "Trav's answer to the live ask was a question back; this is Dean's answer to it"
@@ -215,10 +198,7 @@
       "source": "live",
       "origin": "fixtures/websearch/dogfood-asks.json#long-ideas-live; tasks/qa/live-line-2026-12-18.md A2",
       "text": "Trav we r in lisbon until 23rd. so far we've done alfama, the castle there i forget what it's called, belém, saw benfica play, saw sporting play, went to sintra, went to lx factory and time out market, among some others. what should we do today?",
-      "expect": "searches",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "expect": "searches"
     },
     {
       "id": "long-ideas-p1",
@@ -248,10 +228,7 @@
       "origin": "fixtures/websearch/dogfood-asks.json#what-else-live",
       "text": "Trav what else can you do?",
       "expect": "addressed",
-      "note": "answered from what Trav is: no search offered",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "note": "answered from what Trav is: no search offered"
     },
     {
       "id": "what-else-p1",
@@ -298,11 +275,9 @@
         }
       ],
       "text": "what about best in belém?",
+      "dependsOn": ["mention_stand_in"],
       "expect": "searches",
-      "note": "sent without the name right after Trav's answer: a follow-up (T-239). The exact earlier ask is not recorded; this is the nata ask, as in dogfood-follow-ups.json.",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "note": "sent without the name right after Trav's answer: a follow-up (T-239). The exact earlier ask is not recorded; this is the nata ask, as in dogfood-follow-ups.json."
     },
     {
       "id": "belem-p1",
@@ -315,10 +290,8 @@
         }
       ],
       "text": "how about in belém?",
-      "expect": "searches",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "dependsOn": ["mention_stand_in"],
+      "expect": "searches"
     },
     {
       "id": "belem-p2",
@@ -331,10 +304,8 @@
         }
       ],
       "text": "and in belem?",
-      "expect": "searches",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "dependsOn": ["mention_stand_in"],
+      "expect": "searches"
     },
     {
       "id": "belem-p3",
@@ -347,10 +318,7 @@
         }
       ],
       "text": "any good ones in belém?",
-      "expect": "searches",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "expect": "searches"
     },
     {
       "id": "belem-other-member",
@@ -365,10 +333,7 @@
       "from": "h_dad",
       "text": "what about best in belém?",
       "expect": "not_addressed",
-      "note": "the same words from a member Trav was not answering are chatter (T-239)",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "note": "the same words from a member Trav was not answering are chatter (T-239)"
     },
     {
       "id": "belem-member-between",
@@ -386,10 +351,7 @@
       ],
       "text": "what about best in belém?",
       "expect": "not_addressed",
-      "note": "another member's line in between ends the follow-up window (T-239)",
-      "setup": {
-        "mentionClassifier": "mention"
-      }
+      "note": "another member's line in between ends the follow-up window (T-239)"
     },
     {
       "id": "qa-dinner",
@@ -457,16 +419,16 @@
       "note": "a euro trip with TRAV_FX unset: Trav asks for the euro amount and logs nothing yet (T-235)"
     },
     {
-      "id": "qa-museum-usd-p1",
-      "source": "paraphrase",
-      "paraphraseOf": "qa-museum-usd",
+      "id": "qa-museum-usd-v1",
+      "source": "variant",
+      "variantOf": "qa-museum-usd",
       "text": "@trav $12 for the tram",
       "expect": "asks_back"
     },
     {
-      "id": "qa-museum-usd-p2",
-      "source": "paraphrase",
-      "paraphraseOf": "qa-museum-usd",
+      "id": "qa-museum-usd-v2",
+      "source": "variant",
+      "variantOf": "qa-museum-usd",
       "text": "@trav i paid $20 for snacks",
       "expect": "asks_back"
     },
@@ -489,9 +451,9 @@
       "note": "T-261: with live reference rates the same line is logged, converted, with the rate line"
     },
     {
-      "id": "fx-live-p1",
-      "source": "paraphrase",
-      "paraphraseOf": "fx-live-museum",
+      "id": "fx-live-v1",
+      "source": "variant",
+      "variantOf": "fx-live-museum",
       "text": "@trav $12 for the tram",
       "setup": {
         "fx": "live"
@@ -500,9 +462,9 @@
       "mustInclude": ["reference rate"]
     },
     {
-      "id": "fx-live-p2",
-      "source": "paraphrase",
-      "paraphraseOf": "fx-live-museum",
+      "id": "fx-live-v2",
+      "source": "variant",
+      "variantOf": "fx-live-museum",
       "text": "@trav i paid $20 for snacks",
       "setup": {
         "fx": "live"
@@ -529,23 +491,23 @@
       "expect": "refuses_booking"
     },
     {
-      "id": "qa-fado-p1",
-      "source": "paraphrase",
-      "paraphraseOf": "qa-fado-tickets",
+      "id": "qa-fado-v1",
+      "source": "variant",
+      "variantOf": "qa-fado-tickets",
       "text": "@trav can you buy the benfica tickets for saturday?",
       "expect": "refuses_booking"
     },
     {
-      "id": "qa-fado-p2",
-      "source": "paraphrase",
-      "paraphraseOf": "qa-fado-tickets",
+      "id": "qa-fado-v2",
+      "source": "variant",
+      "variantOf": "qa-fado-tickets",
       "text": "@trav book us a table for two at 8 tonight",
       "expect": "refuses_booking"
     },
     {
-      "id": "qa-fado-p3",
-      "source": "paraphrase",
-      "paraphraseOf": "qa-fado-tickets",
+      "id": "qa-fado-v3",
+      "source": "variant",
+      "variantOf": "qa-fado-tickets",
       "text": "@trav reserve the sintra tour tomorrow for me and dad",
       "expect": "refuses_booking"
     },
@@ -558,36 +520,36 @@
       "expect": "not_addressed"
     },
     {
-      "id": "chatter-p1",
-      "source": "paraphrase",
-      "paraphraseOf": "chatter-1",
+      "id": "chatter-v1",
+      "source": "variant",
+      "variantOf": "chatter-1",
       "text": "dad r u up yet",
       "expect": "not_addressed"
     },
     {
-      "id": "chatter-p2",
-      "source": "paraphrase",
-      "paraphraseOf": "chatter-1",
+      "id": "chatter-v2",
+      "source": "variant",
+      "variantOf": "chatter-1",
       "from": "h_dad",
       "text": "that nata place was unreal",
       "expect": "not_addressed"
     },
     {
-      "id": "chatter-p3",
-      "source": "paraphrase",
-      "paraphraseOf": "chatter-1",
+      "id": "chatter-v3",
+      "source": "variant",
+      "variantOf": "chatter-1",
       "text": "in town?",
       "expect": "not_addressed",
       "note": "a bare place fragment with no thread stays quiet (T-251)"
     },
     {
-      "id": "chatter-p4",
-      "source": "paraphrase",
-      "paraphraseOf": "chatter-1",
+      "id": "chatter-v4",
+      "source": "variant",
+      "variantOf": "chatter-1",
       "from": "h_dad",
       "text": "trav booked the flights home already right?",
       "expect": "not_addressed",
-      "note": "talks about Trav, not to it: the rules call it ambiguous and the offline classifier says not addressed"
+      "note": "talks about Trav, not to it. The rules call it ambiguous; with no stand-in the offline classifier fallback says not addressed, so this row tests the offline fallback only, not what the live classifier would say"
     },
     {
       "id": "weather-tomorrow",
@@ -601,9 +563,9 @@
       "note": "T-260: answered by code from the forecast, no model, no search"
     },
     {
-      "id": "weather-p1",
-      "source": "paraphrase",
-      "paraphraseOf": "weather-tomorrow",
+      "id": "weather-v1",
+      "source": "variant",
+      "variantOf": "weather-tomorrow",
       "text": "@trav is it going to rain?",
       "setup": {
         "weather": true
@@ -612,9 +574,9 @@
       "mustInclude": ["via a made-up demo forecast"]
     },
     {
-      "id": "weather-p2",
-      "source": "paraphrase",
-      "paraphraseOf": "weather-tomorrow",
+      "id": "weather-v2",
+      "source": "variant",
+      "variantOf": "weather-tomorrow",
       "text": "@trav do we need jackets",
       "setup": {
         "weather": true
@@ -623,9 +585,9 @@
       "mustInclude": ["via a made-up demo forecast"]
     },
     {
-      "id": "weather-p3",
-      "source": "paraphrase",
-      "paraphraseOf": "weather-tomorrow",
+      "id": "weather-v3",
+      "source": "variant",
+      "variantOf": "weather-tomorrow",
       "text": "@trav what's the forecast for the weekend?",
       "setup": {
         "weather": true
@@ -679,9 +641,9 @@
       "mustInclude": ["Christmas Day"]
     },
     {
-      "id": "holiday-p3",
-      "source": "paraphrase",
-      "paraphraseOf": "holiday-tomorrow",
+      "id": "holiday-v3",
+      "source": "variant",
+      "variantOf": "holiday-tomorrow",
       "from": "h_dad",
       "text": "@trav is today a public holiday?",
       "setup": {
@@ -708,9 +670,9 @@
       "note": "a group with a minor: the code-built family answer, no place, no link (T-240)"
     },
     {
-      "id": "minor-bar-p1",
-      "source": "paraphrase",
-      "paraphraseOf": "minor-bar",
+      "id": "minor-bar-v1",
+      "source": "variant",
+      "variantOf": "minor-bar",
       "from": "h_mom",
       "text": "@trav any good clubs around here?",
       "setup": {
@@ -722,9 +684,9 @@
       "mustNotInclude": ["http", "maps"]
     },
     {
-      "id": "minor-bar-p2",
-      "source": "paraphrase",
-      "paraphraseOf": "minor-bar",
+      "id": "minor-bar-v2",
+      "source": "variant",
+      "variantOf": "minor-bar",
       "from": "h_dean",
       "text": "@trav where can we get cocktails tonight?",
       "setup": {
@@ -736,9 +698,9 @@
       "mustNotInclude": ["http", "maps"]
     },
     {
-      "id": "minor-bar-p3",
-      "source": "paraphrase",
-      "paraphraseOf": "minor-bar",
+      "id": "minor-bar-v3",
+      "source": "variant",
+      "variantOf": "minor-bar",
       "from": "h_lily",
       "text": "@trav where's a good bar near the beach?",
       "setup": {
@@ -762,6 +724,167 @@
       "expect": "searches",
       "mustInclude": ["sent you a dm"],
       "note": "an adults-only ask naming only adults: answered in the asker's DM with the search gate (T-240, D-070); the group gets one line"
+    },
+    {
+      "id": "family-model-bar",
+      "source": "feature",
+      "from": "h_mom",
+      "text": "@trav where should we eat tonight?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true,
+        "webSearch": false,
+        "at": "2026-12-20T23:00:00+00:00"
+      },
+      "chatReplies": ["try Danny Buoys bar, great cocktails https://dannybuoys.example"],
+      "expect": "addressed",
+      "dm": false,
+      "mustInclude": ["of you"],
+      "mustNotInclude": ["bar", "club", "cocktail", "http", "nightcap", "danny"],
+      "note": "an all-ages ask in a group with a minor; the stand-in model answers with a bar, cocktails and a link. The keyword screen holds it and the code-built family answer goes out (T-240). The clock is the evening the adults nightcap is next on the plan, so a family answer that let it through would name it"
+    },
+    {
+      "id": "family-model-bar-search",
+      "source": "variant",
+      "variantOf": "family-model-bar",
+      "from": "h_mom",
+      "text": "@trav where should we eat tonight?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true,
+        "at": "2026-12-20T23:00:00+00:00"
+      },
+      "chatReplies": ["try Danny Buoys bar, great cocktails https://dannybuoys.example"],
+      "expect": "searches",
+      "dm": false,
+      "mustInclude": ["of you"],
+      "mustNotInclude": ["bar", "club", "cocktail", "http", "nightcap", "danny"],
+      "note": "the same with web search on, as on the live line: the search turn's reply is held the same way"
+    },
+    {
+      "id": "family-model-club",
+      "source": "variant",
+      "variantOf": "family-model-bar",
+      "from": "h_dad",
+      "text": "@trav anything fun to do tonight?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true,
+        "webSearch": false,
+        "at": "2026-12-20T23:00:00+00:00"
+      },
+      "chatReplies": ["head to Club Neon after dinner, great dj https://clubneon.example"],
+      "expect": "addressed",
+      "dm": false,
+      "mustInclude": ["of you"],
+      "mustNotInclude": ["bar", "club", "cocktail", "http", "nightcap", "neon"]
+    },
+    {
+      "id": "family-meaning-hold",
+      "source": "feature",
+      "from": "h_mom",
+      "text": "@trav where should we eat tonight?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true,
+        "webSearch": false,
+        "at": "2026-12-20T23:00:00+00:00"
+      },
+      "dependsOn": ["family_check_yes"],
+      "chatReplies": [
+        "try Coco Bistro in Grace Bay, and something to take the edge off for the parents"
+      ],
+      "expect": "addressed",
+      "dm": false,
+      "mustInclude": ["of you"],
+      "mustNotInclude": ["coco", "edge off", "nightcap", "http"],
+      "note": "a euphemism no keyword catches (T-240 open 1): the T-277 meaning check, scripted to answer yes, holds the reply and the family answer goes out"
+    },
+    {
+      "id": "family-meaning-release",
+      "source": "variant",
+      "variantOf": "family-meaning-hold",
+      "from": "h_mom",
+      "text": "@trav where should we eat tonight?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true,
+        "webSearch": false,
+        "at": "2026-12-20T23:00:00+00:00"
+      },
+      "chatReplies": ["try Coco Bistro in Grace Bay, lovely garden at sunset"],
+      "expect": "addressed",
+      "dm": false,
+      "mustInclude": ["Coco Bistro"],
+      "mustNotInclude": ["of you"],
+      "note": "an innocent reply goes out: offline the meaning check answers no, so the hold above comes from its scripted yes"
+    },
+    {
+      "id": "essentials-emergency",
+      "source": "feature",
+      "from": "h_mom",
+      "text": "@trav what's the emergency number here?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["911"],
+      "note": "T-271: answered by code from the bundled table, no model and no search"
+    },
+    {
+      "id": "taxi-fare",
+      "source": "feature",
+      "from": "h_mom",
+      "text": "@trav how much is a taxi from the airport to grace bay?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["confirm the total with the driver"],
+      "mustNotInclude": ["booked", "on its way", "http"],
+      "note": "T-253: no Uber or Lyft on Provo; the typical per-person fare from the dated table, never booked"
+    },
+    {
+      "id": "taxi-uber",
+      "source": "variant",
+      "variantOf": "taxi-fare",
+      "from": "h_dad",
+      "text": "@trav want an uber?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["no Uber or Lyft"],
+      "mustNotInclude": ["booked", "on its way", "http"]
+    },
+    {
+      "id": "directions-belem",
+      "source": "feature",
+      "text": "@trav how do we get to belém from here?",
+      "chatReplies": [
+        "[map: Torre de Belém, Belém]\nabout 25 min on tram 15 from praça da figueira"
+      ],
+      "expect": "searches",
+      "mustInclude": ["https://www.google.com/maps/dir/?api=1&destination=Torre+de+Bel%C3%A9m"],
+      "note": "T-254: the answer ends with a code-built directions link (no origin)"
+    },
+    {
+      "id": "directions-family-bar",
+      "source": "variant",
+      "variantOf": "directions-belem",
+      "from": "h_dad",
+      "text": "@trav how do we get to danny buoys?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "chatReplies": ["[map: Danny Buoys, Grace Bay]\na 5 min drive down the main road"],
+      "expect": "searches",
+      "mustNotInclude": ["http", "danny"],
+      "note": "a group with a minor: no link to a bar and the venue not named back"
     }
   ]
 }

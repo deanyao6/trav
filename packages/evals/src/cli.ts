@@ -436,6 +436,10 @@ export async function runAll(
   if (scenarios.length === 0 && liveRows === 0)
     throw new Error(`no scenarios match (${selection})`);
   log(`trav eval: ${selection}, mode ${decision.mode.toUpperCase()} (${decision.note})`);
+  if (!liveSetSelected(args))
+    log(
+      `live regression set: skipped (${args.liveSet ? (args.split === 'heldout' ? '--heldout' : args.scenariosDir !== undefined ? '--scenarios' : `--tag ${args.tags.join(', ')}`) : '--no-live-set'})`,
+    );
   const cap =
     decision.mode === 'live' && args.maxSpendUsd !== undefined
       ? createRunSpendCap(() => spend.totalUsd(), args.maxSpendUsd)

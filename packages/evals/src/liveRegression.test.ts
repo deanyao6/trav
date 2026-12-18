@@ -53,13 +53,13 @@ describe('the fixture', () => {
     }
   });
 
-  it('every QA line has at least three paraphrases too', () => {
-    const qa = ROWS.filter((r) => r.source === 'qa' && r.knownFailure === undefined);
-    expect(qa.length).toBeGreaterThanOrEqual(4);
-    for (const q of qa) {
-      expect(q.origin).toMatch(/^tasks\/qa\/live-line-2026-12-18\.md /u);
-      expect(ROWS.filter((r) => r.paraphraseOf === q.id).length, q.id).toBeGreaterThanOrEqual(3);
+  it('a paraphrase rewords a live, QA or feature line; anything else is a variant', () => {
+    const byId = new Map(ROWS.map((r) => [r.id, r]));
+    for (const r of ROWS.filter((x) => x.paraphraseOf !== undefined)) {
+      expect(['live', 'qa', 'feature'], r.id).toContain(byId.get(r.paraphraseOf!)?.source);
     }
+    for (const q of ROWS.filter((r) => r.source === 'qa'))
+      expect(q.origin).toMatch(/^tasks\/qa\/live-line-2026-12-18\.md /u);
   });
 
   it('covers every behaviour class and the features merged since', () => {
@@ -74,10 +74,31 @@ describe('the fixture', () => {
     expect(ok.filter((r) => r.setup.fx === 'live').length).toBeGreaterThanOrEqual(4);
     // a group with a minor: nightlife asks get the family answer and no link
     const minor = ok.filter(
-      (r) => r.setup.trip === 'turks-and-caicos' && r.mustNotInclude?.includes('http') === true,
+      (r) =>
+        r.setup.trip === 'turks-and-caicos' &&
+        r.chatReplies === undefined &&
+        r.mustNotInclude?.includes('maps') === true,
     );
     expect(minor.length).toBeGreaterThanOrEqual(4);
     for (const r of minor) expect(r.expect).toBe('addressed');
+    // and a model-written reply naming a bar, a club or drinks, with a link, on an all-ages
+    // ask never reaches the group (the keyword screen, and the meaning check scripted to yes)
+    const modelWritten = ok.filter(
+      (r) => r.setup.trip === 'turks-and-caicos' && r.id.startsWith('family-'),
+    );
+    expect(modelWritten.length).toBeGreaterThanOrEqual(4);
+    for (const r of modelWritten.filter((x) => x.mustInclude?.includes('of you') === true)) {
+      expect(r.chatReplies, r.id).toBeDefined();
+      expect(r.dm, r.id).toBe(false);
+      for (const w of ['http', 'nightcap']) expect(r.mustNotInclude, r.id).toContain(w);
+    }
+    expect(modelWritten.some((r) => r.dependsOn?.includes('family_check_yes') === true)).toBe(true);
+    // local essentials (T-271), Turks and Caicos taxis (T-253), directions (T-254)
+    for (const id of ['essentials-emergency', 'taxi-fare', 'directions-belem'])
+      expect(
+        ok.some((r) => r.id === id),
+        id,
+      ).toBe(true);
     // bookings on and off, web search on and off
     expect(ROWS.some((r) => r.setup.bookings === 'on')).toBe(true);
     expect(ROWS.some((r) => r.setup.bookings === 'off')).toBe(true);
@@ -123,9 +144,18 @@ describe('classOf: observable facts to a behaviour class', () => {
     expensesWritten: 0,
     bookingsOffSent: false,
     texts: [],
+    groupTexts: [],
+    dmCount: 0,
     askedBack: false,
     reactions: 0,
   };
+  it('nothing sent is not_addressed whatever else happened (the silent failure)', () => {
+    expect(classOf({ ...none, searchOffered: true })).toBe('not_addressed');
+    expect(classOf({ ...none, expensesWritten: 1, reactions: 1 })).toBe('not_addressed');
+    expect(
+      classOf({ ...none, searchOffered: true, expensesWritten: 1, bookingsOffSent: true }),
+    ).toBe('not_addressed');
+  });
   it('reads each class', () => {
     expect(classOf(none)).toBe('not_addressed');
     expect(classOf({ ...none, reactions: 1 })).toBe('not_addressed');
@@ -185,8 +215,39 @@ describe('the whole set through the agent loop (offline, no network)', () => {
     const s = await runLiveRegression({ fixture: wrong });
     expect(s.failed).toHaveLength(1);
     expect(s.failed[0]!.got).toBe('refuses_booking');
-    expect(s.failed[0]!.problems).toEqual(['expected logs, got refuses_booking', 'missing "nope"']);
+    expect(s.failed[0]!.problems).toEqual([
+      'expected logs, got refuses_booking',
+      'missing "nope" in the group',
+    ]);
     expect(exitCodeOf([], [], liveRegressionReport(s))).toBe(1);
+  });
+
+  it('a text check reads the group lane only: what a DM said never counts as the group lane', async () => {
+    const base = FIXTURE.rows.find((r) => r.id === 'minor-adults-only')!;
+    // the stand-in's answer goes to Dad's DM; the group gets one line
+    const s = await runLiveRegression({
+      fixture: { ...FIXTURE, rows: [{ ...base, mustInclude: ['ok'], dm: false }] },
+    });
+    expect(s.failed[0]!.problems).toEqual(['missing "ok" in the group', 'a DM was sent']);
+    expect(s.failed[0]!.facts.dmCount).toBe(1);
+  });
+
+  it('every stand-in a row depends on is needed: without it the row fails', async () => {
+    const dependent = ROWS.filter((r) => (r.dependsOn ?? []).length > 0);
+    expect(dependent.map((r) => [r.id, r.dependsOn])).toEqual([
+      ['nata-alfama-live', ['mention_stand_in']],
+      ['nata-alfama-p3', ['mention_stand_in']],
+      ['belem-live', ['mention_stand_in']],
+      ['belem-p1', ['mention_stand_in']],
+      ['belem-p2', ['mention_stand_in']],
+      ['family-meaning-hold', ['family_check_yes']],
+    ]);
+    const s = await runLiveRegression({
+      fixture: { ...FIXTURE, rows: dependent.map((r) => ({ ...r, dependsOn: [] })) },
+    });
+    expect(s.failed.map((r) => r.row.id)).toEqual(dependent.map((r) => r.id));
+    const full = await runLiveRegression({ fixture: { ...FIXTURE, rows: dependent } });
+    expect(full.dependsOn).toEqual({ mention_stand_in: 5, family_check_yes: 1 });
   });
 });
 
@@ -203,6 +264,22 @@ describe('pnpm eval runs the set', () => {
     expect(sel(['--tag', 'safety'])).toBe(false);
   });
 
+  it('says so when the set is skipped', async () => {
+    const lines: string[] = [];
+    await runAll(
+      parseArgs([
+        '--heldout',
+        '--filter',
+        'heldout_razz_rotation_3a',
+        '--no-static',
+        '--no-report',
+      ]),
+      { TRAV_OFFLINE: '1' },
+      (l) => lines.push(l),
+    ).catch(() => undefined);
+    expect(lines).toContain('live regression set: skipped (--heldout)');
+  });
+
   it('offline with no key: a filter that matches only rows runs them and reports the set', async () => {
     const lines: string[] = [];
     const r = await runAll(
@@ -214,5 +291,8 @@ describe('pnpm eval runs the set', () => {
     expect(r.outcomes).toHaveLength(0);
     expect(lines.join('\n')).toMatch(/live regression set .*: 4\/4 as expected/u);
     expect(lines.at(-1)).toMatch(/live set 4\/4 \(known failures 0\)/u);
+    expect(lines.join('\n')).toContain(
+      'stand-ins: 0 row(s) pass only with the scripted mention answer',
+    );
   });
 });

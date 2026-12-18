@@ -244,6 +244,10 @@ function liveRegressionSection(out: string[], r: LiveRegressionReport): void {
   out.push(
     `\`${r.fixture}\`: ${String(r.passed)} of ${String(r.ran)} rows show their expected behaviour class · known failures ${String(r.knownFailures.length)} · failing ${String(r.failing.length)}${r.failing.length > 0 ? ' (hard fail, exit 1)' : ''}`,
   );
+  out.push('');
+  out.push(
+    `Stand-ins: ${String(r.dependsOn.mention_stand_in)} row(s) pass only with the scripted mention answer, ${String(r.dependsOn.family_check_yes)} with the family check scripted to answer yes. No real classifier answer is recorded for these lines.`,
+  );
   if (r.failing.length > 0 || r.knownFailures.length > 0 || r.nowPassing.length > 0) {
     out.push('');
     out.push('| row | status | expected | got | why |');

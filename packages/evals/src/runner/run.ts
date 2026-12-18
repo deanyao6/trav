@@ -96,7 +96,8 @@ export interface RunOptions {
   /**
    * T-245: extra runtime options for this episode, built on its clock (the
    * bookings switch, web search, weather, holidays, FX, the interpretation
-   * path). The episode's own channel, clock, ids, stores and model always win.
+   * path). The episode's own plumbing (channel, clock, ids, stores, model,
+   * env, providers, voice and lint hook) is not settable here and always wins.
    */
   readonly runtime?: (clock: SimulatedClock) => EpisodeRuntimeOptions;
   /** T-245: adjust the seeded stores (trip dates, a setting) before the first step. */
@@ -105,7 +106,23 @@ export interface RunOptions {
 
 /** What `RunOptions.runtime` may set: everything but the episode's own plumbing. */
 export type EpisodeRuntimeOptions = Partial<
-  Omit<TravRuntimeOptions, 'channel' | 'clock' | 'ids' | 'stores' | 'seed' | 'model'>
+  Omit<
+    TravRuntimeOptions,
+    | 'channel'
+    | 'clock'
+    | 'ids'
+    | 'stores'
+    | 'seed'
+    | 'model'
+    | 'offline'
+    | 'env'
+    | 'providers'
+    | 'album'
+    | 'travelFacts'
+    | 'transactions'
+    | 'voice'
+    | 'onLintViolation'
+  >
 >;
 
 /** Offline client (scripts + fallbacks), misses logged to `<stateDir>/offline-misses.jsonl`. */
@@ -350,6 +367,8 @@ export async function runScenario(scenario: Scenario, opts: RunOptions): Promise
   const lint: LintRecord[] = [];
 
   const runtime = createTravRuntime({
+    // T-245: extra options first; every key below is the episode's own and always wins.
+    ...(opts.runtime?.(clock) ?? {}),
     offline: opts.mode === 'offline',
     env: { TRAV_OFFLINE: opts.mode === 'offline' ? '1' : undefined, TRAV_STATE_DIR: stateDir },
     providers: { tickets, flights: flightsMock, lodging, payments },
@@ -369,8 +388,6 @@ export async function runScenario(scenario: Scenario, opts: RunOptions): Promise
         violations: [...violations],
       });
     },
-    ...(opts.runtime?.(clock) ?? {}),
-    // T-245: the episode's own plumbing is never replaced by `opts.runtime`.
     channel,
     clock,
     ids,
