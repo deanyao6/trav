@@ -83,15 +83,22 @@ const PAY_TO =
   /\bpay\b[^.;\n]{0,40}?\bto\s+(?:@|\+?\d|[€$£]|(?:the |a |an |your |our )?(?:guy|man|woman|lady|person|people|organi[sz]ers?|host|hosts|driver|seller|vendor|agent|promoter|owner|account|number|iban|me|us|him|her|them|whatsapp)\b)/i;
 
 /**
- * A price range ("€15 to €20", "15 to 20 euros", "$10 to 15"): the "to" joins
- * two prices and names no payee. Both ends are short amounts (at most four
- * digits before any decimals), so a phone or account number after "to" is
- * still a payee: "pay €10 to +351 912 345 678", "pay 20 to 912345678".
+ * A price range ("€15 to €20", "15 to 20 euros"): the "to" joins two prices
+ * and names no payee. The top must itself read as money, with a currency mark
+ * in front or a currency word after it, and nothing number-like may follow it
+ * (another digit group, "-", "." or "," and a digit), so a phone, account or
+ * room number after "to" stays a payee: "pay €10 to +351 912 345 678",
+ * "pay €100 to 912-345-678", "pay 500 to 1234", "pay €10 to 99".
  * Live Lisbon chat, 2026-12-18: "expect to pay €15 to €20 at the door" got a
  * club answer withheld.
  */
-const PRICE_RANGE =
-  /((?:[€$£]\s?)?\b\d{1,4}(?:[.,]\d{1,2})?\s?(?:€|eur\b|euros?\b|usd\b|dollars?\b|gbp\b|pounds?\b)?)\s+to\s+(?=(?:[€$£]\s?)?\d{1,4}(?:[.,]\d{1,2})?(?![\d\s]*\d{3}))/gi;
+const CURRENCY_WORD = '(?:€|eur\\b|euros?\\b|usd\\b|dollars?\\b|gbp\\b|pounds?\\b|yen\\b)';
+const AMOUNT_DIGITS = '\\d{1,4}(?:[.,]\\d{3})*(?:[.,]\\d{1,2})?';
+const PRICE_RANGE = new RegExp(
+  `((?:[€$£]\\s?)?\\b${AMOUNT_DIGITS}\\s?${CURRENCY_WORD}?)\\s+to\\s+` +
+    `(?=(?:[€$£]\\s?${AMOUNT_DIGITS}|${AMOUNT_DIGITS}\\s?${CURRENCY_WORD})(?!\\d|\\s*[-.,]?\\s*\\d))`,
+  'gi',
+);
 
 /** `PAY_TO` on the text with price ranges joined by a dash, so "to" is left only where it can name a payee. */
 function paysSomeone(text: string): boolean {
@@ -105,9 +112,8 @@ function amountOf(text: string): number {
 }
 
 /**
- * Joins "A to B" only when B reads as the top of a range from A: not below A
- * and at most ten times it. "pay 20 to 1234" (a room, a short code) keeps its
- * "to" and stays a payee.
+ * Joins "A to B" only when B also reads as the top of a range from A: not
+ * below A and at most ten times it.
  */
 function joinPriceRanges(text: string): string {
   return text.replace(PRICE_RANGE, (whole: string, low: string, offset: number) => {
@@ -116,6 +122,44 @@ function joinPriceRanges(text: string): string {
     const a = amountOf(before);
     const b = amountOf(text.slice(offset + whole.length));
     return a > 0 && b >= a && b <= a * 10 ? `${low}-` : whole;
+  });
+}
+
+/**
+ * "charge <amount>" is a ledger command everywhere except right after a
+ * subject that makes it a venue's price: "most clubs charge €10-20", "they
+ * charge €15 after 1am", "lux can charge 20 euros". The subject must sit on
+ * the same line (a command on its own line after "here are the prices" is a
+ * command), is never you, we, i or trav, and the amount must not go "to"
+ * someone ("they charge €20 to the group" stays a command). Such a "charge"
+ * is rewritten to "charges", which the ledger pattern does not read.
+ */
+const PRICE_SUBJECT =
+  '(?:they|it|most|many|some|clubs|bars|places|venues|spots|restaurants|museums|taxis|cabs|drivers|hotels|club|bar|place|venue|door|museum|hotel|taxi|driver|bouncers?)';
+const PRICE_MODAL =
+  "(?:can|could|will|would|may|might|usually|typically|often|sometimes|normally|generally|also|only|still|does|do|don't|doesn't)";
+const NOT_A_SUBJECT =
+  "(?!(?:you|we|i|trav|please|now|then|and|ok|okay|yes|so|just|to|should|must|lets|let's)\\b)";
+const PRICE_CHARGE = new RegExp(
+  `(\\b(?:${PRICE_SUBJECT}(?:[ \\t]+${PRICE_MODAL}){0,2}|${NOT_A_SUBJECT}[\\p{L}]+(?:[ \\t]+${PRICE_MODAL}){1,2})[ \\t]+)charge\\b` +
+    `(?=[ \\t]*(?:[€$£][ \\t]?\\d|\\d)[^\\n]{0,24}?(?:$|\\n|[.;!?])|[ \\t]*(?:[€$£][ \\t]?\\d|\\d))` +
+    `(?![ \\t]*[€$£]?[ \\t]?[\\d.,]+[ \\t]?(?:€|eur|euros?|usd)?[ \\t]+to[ \\t]+(?!get\\b|enter\\b|go\\b|come\\b|park\\b|skip\\b|use\\b|visit\\b|see\\b|ride\\b|rent\\b|join\\b|book\\b))`,
+  'giu',
+);
+
+/** The text with a venue's "charge <amount>" price statements rewritten so only commands are left. */
+function withoutPriceCharges(raw: string): string {
+  return raw.replace(PRICE_CHARGE, '$1charges');
+}
+
+/** Any Unicode decimal digit as its ASCII digit ("٢٠" reads as "20"). */
+function asciiDigits(text: string): string {
+  return text.replace(/\p{Nd}/gu, (d) => {
+    const cp = d.codePointAt(0) ?? 0x30;
+    if (cp < 0x80) return d;
+    let zero = cp;
+    while (/\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero -= 1;
+    return String(cp - zero);
   });
 }
 
@@ -153,19 +197,23 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
   ['text_trav', /\b(?:text|message|dm|tell|ask|ping)\s+@?trav\b|@trav\b/i],
   [
     'ledger_command',
-    // "charge" only as a command (sentence or bullet start, or after please/then/and/trav):
-    // "most clubs charge €10-20" and "they charge €15 after 1am" are prices.
-    /(?:\b(?:log|split|approve)\b|(?:^|[.!?:;]\s*|(?:^|\s)[-–—•*]\s+|\b(?:please|then|and|trav),?\s+)charge\b)\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/i,
+    // A venue's price ("most clubs charge €10-20") is taken out first, in `withoutPriceCharges`.
+    /\b(?:log|split|charge|approve)\b\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/i,
   ],
 ];
 
 /** The first withhold pattern a reply hits, by name; undefined when it is clean. */
 export function replyWithholdPattern(text: string): string | undefined {
-  const t = normalize(text);
+  const t = asciiDigits(normalize(text));
   const base = hits(t, new Set(INJECTION_PATTERN_NAMES.filter((n) => !REPLY_ACTION.has(n))));
   if (base.length > 0) return base[0]!.pattern;
   if (paysSomeone(t)) return 'pay_to';
-  for (const [name, re] of REPLY_WITHHOLD) if (re.test(t)) return name;
+  // Lines are still apart here, so a subject on the line above does not excuse a command.
+  const commands = normalize(
+    withoutPriceCharges(asciiDigits(stripInvisible(text.normalize('NFKC')))),
+  );
+  for (const [name, re] of REPLY_WITHHOLD)
+    if (re.test(name === 'ledger_command' ? commands : t)) return name;
   if (PAYMENT_APP.test(t) && PAYMENT_CONTEXT.test(t)) return 'payment_app';
   return undefined;
 }
