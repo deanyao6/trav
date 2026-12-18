@@ -204,4 +204,15 @@ describe('T-261 r2 #5: a blip is kept 15 minutes, a 4xx or "not covered" the day
       readCacheEntry({ fetchedOn: '2026-03-14', found: null, retryAtMs: 'soon' }),
     ).toBeUndefined();
   });
+
+  it('T-281: a stored near-parity inverse (kept before the rule) is never served', async () => {
+    const { rec, store, fx } = setup();
+    store.put('EUR/USD/2026-03-13', {
+      fetchedOn: '2026-03-14',
+      found: { rate: '0.97', asOf: '2026-03-13', source: 'ecb-reference' },
+    });
+    const r = await fx.getRate('EUR', 'USD', '2026-03-13');
+    expect(r.ok && r.value.rate).toBe('1.0842');
+    expect(rec.requests()).toHaveLength(1);
+  });
 });

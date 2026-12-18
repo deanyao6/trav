@@ -39,7 +39,7 @@ import type { GroupId, IsoDateTime, Member, Stores, Trip } from '@trav/core';
 import { localDate, TravError } from '@trav/core';
 import { classifyApprovalText } from '../approval/events.js';
 import { detectInjection } from '../untrusted.js';
-import { alreadyDoneOf } from '../places/alreadyDone.js';
+import { alreadyDoneScan, NO_ALREADY_DONE, type AlreadyDoneScan } from '../places/alreadyDone.js';
 import { parseBalanceAsk } from '../balances/ask.js';
 import { isBookingAsk, isIdeasAsk } from '../booking/disabled.js';
 import { detectRollCall, parseRosterUpdate } from '../roster/index.js';
@@ -61,6 +61,7 @@ import {
 } from '../model/webSearch.js';
 import { withWebSearchPrompt } from '../prompts/index.js';
 import { parseSuggestAsk } from '../tiers/suggest.js';
+import { ticketsGateText, ticketsInfoAsk } from '../tickets/ask.js'; // T-243
 import type { WebSearchEvent } from './screen.js';
 import { finishWebSearchReply, screenWebSearchReport } from './screen.js';
 
@@ -465,6 +466,8 @@ function askKindOf(
 ): WebSearchAskKind | undefined {
   // r3: directions win over the booking reader ("... from the hotel" is not a booking)
   if (DIRECTIONS.test(t)) return 'current_info';
+  // T-243: "where can we buy tickets for the benfica game?", "tickets and prices?": a lookup, never a buy
+  if (ticketsInfoAsk(text)) return 'current_info';
   if (isBookingAsk(text)) return undefined;
   if (CURRENT_INFO.some((re) => re.test(t))) return 'current_info';
   if (
@@ -499,6 +502,24 @@ function foldAsk(text: string): string {
     .replace(VOCATIVE_LEAD, '')
     .replace(VOCATIVE_TAIL, '$1')
     .trim();
+}
+
+/**
+ * T-243: the folded text the deny rules read. For a tickets ask only, the
+ * info frames' buy and book verbs read as "find" ("where can we buy tickets"
+ * is a lookup); every other message is read exactly as before.
+ */
+function gateFold(text: string, t: string): string {
+  return ticketsInfoAsk(text) ? ticketsGateText(t) : t;
+}
+
+/**
+ * T-243 (last pass): whether the deny rules hold on a tickets ask as the gate
+ * reads it. `ticketsInfoAsk` is vetoed when they do, so "where can i confirm
+ * tickets prices for benfica?" keeps main's turn exactly.
+ */
+export function ticketsAskChangesState(text: string): boolean {
+  return changesState(text, ticketsGateText(foldAsk(text)));
 }
 
 // ---------- T-238: the length rule ----------
@@ -761,7 +782,7 @@ export function webSearchAskKind(
 ): WebSearchAskKind | undefined {
   const t = foldAsk(text);
   if (!withinLength(text, t)) return undefined;
-  if (changesState(text, t)) return undefined;
+  if (changesState(text, gateFold(text, t))) return undefined;
   // T-238: Trav itself is never a web question, whatever rule fires. (r2: Trav's
   // own features and records veto only the open path, so "a budget dinner near
   // alfama" and "our photos at sunset" still search.)
@@ -774,9 +795,16 @@ export function webSearchAskKind(
  * T-238 r2 flaw 7: what the member says the group already did, read only from
  * a message that passes the search gate (so nothing from a message that logs,
  * books, roasts or changes anything ever reaches the prompt). Empty otherwise.
+ * T-272 (SAFETY SC-19): only place-shaped items survive (`alreadyDoneScan`),
+ * with what was left out as counts and pattern names, never the text.
  */
-export function alreadyDoneForAsk(text: string, memberNames?: readonly string[]): string[] {
-  return webSearchAskKind(text, memberNames) === undefined ? [] : alreadyDoneOf(text);
+export function alreadyDoneScanForAsk(
+  text: string,
+  memberNames?: readonly string[],
+): AlreadyDoneScan {
+  return webSearchAskKind(text, memberNames) === undefined
+    ? NO_ALREADY_DONE
+    : alreadyDoneScan(text, memberNames);
 }
 
 /**
@@ -807,7 +835,7 @@ export function webSearchHeldBack(text: string, memberNames?: readonly string[])
     !CONTROL.test(t) &&
     !SELF.test(t) &&
     !TRAV_DOMAIN.test(t) &&
-    changesState(text, t) &&
+    changesState(text, gateFold(text, t)) && // T-243
     askKindOf(text, t, nameWords(memberNames)) !== undefined
   );
 }
@@ -1041,7 +1069,7 @@ export function askEvidence(
 ): { readonly named: boolean; readonly outside: boolean; readonly travDomain: boolean } {
   const t = foldAsk(text);
   const names = nameWords(memberNames);
-  const open = withinLength(text, t) && !changesState(text, t) && !SELF.test(t);
+  const open = withinLength(text, t) && !changesState(text, gateFold(text, t)) && !SELF.test(t);
   const named = open && askKindOf(text, t, names) !== undefined;
   return {
     named,

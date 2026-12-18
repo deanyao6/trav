@@ -160,6 +160,19 @@ export const ALL_AGES_DM_ADULT_TEXT =
 export const ALL_AGES_DM_MINOR_TEXT =
   'i stick to all-ages ideas on this trip, happy to throw out a few';
 
+/**
+ * T-278 (VOICE §4.12 H): a journal answer ("where have we been?") the
+ * all-ages screen or the meaning check held back, in a family-mode group or
+ * a DM it screens. Fits the ask, names no place, says nothing about why.
+ */
+export const TRIP_LOG_HELD_TEXT = "it's all in the trip log, i just can't list it in this chat";
+
+/**
+ * T-278 (VOICE §4.12 H): the preferences blend ("what does everyone like?")
+ * held back the same way. Names no taste and no one.
+ */
+export const TASTES_HELD_TEXT = "everyone's tastes are saved, i'll use them when i suggest things";
+
 // ---------- consent flags (SAFETY §2.6) ----------
 
 export const PHOTOS_ON_TEXT = 'your photos can show up in recaps now 📸';

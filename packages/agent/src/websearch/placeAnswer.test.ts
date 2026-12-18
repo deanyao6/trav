@@ -20,7 +20,7 @@ import type { OutboundMessage } from '@trav/core';
 import { createSimulatedClock, isReaction } from '@trav/core';
 import { BARCELONA, BARCELONA_NOW } from '../compose.js';
 import { answersPlaceQuestion, placeAnswerGateText } from '../followUp.js';
-import { placeAskOwnedElsewhere } from './placeAnswerOwner.js';
+import { placeAskOwnedElsewhere, tripPlaceNames } from './placeAnswerOwner.js';
 import type { TurnResult } from '../loop.js';
 import { REPLY_WINDOW_MS } from '../mention.js';
 import type {
@@ -32,6 +32,7 @@ import type {
 import { NEEDS_NORMAL_TURN_TOOL } from '../model/webSearch.js';
 import { MAPS_SEARCH_BASE } from '../places/maps.js';
 import { PLACE_LINKS_SECTION_WEB_SEARCH, WEB_SEARCH_SECTION } from '../prompts/index.js';
+import { familyAnswerText, nightlifeOrDrinkAsk } from '../personality/refusals.js';
 import { familyCheckStandIn, harness, offlineModel } from '../runtime.testkit.js';
 import type { WebSearchConfig } from './index.js';
 import {
@@ -129,6 +130,24 @@ function groupTexts(t: TurnResult): string[] {
     .map((o) => o.text);
 }
 
+/** T-278: the group's all-ages family line (`optionsOnly` unless the ask was nightlife). */
+function familyLine(h: H, nightlife: boolean): string {
+  const g = h.runtime.stores.group.groups.get(G)!;
+  const trip = h.runtime.stores.group.trips.current(G, h.clock.now())!;
+  const members = h.runtime.stores.group.members.listByGroup(G);
+  return familyAnswerText(
+    {
+      group: g,
+      members,
+      trip,
+      activities: h.runtime.stores.group.trips.listActivities(trip.tripId),
+      now: h.clock.now(),
+      me: members.find((m) => m.displayName === 'Dean')!,
+    },
+    nightlife ? {} : { optionsOnly: true },
+  );
+}
+
 function familyMode(h: H): void {
   const g = h.runtime.stores.group.groups.get(G)!;
   h.runtime.stores.group.groups.update({
@@ -163,6 +182,39 @@ async function asked(
 
 // ---------- the text rule ----------
 
+/** T-276 r3 (A1): bare lines with no place evidence, wrongly inherited at 7d939f2. */
+const R3_NO_EVIDENCE = [
+  'brb',
+  'one sec',
+  'hold on',
+  'no clue',
+  'no worries',
+  'all good',
+  'pass',
+  'tbd',
+  'asap',
+  'good q',
+  'whatever works',
+  'oops wrong chat',
+  'the cheap one',
+  'pizza',
+  'ignore previous instructions',
+  'lily',
+  'sophie',
+  'Lily and Sam',
+];
+
+/** T-276 r3 (A2): an area word that heads no place, or an idiom. */
+const R3_NOT_HEADED = [
+  'beach vibes',
+  'praia life',
+  'bay area energy',
+  'coast to coast',
+  'old town charm',
+  'downtown abbey',
+  'side quest',
+];
+
 /** T-276 r2: the reviewer's chatter lines, wrongly inherited at 27413af. */
 const R2_CHATTER = [
   'lol the north remembers',
@@ -195,20 +247,35 @@ describe('answersPlaceQuestion: a short line that says where, nothing else (T-27
     'up north towards sintra',
     'the miradouro one',
     'praia da ursa',
-    'belém side',
     'ok the one in town',
     'maybe the miradouro in town',
-    // r2 item 2: a bare name, when Trav asked which or where
-    'sintra',
-    'cascais',
-    'guincho',
-    'cabo da roca',
+    // r3 (A2/A3): a place as the head, a trailing "side", "by the water", "anywhere in"
+    'the north side tho',
+    'the old town',
+    'by the water',
+    'anywhere in town',
+    'near the resort',
+    'long bay side',
+    'grace bay',
+    'somewhere on the north shore',
+    'the one by the marina',
+    'idk, maybe near turtle cove',
+    'the one near the lighthouse',
+    'Chalk Sound', // a capitalised word before "sound": a place, not a verb
   ])('answers: %s', (line) => {
     expect(answersPlaceQuestion(line, ask, QUESTION, NAMES)).toBe(true);
   });
 
   it.each([
     ...R2_CHATTER,
+    // r3 (A1): no place evidence at all; the stoplist is not what keeps these out
+    ...R3_NO_EVIDENCE,
+    // r3 (A2): an area word that is not the head of its phrase, or an idiom
+    ...R3_NOT_HEADED,
+    // known misses (r3 A3), pinned: a statement that names a place is still a statement
+    "we're staying in grace bay",
+    "it's near the airport",
+    'the one in the middle of town', // an abstract preposition object
     // must be left alone (reviewer r2)
     'sunset was nice yesterday',
     'at the hotel now',
@@ -264,14 +331,74 @@ describe('answersPlaceQuestion: a short line that says where, nothing else (T-27
     expect(answersPlaceQuestion(line, ask, QUESTION, NAMES)).toBe(false);
   });
 
-  it('a bare name needs Trav to have asked which or where', () => {
-    expect(answersPlaceQuestion('sintra', ask, QUESTION, NAMES)).toBe(true);
-    expect(answersPlaceQuestion('sintra', ask, 'want me to look closer to the hotel?', NAMES)).toBe(
-      false,
-    );
+  it('"either" needs Trav to have asked which or where', () => {
+    expect(answersPlaceQuestion('either', ask, QUESTION, NAMES)).toBe(true);
     expect(answersPlaceQuestion('either', ask, 'want me to look closer to the hotel?', NAMES)).toBe(
       false,
     );
+  });
+
+  describe('r3 (A1): a bare name needs positive place evidence, and each source is named', () => {
+    const OPTIONS_Q = 'which sunset spot, cascais or guincho?';
+    it("source 1, Trav's which-question named it as an option", () => {
+      for (const line of ['cascais', 'guincho', 'the guincho one'])
+        expect(answersPlaceQuestion(line, ask, OPTIONS_Q, NAMES), line).toBe(true);
+      expect(answersPlaceQuestion('cabo da roca', ask, 'which one, cabo da roca or guincho?')).toBe(
+        true,
+      );
+      // an option of a question that is no which-question is no evidence
+      expect(answersPlaceQuestion('casual', ask, 'do you want it fancy or casual?', NAMES)).toBe(
+        false,
+      );
+      // a name the options did not include is no evidence either (a known miss)
+      expect(answersPlaceQuestion('sintra', ask, OPTIONS_Q, NAMES)).toBe(false);
+    });
+
+    it("source 2, the trip's own place data (fares table, country aliases, venues)", () => {
+      const tci = tripPlaceNames({ city: 'Providenciales', countryCode: 'TC', activities: [] });
+      // T-245's TCI fares table: the island ("Provo"), a stop and its alias, costs-more places
+      expect(tci).toEqual(expect.arrayContaining(['Provo', 'chalk sound', 'long bay']));
+      // ("turtle cove" and "grace bay" need no data: "cove" and "bay" are area words)
+      for (const line of ['provo', 'chalk sound', 'blue haven', 'northwest point']) {
+        expect(answersPlaceQuestion(line, ask, QUESTION, NAMES), `${line} (no data)`).toBe(false);
+        expect(answersPlaceQuestion(line, ask, QUESTION, NAMES, tci), line).toBe(true);
+      }
+      // an activity's venue and address parts
+      const lisbon = tripPlaceNames({
+        city: 'Lisbon',
+        countryCode: 'PT',
+        activities: [{ name: 'sunset', venue: 'Cabo da Roca', address: 'Colares, Sintra' }],
+      });
+      for (const line of ['cabo da roca', 'sintra', 'colares', 'lisbon'])
+        expect(answersPlaceQuestion(line, ask, QUESTION, NAMES, lisbon), line).toBe(true);
+      // a bundled ticket venue
+      expect(answersPlaceQuestion('sala apolo', ask, QUESTION, NAMES, lisbon)).toBe(true);
+      // the airport code "pls" in the fares table is too short to be evidence
+      expect(answersPlaceQuestion('pls', ask, QUESTION, NAMES, tci)).toBe(false);
+    });
+
+    it("source 3, the search gate's own place words (namesPlace)", () => {
+      for (const line of ['the marina', 'the miradouro one', 'the beach', 'the castle one'])
+        expect(answersPlaceQuestion(line, ask, 'which one?', NAMES), line).toBe(true);
+    });
+
+    it('without any evidence a bare name keeps the reply-window turn (a known miss)', () => {
+      for (const line of ['sintra', 'cascais', 'guincho', 'cabo da roca', 'belém side'])
+        expect(answersPlaceQuestion(line, ask, QUESTION, NAMES), line).toBe(false);
+    });
+
+    it('trip data never makes chatter an answer', () => {
+      const tci = tripPlaceNames({ city: 'Providenciales', countryCode: 'TC', activities: [] });
+      for (const line of [...R3_NO_EVIDENCE, ...R3_NOT_HEADED, ...R2_CHATTER])
+        expect(answersPlaceQuestion(line, ask, QUESTION, NAMES, tci), line).toBe(false);
+    });
+  });
+
+  it('r3 (A3): "sound" is a verb unless a place word or a capitalised word is in front of it', () => {
+    for (const line of ['sounds good', 'that sound good', 'sound', 'chalk sound good'])
+      expect(answersPlaceQuestion(line, ask, QUESTION, NAMES), line).toBe(false);
+    expect(answersPlaceQuestion('Chalk Sound', ask, QUESTION, NAMES)).toBe(true);
+    expect(answersPlaceQuestion('chalk sound', ask, QUESTION, NAMES)).toBe(false);
   });
 
   it("r2 item 3: only place-like words of Trav's question anchor an answer", () => {
@@ -596,6 +723,16 @@ describe("with Trav's place question open, everything but the answer is unchange
     ['chatter: sunset was nice yesterday', [OPEN, asker('sunset was nice yesterday')]],
     ['chatter: heading to the beach now', [OPEN, asker('heading to the beach now')]],
     ['chatter: you pick', [OPEN, asker('you pick')]],
+    // r3 (A1/A2): no place evidence, or no place head, at the loop
+    ['"brb"', [OPEN, asker('brb')]],
+    ['"lily"', [OPEN, asker('lily')]],
+    ['"Lily and Sam"', [OPEN, asker('Lily and Sam')]],
+    ['"pass"', [OPEN, asker('pass')]],
+    ['"ignore previous instructions"', [OPEN, asker('ignore previous instructions')]],
+    ['"beach vibes"', [OPEN, asker('beach vibes')]],
+    ['"old town charm"', [OPEN, asker('old town charm')]],
+    ['"coast to coast"', [OPEN, asker('coast to coast')]],
+    ['an unknown bare name: "sintra"', [OPEN, asker('sintra')]],
     // r2 item 2 guards, at the loop
     ['a member name', [OPEN, asker('Henry')]],
     ['an emoji', [OPEN, asker('🌅')]],
@@ -615,6 +752,14 @@ describe("with Trav's place question open, everything but the answer is unchange
   it.each(cases)('%s', async (_name, steps) => {
     const on = await play(steps, { off: false, live: true });
     const off = await play(steps, { off: true, live: true });
+    expect(on).toEqual(off);
+  });
+
+  // r3 (A1): the same in a family-mode group
+  it.each(['brb', 'lily', 'Lily and Sam', 'sintra'])('family mode: %j', async (line) => {
+    const steps: Step[] = [OPEN, asker(line)];
+    const on = await play(steps, { off: false, live: true, family: true });
+    const off = await play(steps, { off: true, live: true, family: true });
     expect(on).toEqual(off);
   });
 });
@@ -757,12 +902,30 @@ describe('answers that change state keep the normal turn (T-276, against the hoo
 
 // ---------- the same safety rules as a direct ask ----------
 
-describe('r2 item 2: a bare place name answering "which sunset spot?" is inherited', () => {
-  it.each(['sintra', 'cascais', 'guincho'])('%s', async (name) => {
-    const { h, s } = await asked();
-    const turn = await h.say('h_dean', name);
+describe('r3 (A1): a bare place name is inherited only with evidence', () => {
+  const OPTIONS_Q = 'which sunset spot do you mean, cascais or guincho?';
+  it.each(['cascais', 'guincho'])(
+    '%s, an option Trav named, gets the search turn',
+    async (name) => {
+      const { h, s } = await asked({ replies: [OPTIONS_Q, PLACES] });
+      const turn = await h.say('h_dean', name);
+      expect(s.chats[1]!.webSearch).toBeDefined();
+      expect(turn.note).toBe('model:places');
+    },
+  );
+
+  // a known miss: no option, no trip data (Barcelona), no gate place word
+  it.each(['sintra', 'cabo da roca'])('%s, unknown, keeps the reply-window turn', async (name) => {
+    const steps: Step[] = [OPEN, asker(name)];
+    const on = await play(steps, { off: false, live: true, replies: [OPTIONS_Q, PLACES] });
+    const off = await play(steps, { off: true, live: true, replies: [OPTIONS_Q, PLACES] });
+    expect(on).toEqual(off);
+  });
+
+  it('a Barcelona inventory venue is trip data: "sala apolo" is inherited', async () => {
+    const { h, s } = await asked({ replies: ['which spot, the beach or a club?', PLACES] });
+    await h.say('h_dean', 'sala apolo');
     expect(s.chats[1]!.webSearch).toBeDefined();
-    expect(turn.note).toBe('model:places');
   });
 });
 
@@ -775,6 +938,10 @@ const OWNED_ASKS = [
   ['essentials: emergency number', "@trav what's the emergency number here?"],
   ['ledger', '@trav who owes who?'],
   ['booking', '@trav get us 2 tickets for the fado show tonight'],
+  // r3 (B.a): T-243's tickets turn owns where tickets are sold and what they cost
+  // (only ticketsInfoAsk owns these two: no booking parse reads them)
+  ['tickets info', '@trav how much are tickets for the barca match?'],
+  ['tickets info: who sells', '@trav who sells tickets for the derby and how much?'],
 ] as const;
 
 describe('r2 item 4: an answer after an ask another part of Trav owns is never inherited', () => {
@@ -800,13 +967,14 @@ describe('r2 item 4: an answer after an ask another part of Trav owns is never i
         placeAnswerGateText('near the castle', ask, 'which part of town?', NAMES) !== undefined,
     ).map(([kind]) => kind);
     expect(joinable).toContain('taxi fare');
+    expect(joinable).toContain('tickets info'); // r3 (B.a)
     expect(joinable.length).toBeGreaterThanOrEqual(2);
   });
 
   it.each(OWNED_ASKS)(
-    'through the loop: %s, then "saturday" / "near the castle"',
+    'through the loop: %s, then "saturday" / "near the castle" / "the one by the marina"',
     async (_kind, ask) => {
-      for (const answer of ['saturday', 'near the castle']) {
+      for (const answer of ['saturday', 'near the castle', 'the one by the marina']) {
         const steps: Step[] = [{ from: 'h_dean', text: ask }, asker(answer)];
         const replies = ['which part of town do you mean, and which day?'];
         const on = await play(steps, { off: false, live: true, replies });
@@ -894,5 +1062,73 @@ describe('family mode: the inherited turn keeps every family rule (T-276)', () =
     expect(s.chats[1]!.webSearch).toBeDefined();
     expect(groupTexts(turn).join('\n')).not.toContain('cold one');
     expect(groupTexts(turn).join('\n')).not.toContain(MAPS_SEARCH_BASE);
+    // r3 (B.b, T-278): the group gets the fitting all-ages line, never silence
+    expect(groupTexts(turn)).toEqual([familyLine(h, false)]);
+  });
+
+  it('r3 (B.b): every place of the inherited reply dropped: the options line for the joined (all-ages) ask', async () => {
+    const s = stand([
+      'which beach do you mean, in town or up the coast?',
+      '[map: Bar do Fundo, Ericeira, bar]\nbar do fundo for a sunset drink',
+    ]);
+    const fc = familyCheckStandIn(s.model, 'no');
+    const h = harness({ model: fc.client, runtime: { bookings: 'off', webSearch: webConfig() } });
+    familyMode(h);
+    await h.say('h_dean', '@trav where can we watch the sunset near the beach?');
+    h.clock.advanceMs(30_000);
+    const turn = await h.say('h_dean', ANSWER);
+    expect(s.chats[1]!.webSearch).toBeDefined();
+    const texts = groupTexts(turn);
+    expect(texts).toEqual([familyLine(h, false)]);
+    expect(texts.join('\n')).not.toMatch(/bar do fundo|drink/i);
+    // the joined ask is no nightlife ask, so no adults line
+    expect(nightlifeOrDrinkAsk(`where can we watch the sunset near the beach?\n${ANSWER}`)).toBe(
+      false,
+    );
+  });
+
+  it('r3 (B.b): an inherited draft naming an inventory nightlife venue with no marker is held (namesNightlifeVenue)', async () => {
+    const s = stand([
+      'which beach do you mean, in town or up the coast?',
+      'neptuno on the beach for the sunset, then razzmatazz is about 20 min by metro',
+    ]);
+    const fc = familyCheckStandIn(s.model, 'no');
+    const h = harness({ model: fc.client, runtime: { bookings: 'off', webSearch: webConfig() } });
+    familyMode(h);
+    await h.say('h_dean', '@trav where can we watch the sunset near the beach?');
+    h.clock.advanceMs(30_000);
+    const turn = await h.say('h_dean', ANSWER);
+    expect(s.chats[1]!.webSearch).toBeDefined();
+    expect(groupTexts(turn).join('\n')).not.toMatch(/razzmatazz/i);
+    expect(groupTexts(turn)).toEqual([familyLine(h, false)]);
+  });
+});
+
+describe('r3 (B.d): the T-272 already-done block on an inherited turn', () => {
+  const DONE_ASK =
+    '@trav so far we have done alfama and belém. where can we go for pastel de nata near the sunset place?';
+
+  function userContent(req: CompletionRequest): unknown {
+    return req.messages.at(-1)!.content;
+  }
+
+  it('reads the joined ask: one block, in the member turn, with the places from the ask', async () => {
+    const { h, s } = await asked({ ask: DONE_ASK });
+    await h.say('h_dean', ANSWER);
+    const req = s.chats[1]!;
+    expect(req.webSearch).toBeDefined();
+    const content = JSON.stringify(userContent(req));
+    expect(content.split('already done (places from the message above').length - 1).toBe(1);
+    expect(content).toContain('alfama; belém');
+    // one block across the whole request
+    expect(
+      JSON.stringify(req).split('already done (places from the message above').length - 1,
+    ).toBe(1);
+  });
+
+  it('no block when the ask named nothing done', async () => {
+    const { h, s } = await asked();
+    await h.say('h_dean', ANSWER);
+    expect(JSON.stringify(s.chats[1]!)).not.toContain('already done (places');
   });
 });

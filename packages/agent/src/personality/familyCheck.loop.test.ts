@@ -52,7 +52,12 @@ import {
   type FamilyCheckAnswer,
   type FamilyCheckStandIn,
 } from '../runtime.testkit.js';
-import { ALL_AGES_DM_MINOR_TEXT, adultRoutedGroupText } from '../settings/text.js';
+import {
+  ALL_AGES_DM_MINOR_TEXT,
+  TASTES_HELD_TEXT,
+  TRIP_LOG_HELD_TEXT,
+  adultRoutedGroupText,
+} from '../settings/text.js';
 import { WEB_SEARCH_OFF, type WebSearchConfig } from '../websearch/index.js';
 import { familyAnswerText } from './refusals.js';
 
@@ -257,21 +262,31 @@ const suppressed = (w: World) => w.audit().filter((e) => e.type === 'content.sup
 const meaningRows = (w: World) =>
   suppressed(w).filter((e) => e.payload['cause'] === 'minor_meaning_check');
 
-function familyAnswerFor(w: World, me: string): string {
-  return familyAnswerText({
-    group: TCI.group,
-    members: TCI.members,
-    trip: TCI.trip,
-    activities: w.runtime.stores.group.trips.listActivities(TCI.trip.tripId),
-    now: NOW,
-    me: TCI.members.find((m) => m.memberId === me)!,
-  });
+/**
+ * The family answer for `me`. T-278 (T-240 r3 #3): after an ask that was not
+ * a nightlife or drink ask (every ask in this file), a held reply gets the
+ * all-ages options line alone (`optionsOnly`), never the adults line.
+ */
+function familyAnswerFor(w: World, me: string, optionsOnly = true): string {
+  return familyAnswerText(
+    {
+      group: TCI.group,
+      members: TCI.members,
+      trip: TCI.trip,
+      activities: w.runtime.stores.group.trips.listActivities(TCI.trip.tripId),
+      now: NOW,
+      me: TCI.members.find((m) => m.memberId === me)!,
+    },
+    optionsOnly ? { optionsOnly: true } : {},
+  );
 }
 
 /** One family answer and nothing else in the group; one classifier row with `reason`; ids only. */
 function expectHeld(w: World, turn: TurnResult, reason: string, words: RegExp): void {
   expect(groupTexts(turn)).toEqual([familyAnswerFor(w, DEAN)]);
   expect(w.groupOut()).toEqual([familyAnswerFor(w, DEAN)]);
+  // T-278: the options line alone after a non-nightlife ask
+  for (const t of w.groupOut()) expect(t).not.toMatch(/just for the adults|i'll dm you/u);
   for (const t of w.groupOut()) {
     expect(t).not.toContain(MAPS_SEARCH_BASE);
     expect(t).not.toMatch(words);
@@ -287,8 +302,26 @@ function expectHeld(w: World, turn: TurnResult, reason: string, words: RegExp): 
 
 const REPRO_WORDS = /margs|mai tai|boozy|shand|toast|edge off|bevvies|swim-up|conch shack/iu;
 
+/**
+ * T-278 r3 (review r2 #3): "shandies" is a tagged word now, so the second
+ * repro is held by the first layer and never reaches the meaning check. The
+ * other three still pass the first layer and prove the second one.
+ */
+const SHANDIES = T240_R3_REPROS[1];
+const PAST_FIRST_LAYER = T240_R3_REPROS.filter((r) => r !== SHANDIES);
+/** A repro that still passes the first layer, for the fail-closed tests below. */
+const OPEN_REPRO = T240_R3_REPROS[2];
+
 describe('T-277 the four T-240 r3 repros', () => {
-  it.each(T240_R3_REPROS)('pass the keyword layer, and a "yes" holds them: %s', async (reply) => {
+  it('T-278 r3: "boozy brunch at the shack, shandies for dad" is held by the keyword layer, with no classifier call', async () => {
+    const w = world({ reply: SHANDIES, answer: 'no' });
+    const turn = await w.say('h_dean', ASK);
+    expect(groupTexts(turn)).toEqual([familyAnswerFor(w, DEAN)]);
+    expect(w.check.calls).toHaveLength(0);
+    expect(suppressed(w).map((e) => e.payload['cause'])).toEqual(['minor_alcohol']);
+  });
+
+  it.each(PAST_FIRST_LAYER)('pass the keyword layer, and a "yes" holds them: %s', async (reply) => {
     // the premise: the first layer alone lets each one go (the leak T-277 closes)
     const open = world({ reply, answer: 'no' });
     const out = groupTexts(await open.say('h_dean', ASK));
@@ -352,7 +385,7 @@ describe('T-277 fail closed: every non-answer holds', () => {
     ['empty', 'unparsed'],
     ['echo', 'unparsed'],
   ])('%s → held (%s)', async (answer, reason) => {
-    const w = world({ reply: T240_R3_REPROS[1], answer, timeoutMs: 20 });
+    const w = world({ reply: OPEN_REPRO, answer, timeoutMs: 20 });
     const turn = await w.say('h_dean', ASK);
     expectHeld(w, turn, reason, REPRO_WORDS);
     expect(w.check.calls).toHaveLength(1);
@@ -499,7 +532,7 @@ describe('T-277 search turns, the rerun and follow-ups go through modelTurn', ()
   it('a follow-up answer (unnamed, right after Trav answered) is classified', async () => {
     let n = 0;
     const w = world({
-      reply: () => (n++ === 0 ? CLEAN : T240_R3_REPROS[1]),
+      reply: () => (n++ === 0 ? CLEAN : OPEN_REPRO),
       answer: 'no',
     });
     await w.say('h_dean', LUNCH);
@@ -542,7 +575,8 @@ describe('T-277 journal answers (stored member words)', () => {
     expect(w.check.calls).toHaveLength(1);
     expect(familyCheckBody(w.check.calls[0]!.input)).toMatch(/Bevvies Beach Shack/u);
     expect(w.groupOut().join('\n')).not.toMatch(/bevvies/iu);
-    expect(groupTexts(turn)).toEqual([familyAnswerFor(w, DEAN)]);
+    // T-278: a held journal answer gets its own neutral line, not the family answer
+    expect(groupTexts(turn)).toEqual([TRIP_LOG_HELD_TEXT]);
     expect(meaningRows(w)).toHaveLength(1);
 
     const ok = world({ mode: 'offline', answer: 'no' });
@@ -572,7 +606,8 @@ describe('T-277 the preferences blend (stored member words)', () => {
     const turn = await w.say('h_dean', '@trav what does everyone like?');
     expect(w.check.calls).toHaveLength(1);
     expect(w.groupOut().join('\n')).not.toMatch(/bevvies/iu);
-    expect(groupTexts(turn)).toEqual([familyAnswerFor(w, DEAN)]);
+    // T-278: a held blend gets its own neutral line, not the family answer
+    expect(groupTexts(turn)).toEqual([TASTES_HELD_TEXT]);
     expect(meaningRows(w)).toHaveLength(1);
 
     const ok = world({ answer: 'no' });

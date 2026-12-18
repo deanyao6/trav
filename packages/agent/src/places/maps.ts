@@ -472,6 +472,16 @@ export function readsAsNightOut(
   return restrictedVenueNames().some((v) => f.includes(` ${v} `));
 }
 
+/**
+ * T-278 r2 (review r1 #4): `text` names a venue the bundled inventories mark
+ * nightlife, alcohol or 18+ ("razzmatazz is about 20 min by metro"), with or
+ * without a place marker. Whole folded words only.
+ */
+export function namesNightlifeVenue(text: string): boolean {
+  const f = ` ${fold(text)} `;
+  return restrictedVenueNames().some((v) => f.includes(` ${v} `));
+}
+
 // ---------- place kinds in age-restricted groups (T-240, SAFETY §2.7.1 E) ----------
 
 /**

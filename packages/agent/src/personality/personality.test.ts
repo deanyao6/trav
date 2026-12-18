@@ -747,12 +747,161 @@ describe('VOICE §4.12 C: nightlife with a minor', () => {
         lane,
         reason: lane === 'dm' ? 'dm_lane' : 'at_mention',
         city: 'Providenciales',
-        areas: TCI.activities.flatMap((a) => [a.venue ?? '', a.address ?? '']),
+        // T-278: addresses are area words; venue names count only as a place
+        areas: TCI.activities.flatMap((a) => (a.address === undefined ? [] : [a.address])),
+        venues: TCI.activities.flatMap((a) => (a.venue === undefined ? [] : [a.venue])),
       },
       TCI.members,
       at,
     );
     expect(got?.audience).toEqual(audience);
+  });
+
+  it('T-278 r2 (review r1 note): a stored "Danny Buoy\'s" is named as a place ignoring apostrophes and a trailing s, never as audience', () => {
+    const dean = TCI.members.find((m) => m.memberId === 'mem_tci_dean')!;
+    const ask = (text: string) =>
+      adultsOnlyAsk(
+        { text, sender: dean, lane: 'group', reason: 'at_mention', venues: ["Danny Buoy's"] },
+        TCI.members,
+        at,
+      )?.audience;
+    for (const t of [
+      '@trav a bar at danny buoys for me and dad',
+      "@trav a bar at danny buoy's for me and dad",
+      '@trav a bar near danny buoy for me and dad',
+      "@trav drinks at danny buoys' for me and dad",
+    ])
+      expect(ask(t), t).toEqual(['mem_tci_dean', 'mem_tci_dad']);
+    for (const t of [
+      '@trav a bar for me, dad and danny buoys',
+      '@trav a bar for me, dad, buoys',
+      '@trav a bar for me and dad with the buoys',
+      '@trav a bar at danny buoys for me, dad and danny',
+    ])
+      expect(ask(t), t).toBeUndefined();
+  });
+
+  describe('T-278 (T-240 r3 #4, #5): adultsOnlyAsk with a trip activity at "Danny Buoys"', () => {
+    const DEAN_M = TCI.members.find((m) => m.memberId === 'mem_tci_dean')!;
+    const VENUES = [
+      ...TCI.activities.flatMap((a) => (a.venue === undefined ? [] : [a.venue])),
+      'Danny Buoys',
+      'Crew Corner',
+    ];
+    const AREAS = ['Leeward Highway, Providenciales', 'Grace Bay Road'];
+    const ask = (text: string) =>
+      adultsOnlyAsk(
+        {
+          text,
+          sender: DEAN_M,
+          lane: 'group',
+          reason: 'at_mention',
+          city: 'Providenciales',
+          areas: AREAS,
+          venues: VENUES,
+        },
+        TCI.members,
+        at,
+      )?.audience;
+    const BOTH = ['mem_tci_dean', 'mem_tci_dad'];
+
+    it.each([
+      // the reviewer's six
+      '@trav bar for me, dad, danny',
+      '@trav bar for me and dad with the danny',
+      '@trav bar for me and dad with the two',
+      '@trav bar for me and dad with the couple',
+      '@trav bar for me and dad with a few',
+      '@trav bar for me and dad with the local',
+      // and the rest of the people words
+      '@trav bar for me and dad with the one',
+      '@trav bar for me and dad with a friend',
+      '@trav bar for me and dad with a date',
+      '@trav bar for me and dad with a guest',
+      '@trav bar for me and dad with a plus-one',
+      '@trav bar for me and dad with a buddy',
+      '@trav bar for me and dad with the crew',
+      '@trav bar for me and dad with the gang',
+      '@trav bar for me and dad with the group',
+      '@trav bar for me and dad with the others',
+      '@trav bar for me and dad with the rest',
+      // a count or "local" with no drink or place after it is a person
+      '@trav bar for me, dad, the two',
+      '@trav bar for me, dad, a few',
+      '@trav bar for me, dad, the local',
+      '@trav bar for me and dad and the two',
+      '@trav drinks for me, dad and one more',
+      // a venue word is never part of the audience
+      '@trav bar for me, dad and danny',
+      '@trav bar for me, dad, danny buoys',
+      '@trav bar for danny, me and dad',
+      '@trav bar for me and dad with crew',
+      '@trav bar at danny buoys for me, dad and danny',
+    ])('not routed: %s', (text) => {
+      expect(ask(text)).toBeUndefined();
+    });
+
+    it.each([
+      // the T-240 r2/r3 routed asks keep routing
+      "@trav where's a good bar for dad and me tonight?",
+      '@trav a nightcap with a view for me and dad',
+      '@trav a chill spot for drinks for me and dad near grace bay',
+      '@trav rooftop bar with a view for me and dad?',
+      '@trav cocktails for me and dad near the hotel, nothing too loud',
+      '@trav best rum punch on the island for me and dad',
+      // a venue named as the place
+      '@trav a bar for me and dad at danny buoys',
+      '@trav a bar near danny buoys for me and dad',
+      '@trav drinks at danny buoys for me and dad tonight',
+      '@trav a quiet bar close to bight park for me and dad',
+      // address words and drink counts
+      '@trav a bar on grace bay road for me and dad',
+      '@trav a couple of drinks for me and dad',
+      '@trav a local bar for me and dad',
+      '@trav a quick one at a bar for me and dad tonight',
+      '@trav a drink or two for me and dad tonight',
+    ])('routed to Dean and Dad: %s', (text) => {
+      expect(ask(text)).toEqual(BOTH);
+    });
+
+    it.each([
+      // the reviewer's repro and the task's two
+      "@trav after lily's in bed, a bar for me and dad",
+      '@trav once lily is asleep, cocktails for me and dad?',
+      "@trav when lily's down for the night: a bar for me and dad",
+      // the same strict shapes as the end-of-message cut
+      '@trav without lily, a bar for me and dad',
+      '@trav lily stays at the villa, drinks for me and dad',
+      '@trav while lily sleeps: a nightcap for me and dad',
+      '@trav once the kids are asleep, a bar for me and dad',
+      "@trav after she's in bed, a bar for me and dad",
+    ])('an opening exclusion clause routes: %s', (text) => {
+      expect(ask(text)).toEqual(BOTH);
+    });
+
+    it.each([
+      "@trav after lily's in bed she can join us, a bar for me and dad",
+      "@trav after lily's nap, a bar for me, dad and lily",
+      '@trav once lily is ready, a bar for all of us',
+      // ten more of our own
+      "@trav after lily's in bed, a bar for me, dad and lily",
+      "@trav after lily's in bed, a bar for all of us",
+      "@trav after lily's in bed, lily can come too, a bar for me and dad",
+      '@trav when lily goes down, a bar for me and dad',
+      '@trav lily staying for one, a bar for me and dad',
+      "@trav after lily's in bed a bar for me and dad and lily",
+      '@trav once lily is asleep; a bar for me and dad with lily',
+      "@trav after lily's in bed, she can come, a bar for me and dad",
+      "@trav hey, after lily's in bed, a bar for me, dad and lily",
+      '@trav while lily naps, a bar for me, dad and the kids',
+      "@trav once lily's asleep, a bar for me, dad and my sister",
+      "@trav after lily's dinner, a bar for me and dad",
+      "@trav after lily's in bed, a bar for me and dad with the two",
+      '@trav lily stays, a bar for me and dad',
+      '@trav once lily is down, a bar for me and dad',
+    ])('not routed: %s', (text) => {
+      expect(ask(text)).toBeUndefined();
+    });
   });
 
   it('T-240 adultsOnlyAsk: never from a follow-up, reply window, classifier, forward or quote-reply', () => {

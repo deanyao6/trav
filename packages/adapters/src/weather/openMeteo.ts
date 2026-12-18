@@ -130,6 +130,16 @@ export async function readCapped(
   }
 }
 
+/** T-280: drops a body that will not be read (a non-2xx answer), so the connection is freed. */
+export async function cancelBody(body: ReadableStream<Uint8Array> | null): Promise<void> {
+  if (body === null) return;
+  try {
+    await body.cancel();
+  } catch {
+    // a body that is already closed or locked: nothing to free
+  }
+}
+
 export interface OpenMeteoOptions {
   /** Default: Node's global `fetch`. */
   readonly fetch?: WeatherFetch;
@@ -169,7 +179,11 @@ export function createOpenMeteoWeather(options: OpenMeteoOptions = {}): WeatherA
     } catch {
       return failure('provider_unavailable', 'weather request failed');
     }
-    if (!res.ok) return failure('provider_unavailable', `weather status ${String(res.status)}`);
+    if (!res.ok) {
+      // T-280: an error answer's body is never read, and never left open either.
+      await cancelBody(res.body);
+      return failure('provider_unavailable', `weather status ${String(res.status)}`);
+    }
     const text = await readCapped(res.body, MAX_BODY_BYTES);
     if (text === undefined)
       return failure('provider_unavailable', 'weather body too big or unreadable');

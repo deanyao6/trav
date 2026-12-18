@@ -15,7 +15,7 @@ import {
   parseFrankfurterRate,
   rateString,
 } from './frankfurter.js';
-import { checkPlausible, plausibleBand } from './bands.js';
+import { checkPlausible, nearParityInverted, plausibleBand } from './bands.js';
 
 // Saturday evening in Barcelona: Frankfurt's date is 2026-03-14.
 const SAT = '2026-03-14T21:40:00+01:00';
@@ -360,6 +360,76 @@ describe('T-261 r2: plausibility, provider label, redirects and the body cap', (
     expect(checkPlausible('EUR', 'USD', '10000')).toBe('implausible');
     expect(checkPlausible('EUR', 'XOF', '655.957')).toBe('not_covered');
     expect(plausibleBand('EUR', 'XOF')).toBeUndefined();
+  });
+
+  it('T-281: near parity, a rate on the wrong side of 1 for the pair is inverted (refused)', () => {
+    // USD→EUR: band 0.69–1.06 holds both 1.05 and its inverse; the pair sits under 1
+    expect(checkPlausible('USD', 'EUR', '1.05')).toBe('inverted');
+    expect(checkPlausible('USD', 'EUR', '0.95')).toBe('ok');
+    expect(checkPlausible('USD', 'EUR', '0.9223')).toBe('ok');
+    // EUR→USD: band 0.94–1.45 holds both 0.97 and its inverse; the pair sits over 1
+    expect(checkPlausible('EUR', 'USD', '0.97')).toBe('inverted');
+    expect(checkPlausible('EUR', 'USD', '0.999')).toBe('inverted');
+    expect(checkPlausible('EUR', 'USD', '1.03')).toBe('ok');
+    // EUR→CHF sits under 1
+    expect(checkPlausible('EUR', 'CHF', '0.94')).toBe('ok');
+    expect(checkPlausible('EUR', 'CHF', '1.06')).toBe('inverted');
+    // exactly 1 is its own inverse: kept
+    expect(checkPlausible('EUR', 'USD', '1')).toBe('ok');
+    expect(checkPlausible('USD', 'EUR', '1.0')).toBe('ok');
+    // pairs far from parity are untouched by the rule
+    expect(checkPlausible('EUR', 'GBP', '0.84')).toBe('ok');
+    expect(checkPlausible('USD', 'JPY', '149.2')).toBe('ok');
+    expect(checkPlausible('EUR', 'JPY', '0.0062')).toBe('inverted');
+    // the rule itself, on a band by hand
+    expect(nearParityInverted([0.8, 1.5], 0.9)).toBe(true); // centre 1.095
+    expect(nearParityInverted([0.8, 1.5], 1.1)).toBe(false);
+    expect(nearParityInverted([0.5, 2], 1.2)).toBe(false); // centre exactly 1: undecidable, kept
+    expect(nearParityInverted([0.9, 3], 2.5)).toBe(false); // the inverse is outside the band
+  });
+
+  it('T-281 r2: current real rates for common and near-parity pairs are all ok, both ways', () => {
+    const real: readonly [string, string, number][] = [
+      ['EUR', 'USD', 1.16],
+      ['USD', 'EUR', 0.86],
+      ['GBP', 'EUR', 1.14],
+      ['EUR', 'GBP', 0.875],
+      ['USD', 'CAD', 1.38],
+      ['GBP', 'CHF', 1.07],
+      ['CHF', 'GBP', 0.94],
+      ['EUR', 'CHF', 0.93],
+      ['SEK', 'NOK', 1.07],
+      ['NOK', 'SEK', 0.93],
+      // near the line: each way
+      ['RON', 'MYR', 0.96],
+      ['MYR', 'RON', 1 / 0.96],
+      ['MXN', 'ZAR', 0.94],
+      ['ZAR', 'MXN', 1 / 0.94],
+      ['CAD', 'SGD', 0.93],
+      ['SGD', 'CAD', 1 / 0.93],
+      ['DKK', 'CNY', 1.11],
+      ['CNY', 'DKK', 1 / 1.11],
+      ['ILS', 'PLN', 1.09],
+      ['PLN', 'ILS', 1 / 1.09],
+    ];
+    const refused = real
+      .map(([b, q, r]) => [b, q, r.toFixed(6), checkPlausible(b, q, r.toFixed(6))] as const)
+      .filter((x) => x[3] !== 'ok');
+    expect(refused).toEqual([]);
+  });
+
+  it('T-281: a provider row giving USD→EUR above 1 is no rate (one request, an error result)', async () => {
+    const path = '/v2/rate/usd/eur?date=2026-03-14&providers=ECB';
+    const body = JSON.stringify({ date: '2026-03-13', base: 'USD', quote: 'EUR', rate: 1.05 });
+    const { rec, fx } = adapter(createRecordedFrankfurter([{ path, status: 200, body }]));
+    const r = await fx.getRate('USD', 'EUR', '2026-03-14');
+    expect(r.ok === false && r.error.code).toBe('not_found');
+    expect(r.ok === false && r.error.message).toMatch(/inverted/u);
+    expect(rec.requests()).toEqual([`https://api.frankfurter.dev${path}`]);
+    // the same row with the rate the right side of parity is used
+    const good = JSON.stringify({ date: '2026-03-13', base: 'USD', quote: 'EUR', rate: 0.9223 });
+    const fine = adapter(createRecordedFrankfurter([{ path, status: 200, body: good }]));
+    expect(ok(await fine.fx.getRate('USD', 'EUR', '2026-03-14')).rate).toBe('0.9223');
   });
 
   it('"ECB" only when the answer names it: EUR/USD names the ECB, JPY names no provider', async () => {

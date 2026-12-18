@@ -324,6 +324,35 @@ describe('createOpenMeteoWeather (recorded responses, no network)', () => {
     expect(await readCapped(bad, 100)).toBeUndefined();
   });
 
+  it('T-280: a non-2xx answer has its body cancelled, never read', async () => {
+    for (const status of [404, 429, 500, 503]) {
+      const seen = { pulled: 0, cancelled: false };
+      const w = createOpenMeteoWeather({
+        fetch: () =>
+          Promise.resolve({ ok: false, status, body: streamOf('{"error":true}', 4, seen) }),
+      });
+      const r = await w.getDailyForecast({ city: 'Lisbon', countryCode: 'PT' }, 3);
+      expect(r.ok === false && r.error.code).toBe('provider_unavailable');
+      expect(seen.cancelled).toBe(true);
+      expect(seen.pulled).toBeLessThanOrEqual(1); // the stream's own first pull, never read on
+    }
+    // a null body, or one already locked, is still an error result, never a throw
+    const nullBody = createOpenMeteoWeather({
+      fetch: () => Promise.resolve({ ok: false, status: 502, body: null }),
+    });
+    expect((await nullBody.getDailyForecast({ city: 'Lisbon', countryCode: 'PT' }, 3)).ok).toBe(
+      false,
+    );
+    const locked = streamOf('{}');
+    locked.getReader();
+    const lockedBody = createOpenMeteoWeather({
+      fetch: () => Promise.resolve({ ok: false, status: 500, body: locked }),
+    });
+    expect((await lockedBody.getDailyForecast({ city: 'Lisbon', countryCode: 'PT' }, 3)).ok).toBe(
+      false,
+    );
+  });
+
   it('r2 #9: a redirect is never followed (redirect: error; fetch rejects)', async () => {
     let redirect: string | undefined;
     const w = createOpenMeteoWeather({

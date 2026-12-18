@@ -588,6 +588,37 @@ describe('createWeatherSource', () => {
     expect(s.calls).toHaveLength(3);
   });
 
+  it('T-280: days kept from the made-up demo forecast are never said under another label (and back)', async () => {
+    const s = setup();
+    const demo = await s.source.forecast('grp_l', TRIP, s.clock.now());
+    expect(s.source.sourceLabel).toBe('a made-up demo forecast');
+    expect(demo).toHaveLength(7);
+    // a restart on a live provider, same stores, same day: fetched again from it
+    const liveDay = { date: '2026-12-13', highC: 9, rainChancePct: 70 };
+    const live = counting({
+      info: { provider: 'open-meteo', mode: 'live' },
+      sourceLabel: 'Open-Meteo',
+      getDailyForecast: () => Promise.resolve({ ok: true, value: { days: [liveDay] } }),
+    });
+    const onLive = createWeatherSource({ adapter: live.adapter, stores: s.stores });
+    expect(await onLive.forecast('grp_l', TRIP, s.clock.now())).toEqual([liveDay]);
+    expect(live.calls).toHaveLength(1);
+    expect(await onLive.forecast('grp_l', TRIP, s.clock.now())).toEqual([liveDay]);
+    expect(live.calls).toHaveLength(1);
+    // and back to the fixture: its own days again, under its own label
+    const back = counting(createMockWeather({ clock: s.clock }));
+    const onDemo = createWeatherSource({ adapter: back.adapter, stores: s.stores });
+    expect(await onDemo.forecast('grp_l', TRIP, s.clock.now())).toEqual(demo);
+    expect(back.calls).toHaveLength(1);
+    expect(onDemo.sourceLabel).toBe('a made-up demo forecast');
+    // a row kept before T-280 (no source on it) is fetched again, never trusted
+    const row = s.stores.group.runtime.get(WEATHER_DAY_NAMESPACE, 'grp_l', '2026-12-13')!;
+    const { source: _drop, ...old } = row.value as Record<string, unknown>;
+    s.stores.group.runtime.put({ ...row, value: old });
+    await onDemo.forecast('grp_l', TRIP, s.clock.now());
+    expect(back.calls).toHaveLength(2);
+  });
+
   it('only the place is sent: city, country, zone (and the sea flag on a beach trip)', async () => {
     const s = setup();
     await s.source.forecast('grp_l', TRIP, s.clock.now());
