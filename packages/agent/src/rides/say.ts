@@ -7,6 +7,7 @@ import { formatMoney, money } from '@trav/core';
 import type { IsoDate, Money } from '@trav/core';
 import type { FareRoute, FareTable } from './fares.js';
 import { MAX_RIDERS, namesPlace, type RideAsk } from './ask.js';
+import { isStayDestination } from '../places/directions.js';
 
 /** Who rides, as far as the fare is concerned. */
 export interface RiderCount {
@@ -93,14 +94,50 @@ function placeOf(
   return undefined;
 }
 
+function foldWords(s: string): string {
+  return ` ${s
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}']+/gu, ' ')
+    .trim()} `;
+}
+
+/**
+ * T-293: the listed leg where the group is staying, from the trip's own
+ * lodging (names, venues, addresses): the one route whose name is in them.
+ * None, or more than one (an address "between Grace Bay and Turtle Cove"):
+ * undefined, so no row is guessed.
+ */
+export function stayRoute(stays: readonly string[], table: FareTable): FareRoute | undefined {
+  const text = stays.map(foldWords).join(' | ');
+  const hits = table.routes.filter((r) =>
+    r.aliases.some((a) => {
+      const bare = a.replace(/^(?:the|a|our)\s+/u, '');
+      return text.includes(foldWords(bare));
+    }),
+  );
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 /**
  * The leg an ask names. r2 #1: a "to" or "from" the table does not know
  * ("the hospital", "miami", "bed", "pay") is `unresolved`: the ask is not
  * a ride ask Trav answers by rule. r2 #7: only a fare ask with no place gets
- * the example leg.
+ * the example leg. T-293: a "to" that is where the group is staying ("the
+ * villa", the lodging's name) is the listed leg the trip's lodging is on
+ * (`stayRoute`), when exactly one is.
  */
-export function legOf(ask: Pick<RideAsk, 'to' | 'from' | 'kind'>, table: FareTable): Leg {
-  const to = ask.to === undefined ? undefined : placeOf(ask.to, table);
+export function legOf(
+  ask: Pick<RideAsk, 'to' | 'from' | 'kind'>,
+  table: FareTable,
+  /** T-293: the trip's lodging (names, venues, addresses); default none. */
+  stays: readonly string[] = [],
+): Leg {
+  let to = ask.to === undefined ? undefined : placeOf(ask.to, table);
+  if (to === undefined && ask.to !== undefined && stays.length > 0) {
+    const route = isStayDestination(ask.to, stays) ? stayRoute(stays, table) : undefined;
+    if (route !== undefined) to = { route };
+  }
   const from = ask.from === undefined ? undefined : placeOf(ask.from, table);
   if ((ask.to !== undefined && to === undefined) || (ask.from !== undefined && from === undefined))
     return { kind: 'unresolved' };
@@ -132,6 +169,8 @@ function aroundLine(table: FareTable): string {
 export interface ReplyOptions {
   /** r2 #6: in a DM the count is the group's: "for the 4 going", not "of you". */
   readonly lane?: 'group' | 'dm';
+  /** T-293: the trip's lodging (names, venues, addresses), for "to the villa". */
+  readonly stays?: readonly string[];
 }
 
 /** The figure lines for a leg (none for `none`). */
@@ -186,8 +225,13 @@ export function rideReply(
   table: FareTable,
   o: ReplyOptions = {},
 ): string | undefined {
-  const leg = legOf(ask, table);
+  const leg = legOf(ask, table, o.stays);
   if (leg.kind === 'unresolved') return undefined;
+  // T-293 (QA Q4): a way-there ask is a directions ask (T-254) unless it names
+  // the airport as the start of a listed leg: every figure is from the
+  // airport, and with no start named nobody said they are there.
+  if (ask.kind === 'get_there' && (leg.kind !== 'route' || ask.from === undefined))
+    return undefined;
   if (ask.kind === 'get_around') return aroundLine(table);
   const figures = fareLines(leg, riders, table, o);
   if (ask.kind === 'ride_action')

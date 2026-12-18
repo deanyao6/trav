@@ -798,7 +798,7 @@ Card: none. Notes: header plus up to 3 lines, under 280 characters; each line op
 
 ### 4.16 Rides where there is no Uber or Lyft (T-253, D-076)
 
-**Trigger:** a whole-line ride ask said to Trav on a trip with a bundled fare table (today: Providenciales, Turks and Caicos) whose place, if it names one, is in the table (a listed leg, the airport, or a remote beach): a fare ask ("how much is a taxi to grace bay?", "taxi fare from the airport to turtle cove for the 5 of us", "how expensive are taxis here?"), a way-there ask ("how do we get to grace bay"), "how do we get around", an app or taxi question ("want an uber?", "is there uber here?", "should we get a taxi") or an ask to act ("get us a ride", "book an uber", "call us a taxi to grace bay"). A place the table doesn't know ("the hospital", "miami", "the restaurant you suggested"), "the taxi" with no leg (it may be the ledger), or anything more in the line (a comma clause, a time, a price, a member's name) gets the normal turn.
+**Trigger:** a whole-line ride ask said to Trav on a trip with a bundled fare table (today: Providenciales, Turks and Caicos) whose place, if it names one, is in the table (a listed leg, the airport, or a remote beach): a fare ask ("how much is a taxi to grace bay?", "taxi fare from the airport to turtle cove for the 5 of us", "how expensive are taxis here?"), a way-there ask that names the airport as the start ("how do we get from the airport to grace bay"; T-293: with no start, another start or no figure, "how do we get to chalk sound" is the directions answer, §4.17), "how do we get around", an app or taxi question ("want an uber?", "is there uber here?", "should we get a taxi") or an ask to act ("get us a ride", "book an uber", "call us a taxi to grace bay"). A place the table doesn't know ("the hospital", "miami", "the restaurant you suggested"), "the taxi" with no leg (it may be the ledger), or anything more in the line (a comma clause, a time, a price, a member's name) gets the normal turn.
 
 **Example A (fare, the people going; a 15-year-old among them):**
 
@@ -821,7 +821,7 @@ With a listed leg named ("call us a taxi to grace bay"), the figure lines follow
 > **trav:**
 > no Uber or Lyft on Provo. it's taxis, no meters, priced per person. call one or ask your hotel
 
-**Example D (a known place with no figure: the reverse leg, another start, a remote beach):**
+**Example D (a fare, app or action ask about a known place with no figure: the reverse leg, another start, a remote beach):**
 
 > **trav:**
 > no Uber or Lyft on Provo. it's taxis, no meters, priced per person
@@ -847,7 +847,7 @@ With a listed leg named ("call us a taxi to grace bay"), the figure lines follow
 > **trav:**
 > i don't have taxi fares for Barcelona, so no figure from me. the taxi rank or your hotel can give you a rough total
 
-Card: none. Notes: every number is a table figure or computed from one (`rides/say.ts`): the listed fare covers two, each extra rider pays half of it, children 2 and up pay the full fare, under 2s ride free. The count is the people going (the roster minus anyone out of the plan in play) unless the line says "for 5". Figures only for a fare ask or a named listed leg; a fare ask with no place gets the airport to Grace Bay leg as the example. Every figure says it is Provo's and dated. Always "typically" and "confirm the total with the driver"; never a quote, never an app or maps link, never "booked" or "on its way". The extra-rider price is written "per extra rider", never "$14 each" after another amount (the family pot screen reads that as a share). No drink or nightlife words, so the line is the same in a family-mode group. On a trip with no table, only a fare ask is answered (G), and only when the turn would not offer live web search; a search turn is left alone so a grounded answer is never replaced. Every other ride ask there is the turn it was.
+Card: none. Notes: every number is a table figure or computed from one (`rides/say.ts`): the listed fare covers two, each extra rider pays half of it, children 2 and up pay the full fare, under 2s ride free. The count is the people going (the roster minus anyone out of the plan in play) unless the line says "for 5". Figures only for a fare ask or a named listed leg; a fare ask with no place gets the airport to Grace Bay leg as the example. "to the villa" (or the lodging's name) is the listed leg the trip's lodging names, when it names exactly one (T-293). Every figure says it is Provo's and dated. Always "typically" and "confirm the total with the driver"; never a quote, never an app or maps link, never "booked" or "on its way". The extra-rider price is written "per extra rider", never "$14 each" after another amount (the family pot screen reads that as a share). No drink or nightlife words, so the line is the same in a family-mode group. On a trip with no table, only a fare ask is answered (G), and only when the turn would not offer live web search; a search turn is left alone so a grounded answer is never replaced. Every other ride ask there is the turn it was.
 
 ### 4.17 Directions (T-254, D-077)
 

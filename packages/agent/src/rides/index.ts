@@ -48,6 +48,8 @@ export interface RideTurnInput {
    * grounded search answer is never replaced by "no figure".
    */
   readonly searchOffered?: () => boolean;
+  /** T-293: the trip's lodging (names, venues, addresses), for "to the villa". */
+  readonly stays?: () => readonly string[];
 }
 
 export interface RideTurnText {
@@ -58,7 +60,8 @@ export interface RideTurnText {
 /**
  * Trav's line for a ride ask, or undefined (the turn goes on as before):
  * - a trip with a table: undefined when the ask names a place the table does
- *   not know (r2 #1);
+ *   not know (r2 #1), and for a way-there ask unless it names the airport as
+ *   the start of a listed leg (T-293: the directions answer, T-254);
  * - a trip with no table: only a fare ask, with no figure, and only when the
  *   turn would not search (r2 #2).
  */
@@ -72,6 +75,9 @@ export function rideTurnText(ask: RideAsk, input: RideTurnInput): RideTurnText |
     ask.party?.kind === 'count'
       ? { paying: ask.party.riders, free: 0, kids: false, stated: true }
       : countRiders(input.going, localDate(input.now, input.trip.timeZone), table);
-  const text = rideReply(ask, riders, table, { lane: input.lane ?? 'group' });
+  const text = rideReply(ask, riders, table, {
+    lane: input.lane ?? 'group',
+    ...(input.stays !== undefined ? { stays: input.stays() } : {}),
+  });
   return text === undefined ? undefined : { text, note: `rides:${ask.kind}` };
 }

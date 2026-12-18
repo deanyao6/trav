@@ -5345,6 +5345,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               going: goingNow({ stores, ...r, me, lane: 'group' }),
               now: r.now,
               lane: r.lane,
+              stays: () => lodgingOf(r), // T-293: "from the airport to the villa"
               // r2 #2: mirrors `webTurn` in modelTurn (switch, live, group lane,
               // not the reply window, the T-238 gate, the day's cap)
               searchOffered: () =>
