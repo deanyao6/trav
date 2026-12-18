@@ -443,14 +443,15 @@ describe('T-304 lines', () => {
   it('kind acks', () => {
     expect(profileKindAckText('friends', 'family')).toBe('got it, friends');
     expect(profileKindAckText(undefined, 'family')).toBe('got it, not a family');
-    // where ages are restricted only family or mixed is ever said back
+    // where ages are restricted a kind correction gets a neutral ack
     expect(profileKindAckText('friends', 'family', true)).toBe(
-      "got it, not a family. all-ages plans stay on, that's set for the group",
+      "got it. all-ages plans stay on, that's set for the group",
+    );
+    expect(profileKindAckText(undefined, 'family', true)).toBe(
+      "got it. all-ages plans stay on, that's set for the group",
     );
     expect(profileKindAckText('couple', undefined, false, true)).toBe('got it');
-    expect(profileKindAckText('mixed', undefined, false, true)).toBe(
-      'got it, a mix of family and friends',
-    );
+    expect(profileKindAckText('mixed', undefined, false, true)).toBe('got it');
   });
 });
 

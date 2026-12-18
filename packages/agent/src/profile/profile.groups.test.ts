@@ -377,6 +377,15 @@ describe('T-304 r2: the caution flag', () => {
     'we love the baby back ribs here',
     'he is 15 minutes away',
     'this bar is 10 years old',
+    'table for 12 at 9',
+    "she's 12 hours behind us",
+    'our flight at 15 past',
+    'gate 12 is closed, meet at gate (14)',
+    'he is turning 21 on friday',
+    'she is 30 next week',
+    'he is 21, she is 30',
+    'a minor issue with the booking',
+    'rooms 3, 12, 14 are ours',
   ])('ordinary adult chatter never sets it: %s', (text) => {
     expect(hint(text)).toBe(false);
   });
@@ -391,6 +400,16 @@ describe('T-304 r2: the caution flag', () => {
     'our kids are with us',
     'bringing my daughter',
     'my little sister is coming',
+    'she turns 15 tomorrow',
+    'she turns 15 on friday',
+    'he turns 13 in june',
+    'my brother turns 16 next week',
+    'he is fifteen',
+    "she's turning seventeen soon",
+    'lily (14) is coming too',
+    'chris, 13, is joining us',
+    'she is a minor',
+    "he's underage",
   ])('an age shape or a child here on this trip sets it: %s', (text) => {
     expect(hint(text)).toBe(true);
   });

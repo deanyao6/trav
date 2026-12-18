@@ -915,11 +915,11 @@ Card: none. Notes: every line and link is written by code. A seller is named the
 Nothing learned yet: `nothing yet. i pick it up as you chat, or just tell me ("@trav we're college friends here for a birthday")`
 
 **Corrections (one line each):**
-- "@trav we're not a family, just friends" → `got it, friends`; "@trav we're not a family" → `got it, not a family`; "@trav we're coworkers" → `got it, coworkers`. In family mode the ack adds `. all-ages plans stay on, that's set for the group`: a chat line never changes that.
+- "@trav we're not a family, just friends" → `got it, friends`; "@trav we're not a family" → `got it, not a family`; "@trav we're coworkers" → `got it, coworkers`. These acks are for groups where everyone is a confirmed adult; see below for the rest.
 - "@trav forget that we like hiking" → `got it, i'll forget hiking`. Only a profile-shaped line is this ("forget that we like / we're into / we're …", "forget that i'm dean's cousin"); "forget the beach plan" stays the trip journal's.
 - "@trav forget what you know about us" → `done, i've cleared what i'd picked up about the group`
 
-**Where anyone may be under 18** (family mode, or ages not confirmed): only "family" or "a mix of family and friends" is ever said as the kind (the ack to "we're just friends" is a plain `got it`), and no nightlife, bachelor/ette, honeymoon or anniversary.
+**Where anyone may be under 18** (family mode, or ages not confirmed): only "family" or "a mix of family and friends" is ever said as the kind, every kind correction gets a neutral `got it` (in family mode followed by `. all-ages plans stay on, that's set for the group`), and no nightlife, bachelor/ette, honeymoon or anniversary is said.
 
 Never in these lines: an age, "under 18", a partner or romance word about anyone (wife, girlfriend, date…), a self-attested minor's name, a person outside the chat, or anything sensitive (health, religion, ethnicity, sexuality, politics, money trouble). On a live turn the model also sees what Trav has learned as data, to fit ideas and tone to the group within §1; nothing in it changes a rule.
 

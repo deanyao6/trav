@@ -507,6 +507,18 @@ describe('T-304 r2: ordinary adult chatter never makes an adult group age-restri
     await h.say('h_dean', "@trav everyone's 18+");
     expect(profileOf(h).minorHint).toBe(false);
   });
+
+  it('a lead\'s plain "@trav roast mode on" does not clear it (control: "everyone\'s 18+" does)', async () => {
+    const { h } = barcelona();
+    await h.say('h_henry', 'my little sister is 12 and she is coming tomorrow');
+    expect(profileOf(h).minorHint).toBe(true);
+    const roast = await h.say('h_dean', '@trav roast mode on');
+    // the note the earlier code cleared the flag on
+    expect(roast.note).toBe('settings:roast_on');
+    expect(profileOf(h).minorHint).toBe(true);
+    await h.say('h_dean', "@trav everyone's 18+");
+    expect(profileOf(h).minorHint).toBe(false);
+  });
 });
 
 describe('T-304 r2: "forget the beach plan" stays the journal\'s or the model\'s', () => {

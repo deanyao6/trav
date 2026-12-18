@@ -497,15 +497,103 @@ const AGE_NOUN = new RegExp(
  * After "she's 12": only an age shape. Never a unit or measure ("3 beers
  * deep", "2 drinks in", "6 foot", "5'9", "10 minutes away").
  */
-const AGE_AFTER = String.raw`(?=\s*(?:$|[,.!?;)]|(?:years?|yrs?)\b|yo\b|y\/o|now\b|and\b|so\b|but\b|too\b|btw\b|lol\b|haha\b|next\s+(?:week|month|year)\b|this\s+year\b))`;
+const DAYS = String.raw`(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|the weekend)`;
+const MONTHS = String.raw`(?:january|february|march|april|may|june|july|august|september|october|november|december)`;
+const AGE_AFTER = String.raw`(?=\s*(?:$|[,.!?;)]|(?:years?|yrs?)\b|yo\b|y\/o|now\b|and\b|so\b|but\b|too\b|btw\b|lol\b|haha\b|tomorrow\b|today\b|soon\b|on\s+${DAYS}\b|in\s+${MONTHS}\b|next\s+(?:week|month|year|${DAYS})\b|this\s+(?:week|month|year|${DAYS})\b))`;
+
+/** Ages said as words: only ten to seventeen are read (smaller numbers are too often counts). */
+const AGE_WORDS: Readonly<Record<string, number>> = {
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+};
+const AGE_NUM = String.raw`(\d{1,2}|${Object.keys(AGE_WORDS).join('|')})`;
+const ageOf = (raw: string): number => AGE_WORDS[raw] ?? Number(raw);
+
+/** Words that put a number in brackets or commas without it being an age ("gate (12)", "table, 12,"). */
+const NOT_A_PERSON = new Set([
+  'gate',
+  'table',
+  'room',
+  'rooms',
+  'flight',
+  'seat',
+  'seats',
+  'platform',
+  'terminal',
+  'bus',
+  'line',
+  'row',
+  'page',
+  'item',
+  'step',
+  'day',
+  'days',
+  'week',
+  'number',
+  'no',
+  'pm',
+  'am',
+  'ok',
+  'okay',
+  'yes',
+  'so',
+  'and',
+  'or',
+  'of',
+  'the',
+  'to',
+  'for',
+  'at',
+  'is',
+  'was',
+  'were',
+  'are',
+  'us',
+  'pax',
+  'people',
+  'tickets',
+  'euros',
+  'dollars',
+  'bucks',
+  'eur',
+  'usd',
+  'total',
+  'price',
+  'bill',
+  'tab',
+  'level',
+  'floor',
+  'track',
+  'bay',
+  'stop',
+  'exit',
+  'route',
+]);
+/** "lily (14)", "lily, 13, is coming". */
+const AGE_ASIDE = /\b(\p{L}[\p{L}'-]*)\s*(?:\((\d{1,2})\)|,\s*(\d{1,2})\s*,)/gu;
+/** "she is a minor", "he's underage", "she's under 18". */
+const MINOR_WORDS =
+  /\b(?:is|'s|are|'re)\s+(?:still\s+)?(?:a\s+)?minors?\b(?!\s+(?:issue|issues|problem|problems|thing|things|detail|details|change|changes|inconvenience|injury|injuries|delay|delays|fix|fixes|note|key|league|road|role|chord|scratch))|\bunder-?age\b|\bunder\s+18\b/u;
 
 function minorHint(t: string, msg: ProfileMessage): boolean {
   if (CHILD_HERE.test(t)) return true;
+  if (MINOR_WORDS.test(t)) return true;
   const school = SCHOOL.exec(t);
   if (school !== null && (school[1] === undefined || Number(school[1]) <= 12)) return true;
   for (const m of t.matchAll(AGE_NOUN)) {
     const n = Number(m[1] ?? m[2]);
     if (Number.isFinite(n) && n >= 0 && n < 18) return true;
+  }
+  for (const m of t.matchAll(AGE_ASIDE)) {
+    if (NOT_A_PERSON.has(m[1] ?? '')) continue;
+    const n = Number(m[2] ?? m[3]);
+    if (Number.isFinite(n) && n >= 1 && n < 18) return true;
   }
   const subjects = [
     'she',
@@ -516,11 +604,11 @@ function minorHint(t: string, msg: ProfileMessage): boolean {
     ...msg.members.flatMap(namesOf).map(esc),
   ].join('|');
   const re = new RegExp(
-    String.raw`\b(?:${subjects})(?:'s|\s+is|\s+just\s+turned|\s+turned|\s+turns|\s+will\s+be)\s+(?:only\s+|just\s+)?(\d{1,2})${AGE_AFTER}`,
+    String.raw`\b(?:${subjects})(?:'s|\s+is|\s+just\s+turned|\s+turned|\s+turns|\s+is\s+turning|'s\s+turning|\s+will\s+be|\s+will\s+turn)\s+(?:only\s+|just\s+)?${AGE_NUM}\b${AGE_AFTER}`,
     'gu',
   );
   for (const m of t.matchAll(re)) {
-    const n = Number(m[1]);
+    const n = ageOf(m[1] ?? '');
     if (Number.isFinite(n) && n >= 1 && n < 18) return true;
   }
   return false;

@@ -96,7 +96,7 @@ const RESTRICTED_SAID = new Set<string>(['family', 'mixed']);
 /**
  * The ack to "@trav we're not a family, just friends" / "@trav we're coworkers".
  * In family mode it says the all-ages plans stay: a chat line never changes that.
- * Where ages are restricted, only family or mixed is ever said back.
+ * Where ages are restricted the ack is a neutral "got it" (plus that line).
  */
 export function profileKindAckText(
   kind: StatedGroupKind | string | undefined,
@@ -106,13 +106,15 @@ export function profileKindAckText(
 ): string {
   const label = (k: string): string =>
     k === 'family' ? 'a family' : KIND_LABEL[k as StatedGroupKind];
-  const sayable = (k: string | undefined): k is string =>
-    k !== undefined && KINDS.has(k) && (!ageRestricted || RESTRICTED_SAID.has(k));
-  const head = sayable(kind)
-    ? `got it, ${label(kind)}`
-    : sayable(not)
-      ? `got it, not ${label(not)}`
-      : 'got it';
+  const sayable = (k: string | undefined): k is string => k !== undefined && KINDS.has(k);
+  // where ages are restricted a kind correction gets a neutral ack
+  const head = ageRestricted
+    ? 'got it'
+    : sayable(kind)
+      ? `got it, ${label(kind)}`
+      : sayable(not)
+        ? `got it, not ${label(not)}`
+        : 'got it';
   return familyMode ? `${head}. all-ages plans stay on, that's set for the group` : head;
 }
 

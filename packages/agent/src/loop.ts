@@ -4921,7 +4921,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (out !== undefined) {
         recordInbound();
         // T-304: a lead's "everyone's 18+" also clears the profile's caution flag
-        if (/^settings:(?:adults(?::already)?|roast_on)$/u.test(out.note))
+        if (out.note === 'settings:adults' || out.note === 'settings:adults:already')
           groupProfile.clearProfileMinorHint(stores.group, r.group.groupId, r.now); // T-304
         return settingsTurn(r, out, before);
       }
