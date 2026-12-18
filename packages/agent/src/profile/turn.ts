@@ -1,5 +1,5 @@
 /**
- * T-304 (D-xxx): what the loop calls. Two entry points, both rules only:
+ * T-304 (D-088): what the loop calls. Two entry points, both rules only:
  *
  * - `observeGroupMessage`: every member's own group-lane line (addressed or
  *   not) is read and folded into the group's profile. Never a reply, a DM, an
@@ -9,7 +9,7 @@
  * - `profileCommandTurn`: "@trav what do you know about us?", "@trav forget
  *   that we like hiking", "@trav forget what you know about us", "@trav we're
  *   not a family, just friends". Any member (not a guest) may ask or correct:
- *   the profile decides nothing, so a correction needs no lead (D-xxx).
+ *   the profile decides nothing, so a correction needs no lead (D-088).
  *   Returns undefined when the line is not one of these, or a "forget that …"
  *   names nothing the profile could hold, so the journal's own "forget" still
  *   gets it.
@@ -205,7 +205,7 @@ export function profileMinorHint(store: Pick<GroupStore, 'runtime'>, group: Grou
 
 /**
  * Does the caution flag gate anything (age-restricted turns, family-safe
- * ideas)? Only where ages are already unconfirmed (D-xxx r2): in a group whose
+ * ideas)? Only where ages are already unconfirmed (D-088 r2): in a group whose
  * every member is a confirmed adult it only adds the fixed caution line, and
  * never loosens or silences anything.
  */

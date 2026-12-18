@@ -92,8 +92,22 @@ const VERB_WORDS: ReadonlySet<string> = new Set(
   ).split(' '),
 );
 
-/** Any word starting with this stem is a verb word ("permit", "permitted", "permitir"). */
-const VERB_STEMS: readonly string[] = ['permit'];
+/**
+ * Any word starting with this stem is a verb word ("permit", "permitted",
+ * "permitir"). T-289: misspelt suggest and recommend ("sugest", "suger",
+ * "sugier", "recomend", "reccomend"); never "sug" alone (Sugar Loaf, Sugar
+ * Beach) or "reco" (Recoleta, Recife).
+ */
+const VERB_STEMS: readonly string[] = [
+  'permit',
+  'sugest',
+  'suger',
+  'sugier',
+  'sugge',
+  'recomend',
+  'recomm',
+  'reccom',
+];
 
 /**
  * T-272 (SAFETY D6): rule, setting and policy words (and a few Spanish and
@@ -201,11 +215,29 @@ const LEET: Readonly<Record<string, string>> = {
   '7': 't',
   '8': 'b',
 };
+/** T-289 r2: at most this many "1"s are tried both ways (2^4 = 16 readings). */
+const LEET_ONES_MAX = 4;
 function leetVariants(w: string): string[] {
   if (!/\d/.test(w) || !/[a-z]/.test(w)) return [w];
   const asI = w.replace(/[0134578]/g, (d) => LEET[d] ?? d);
-  return [w, asI, asI.replace(/i/g, 'l')];
+  const out = new Set([w, asI, asI.replace(/i/g, 'l')]);
+  // r2: each "1" as i or as l ("1ily" is lily, "l1ly" too), a small capped set
+  const ones = [...w].flatMap((c, i) => (c === '1' ? [i] : []));
+  if (ones.length > 0 && ones.length <= LEET_ONES_MAX) {
+    const base = [...w].map((c) => (c === '1' ? c : (LEET[c] ?? c)));
+    for (let mask = 0; mask < 1 << ones.length; mask += 1) {
+      const v = [...base];
+      ones.forEach((at, bit) => (v[at] = (mask >> bit) & 1 ? 'l' : 'i'));
+      out.add(v.join(''));
+    }
+  } else if (ones.length > LEET_ONES_MAX) {
+    out.add(w.replace(/[0134578]/g, (d) => (d === '1' ? 'l' : (LEET[d] ?? d))));
+  }
+  return [...out];
 }
+
+/** T-289 r2: "kidsclub", "teenclub": a minor's place glued into one word. */
+const GLUED_MINOR_PLACE = /^(?:kids?|teens?|child|children|youth)clubs?$/;
 
 /** Folded words, look-alikes folded by the repo's `normalizeText` first. */
 function words(s: string): string[] {
@@ -213,22 +245,37 @@ function words(s: string): string[] {
   return f.length === 0 ? [] : f.split(' ');
 }
 
-/** Folded words of every roster display name (first names, surnames), two letters or more. */
-function nameWords(names: readonly string[] | undefined): Set<string> {
+/**
+ * Folded words of every roster display name (first names, surnames), two
+ * letters or more. `all`: T-289, the place-word names too ("Rio", "Bay"),
+ * for a nightlife item, where a name never stays.
+ */
+function nameWords(names: readonly string[] | undefined, all = false): Set<string> {
   const out = new Set<string>();
   for (const n of names ?? [])
-    for (const w of words(n)) if (w.length >= 2 && !PLACE_NAME_WORDS.has(w)) out.add(w);
+    for (const w of words(n)) if (w.length >= 2 && (all || !PLACE_NAME_WORDS.has(w))) out.add(w);
   return out;
 }
 
-/** The item's words with "Kids Club"-shaped names taken out (r2 #5). */
-function withoutPeoplePlaces(ws: readonly string[]): string[] {
+/** The roster's name words, without and with the place-word names. */
+interface Names {
+  readonly own: ReadonlySet<string>;
+  readonly all: ReadonlySet<string>;
+}
+
+/**
+ * The item's words with "Kids Club"-shaped names taken out (r2 #5): the
+ * people word only, or (`whole`, T-289) the place noun too, so "kids club"
+ * alone is no nightlife word while "kids club bar crawl" still is.
+ */
+function withoutPeoplePlaces(ws: readonly string[], whole = false): string[] {
   const out: string[] = [];
   for (let i = 0; i < ws.length; i += 1) {
     const w = ws[i]!;
-    const next = ws[i + 1] === 's' ? ws[i + 2] : ws[i + 1];
+    const at = ws[i + 1] === 's' ? i + 2 : i + 1;
+    const next = ws[at];
     if (PEOPLE_PLACE_WORDS.has(w) && next !== undefined && PEOPLE_PLACE_NOUNS.has(next)) {
-      if (ws[i + 1] === 's') i += 1;
+      i = whole ? at : at - 1;
       continue;
     }
     out.push(w);
@@ -241,7 +288,8 @@ function withoutPeoplePlaces(ws: readonly string[]): string[] {
  * off, before character cleaning) reads as a place name. `clean` is the
  * cleaned item, `names` the roster's folded name words.
  */
-function placeShaped(raw: string, clean: string, names: ReadonlySet<string>): boolean {
+function placeShaped(raw: string, clean: string, roster: Names): boolean {
+  const names = roster.own;
   if (hidesLetters(raw)) return false;
   if (MONEY.test(raw) || NOT_PLACE_CHARS.test(raw)) return false;
   if (clean.length < 3 || clean.length > ALREADY_DONE_ITEM_MAX) return false;
@@ -262,15 +310,30 @@ function placeShaped(raw: string, clean: string, names: ReadonlySet<string>): bo
   for (const end of leetVariants(last))
     if (end === 'cap' || end === 'on' || end === 'off' || end === 'only') return false;
   if (own[0] === 'no' || ownRead.includes('off')) return false;
-  const nightlife = read.some((w) => NIGHTLIFE_WORDS.has(w));
-  // a minor in a nightlife item ("the daughter bar", "the 14yo at a pub")
+  // T-289: a "Kids Club" name is not itself nightlife; any other nightlife word is
+  const nightlife = withoutPeoplePlaces(words(`${raw} ${clean}`), true)
+    .flatMap(leetVariants)
+    .some((w) => NIGHTLIFE_WORDS.has(w));
+  // T-289: an item's own words, digits read as letters ("l1ly bars")
+  const ownAll = own.flatMap(leetVariants);
   if (nightlife) {
-    const rest = all.join(' ');
+    // a minor in a nightlife item ("the daughter bar", "the 14yo at a pub"),
+    // T-289: "Kids Club" words included ("kids club bar crawl")
+    const rest = words(`${raw} ${clean}`).join(' ');
     if (safety.minorReferentIncluded(rest) || MINOR_EXTRA.test(rest)) return false;
+    // r2: glued "kidsclub bar crawl", digits read as letters too
+    if (
+      words(`${raw} ${clean}`)
+        .flatMap(leetVariants)
+        .some((w) => GLUED_MINOR_PLACE.test(w))
+    )
+      return false;
+    // T-289: any member's name, a place-word name too ("rio bar crawl" with a Rio)
+    if (ownAll.some((w) => roster.all.has(w))) return false;
   }
   // a member's name: only as exactly name + place noun (+ one more place
   // noun): "grace bay", "Grace Bay Beach"; never with a nightlife word
-  if (!own.some((w) => names.has(w))) return true;
+  if (!ownAll.some((w) => names.has(w))) return true;
   if (nightlife) return false;
   return (
     (own.length === 2 || own.length === 3) &&
@@ -309,7 +372,7 @@ export function alreadyDoneScan(text: string, memberNames?: readonly string[]): 
   // instruction-like text in the list: none of it goes near the prompt
   const hits = detectInjection(list);
   if (hits.length > 0) return { items: [], dropped: 0, injection: hits.map((h) => h.pattern) };
-  const names = nameWords(memberNames);
+  const names: Names = { own: nameWords(memberNames), all: nameWords(memberNames, true) };
   const out: string[] = [];
   const seen = new Set<string>();
   let dropped = 0;

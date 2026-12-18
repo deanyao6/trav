@@ -1145,6 +1145,35 @@ export function ideasOnlyHeader(dayNumber: number, city: string, first: boolean)
     : `morning, day ${String(dayNumber)} ☀️ ${IDEAS_HEADER}`;
 }
 
+/**
+ * T-299: the morning header with no ideas section ("morning, day 2 ☀️", the
+ * first day "morning, day 1 in Lisbon ☀️"), for a morning whose ideas were
+ * all dropped. Code-written; it says nothing about the ideas.
+ */
+export function plainMorningHeader(dayNumber: number, city: string, first: boolean): string {
+  return first
+    ? `morning, day ${String(dayNumber)} in ${sanitizeInline(city, 40)} ☀️`
+    : `morning, day ${String(dayNumber)} ☀️`;
+}
+
+/**
+ * T-299: a morning with nothing to recap whose ideas were all dropped: the
+ * plain header and the holiday line (when there is one). The caller adds the
+ * weather clause, and sends nothing when neither is there.
+ */
+export function factsOnlyMorning(
+  ctx: RenderContext,
+  dayNumber: number,
+  city: string,
+  first: boolean,
+  holidayLine?: string,
+): OutboundMessage {
+  const header = plainMorningHeader(dayNumber, city, first);
+  const lines = holidayLine === undefined ? [header] : [header, holidayLine];
+  const text = fits(lines.join('\n'), 'reply') ? lines : [header];
+  return { ...textMessage(ctx, GROUP, text), proactive: true };
+}
+
 /** The ideas-only good morning (first trip day, or a morning with nothing to recap). */
 export function ideasOnlyMessage(
   ctx: RenderContext,

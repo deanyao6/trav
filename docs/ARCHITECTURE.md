@@ -50,7 +50,7 @@ packages/agent/src/
   outbound/send.ts
   expenses/{chat,receipt}.ts ingest/{email,card}.ts
   recaps/{morningAfter,wrapped}.ts personality/*.ts settings/*.ts
-  profile/                           (T-304, D-xxx: the learned group profile; rules-only reader, GroupStore runtime entry, data block in the member's turn)
+  profile/                           (T-304, D-088: the learned group profile; rules-only reader, GroupStore runtime entry, data block in the member's turn)
   loop.ts compose.ts                 (createTravAgent, createTravRuntime)
 packages/evals/src/ runner/ graders/ reports/ arch/   (arch = grep tests, T-054)
 apps/simulator/src/ server/ ui/ cli/ demo/
@@ -93,7 +93,7 @@ ChannelAdapter.onEvent(InboundEvent)                              adapters
     8. schedule follow-ups (proposal_expiry at decision.expiresAt) on the Scheduler.
 ```
 
-T-304 (D-xxx): every member's own group-lane line also feeds the learned group profile (`profile/`, rules only, never a reply). Its "what do you know about us?" and corrections run right after the settings commands. On a live group-lane model turn a non-empty profile is a second, data-only text block of the member's turn (as T-272's list), never in the system prompt; no gate reads it.
+T-304 (D-088): every member's own group-lane line also feeds the learned group profile (`profile/`, rules only, never a reply). Its "what do you know about us?" and corrections run right after the settings commands. On a live group-lane model turn a non-empty profile is a second, data-only text block of the member's turn (as T-272's list), never in the system prompt; no gate reads it.
 
 Document text (OCR, email bodies, provider descriptions) never enters step 5. It goes through a separate zero-tool extraction call (`wrapUntrusted` + `tools: []` + `jsonSchema`), whose typed result is what the tool loop sees (SAFETY §2.4). The model client throws if a request contains `<untrusted` and has tools.
 

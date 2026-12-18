@@ -22,6 +22,8 @@ export const ROAST_AGE_QUESTION_TEXT =
   "to turn roast mode on i need to know everyone's 18+. are they?";
 export const ROAST_AGE_DECLINED_TEXT = 'roast mode stays off then';
 export const ROAST_TRIP_OVER_TEXT = "the trip's over, so roast mode stays off";
+/** T-296: a roast ask before the trip's first day (trip-local); never "the trip's over". */
+export const ROAST_TRIP_NOT_STARTED_TEXT = 'roasts start when the trip does';
 /** A roast request while someone's age is still unknown (a member joined after roast mode went on). */
 export const ROAST_AGE_UNCONFIRMED_REQUEST_TEXT =
   "roasts wait until everyone's confirmed 18+. a lead can say '@trav everyone's 18+'";

@@ -1,5 +1,5 @@
 /**
- * T-304 (D-xxx): where a group's learned profile lives: one GroupStore
+ * T-304 (D-088): where a group's learned profile lives: one GroupStore
  * runtime entry per group (namespace `group_profile`), next to the group's
  * other group-lane state. Not tied to a trip, so it carries over to the
  * group's next trip; "@trav leave" (`Stores.deleteGroup`) deletes it with the

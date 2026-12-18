@@ -1,5 +1,5 @@
 /**
- * T-304 (D-xxx): the learned group profile's reader. Deterministic rules on
+ * T-304 (D-088): the learned group profile's reader. Deterministic rules on
  * one member's own group-lane words, never a model call, so it runs the same
  * with TRAV_OFFLINE=1.
  *

@@ -1,5 +1,5 @@
 /**
- * T-304 (D-xxx): the profile's chat lines (VOICE §4.20). The only fixed lines
+ * T-304 (D-088): the profile's chat lines (VOICE §4.20). The only fixed lines
  * this feature adds: the "what do you know about us?" answer and the acks to
  * a correction. Built from the view only (closed enums and roster names), so
  * no member-written text is ever repeated.

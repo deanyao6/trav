@@ -94,7 +94,12 @@ import type { ServerConfig } from './config.js';
 import { LOOPBACK } from './config.js';
 import { resolveServerBookings } from './bookings.js';
 import { resolveServerSources, serverFxOption, type ServerSources } from './sources.js';
-import { holidaysConfigFor, resolveHolidaysSource, type HolidaysSourceKind } from './holidays.js'; // T-262
+import {
+  holidaysConfigFor,
+  logHolidayEvent,
+  resolveHolidaysSource,
+  type HolidaysSourceKind,
+} from './holidays.js'; // T-262, T-289
 import { monotonicMs } from './clock.js';
 import type { Logger } from './log.js';
 import { errorKind } from './log.js';
@@ -104,6 +109,7 @@ import {
   familyModeStatusOf,
   provisionGroups,
   seedBarcelonaOnRelay,
+  spendPeopleOf,
 } from './provision.js';
 import type { RelayState } from './relayState.js';
 import { createAliasDirectory } from './aliases.js';
@@ -452,16 +458,14 @@ export function createTravServer(options: TravServerOptions): TravServer {
     ...(holidays !== undefined
       ? {
           holidays,
+          // T-289: the demoted line keeps its reason code
           onHolidayEvent: (e: {
             type: string;
             countryCode: string;
             year: number;
             count?: number;
             reason?: string;
-          }) =>
-            e.type === 'holidays.failed'
-              ? log.warn(e.type, { note: `${e.countryCode} ${String(e.year)}`, reason: e.reason })
-              : log.info(e.type, { note: `${e.countryCode} ${String(e.year)}`, count: e.count }),
+          }) => logHolidayEvent(log, e),
         }
       : {}),
     env: options.env,
@@ -491,6 +495,16 @@ export function createTravServer(options: TravServerOptions): TravServer {
     onJournalError: (e) => {
       log.error(e.type, { groupId: e.groupId, kind: e.stage, reason: e.code });
     },
+    // T-244: one DM to each operator (groups file `"operator": true`; nobody
+    // flagged: the first adult lead) at 80% and 100% of TRAV_LIVE_BUDGET_USD.
+    // The log line has the level and a count only, never an amount or an id.
+    spendAlerts: true,
+    // With no groups file (the Barcelona demo): adult leads, stores order.
+    ...((options.groups ?? []).length > 0 ? { spendPeople: spendPeopleOf(options.groups!) } : {}),
+    onSpendAlert: (e) =>
+      e.type === 'spend.alert_sent'
+        ? log.info(e.type, { kind: `level_${String(e.level)}`, count: e.count })
+        : log.warn(e.type, { kind: `level_${String(e.level)}`, count: e.count }),
     // r1 #1: an opted-out member has no DM lane for the agent. Their DMs drop
     // with the send path's honest count line, and their tickets are held
     // (the receipt says so) until START. The guard below stays as a backstop.

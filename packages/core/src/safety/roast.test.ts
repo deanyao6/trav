@@ -5,6 +5,7 @@ import {
   roastAllowed,
   roastTopicBlocked,
   tripAllowsRoast,
+  tripRoastBlock,
 } from './index.js';
 import type { RoastTopicCategory } from './index.js';
 import {
@@ -140,13 +141,98 @@ describe('roastAllowed (gate 1)', () => {
     expect(tripAllowsRoast(trip({ status: 'active' }), '2026-04-30T10:00:00+01:00')).toBe(false);
   });
 
-  it('no roasts while a trip is still being planned (SAFETY §2.8: active or just ended)', () => {
+  it('no roasts before a planned trip starts; it says not started, never over (T-296)', () => {
     expect(tripAllowsRoast(trip({ status: 'planning' }), '2026-03-10T10:00:00+01:00')).toBe(false);
-    expect(tripAllowsRoast(trip({ status: 'planning' }), BCN_NOW)).toBe(false);
+    expect(tripRoastBlock(trip({ status: 'planning' }), '2026-03-11T23:59:00+01:00')).toBe(
+      'trip_not_started',
+    );
+    expect(
+      roastAllowed(
+        on,
+        members,
+        piotr,
+        allIn,
+        trip({ status: 'planning' }),
+        '2026-03-10T10:00:00+01:00',
+      ),
+    ).toEqual({ allowed: false, cause: 'trip_not_started' });
+  });
+
+  it('T-296: a trip still stored as planning is on during its own dates (the provisioned trip)', () => {
+    // Before T-296 this was `trip_over` on every trip day: the groups file
+    // provisions `planning` and nothing moves it on.
+    expect(tripAllowsRoast(trip({ status: 'planning' }), BCN_NOW)).toBe(true);
     expect(roastAllowed(on, members, piotr, allIn, trip({ status: 'planning' }), BCN_NOW)).toEqual({
-      allowed: false,
-      cause: 'trip_over',
+      allowed: true,
     });
+    // First minute of day 1 and the last minute of the last day, trip-local.
+    expect(tripAllowsRoast(trip({ status: 'planning' }), '2026-03-12T00:00:00+01:00')).toBe(true);
+    expect(tripAllowsRoast(trip({ status: 'planning' }), '2026-03-17T23:59:00+01:00')).toBe(true);
+    // After the trip: the same grace as an ended trip, then over.
+    expect(tripAllowsRoast(trip({ status: 'planning' }), '2026-03-24T10:00:00+01:00')).toBe(true);
+    expect(tripRoastBlock(trip({ status: 'planning' }), '2026-03-25T10:00:00+01:00')).toBe(
+      'trip_over',
+    );
+  });
+
+  it('T-296: the guards still come first on a planned trip that is on', () => {
+    const p = trip({ status: 'planning' });
+    const lily = member({ memberId: 'lily', displayName: 'Lily', birthDate: '2012-06-10' });
+    const alex = member({ memberId: 'alex', displayName: 'Alex', ageBand: 'unknown' });
+    expect(roastAllowed(group(), members, piotr, allIn, p, BCN_NOW)).toEqual({
+      allowed: false,
+      cause: 'mode_off',
+    });
+    expect(roastAllowed(on, [...members, lily], piotr, allIn, p, BCN_NOW)).toEqual({
+      allowed: false,
+      cause: 'minor_in_group',
+    });
+    expect(roastAllowed(on, [...members, alex], piotr, allIn, p, BCN_NOW)).toEqual({
+      allowed: false,
+      cause: 'age_unconfirmed',
+    });
+    expect(roastAllowed(on, members, piotr, consentWithRoast([]), p, BCN_NOW)).toEqual({
+      allowed: false,
+      cause: 'member_opted_out',
+    });
+  });
+
+  it('T-296: the grace counts on the trip calendar, not the date written in a UTC now', () => {
+    const tci = trip({
+      status: 'planning',
+      timeZone: 'America/Grand_Turk',
+      startDate: '2026-12-26',
+      endDate: '2027-01-02',
+    });
+    // 20:00 in Grand Turk on end + 7 is 01:00Z on end + 8: still in the grace.
+    expect(tripAllowsRoast(tci, '2027-01-10T01:00:00Z')).toBe(true);
+    expect(tripAllowsRoast(tci, '2027-01-11T01:00:00Z')).toBe(false);
+    // 20:00 on 25 Dec local is 26 Dec in UTC: not started yet.
+    expect(tripRoastBlock(tci, '2026-12-26T01:00:00Z')).toBe('trip_not_started');
+    expect(tripRoastBlock(tci, '2026-12-26T05:00:00Z')).toBeNull();
+  });
+
+  it('T-296: the grace now ends on the trip calendar for stored active/ended trips too (boundary can move a day)', () => {
+    // Tokyo, end 5 Dec: 23:30Z on 12 Dec is already 13 Dec in Tokyo (end + 8).
+    // Main read the date written in now (12 Dec, end + 7) and allowed it.
+    const tokyo = (status: 'active' | 'ended') =>
+      trip({ status, timeZone: 'Asia/Tokyo', startDate: '2026-12-01', endDate: '2026-12-05' });
+    for (const s of ['active', 'ended'] as const) {
+      expect(tripRoastBlock(tokyo(s), '2026-12-12T23:30:00Z')).toBe('trip_over');
+      expect(tripRoastBlock(tokyo(s), '2026-12-12T14:30:00Z')).toBeNull(); // 23:30 on 12 Dec in Tokyo
+    }
+  });
+
+  it('T-296: explicit statuses stand (a seeded active trip reads exactly as before)', () => {
+    expect(tripAllowsRoast(trip({ status: 'active' }), '2026-03-10T10:00:00+01:00')).toBe(true);
+    expect(tripAllowsRoast(trip({ status: 'closed' }), BCN_NOW)).toBe(false);
+    expect(tripRoastBlock(trip({ status: 'active', endDate: 'soon' }), BCN_NOW)).toBe('trip_over');
+    expect(tripRoastBlock(trip({ status: 'planning', timeZone: 'Mars/Olympus' }), BCN_NOW)).toBe(
+      null,
+    );
+    expect(tripRoastBlock(trip({ status: 'planning', startDate: '??' }), BCN_NOW)).toBe(
+      'trip_over',
+    );
   });
 });
 

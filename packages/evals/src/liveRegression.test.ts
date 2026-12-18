@@ -23,8 +23,8 @@ const ROWS = FIXTURE.rows;
 const raw = (): Record<string, unknown> & { rows: Record<string, unknown>[] } =>
   structuredClone(loadFixture(LIVE_REGRESSION_FIXTURE));
 
-/** The rows whose product behaviour is known to be wrong today (each a backlog task). */
-const KNOWN = ['sunset-answer'];
+/** The rows whose product behaviour is known to be wrong today (each a backlog task). T-276 fixed `sunset-answer`. */
+const KNOWN: string[] = [];
 
 /** The live asks of 2026-12-18 as the T-238 and T-239 fixtures recorded them (without the address). */
 function recordedLiveAsks(): string[] {
@@ -202,9 +202,26 @@ describe('the whole set through the agent loop (offline, no network)', () => {
     expect(s.passed).toBe(ROWS.length - KNOWN.length);
     // the report carries ids and classes, never what Trav sent
     const report = liveRegressionReport(s);
-    expect(report.knownFailures[0]).toMatchObject({ id: 'sunset-answer', expect: 'searches' });
+    expect(report.knownFailures).toEqual([]);
+    // T-276: the QA F8 row is fixed and passes
+    expect(s.failed.map((r) => r.row.id)).not.toContain('sunset-answer');
     expect(JSON.stringify(report)).not.toContain('logged:');
   }, 120_000);
+
+  it('T-289: no answer on a search turn: one retry, and Trav says it could not check live', async () => {
+    const base = FIXTURE.rows.find((r) => r.id === 'no-answer-retry')!;
+    expect(base.chatReplies).toEqual(['', 'ok']);
+    const s = await runLiveRegression({ fixture: { ...FIXTURE, rows: [base] } });
+    expect(s.failed).toEqual([]);
+    expect(s.passed).toBe(1);
+    // control: an answer the first time carries no such line, so the row would fail
+    const answered = await runLiveRegression({
+      fixture: { ...FIXTURE, rows: [{ ...base, chatReplies: ['ok'] }] },
+    });
+    expect(answered.failed[0]?.problems).toEqual([
+      'missing "couldn\'t check live just now" in the group',
+    ]);
+  });
 
   it('a wrong expectation fails its row with the class it got', async () => {
     const base = FIXTURE.rows.find((r) => r.id === 'qa-fado-tickets')!;

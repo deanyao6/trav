@@ -17,6 +17,7 @@ import {
   HOLIDAYS_ENV_INVALID,
   holidaysCheck,
   holidaysConfigFor,
+  logHolidayEvent,
   parseHolidaysEnv,
   resolveHolidaysSource,
 } from './holidays.js';
@@ -219,5 +220,41 @@ describe('the morning line on the server', () => {
     expect(off.mornings[0]).not.toMatch(/holiday/u);
     expect(none.mornings).toEqual(off.mornings);
     expect(off.server.health().holidays).toBe('none');
+  });
+});
+
+describe('T-289: the holiday log lines', () => {
+  it('holidays.demoted keeps its reason code; failed is a warning; fetched has its count', () => {
+    const lines: string[] = [];
+    const log = createLogger({
+      clock: createSimulatedClock('2026-12-20T12:00:00+00:00'),
+      write: (l) => lines.push(l),
+    });
+    logHolidayEvent(log, {
+      type: 'holidays.demoted',
+      countryCode: 'ES',
+      year: 2021,
+      count: 1,
+      reason: 'fixed_name_off_date',
+    });
+    logHolidayEvent(log, {
+      type: 'holidays.failed',
+      countryCode: 'TC',
+      year: 2026,
+      reason: 'empty',
+    });
+    logHolidayEvent(log, { type: 'holidays.fetched', countryCode: 'TC', year: 2026, count: 3 });
+    const recs = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(recs[0]).toMatchObject({
+      level: 'info',
+      event: 'holidays.demoted',
+      note: 'ES 2021',
+      count: 1,
+      reason: 'fixed_name_off_date',
+    });
+    expect(recs[1]).toMatchObject({ level: 'warn', event: 'holidays.failed', reason: 'empty' });
+    expect(recs[2]).toMatchObject({ level: 'info', event: 'holidays.fetched', count: 3 });
+    expect(recs[2]).not.toHaveProperty('reason');
+    for (const l of lines) expect(l).not.toMatch(/droppedFields/u);
   });
 });

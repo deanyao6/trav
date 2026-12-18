@@ -1,5 +1,5 @@
 /**
- * T-304 (D-xxx): folding observations into a group's learned profile, the
+ * T-304 (D-088): folding observations into a group's learned profile, the
  * corrections ("forget that", "we're not a family"), and the view that the
  * prompt and the "what do you know about us?" answer are built from. Pure.
  *
@@ -481,7 +481,7 @@ function nameable(m: Member | undefined, now: IsoDateTime): m is Member {
 
 /** What may be shown or given to the model, given the group's age state. */
 export function profileView(p: GroupProfile, ctx: ViewContext): ProfileView {
-  // The caution flag is not a gate here (D-xxx r2): ages come from the roster.
+  // The caution flag is not a gate here (D-088 r2): ages come from the roster.
   const restricted = ctx.ageRestricted;
   const byId = new Map(ctx.members.map((m) => [m.memberId, m] as const));
   const occasion =

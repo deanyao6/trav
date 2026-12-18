@@ -1,5 +1,5 @@
 /**
- * Learned group profile (T-304, D-xxx): what Trav has picked up about a group
+ * Learned group profile (T-304, D-088): what Trav has picked up about a group
  * from the group's own chat, so ideas and tone fit any group (family, college
  * friends, a couple, coworkers, a bachelor party, a mixed group) without a
  * hard-coded switch.

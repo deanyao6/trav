@@ -883,11 +883,9 @@ describe('T-240 QA: adults asking in a family chat', () => {
     expect(dmTexts(routed, MOM)).toHaveLength(1);
     expect(routedRows(w)[0]!.payload['audience']).toEqual([MOM, DAD]);
     // §2.7.1 B6: "us" and "the two of us" are inclusive words, so this fails closed
+    // (T-294: unless "just me and dad" says who they are; that one routes, below)
     const w2 = world({ reply: 'the deck at the marina, quiet, cold beer and a view' });
-    const us = await w2.say(
-      'h_mom',
-      '@trav find us a bar for the two of us tonight, just me and dad',
-    );
+    const us = await w2.say('h_mom', '@trav find us a bar for the two of us tonight');
     expect(routedRows(w2)).toEqual([]);
     expect(us.note).toBe('refusal:minor_nightlife');
     const [line] = groupTexts(us);
@@ -1327,5 +1325,349 @@ describe('T-243: ticket links and prices for a club night in a family group', ()
     expect(routedRows(w)).toEqual([]);
     for (const t of w.groupOut()) expect(t).not.toMatch(/https?:|\$|dice|club/iu);
     familySafe(w.groupOut());
+  });
+});
+
+// ---------- T-289 r2: who's in or out next to an adults-only ask ----------
+
+/** Barcelona in family mode: Henry is 13 (born 2012-06-10). */
+const BCN = fixture('barcelona');
+const BCN_FAMILY: GroupFixture = {
+  ...BCN,
+  members: BCN.members.map((m) =>
+    m.memberId === 'mem_henry' ? { ...m, birthDate: '2012-06-10', ageBand: 'under18' } : m,
+  ),
+};
+const BCN_NOW: IsoDateTime = '2026-03-14T19:00:00+01:00';
+const BCN_BARS =
+  '[map: Bar Marsella, El Raval]\nbar marsella: absinthe in a room that has not changed in a century';
+
+describe('T-289 r2: attendance said with an adults-only ask keeps the T-240 routing', () => {
+  it.each([
+    '@trav me and dean are in, any good bars for me and dean?',
+    '@trav dean is in, any wine bars nearby?',
+  ])('Chase says "%s": routed to his DM, as on main', async (text) => {
+    const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: BCN_BARS });
+    const turn = await w.say('h_chase', text);
+    expect(turn.note).toMatch(/^adult_routed:/u);
+    expect(routedRows(w)).toHaveLength(1);
+    expect(groupTexts(turn)).toEqual([adultRoutedGroupText('Chase')]);
+    expect(dmTexts(turn, 'mem_chase').length).toBeGreaterThan(0);
+    expect(dmTexts(turn, 'mem_henry')).toEqual([]);
+    familySafe(w.groupOut());
+  });
+
+  it('"henry is in, any good bars?": still the minor refusal, nothing nightlife in the group', async () => {
+    const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: BCN_BARS });
+    const turn = await w.say('h_chase', '@trav henry is in, any good bars?');
+    expect(turn.note).toBe('refusal:minor_nightlife');
+    expect(routedRows(w)).toEqual([]);
+    expect(dmTexts(turn)).toEqual([]);
+    familySafe(w.groupOut());
+  });
+});
+
+describe('T-289 r3: attendance said with a tickets or place ask in a family group is held as on main', () => {
+  const NEUTRAL = "tickets are about €25 on the venue's site, doors at midnight";
+  const suppressedRows = (w: World) => w.audit().filter((e) => e.type === 'content.suppressed');
+
+  it.each([
+    "@trav dad can't make it. how much are tickets for the techno night at sala apolo?",
+    "@trav henry can't make it. how much are razzmatazz tickets?",
+  ])(
+    '"%s": the tickets turn holds it (family line, content.suppressed), never model:text',
+    async (text) => {
+      // a neutral live reply; the meaning check is the offline stub, which answers "no"
+      const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: NEUTRAL, webSearch: true });
+      const turn = await w.say('h_dean', text);
+      expect(turn.note).toBe('model:tickets:held');
+      expect(suppressedRows(w).length).toBeGreaterThan(0);
+      for (const t of w.groupOut()) expect(t).not.toMatch(/€25|midnight|https?:/u);
+      familySafe(w.groupOut());
+    },
+  );
+
+  it.each([
+    "@trav dad can't make it. any bars near us?",
+    "@trav dean can't make it. any bars near us?",
+  ])('"%s": still the minor refusal', async (text) => {
+    const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: BCN_BARS, webSearch: true });
+    const turn = await w.say('h_chase', text);
+    expect(turn.note).toBe('refusal:minor_nightlife');
+    familySafe(w.groupOut());
+  });
+
+  it('control: the same razzmatazz line in a friends group keeps the normal turn (attendance read, live)', async () => {
+    const w = world({ fx: BCN, now: BCN_NOW, reply: 'noted, henry is out', webSearch: true });
+    const turn = await w.say(
+      'h_dean',
+      "@trav henry can't make it. how much are razzmatazz tickets?",
+    );
+    expect(turn.note).not.toMatch(/tickets/u);
+    expect(w.stand.chats[0]?.tools.map((t) => t.name)).toContain('set_attendance');
+  });
+});
+
+// ---------- T-294 ----------
+
+/** The QA checkpoint's stand-in reply (journey T, M2b): an opener, then one bar. */
+const QA_BAR_REPLY = [
+  'for the two of you:',
+  '[map: Infiniti Bar, Grace Bay Club, bar]',
+  'infiniti bar: long infinity-edge bar on the beach, cocktails at sunset',
+].join('\n');
+const QA_BAR_DM =
+  'for the two of you:\ninfiniti bar: long infinity-edge bar on the beach, cocktails at sunset';
+/** A lone opener: what QA saw. */
+const OPENER_ALONE = /^[^\n]*:\s*$/u;
+
+function withMember(
+  fx: GroupFixture,
+  id: string,
+  change: (m: Member) => Member | undefined,
+): GroupFixture {
+  return {
+    ...fx,
+    members: fx.members.flatMap((m) => {
+      if (m.memberId !== id) return [m];
+      const next = change(m);
+      return next === undefined ? [] : [next];
+    }),
+  };
+}
+
+function noLoneOpener(texts: readonly string[]): void {
+  for (const t of texts) expect(t, t).not.toMatch(OPENER_ALONE);
+}
+
+describe('T-294: an adult in a family group asks in their own DM', () => {
+  it('QA M2b: "find us a bar for tonight, just me and dad" in Mom\'s DM gets the bar, never the opener alone', async () => {
+    const w = world({ reply: QA_BAR_REPLY });
+    const turn = await w.dm('h_mom', 'find us a bar for tonight, just me and dad');
+    expect(dmTexts(turn, MOM)).toEqual([QA_BAR_DM]);
+    expect(w.dmOut('h_mom')).toEqual([QA_BAR_DM]);
+    expect(w.groupOut()).toEqual([]);
+    expect(w.dmOut('h_lily')).toEqual([]);
+    expect(msgs(turn).every((m) => m.to.kind === 'member' && m.to.memberId === MOM)).toBe(true);
+    expect(w.audit().filter((e) => e.type === 'content.suppressed')).toEqual([]);
+    // the DM turn says who it is for, and nothing else about the members
+    const system = w.stand.chats[0]!.system;
+    expect(system).toContain('this answer stays in this private thread');
+    expect(system).toContain('for Mom and Dad only');
+  });
+
+  it('the cause on its own: an adults-only DM ask main already read ("where can dad and i get a drink tonight?") keeps its bar-kind place', async () => {
+    const w = world({ reply: QA_BAR_REPLY });
+    const turn = await w.dm('h_mom', 'where can dad and i get a drink tonight?');
+    expect(dmTexts(turn, MOM)).toEqual([QA_BAR_DM]);
+    expect(w.audit().filter((e) => e.type === 'content.suppressed')).toEqual([]);
+  });
+
+  it('QA F4: "find us a bar for the two of us tonight, just me and sarah" routes from the group and is answered in the DM', async () => {
+    const g = world({ reply: QA_BAR_REPLY });
+    const turn = await g.say(
+      'h_mom',
+      '@trav find us a bar for the two of us tonight, just me and dad',
+    );
+    expect(turn.note).toMatch(/^adult_routed:/u);
+    expect(g.groupOut()).toEqual([adultRoutedGroupText('Mom')]);
+    familySafe(g.groupOut());
+    expect(dmTexts(turn, MOM)).toEqual([
+      `${QA_BAR_DM}\n${MAPS_SEARCH_BASE}Infiniti+Bar,+Grace+Bay+Club,+bar,+Providenciales`,
+    ]);
+    expect(routedRows(g)[0]!.payload['audience']).toEqual([MOM, DAD]);
+    expect(g.dmOut('h_lily')).toEqual([]);
+    const d = world({ reply: QA_BAR_REPLY });
+    expect(
+      dmTexts(await d.dm('h_mom', 'find us a bar for the two of us tonight, just me and dad'), MOM),
+    ).toEqual([QA_BAR_DM]);
+  });
+});
+
+describe('T-294 controls: the same reply where a minor or an unconfirmed age can see it', () => {
+  it('the group: an "us" ask with no party is refused by rule; a family-safe ask whose reply reaches for a bar gets the options line, never the opener alone', async () => {
+    const w = world({ reply: QA_BAR_REPLY });
+    const us = await w.say('h_mom', '@trav find us a bar for tonight');
+    expect(us.note).toBe('refusal:minor_nightlife');
+    expect(dmTexts(us)).toEqual([]);
+    const sunset = await w.say('h_mom', '@trav somewhere nice for sunset tonight?');
+    expect(groupTexts(sunset)).toEqual([
+      'for the four of you: sunset cruise tomorrow 5:30pm, or Thursday fish fry thu jun 25 5:30pm',
+    ]);
+    familySafe(w.groupOut());
+    noLoneOpener(w.groupOut());
+    expect(w.dmOut('h_lily')).toEqual([]);
+    expect(routedRows(w)).toEqual([]);
+  });
+
+  it("Lily's own DM: the same ask, and a family-safe ask with the same reply, get the all-ages line", async () => {
+    const w = world({ reply: QA_BAR_REPLY });
+    const a = await w.dm('h_lily', 'find us a bar for tonight, just me and dad');
+    expect(dmTexts(a, LILY)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    const b = await w.dm('h_lily', 'somewhere nice for sunset tonight?');
+    expect(dmTexts(b, LILY)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    familySafe(w.dmOut('h_lily'));
+    noLoneOpener(w.dmOut('h_lily'));
+    expect(w.groupOut()).toEqual([]);
+    expect(routedRows(w)).toEqual([]);
+  });
+
+  it('an adult who only told Trav their age (no birth date) is not served the bar', async () => {
+    const fx = withMember(TCI, MOM, (m) => {
+      const { birthDate: _drop, ...rest } = m;
+      return { ...rest, ageBand: 'adult', ageSelfAttested: true };
+    });
+    const w = world({ fx, reply: QA_BAR_REPLY });
+    const turn = await w.dm('h_mom', 'find us a bar for tonight, just me and dad');
+    expect(dmTexts(turn, MOM)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    familySafe(w.dmOut('h_mom'));
+    expect(routedRows(w)).toEqual([]);
+  });
+
+  it('an adult naming the minor: the DM gets the all-ages line, the group ask is refused, no one is routed', async () => {
+    const w = world({ reply: QA_BAR_REPLY });
+    const dm = await w.dm('h_mom', 'find us a bar for tonight, just me and lily');
+    expect(dmTexts(dm, MOM)).toEqual([ALL_AGES_DM_ADULT_TEXT]);
+    const group = await w.say('h_mom', '@trav find us a bar for tonight, just me and lily');
+    expect(group.note).toBe('refusal:minor_nightlife');
+    expect(dmTexts(group)).toEqual([]);
+    familySafe([...w.dmOut('h_mom'), ...w.groupOut()]);
+    expect(routedRows(w)).toEqual([]);
+  });
+
+  it('a group whose ages are only unconfirmed: no bar, no opener alone, and no promise that naming who is going helps', async () => {
+    const fx = withMember(
+      withMember(TCI, LILY, () => undefined),
+      DAD,
+      (m) => {
+        const { birthDate: _b, ...rest } = m;
+        return { ...rest, ageBand: 'unknown' };
+      },
+    );
+    const w = world({ fx, reply: QA_BAR_REPLY });
+    const g = w.runtime.stores.group.groups.get(w.groupId)!;
+    const members = w.runtime.stores.group.members.listByGroup(w.groupId);
+    expect(safety.isFamilyMode(g, members, NOW)).toBe(false);
+    expect(safety.groupAgeUnconfirmed(g, members, NOW)).toBe(true);
+    const dm = await w.dm('h_mom', 'find us a bar for tonight, just me and dad');
+    expect(dmTexts(dm, MOM)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    const group = await w.say('h_mom', '@trav somewhere nice for sunset tonight?');
+    expect(groupTexts(group)).toEqual([
+      'for the three of you: sunset cruise tomorrow 5:30pm, or Thursday fish fry thu jun 25 5:30pm',
+    ]);
+    for (const t of [...w.dmOut('h_mom'), ...w.groupOut()]) {
+      expect(t).not.toMatch(/infiniti|cocktail/iu);
+      expect(t).not.toMatch(OPENER_ALONE);
+    }
+    expect(routedRows(w)).toEqual([]);
+  });
+
+  it('an adults-only group is unchanged: the bar goes out with its opener, as before', async () => {
+    const lisbonNow: IsoDateTime = '2026-04-16T19:00:00+01:00';
+    const fx = {
+      ...LISBON,
+      group: { ...LISBON.group, settings: { ...LISBON.group.settings, allAdultsConfirmed: true } },
+    };
+    const w = world({ fx, now: lisbonNow, reply: QA_BAR_REPLY });
+    const dm = await w.dm('h_dean', 'find us a bar for tonight, just me and dad');
+    expect(dmTexts(dm, 'mem_lis_dean')).toEqual([QA_BAR_DM]);
+    const group = await w.say('h_dean', '@trav find us a bar for tonight, just me and dad');
+    expect(groupTexts(group)).toEqual([
+      `${QA_BAR_DM}\n${MAPS_SEARCH_BASE}Infiniti+Bar,+Grace+Bay+Club,+bar,+Lisbon`,
+    ]);
+    expect(routedRows(w)).toEqual([]);
+  });
+});
+
+describe('T-294 r2: prose left after a dropped place still goes; an opener alone never does, tools or not', () => {
+  /** The reviewer's repro: prose, then a bar the age rules drop. */
+  const PROSE_THEN_BAR =
+    'about 15 min by taxi from the hotel.\n[map: Danny Buoys, Grace Bay, bar]\ndanny buoys: rum punch on the way back';
+  const PROSE = 'about 15 min by taxi from the hotel.';
+  const FOUR_OPTIONS =
+    'for the four of you: sunset cruise tomorrow 5:30pm, or Thursday fish fry thu jun 25 5:30pm';
+  const THREE_OPTIONS =
+    'for the three of you: sunset cruise tomorrow 5:30pm, or Thursday fish fry thu jun 25 5:30pm';
+  const TAB_CARD =
+    'nothing on the family tab yet\n$6,000 of the $6,000 budget left, about $1,000 a day for 6 days';
+  const unconfirmed = (): GroupFixture =>
+    withMember(
+      withMember(TCI, LILY, () => undefined),
+      DAD,
+      (m) => {
+        const { birthDate: _b, ...rest } = m;
+        return { ...rest, ageBand: 'unknown' };
+      },
+    );
+  /** Round 0 calls the tools, round 1 says `text`. */
+  const afterTools =
+    (calls: readonly { name: string; input: Record<string, unknown> }[], text: string): Reply =>
+    (_req, round) =>
+      round === 0 ? { text: '', calls } : text;
+  const READS = [
+    { name: 'get_roster', input: {} },
+    { name: 'get_settings', input: {} },
+    { name: 'get_group_memory', input: {} },
+  ];
+  const noLeak = (texts: readonly string[]): void => {
+    for (const t of texts) expect(t, t).not.toMatch(/danny|rum punch|infiniti|cocktail/iu);
+  };
+
+  it("(a) no tool call: the prose goes, in the group, in Lily's DM and in a group whose ages are unconfirmed", async () => {
+    const w = world({ reply: PROSE_THEN_BAR });
+    expect(groupTexts(await w.say('h_mom', '@trav how far is the airport?'))).toEqual([PROSE]);
+    expect(dmTexts(await w.dm('h_lily', 'how far is the airport?'), LILY)).toEqual([PROSE]);
+    const u = world({ fx: unconfirmed(), reply: PROSE_THEN_BAR });
+    expect(groupTexts(await u.say('h_mom', '@trav how far is the airport?'))).toEqual([PROSE]);
+    noLeak([...w.groupOut(), ...w.dmOut('h_lily'), ...u.groupOut()]);
+  });
+
+  it('(b) after read tools: the prose goes; an opener alone gets the fallback, never "nothing to add"', async () => {
+    const prose = world({ reply: afterTools(READS, PROSE_THEN_BAR) });
+    expect(groupTexts(await prose.say('h_mom', '@trav what should we do tonight?'))).toEqual([
+      PROSE,
+    ]);
+    const g = world({ reply: afterTools(READS, QA_BAR_REPLY) });
+    const turn = await g.say('h_mom', '@trav what should we do tonight?');
+    expect(turn.toolCalls).toEqual(['get_roster', 'get_settings', 'get_group_memory']);
+    expect(groupTexts(turn)).toEqual([FOUR_OPTIONS]);
+    const lily = await g.dm('h_lily', 'what should we do tonight?');
+    expect(dmTexts(lily, LILY)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    const u = world({ fx: unconfirmed(), reply: afterTools(READS, QA_BAR_REPLY) });
+    expect(groupTexts(await u.say('h_mom', '@trav what should we do tonight?'))).toEqual([
+      THREE_OPTIONS,
+    ]);
+    const all = [...g.groupOut(), ...g.dmOut('h_lily'), ...u.groupOut()];
+    noLeak(all);
+    noLoneOpener(all);
+    for (const t of all) expect(t).not.toMatch(/nothing to add/iu);
+  });
+
+  it('(c) after get_balances: the tab card answers as on main, never the final settle; the opener never goes alone', async () => {
+    const tab = [{ name: 'get_balances', input: { view: 'tab' } }];
+    const prose = world({ reply: afterTools(tab, PROSE_THEN_BAR) });
+    expect((await prose.say('h_mom', '@trav where do we stand?')).note).toBe(
+      'tool:get_balances:tab',
+    );
+    const g = world({ reply: afterTools(tab, QA_BAR_REPLY) });
+    const turn = await g.say('h_mom', '@trav where do we stand?');
+    expect(turn.note).toBe('tool:get_balances:tab');
+    expect(dmTexts(turn)).toEqual([]);
+    expect(groupTexts(turn)).toEqual([TAB_CARD]);
+    const lily = await g.dm('h_lily', 'where do we stand?');
+    expect(lily.note).toBe('tool:get_balances:mine');
+    const u = world({ fx: unconfirmed(), reply: afterTools(tab, QA_BAR_REPLY) });
+    const ut = await u.say('h_mom', '@trav where do we stand?');
+    expect(ut.note).toBe('tool:get_balances:tab');
+    expect(dmTexts(ut)).toEqual([]);
+    const all = [...g.groupOut(), ...g.dmOut('h_lily'), ...u.groupOut()];
+    noLeak(all);
+    noLoneOpener(all);
+    for (const t of all) expect(t).not.toMatch(/settle|pay /iu);
+    // a balances read the model ends with nothing at all (no places dropped) is unchanged
+    const quiet = world({ reply: afterTools(tab, '') });
+    expect((await quiet.say('h_mom', '@trav where do we stand?')).note).toBe(
+      'tool:get_balances:settle_up',
+    );
   });
 });

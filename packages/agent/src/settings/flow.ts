@@ -85,7 +85,7 @@ export interface SettingsTurnContext {
    */
   readonly adultsOnly?: boolean;
   /**
-   * T-304 (D-xxx): the learned profile's caution flag (someone spoke of a
+   * T-304 (D-088): the learned profile's caution flag (someone spoke of a
    * person here as under 18). Only ever adds caution: roast mode stays off.
    */
   readonly ageCaution?: boolean;

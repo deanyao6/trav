@@ -1,5 +1,5 @@
 /**
- * T-304 (D-xxx): the learned profile as model input. Same treatment as
+ * T-304 (D-088): the learned profile as model input. Same treatment as
  * T-272's already-done list (D-079): the items are member-derived, so they
  * go in the member's own user turn as a second text block, marked as data;
  * the system prompt gets only fixed code lines. Every item is a closed enum
