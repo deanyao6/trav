@@ -384,3 +384,86 @@ describe('T-272 r2: look-alikes, names, minors, other languages, over-dropping',
     },
   );
 });
+
+describe('T-289: the follow-ups from the T-272 review', () => {
+  const kept = (item: string, names: readonly string[] = TCI_NAMES): readonly string[] =>
+    alreadyDoneScan(`so far we've done ${item}, sapodilla bay. ideas?`, names).items;
+
+  it.each([
+    'kids club bar crawl',
+    'the kids club pub',
+    "children's park beers",
+    'teen club cocktails',
+    'kids pool party',
+  ])('a "Kids Club" name with a nightlife word is dropped: %s', (item) => {
+    expect(kept(item, [])).toEqual(['sapodilla bay']);
+  });
+
+  it.each([
+    'Kids Club',
+    'the kids club',
+    "Children's Park",
+    'Teen club',
+    'the Adult Pool',
+    'pub crawl',
+  ])('still kept: %s', (item) => {
+    expect(kept(item, [])).toHaveLength(2);
+  });
+
+  it.each([
+    ['rio bar crawl', ['Rio']],
+    ['bay bars', ['Bay']],
+    ['drinks at mar', ['Mar']],
+    ['park pub', ['Park']],
+  ])('a roster name that is a place word, in a nightlife item, is dropped: %s', (item, names) => {
+    expect(kept(item, names)).toEqual(['sapodilla bay']);
+  });
+
+  it.each([
+    ['rio tejo', ['Rio']],
+    ['praia do rio', ['Rio']],
+    ['Park Guell', ['Park']],
+    ['Long Bay', ['Bay']],
+    ['Santa Maria del Mar', ['Santa', 'Mar']],
+    ['rio bar crawl', ['Lily']],
+  ])('a place-word name elsewhere keeps the place: %s', (item, names) => {
+    expect(kept(item, names)).toHaveLength(2);
+  });
+
+  it.each(['l1ly bars', 'l1ly pond drinks', 'gr4ce pub', 'lily bars', 'L1LY BARS'])(
+    'a member name with digits for letters is read as the name: %s',
+    (item) => {
+      expect(kept(item, ['Lily', 'Grace'])).toEqual(['sapodilla bay']);
+    },
+  );
+
+  it.each([
+    ['grace bay', ['Grace']],
+    ['the 1st bay', ['Lily']],
+    ['pier 21', ['Lily']],
+  ])('digits elsewhere are fine: %s', (item, names) => {
+    expect(kept(item, names)).toHaveLength(2);
+  });
+
+  it.each([
+    'suger bars',
+    'sugerir bares',
+    'sugier bares',
+    'sugiere bares',
+    'sugest bars',
+    'suggets bars',
+    'recomend the club',
+    'recomendar bares',
+    'reccomend bars',
+    'recommand bars',
+  ])('a misspelt suggest or recommend is a verb: %s', (item) => {
+    expect(kept(item, [])).toEqual(['sapodilla bay']);
+  });
+
+  it.each(['Sugar Beach', 'Sugarloaf Mountain', 'Sugar Loaf', 'Recoleta', 'Recife', 'Recreio'])(
+    'places that start the same way are kept: %s',
+    (item) => {
+      expect(kept(item, [])).toHaveLength(2);
+    },
+  );
+});

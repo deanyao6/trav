@@ -261,7 +261,9 @@ export function pathRefused(url: string): boolean {
   if (PAYMENT_PATH.some((re) => re.test(words))) return true;
   const hit = replyWithholdPattern(words);
   if (hit === undefined) return false;
-  return hit !== 'payment_app' || replyWithholdPattern(words.replace(/\bbitcoin\b/gi, ' ')) !== undefined;
+  return (
+    hit !== 'payment_app' || replyWithholdPattern(words.replace(/\bbitcoin\b/gi, ' ')) !== undefined
+  );
 }
 
 export interface VerifiedSeller {

@@ -499,7 +499,7 @@ Card: `recap` with `photos[]` (may be empty). Notes: one ☀️, that's the emoj
 > lunch · lunch at a market, pick and share
 > heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. stock up or book today
 
-The day itself: `today's Boxing Day, a public holiday here, so check hours before you head out`. Both at once: `heads up: today's Christmas Day, tomorrow's Boxing Day, both public holidays here. check hours and stock up today`. Asked "@trav is tomorrow a public holiday?": `yes, tomorrow's Christmas Day, a public holiday here. lots of places close, so stock up or book today` (a "no" only from the live provider's full list, with a `via Nager.Date` line).
+The day itself: `today's Boxing Day, a public holiday here, so check hours before you head out`. On the weekday a weekend holiday is observed (T-289, only in a country that moves it, such as the UK or Turks and Caicos): `heads up: tomorrow's the Boxing Day holiday (observed), a public holiday here, so lots of places close. stock up or book today`; never "Boxing Day" for a date that isn't Boxing Day. Both at once: `heads up: today's Christmas Day, tomorrow's Boxing Day, both public holidays here. check hours and stock up today`. Asked "@trav is tomorrow a public holiday?": `yes, tomorrow's Christmas Day, a public holiday here. lots of places close, so stock up or book today` (a "no" only from the live provider's full list, with a `via Nager.Date` line).
 
 ### 4.8 End-of-trip Wrapped
 

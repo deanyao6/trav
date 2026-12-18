@@ -1354,4 +1354,3 @@ describe('T-289: follow-ups from the T-243 review', () => {
     expect(saysAttendance('benfica tickets? sold out?')).toBe(false);
   });
 });
-

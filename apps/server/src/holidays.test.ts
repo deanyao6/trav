@@ -237,7 +237,12 @@ describe('T-289: the holiday log lines', () => {
       count: 1,
       reason: 'fixed_name_off_date',
     });
-    logHolidayEvent(log, { type: 'holidays.failed', countryCode: 'TC', year: 2026, reason: 'empty' });
+    logHolidayEvent(log, {
+      type: 'holidays.failed',
+      countryCode: 'TC',
+      year: 2026,
+      reason: 'empty',
+    });
     logHolidayEvent(log, { type: 'holidays.fetched', countryCode: 'TC', year: 2026, count: 3 });
     const recs = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(recs[0]).toMatchObject({

@@ -7714,8 +7714,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (composed.kind === 'no_trip') return silent('scheduled:morning_after:no_trip');
     if (composed.kind === 'silent') {
       // T-232: nothing to recap, but the day still gets its ideas.
-      if (wantIdeas)
-        return morningIdeasOnlyTurn(group, trip, date, now, before, false, sentIdeas);
+      if (wantIdeas) return morningIdeasOnlyTurn(group, trip, date, now, before, false, sentIdeas);
       return silent('scheduled:morning_after:silent');
     }
     const r: Resolved = {
@@ -7783,7 +7782,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       };
     };
     let shown: readonly ideasMod.Idea[] | undefined;
-    if (wantIdeas && composed.kind === 'ok') ({ shown, note: ideasNote } = await chooseIdeas(steer));
+    if (wantIdeas && composed.kind === 'ok')
+      ({ shown, note: ideasNote } = await chooseIdeas(steer));
     if (composed.kind === 'ok') draft = assemble(shown);
     // T-289: steered ideas that still crowd the labelled clause out give way
     // one at a time (the meaning check passed the larger set); only when none

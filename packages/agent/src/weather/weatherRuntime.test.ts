@@ -758,7 +758,10 @@ describe('T-289: whether made-up weather steers the ideas is decided before they
     // a label long enough that three ideas push the clause out, short enough for two
     const label = `a made-up demo forecast ${'y'.repeat(90)}`;
     const calls: CompletionRequest[] = [];
-    const w = build({ weather: { ...rainy, sourceLabel: label }, liveIdeas: calls }, at(DAY1, '08:00'));
+    const w = build(
+      { weather: { ...rainy, sourceLabel: label }, liveIdeas: calls },
+      at(DAY1, '08:00'),
+    );
     const text = (await w.morning(at(DAY1, '10:00'))).texts[0]!;
     expect(text).toContain(`(via ${label})`);
     expect(text).toMatch(/tile museum/u);

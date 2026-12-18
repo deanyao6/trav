@@ -706,8 +706,7 @@ describe('T-282: wrong provider data (live mode)', () => {
     it('an observed row is believed in GB, TC and IE, never in PT, ES or the US', () => {
       const obs = h('2021-12-27', 'Christmas Day'); // Sat 25 → Mon 27 (GB: Tue 28 is Boxing Day's)
       for (const cc of ['GB', 'TC', 'IE', 'gb ']) expect(fixedNameOffDate(obs, cc)).toBe(false);
-      for (const cc of ['PT', 'ES', 'US', 'FR', ''])
-        expect(fixedNameOffDate(obs, cc)).toBe(true);
+      for (const cc of ['PT', 'ES', 'US', 'FR', '']) expect(fixedNameOffDate(obs, cc)).toBe(true);
       // its own date is believed everywhere
       for (const cc of ['GB', 'PT', 'ES', 'US'])
         expect(fixedNameOffDate(h('2021-12-25', 'Christmas Day'), cc)).toBe(false);
