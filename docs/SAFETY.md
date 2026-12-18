@@ -694,7 +694,7 @@ roastAllowed(group, target, now) =
   && tripIsActiveOrJustEnded(group)        // no roasts weeks later
 ```
 
-`tripIsActiveOrJustEnded` reads the trip's status through `tripStatusAt` (T-296, D-080): a trip stored as `planning` (every trip provisioned from the groups file) is active on its own dates, trip-local, and ended after them. Before its first day the cause is `trip_not_started` ("roasts start when the trip does"), never `trip_over`. The grace after the end counts days on the trip's calendar.
+`tripIsActiveOrJustEnded` reads the trip's status through `tripStatusAt` (T-296, D-086): a trip stored as `planning` (every trip provisioned from the groups file) is active on its own dates, trip-local, and ended after them. Before its first day the cause is `trip_not_started` ("roasts start when the trip does"), never `trip_over`. The grace after the end counts days on the trip's calendar.
 
 **Gate 2, content:**
 

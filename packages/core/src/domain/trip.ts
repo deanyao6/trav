@@ -25,7 +25,7 @@ export type TripStatus = 'planning' | 'active' | 'ended' | 'closed';
 export type TripPhase = 'before' | 'during' | 'after';
 
 /**
- * T-296 (D-080): the calendar date of `now` where the trip is (its
+ * T-296 (D-086): the calendar date of `now` where the trip is (its
  * `timeZone`), so "today" on a trip in Grand Turk is Grand Turk's today even
  * when `now` is written in UTC (the server's system clock). A zone Intl can't
  * read falls back to the date written in `now`; undefined when neither reads.
@@ -69,7 +69,7 @@ export function tripPhase(
 }
 
 /**
- * T-296 (D-080): the trip's status as of `now`, the one reader every "is the
+ * T-296 (D-086): the trip's status as of `now`, the one reader every "is the
  * trip on / over / not started" question goes through. A stored `planning`
  * trip (every trip the server provisions from the groups file; nothing in
  * chat moves it on) reads `active` from its first local day and `ended`

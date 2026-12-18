@@ -39,7 +39,7 @@ export const ROAST_GRACE_DAYS = 7;
 /**
  * "tripIsActiveOrJustEnded" (SAFETY §2.8), as a cause. No trip ⇒ nothing to
  * roast (`trip_over`, as before). The status is read through
- * `tripStatusAt` (T-296, D-080): a provisioned trip still stored as
+ * `tripStatusAt` (T-296, D-086): a provisioned trip still stored as
  * `planning` counts as `active` on its own dates (trip-local) and `ended`
  * after them. A trip that has not started (still `planning` on today's date)
  * is `trip_not_started`: every roast surface (Morning After, Wrapped, the
