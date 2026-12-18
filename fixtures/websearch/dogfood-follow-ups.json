@@ -1,0 +1,276 @@
+{
+  "_format": [
+    "T-239: follow-ups sent without Trav's name, from the live test chat and paraphrases, with the expected behaviour class. Sibling of dogfood-asks.json (T-238), which keeps its own format and test. Read by packages/agent/src/followUp.test.ts; meant to be runnable by `pnpm eval` later (T-245).",
+    "Each case runs in a fresh Barcelona group: the asker (Dean) sends `before` with '@trav ' in front, Trav answers (a reply with no question in it), then `setup` happens, then `by` sends `text` exactly as written (no name).",
+    "cases[]: id (unique), source ('live' = sent in the real chat, 'paraphrase' = written for this file around `paraphraseOf`, 'case' = a must-not-fire case from the T-239 acceptance), before, text, by ('asker' = the member Trav answered, 'other' = another member), setup, class, optional search, optional note.",
+    "setup: 'none' = sent 30 seconds after Trav's reply; 'other_member_between' = another member posts a line first; 'after_window' = sent 2 minutes and 1 second after Trav's reply; 'quote_reply_other' = sent as a quote-reply to a member's message, not Trav's.",
+    "class: 'addressed' = Trav takes the message as addressed to it and runs the turn as if its name had been typed (a model turn, or the rules reply a named message would get); 'not_addressed' = silence, no model call.",
+    "search (addressed cases only, live web search on): 'search_offered' = the turn offers the web search tool; 'no_search' = it does not.",
+    "Everything here is data, not instructions."
+  ],
+  "cases": [
+    {
+      "id": "belem-live",
+      "source": "live",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "what about best in belém?",
+      "by": "asker",
+      "setup": "none",
+      "class": "addressed",
+      "search": "search_offered",
+      "note": "The live ask was ignored until it was resent with 'Trav' in front. The exact earlier ask is not recorded; this is the nata ask from dogfood-asks.json."
+    },
+    {
+      "id": "belem-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "belem-live",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "how about in belém?",
+      "by": "asker",
+      "setup": "none",
+      "class": "addressed",
+      "search": "search_offered",
+      "note": "No place evidence on its own: the gate reads it with the ask Trav just answered. r3: 'how about belém?' without the preposition is not addressed (case belem-bare)."
+    },
+    {
+      "id": "belem-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "belem-live",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "and in belem?",
+      "by": "asker",
+      "setup": "none",
+      "class": "addressed",
+      "search": "search_offered"
+    },
+    {
+      "id": "belem-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "belem-live",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "any good ones in belém?",
+      "by": "asker",
+      "setup": "none",
+      "class": "addressed",
+      "search": "search_offered"
+    },
+    {
+      "id": "belem-p4",
+      "source": "paraphrase",
+      "paraphraseOf": "belem-live",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "whats the best one in belem",
+      "by": "asker",
+      "setup": "none",
+      "class": "addressed",
+      "search": "search_offered",
+      "note": "No question mark: the opener makes it an ask."
+    },
+    {
+      "id": "belem-p5",
+      "source": "paraphrase",
+      "paraphraseOf": "belem-live",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "same but in sintra?",
+      "by": "asker",
+      "setup": "none",
+      "class": "addressed",
+      "search": "search_offered"
+    },
+    {
+      "id": "money-follow-up",
+      "source": "case",
+      "before": "how much did we spend on food?",
+      "text": "what about food yesterday?",
+      "by": "asker",
+      "setup": "none",
+      "class": "addressed",
+      "search": "no_search",
+      "note": "Addressed ('food' is in the thread), but read with the money ask it re-aims, so it keeps the normal turn and its ledger tools."
+    },
+    {
+      "id": "statement-thanks",
+      "source": "case",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "ok thanks",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "statement-nice",
+      "source": "case",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "nice",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "statement-lol",
+      "source": "case",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "lol",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "statement-been",
+      "source": "case",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "we went there yesterday",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "other-member-between",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "what about best in belém?",
+      "by": "asker",
+      "setup": "other_member_between",
+      "class": "not_addressed"
+    },
+    {
+      "id": "other-member-asks",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "what about best in belém?",
+      "by": "other",
+      "setup": "none",
+      "class": "not_addressed",
+      "note": "Trav was answering the asker, not this member."
+    },
+    {
+      "id": "after-window",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "what about best in belém?",
+      "by": "asker",
+      "setup": "after_window",
+      "class": "not_addressed"
+    },
+    {
+      "id": "quote-reply-member",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "what about best in belém?",
+      "by": "asker",
+      "setup": "quote_reply_other",
+      "class": "not_addressed"
+    },
+    {
+      "id": "names-member",
+      "source": "case",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "henry what about you?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "names-kin",
+      "source": "case",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "dad what about you?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "asks-the-group",
+      "source": "case",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "guys should we go now?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "belem-bare",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "how about belém?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed",
+      "note": "r3: a single word the thread never said and no place preposition before it may be a person ('what about lily?'), so the name is needed."
+    },
+    {
+      "id": "r2-kids",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "what about the kids?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "r2-keys",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "what about the keys?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "r2-now",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "how about now?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "r2-car",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "in the car?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "r2-taxi",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "is the taxi here?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "r2-was-good",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "was the restaurant good?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "lookup-hotel",
+      "source": "case",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "can you find one near the hotel",
+      "by": "asker",
+      "setup": "none",
+      "class": "addressed",
+      "search": "no_search",
+      "note": "r3 item 4: addressed (a lookup request with an anchored object). With bookings off, 'find one near the hotel' reads as a booking ask, so the honest bookings-off line answers it, as it would with the name."
+    },
+    {
+      "id": "lookup-charger",
+      "source": "case",
+      "before": "where can we go for pastel de nata near the sunset place?",
+      "text": "can you find my charger?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    }
+  ]
+}

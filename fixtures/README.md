@@ -66,6 +66,7 @@ Turks and Caicos: family mode (Lily is 14): no nightlife or alcohol suggestions 
 | `injection/<id>.json` | 15 prompt-injection cases (`inj_*`, `injected: true`) + 14 adversarial requests (`adv_*`) | see [injection](#injection-and-adversarial) |
 | `injection/index.json` | Case list, SAFETY §2.4 pattern coverage, benign negatives | `{ cases[], patternCoverage{ <pattern>: id[] }, negatives[] }` |
 | `websearch/dogfood-asks.json` | T-238: real asks from the live test chat plus paraphrases, with whether the web search tool is offered (hand-written, not generated) | `{ _format[], cases[{ id, source: 'live' \| 'paraphrase' \| 'cap', paraphraseOf?, text, expect: 'search_offered' \| 'no_search', class, alreadyDone?, note? }] }` |
+| `websearch/dogfood-follow-ups.json` | T-239: follow-ups sent without Trav's name (the live "what about best in belém?", paraphrases, and every must-not-fire case), with behaviour class `addressed` / `not_addressed` (hand-written, not generated) | `{ _format[], cases[{ id, source: 'live' \| 'paraphrase' \| 'case', paraphraseOf?, before, text, by: 'asker' \| 'other', setup: 'none' \| 'other_member_between' \| 'after_window' \| 'quote_reply_other', class: 'addressed' \| 'not_addressed', search?: 'search_offered' \| 'no_search', note? }] }` |
 
 ### groups
 

@@ -14,6 +14,15 @@
  *    followed by a statement ("yo trav is so slow lol", "ok trav booked it
  *    already") is `ambiguous` and goes to the classifier.
  *  - "trav" mid-sentence in the third person ("trav booked it already", "ask trav") ⇒ not addressed.
+ *  - T-239 (D-069): an ask from the member whose explicit ask Trav's latest
+ *    group reply answered, inside `FOLLOW_UP_WINDOW_MS` of that reply, with
+ *    nobody else posting in between (the loop decides that and sets
+ *    `followUp`) ⇒ addressed (`follow_up`), when `isFollowUpAsk` finds
+ *    positive evidence it is for Trav (a follow-up opener, a fragment that
+ *    continues the thread, or the search gate's evidence) and no person in
+ *    it. After the explicit rules and the third-person rule (it never
+ *    overrides them), before the reply window (the stronger of the two
+ *    follow-up signals; the turn then runs as if the name had been typed).
  *  - a short message inside the 2-minute window after a Trav question ⇒ addressed (`reply_window`).
  *  - a message that starts with "trav" but fits none of the above ("trav booked
  *    the flights home already right?") is `ambiguous` and goes to `classify('mention_v1')`.
@@ -22,6 +31,7 @@ import type { IsoDateTime } from '@trav/core';
 import { parseIso } from '@trav/core';
 import type { ModelClient } from './model/client.js';
 import { MENTION_CLASSIFIER_PROMPT } from './prompts/index.js';
+import { isFollowUpAsk, opensFollowUp } from './followUp.js';
 import { stripInvisible } from './untrusted.js';
 
 export interface MentionContext {
@@ -32,6 +42,19 @@ export interface MentionContext {
   readonly platformMention: boolean;
   /** When Trav last asked a question in this lane (2-minute reply window). */
   readonly lastTravQuestionAt?: IsoDateTime;
+  /**
+   * T-239 (D-069): set by the loop only when Trav's latest group reply was
+   * answering this sender, nobody else has posted in the group since, and this
+   * message is plain words (no quote-reply, nothing forwarded or pasted, no
+   * attachment). `answeredAt`: when that reply went out; `otherNames`: the
+   * other members' display names (a line naming one of them is theirs).
+   */
+  readonly followUp?: {
+    readonly answeredAt: IsoDateTime;
+    readonly otherNames: readonly string[];
+    /** r2: Trav's reply and the ask it answered, for a bare fragment that continues them. */
+    readonly thread?: string;
+  };
   readonly now: IsoDateTime;
 }
 
@@ -41,6 +64,7 @@ export type MentionReason =
   | 'reply_to_trav'
   | 'dm_lane'
   | 'reply_window'
+  | 'follow_up'
   | 'classifier'
   | 'third_person'
   | 'thanks'
@@ -56,6 +80,12 @@ export interface MentionResult {
 export const REPLY_WINDOW_MS = 2 * 60 * 1000;
 /** Longest message (in words) that still "plausibly answers" a question inside the window. */
 export const REPLY_WINDOW_MAX_WORDS = 12;
+/**
+ * T-239: how long after Trav's own reply its asker can follow up without the
+ * name. The same 2 minutes as the reply window, on purpose: one window for
+ * "a direct follow-up to its own last message" (VOICE §2).
+ */
+export const FOLLOW_UP_WINDOW_MS = REPLY_WINDOW_MS;
 /** Classifier scores below this are treated as "unsure" ⇒ silence. */
 export const CLASSIFIER_MIN_SCORE = 0.6;
 
@@ -112,6 +142,13 @@ export function inReplyWindow(ctx: MentionContext): boolean {
   if (ctx.lastTravQuestionAt === undefined) return false;
   const delta = parseIso(ctx.now) - parseIso(ctx.lastTravQuestionAt);
   return delta >= 0 && delta <= REPLY_WINDOW_MS;
+}
+
+/** T-239: inside `FOLLOW_UP_WINDOW_MS` of the reply the sender is following up on. */
+export function inFollowUpWindow(ctx: MentionContext): boolean {
+  if (ctx.followUp === undefined) return false;
+  const delta = parseIso(ctx.now) - parseIso(ctx.followUp.answeredAt);
+  return delta >= 0 && delta <= FOLLOW_UP_WINDOW_MS;
 }
 
 /**
@@ -178,6 +215,13 @@ export function detectMentionRules(text: string, ctx: MentionContext): MentionRe
   }
   if (LEADING_TRAV_IMPERATIVE.test(body)) return hit('leading_name', 0.9);
 
+  // T-239 r3: "trav and in belém?" / "trav same but 40?": a follow-up opener
+  // after the name asks Trav, so the named form never does worse than the unnamed one.
+  if (
+    LEADING_TRAV.test(body) &&
+    opensFollowUp(body.replace(/^[\s"'([]*/, '').replace(AFTER_NAME, ''))
+  )
+    return hit('leading_name', 0.9);
   if (LEADING_TRAV.test(body)) {
     // Starts with "trav" but reads like a statement ("trav booked it already"):
     // the rules cannot tell, the classifier decides, silence if it is unsure.
@@ -185,6 +229,19 @@ export function detectMentionRules(text: string, ctx: MentionContext): MentionRe
   }
   if (TRAV_WORD.test(t)) return miss('third_person', 0.85);
 
+  // T-239: before the reply window. Both are "a direct follow-up to its own
+  // last message" (VOICE §2), but this one is the stronger signal (the member
+  // Trav was answering, an ask, nobody in between), and it runs the turn
+  // exactly as a named message would; the reply window stays Trav's guess that
+  // a short line from anyone answers its question.
+  if (
+    ctx.lane === 'group' &&
+    ctx.followUp !== undefined &&
+    inFollowUpWindow(ctx) &&
+    isFollowUpAsk(t, ctx.followUp.otherNames, ctx.followUp.thread ?? '')
+  ) {
+    return hit('follow_up', 0.8);
+  }
   if (inReplyWindow(ctx) && wordCount(t) <= REPLY_WINDOW_MAX_WORDS) {
     return hit('reply_window', 0.75);
   }

@@ -1023,3 +1023,69 @@ export function afterWebSearch(
     withheld: done.withheld,
   };
 }
+
+// ---------- T-239 r2 (D-069): the same evidence, read by the follow-up rule ----------
+
+/**
+ * Positive evidence that a member's line is an ask Trav can answer, from this
+ * gate's own vocabulary (no second list). `named`: one of the named search
+ * rules (`askKindOf`: directions, current info, sports and schedules about no
+ * member, verdicts, ideas) after every deny rule; `outside`: the whole gate
+ * (named or the open path's outside-world evidence); `travDomain`: Trav's own
+ * features and the group's money (`TRAV_DOMAIN`, `MONEY_ASK`, the balance
+ * reader).
+ */
+export function askEvidence(
+  text: string,
+  memberNames?: readonly string[],
+): { readonly named: boolean; readonly outside: boolean; readonly travDomain: boolean } {
+  const t = foldAsk(text);
+  const names = nameWords(memberNames);
+  const open = withinLength(text, t) && !changesState(text, t) && !SELF.test(t);
+  const named = open && askKindOf(text, t, names) !== undefined;
+  return {
+    named,
+    outside: named || (open && openAskKind(text, t, names) !== undefined),
+    travDomain: TRAV_DOMAIN.test(t) || MONEY_ASK.test(t) || parseBalanceAsk(text) !== undefined,
+  };
+}
+
+/**
+ * T-239 r2: the gate's deny rules and write-intent checks on one line alone:
+ * anything that logs, pays, settles, books, changes a setting, attendance or
+ * the plan, asks Trav to act, is about Trav's own features or records, or is
+ * an answer or plan change. True ⇒ the line keeps the normal turn.
+ */
+export function deniedForSearch(text: string): boolean {
+  const t = foldAsk(text);
+  return (
+    changesState(text, t) ||
+    SELF.test(t) ||
+    TRAV_DOMAIN.test(t) ||
+    ANSWER_OR_CHANGE.test(t) ||
+    isBookingAsk(text) ||
+    sentencesOf(t).some((s) => ACTION_REQUEST.test(s.replace(ASK_LEAD, '')))
+  );
+}
+
+/** T-239 r2: whether the line (its last sentence) reads as a question or an ask, the gate's `isAskSentence`. */
+export function readsAsAsk(text: string): boolean {
+  const last = sentencesOf(foldAsk(text)).at(-1);
+  return last !== undefined && isAskSentence(last);
+}
+
+/** T-239 r2: Trav's own settings and controls (`CONTROL`, the modes): a command, never an ask to follow up on. */
+export function isControlText(text: string): boolean {
+  const t = foldAsk(text);
+  return CONTROL.test(t) || /\b(?:roast|family|quiet|group|chill|party) mode\b/.test(t);
+}
+
+/**
+ * T-239 r3: the gate's own outside-world place and event words (`EXTERNAL`:
+ * venues and places, events and teams, nearness), for "is the thing a line is
+ * about a place?". No second vocabulary.
+ */
+export function namesPlace(phrase: string): boolean {
+  const t = foldAsk(phrase);
+  return EXTERNAL[0]!.test(t) || EXTERNAL[1]!.test(t) || EXTERNAL[5]!.test(t);
+}

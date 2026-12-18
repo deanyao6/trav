@@ -73,6 +73,9 @@ ChannelAdapter.onEvent(InboundEvent)                              adapters
          → ApprovalHandler.handle(ApprovalEvent)  (Flow 2 from step 3)      never the model
     3. else mention gate: detectMentionRules → (ambiguous) model.classify('mention_v1') → silence if unsure
        "thanks trav" ⇒ OutboundReaction ❤️, no text.
+       Rules order: explicit address → third person → follow_up (T-239, D-069: the member whose
+       explicit ask Trav's latest group reply answered, ≤2 min, nobody in between, positive
+       evidence and no person in the line; agent/followUp.ts) → reply_window → none.
     4. ctx = buildGroupContext(stores.group, clock)    agent/context/groupContext.ts (no private store, D-031)
        (DM lane: additionally that member's MemberMemory and pending private items; never in the group lane)
     5. prompt = renderGroupPrompt(ctx, voice); tools = registry.specs(lane)

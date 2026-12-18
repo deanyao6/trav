@@ -249,9 +249,11 @@ import {
   stripPlaceMarkers,
 } from './places/maps.js';
 import { alreadyDoneLine, dropDonePlaces, isAlreadyDone } from './places/alreadyDone.js';
+import { retargetGateText, type FollowUpAnchor } from './followUp.js';
 import {
   detectMention,
   detectMentionRules,
+  FOLLOW_UP_WINDOW_MS,
   inReplyWindow,
   REPLY_WINDOW_MS,
   type MentionContext,
@@ -392,6 +394,9 @@ import {
   type AfterWebSearch,
   type WebSearchConfig,
   type WebSearchEvent,
+  askEvidence,
+  isControlText,
+  readsAsAsk,
 } from './websearch/index.js';
 import type { CompletionRequest, CompletionResponse, WebSearchReport } from './model/client.js';
 import {
@@ -954,6 +959,21 @@ function attendanceClause(text: string): { clause: string; tail: string } | unde
 
 // ---------- helpers ----------
 
+/** T-239 r2: mention reasons that make a message explicitly for Trav (an anchor for follow-ups). */
+const ANCHOR_REASONS: ReadonlySet<MentionReason> = new Set<MentionReason>([
+  'at_mention',
+  'leading_name',
+  'reply_to_trav',
+  'classifier',
+  'follow_up',
+]);
+/** T-239 r2: leave, privacy, delete and opt-out commands are never asks to follow up on. */
+const COMMAND_WORDS =
+  /\b(?:leave|delete|forget|privacy|opt(?:\s|-)?(?:in|out)|stop|unsubscribe|mute|quiet|roast|undo|remove|kick|add)\b/i;
+/** T-239 r2: turns that were a command, a setting, a card or onboarding answer, whatever the text read like. */
+const CONTROL_NOTE =
+  /^(?:settings|roast|leave|onboarding|newcomer|guardian|approval|share|undo|correction|morning|prefs|profile|roster|privacy|delete|quiet|consent|cancel|drop_photo|options|pick|looks_shared|cards|emails)\b/;
+
 /**
  * T-185: where a lane-keyed entry is filed (`laneKey` below): the group lane
  * under its group, a member's DM lane in that member's private partition. A DM
@@ -1203,6 +1223,74 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     list.push(at);
     chatTimes.set(groupId, list.slice(-CHAT_TIMES_CAP));
   };
+
+  /**
+   * T-239 (D-069): per group, whose group message Trav's latest group reply
+   * answered, when it went out, and whether anyone else has posted since.
+   * Persisted like `last_question_at` (the group's runtime state), so it
+   * survives a restart. Member ids and a time only, never text.
+   * Set by `noteFollowUpAnchor` after a member's group message gets a group
+   * reply; marked interrupted by any other sender's group message
+   * (`noteGroupSender`); dropped when Trav posts in the group for any other
+   * reason (a scheduled recap, a notice, a reply to a tap or a DM:
+   * `noteFollowUpAnchor`, `clearFollowUpAnchors` after every public entry
+   * point), so a proactive message is never followed up.
+   */
+  const followUpAnchors = new PersistedMap<FollowUpAnchor>(stateDeps, 'follow_up_anchor', (g) =>
+    groupScope(g),
+  );
+  const noteGroupSender = (groupId: GroupId, sender: MemberId | null): void => {
+    const a = followUpAnchors.get(groupId);
+    if (a === undefined || a.interrupted || a.memberId === sender) return;
+    followUpAnchors.set(groupId, { ...a, interrupted: true });
+  };
+  const groupTextsOf = (outbound: readonly Outbound[]): OutboundMessage[] =>
+    outbound.filter((o): o is OutboundMessage => !isReaction(o) && o.to.kind === 'group');
+  /** Group text Trav sent that is not the anchored reply drops that group's anchor. */
+  const clearFollowUpAnchors = (outbound: readonly Outbound[]): void => {
+    for (const o of groupTextsOf(outbound)) {
+      const a = followUpAnchors.get(o.groupId);
+      if (a !== undefined && !a.replyIds.includes(o.id)) followUpAnchors.delete(o.groupId);
+    }
+  };
+  /**
+   * After a turn: a member's own group ask, explicitly for Trav (r2: named,
+   * a quote-reply to Trav or a follow-up, reading as an ask, not a command or
+   * control message), that got a group reply anchors the next follow-up to
+   * that member; any other turn that put text in the group (a command, a
+   * setting, a tap, a reaction, a DM, a join) clears the anchor. A turn with
+   * no group text leaves it as it was.
+   */
+  /** r2: message ids of this process's turns whose message was an explicit ask for Trav (set at the mention gate). */
+  const anchorAsks = new Set<string>();
+  const noteFollowUpAnchor = (r: Resolved, event: InboundEvent, turn: TurnResult): void => {
+    const asked = event.type === 'message' && anchorAsks.delete(event.messageId);
+    const texts = groupTextsOf(turn.outbound).filter((o) => o.groupId === r.group.groupId);
+    if (texts.length === 0) return;
+    // "@trav leave" (T-170): the group is gone, so nothing of it is kept.
+    if (stores.group.groups.get(r.group.groupId) === undefined) {
+      followUpAnchors.delete(r.group.groupId);
+      return;
+    }
+    if (
+      asked &&
+      event.type === 'message' &&
+      event.attachmentFollowUp !== true &&
+      r.lane === 'group' &&
+      r.me !== null &&
+      canRequest(r.identity) &&
+      !CONTROL_NOTE.test(turn.note ?? '')
+    ) {
+      followUpAnchors.set(r.group.groupId, {
+        memberId: r.me.memberId,
+        at: clock.now(),
+        replyIds: texts.map((o) => o.id),
+        interrupted: false,
+      });
+    } else {
+      followUpAnchors.delete(r.group.groupId);
+    }
+  };
   /** Expense from chat text (T-010): parser first, one question when a money fact is missing. */
   // T-226 r4: family-pot corrections' open questions ("which taxi?").
   const corrections = createCorrectionFlow();
@@ -1329,6 +1417,27 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       return { at: m.at, askedMemberId: asked };
     }
     return undefined;
+  };
+
+  /**
+   * T-239: the group message of `memberId` that Trav's latest group reply
+   * answered, while the follow-up anchor still holds for that member (same
+   * member, nobody else since, inside the window, Trav's latest group line
+   * is that reply). Undefined otherwise. Read from the lane transcript, so a
+   * pasted or guest line is its marker, never its text.
+   */
+  const previousAskOf = (r: Resolved, memberId: MemberId): string | undefined => {
+    if (r.lane !== 'group') return undefined;
+    const a = followUpAnchors.get(r.group.groupId);
+    if (a === undefined || a.interrupted || a.memberId !== memberId) return undefined;
+    const delta = parseIso(r.now) - parseIso(a.at);
+    if (delta < 0 || delta > FOLLOW_UP_WINDOW_MS) return undefined;
+    const list = recent.get(laneKey(r.group.groupId, 'group', null)) ?? [];
+    let i = list.length - 1;
+    while (i >= 0 && !list[i]!.fromTrav) i -= 1;
+    if (i < 0 || !a.replyIds.includes(list[i]!.messageId)) return undefined;
+    while (i >= 0 && (list[i]!.fromTrav || list[i]!.senderMemberId !== memberId)) i -= 1;
+    return i < 0 ? undefined : list[i]!.text;
   };
 
   const pushRecent = (key: string, summary: GroupMessageSummary): void => {
@@ -2387,7 +2496,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // deny rule. An open question (`question`) that may be the answer to one
     // of Trav's own cards (a quote-reply to it, or its question still inside
     // the reply window) keeps the normal turn and its write tools.
-    const askKind = webSearchAskKind(text, memberNames);
+    // T-239 (D-069): a re-aimed follow-up ("what about belém?") from the
+    // member Trav just answered is read together with the ask Trav answered.
+    // r2: only a retarget to a place, area or time that passes every deny
+    // rule on its own; the same for "trav what about belém?" as unnamed.
+    const ownKind = webSearchAskKind(text, memberNames);
+    const retargetText =
+      ownKind === undefined
+        ? retargetGateText(text, previousAskOf(r, me.memberId), memberNames)
+        : undefined;
+    const askKind =
+      ownKind ??
+      (retargetText === undefined ? undefined : webSearchAskKind(retargetText, memberNames));
+    /** r2: a search turn only the joined text made: it gets the rerun backstop too. */
+    const retargeted = ownKind === undefined && askKind !== undefined;
     // r2 flaw 2: a pending proposal in the group (quote-reply or not), a
     // quote-reply to any Trav card, or a card question still in the reply
     // window: whatever it asks, the message may be about that booking or card,
@@ -2443,7 +2565,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-238 r3: a catch-all search turn (no named search wording) gets the
     // no-argument "this is not a lookup" signal; the loop reruns the message
     // once as a normal turn when the model gives it.
-    const catchAllTurn = webTurn && askKind === 'question';
+    const catchAllTurn = webTurn && (askKind === 'question' || retargeted);
     if (catchAllTurn) system = `${system}\n${NEEDS_NORMAL_TURN_LINE}`;
     /** The model's own reply text, before any finishing (the place split reads its markers). */
     let rawReply = '';
@@ -3285,6 +3407,30 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
 
     const myLaneKey = laneKey(r.group.groupId, r.lane, me?.memberId ?? null);
+    /**
+     * T-239 (D-069): Trav's latest group reply answered this member and nobody
+     * else has posted since. Only the member's own plain words qualify: no
+     * quote-reply (to Trav it is already addressed; to anyone else it is
+     * theirs), nothing forwarded or pasted, no attachment, no late photos.
+     * The window and the wording are `detectMentionRules`' (`follow_up`).
+     */
+    const followUpCtx = (): Pick<MentionContext, 'followUp'> => {
+      if (r.lane !== 'group' || me === null || !canRequest(r.identity)) return {};
+      if (followUp || event.forwarded === true || event.replyToMessageId !== undefined) return {};
+      if (event.attachments.length > 0 || split.quoted.length > 0) return {};
+      const a = followUpAnchors.get(r.group.groupId);
+      if (a === undefined || a.interrupted || a.memberId !== me.memberId) return {};
+      const replies = (recent.get(groupKey) ?? [])
+        .filter((m) => m.fromTrav && a.replyIds.includes(m.messageId))
+        .map((m) => m.text);
+      return {
+        followUp: {
+          answeredAt: a.at,
+          otherNames: r.members.filter((m) => m.memberId !== me.memberId).map((m) => m.displayName),
+          thread: [previousAskOf(r, me.memberId) ?? '', ...replies].join('\n'),
+        },
+      };
+    };
     const boundRef =
       event.replyToMessageId === undefined ? undefined : cards.get(event.replyToMessageId);
     const mentionCtx: MentionContext = {
@@ -3296,6 +3442,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       ...(lastQuestionAt.get(myLaneKey) !== undefined
         ? { lastTravQuestionAt: lastQuestionAt.get(myLaneKey)! }
         : {}),
+      ...followUpCtx(),
       now: r.now,
     };
 
@@ -3776,6 +3923,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
     // 4. mention gate (the claim check below needs it too).
     const mention = await detectMention(text, mentionCtx, model);
+    // T-239 r2: only a reply to an ask explicitly for Trav (named, a
+    // quote-reply to Trav, or itself a follow-up) can be followed up on,
+    // never one to a command or control message. An ask: a question, or a
+    // lookup the search gate recognises ("a couple of spots for natas near
+    // alfama and tell us what people say").
+    if (
+      r.lane === 'group' &&
+      mention.addressed &&
+      ANCHOR_REASONS.has(mention.reason) &&
+      (readsAsAsk(text) ||
+        askEvidence(
+          text,
+          r.members.map((m) => m.displayName),
+        ).outside) &&
+      !isControlText(text) &&
+      !COMMAND_WORDS.test(text)
+    )
+      anchorAsks.add(event.messageId);
 
     // 4·0. T-232 (D-063): the morning message's controls ("@trav mornings at
     // 8", "@trav no morning ideas", "@trav morning ideas on"). Rules only,
@@ -5431,6 +5596,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // The lane guard first: its own order lists must see the notes it drops.
     for (const g of stores.group.groups.list()) laneText.forgetMember(g.groupId, memberId);
     stateRegistry.evictOwner(memberId);
+    followUpAnchors.deleteWhere((_k, v) => v.memberId === memberId);
   }
 
   /**
@@ -6163,19 +6329,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
       // A bare tapback can't say which: it answers nothing (never an age step's "yes").
       if (r.lane === 'dm' && r.ambiguous !== undefined) return silent('route:ambiguous');
+      // T-239: every group message, from a member or a guest, before anything
+      // can answer it: anyone but the anchored member breaks the follow-up.
+      if (r.lane === 'group' && event.type === 'message' && event.attachmentFollowUp !== true)
+        noteGroupSender(r.group.groupId, r.me?.memberId ?? null);
       // T-170: roster changes, newcomer setup answers, "@trav leave", renames.
       // A message's late photos (T-229 r2) carry no words: none of that applies.
       const pre =
         event.type === 'message' && event.attachmentFollowUp === true
           ? { r }
           : await beforeDispatch(r, event);
-      if (pre.turn !== undefined) return pre.turn;
+      if (pre.turn !== undefined) {
+        noteFollowUpAnchor(r, event, pre.turn);
+        return pre.turn;
+      }
       r = pre.r;
-      return await withPrefsAsks(
+      const turn = await withPrefsAsks(
         r,
         event,
         await withProfileAsks(r, event, await dispatch(r, event)),
       );
+      noteFollowUpAnchor(r, event, turn);
+      return turn;
     } catch (e) {
       return failTurn(r, e, 'messageId' in event ? event.messageId : undefined, before);
     } finally {
@@ -7028,21 +7203,40 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   // T-165: each public entry point is one operation; the notices it caused go
   // out after its own messages and are appended to its `outbound`.
+  // T-239: after every public entry point, any group text that is not part
+  // of the anchored reply (a recap, a nudge, a notice appended after a turn,
+  // an import's card) is Trav speaking on its own, so nobody is following up
+  // on it: the group's follow-up anchor goes.
+  const anchored =
+    <A extends unknown[], R extends TurnResult>(op: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      const out = await op(...a);
+      clearFollowUpAnchors(out.outbound);
+      return out;
+    };
   return {
-    handleInbound: notices.around(handleInbound),
-    runScheduled: notices.around(runScheduled),
-    intakeDocument: notices.around(intakeDocument),
-    importCardTransactions: notices.around(importCardTransactions),
-    importEmailReceipts: notices.around(importEmailReceipts),
+    handleInbound: anchored(notices.around(handleInbound)),
+    runScheduled: anchored(notices.around(runScheduled)),
+    intakeDocument: anchored(notices.around(intakeDocument)),
+    importCardTransactions: anchored(notices.around(importCardTransactions)),
+    importEmailReceipts: anchored(notices.around(importEmailReceipts)),
     pendingCards,
-    announceFamilyMode: (groupId) =>
-      announceFamilyMode({ stores, clock, ids, sendTurn: deps.sendTurn }, groupId),
+    announceFamilyMode: async (groupId) => {
+      const out = await announceFamilyMode(
+        { stores, clock, ids, sendTurn: deps.sendTurn },
+        groupId,
+      );
+      clearFollowUpAnchors(out);
+      return out;
+    },
     forgetRuntimeState(target) {
       if ('memberId' in target) {
         // The lane guard first: its own order lists must see the notes it drops.
         for (const g of stores.group.groups.list())
           laneText.forgetMember(g.groupId, target.memberId);
         stateRegistry.evictOwner(target.memberId);
+        // T-239: the follow-up anchor is group state that names the member.
+        followUpAnchors.deleteWhere((_k, v) => v.memberId === target.memberId);
         // T-234 (D-064): "delete my data" takes the member's words out of the trip journal.
         const self = stores.group.members.get(target.memberId);
         if (self !== undefined) forgetMemberJournal(stores.group, self.groupId, target.memberId);
