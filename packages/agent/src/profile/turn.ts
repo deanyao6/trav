@@ -34,8 +34,8 @@ import {
 } from './profile.js';
 import type { ProfileView } from './profile.js';
 import {
-  GROUP_PROFILE_CAREFUL_SYSTEM_LINE,
-  GROUP_PROFILE_SYSTEM_LINE,
+  GROUP_PROFILE_CAREFUL_SYSTEM,
+  GROUP_PROFILE_SYSTEM,
   groupProfileBlock,
   groupProfileIdeasNote,
 } from './render.js';
@@ -324,7 +324,7 @@ export function withGroupProfile(input: {
 }): { readonly system: string; readonly first: ModelMessage } {
   let system = input.system;
   if (input.hint && !safety.isFamilyMode(input.group, input.members, input.now))
-    system = `${system}\n${GROUP_PROFILE_CAREFUL_SYSTEM_LINE}`;
+    system = `${system}\n${GROUP_PROFILE_CAREFUL_SYSTEM}`;
   const block =
     input.lane === 'group' && input.live
       ? groupProfileBlock(groupProfileViewOf(input.store, input.group, input.members, input.now))
@@ -335,7 +335,7 @@ export function withGroupProfile(input: {
       ? [{ type: 'text', text: input.first.content }]
       : [...input.first.content];
   return {
-    system: `${system}\n${GROUP_PROFILE_SYSTEM_LINE}`,
+    system: `${system}\n${GROUP_PROFILE_SYSTEM}`,
     first: {
       role: input.first.role,
       content: [...head, { type: 'text', text: input.redact(block) }],

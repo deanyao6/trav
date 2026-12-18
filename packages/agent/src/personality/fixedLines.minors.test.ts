@@ -39,6 +39,7 @@ import * as ticketsText from '../tickets/index.js';
 import { ESSENTIALS, essentialsLine, urgentLine } from '../essentials/index.js';
 import type { EssentialsAsk } from '../essentials/index.js';
 import { rideAskFor, rideTurnText } from '../rides/index.js'; // T-253
+import * as profileMod from '../profile/index.js'; // T-304
 
 interface GroupFixture {
   readonly group: Group;
@@ -157,6 +158,8 @@ const NOT_CALLED = [
   'withHolidayLine',
   'withJournalLine',
   'wrappedPlacesLine',
+  // T-304: needs a profile view; called with a rich family view in T304_LINES below
+  'profileSummaryText',
 ].sort();
 
 function linesOf(v: unknown): string[] {
@@ -333,7 +336,62 @@ const T253_LINES: [string, string][] = [
   ]),
 );
 
+// T-304: the profile lines with a profile that learned everything, nightlife and a
+// bachelor party included, in the family group (the view leaves those out there).
+const T304_PROFILE = [
+  ["@trav we're a mix of family and friends, here for a bachelor party", 'mem_tci_dean'],
+  ['@trav we love clubbing, snorkeling, the beach, food and hiking', 'mem_tci_dad'],
+  ['my dad loves early starts', 'mem_tci_dean'],
+  ['@trav we like early starts, not too much walking and want to splurge', 'mem_tci_mom'],
+].reduce((p, [text, from], i) => {
+  const me = TCI.members.find((m) => m.memberId === from)!;
+  return profileMod.applyObservation(
+    p,
+    profileMod.readProfileMessage({ text: text!, sender: me, members: TCI.members }),
+    { fromMemberId: me.memberId, messageId: `msg_${String(i)}` as never, now: NOW, rosterSize: 4 },
+  );
+}, profileMod.parseGroupProfile(undefined));
+const T304_VIEW = profileMod.profileView(T304_PROFILE, {
+  members: TCI.members,
+  now: NOW,
+  ageRestricted: true,
+});
+const T304_LINES: [string, string][] = [
+  ['profileSummaryText(family view)', profileMod.profileSummaryText(T304_VIEW)],
+  ['PROFILE_NOTHING_YET_TEXT', profileMod.PROFILE_NOTHING_YET_TEXT],
+  ['PROFILE_CLEARED_TEXT', profileMod.PROFILE_CLEARED_TEXT],
+  ...(['family', 'friends', 'couple', 'work', 'mixed'] as const).map((k): [string, string] => [
+    `profileKindAckText(${k}, family mode)`,
+    profileMod.profileKindAckText(k, 'family', true),
+  ]),
+  [
+    'profileForgotText(every label, restricted)',
+    profileMod.profileForgotText(
+      profileMod.droppedLabels(
+        [
+          'interest:nightlife',
+          'interest:hikes',
+          'pace:early_starts',
+          'budget:splurge',
+          'kind:family',
+          'occasion:bachelor_party',
+        ],
+        true,
+      ),
+    ),
+  ],
+];
+
 describe('T-240: every fixed Trav line in the agent package passes the minors screen in a family group', () => {
+  it('T-304: the profile lines, with a profile that learned nightlife, are never held and name no age', () => {
+    expect(T304_VIEW.interests).not.toContain('nightlife');
+    expect(T304_LINES[0]![1]).toContain("Dad is Dean's dad");
+    for (const [name, text] of T304_LINES) {
+      expect(held(text), name).toEqual([]);
+      expect(text, name).not.toMatch(/\b14\b|under 18|bachelor|club|night/iu);
+    }
+  });
+
   it('the family group is in family mode (Lily, 14)', () => {
     expect(safety.isFamilyMode(TCI.group, TCI.members, NOW)).toBe(true);
   });

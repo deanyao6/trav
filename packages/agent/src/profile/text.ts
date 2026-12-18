@@ -41,35 +41,49 @@ function kindPhrase(v: ProfileView): string | undefined {
   return k.source === 'stated' ? `you're ${label}${occasion}` : `sounds like ${label}${occasion}`;
 }
 
+/** VOICE §3.1: an ordinary reply is at most 4 lines and under 280 characters. */
+export const PROFILE_SUMMARY_MAX_CHARS = 279;
+
 /**
- * "@trav what do you know about us?": a short plain list, at most 6 lines.
+ * "@trav what do you know about us?": a short plain list, an ordinary reply
+ * (at most 4 lines, under 280 characters). Longer lists are trimmed, never
+ * spilled into a second message.
  *
- *   what i've picked up:
  *   you're friends, here for a birthday
  *   Henry is Dean's brother
- *   into the beach, food and hiking
- *   early starts · mid-range budget
+ *   into the beach, food and hiking · early starts · mid-range budget
  *   anything off? "@trav forget that …" and it's gone
  */
 export function profileSummaryText(v: ProfileView): string {
   if (isEmptyView(v)) return PROFILE_NOTHING_YET_TEXT;
-  const lines = ["what i've picked up:"];
-  const kind = kindPhrase(v);
-  if (kind !== undefined) lines.push(kind);
-  if (v.relationships.length > 0) {
-    const shown = v.relationships.slice(0, 2).map(relationshipPhrase);
-    const more = v.relationships.length - shown.length;
-    lines.push(`${shown.join(' · ')}${more > 0 ? ` · +${String(more)} more` : ''}`);
+  const build = (rels: number, interests: number, pace: number): string => {
+    const lines = [kindPhrase(v) ?? "here's what i've picked up"];
+    if (v.relationships.length > 0 && rels > 0) {
+      const shown = v.relationships.slice(0, rels).map(relationshipPhrase);
+      const more = v.relationships.length - shown.length;
+      lines.push(`${shown.join(' · ')}${more > 0 ? ` · +${String(more)} more` : ''}`);
+    }
+    const shape = [
+      ...(v.interests.length > 0 && interests > 0
+        ? [`into ${andList(v.interests.slice(0, interests).map((i) => INTEREST_LABEL[i]))}`]
+        : []),
+      ...v.pace.slice(0, pace).map((p) => PACE_LABEL[p]),
+      ...(v.budget !== undefined ? [`${BUDGET_LABEL[v.budget]} budget`] : []),
+    ];
+    if (shape.length > 0) lines.push(shape.join(' · '));
+    lines.push(PROFILE_FIX_HINT_TEXT);
+    return lines.join('\n');
+  };
+  for (const [rels, interests, pace] of [
+    [2, 4, 2],
+    [1, 3, 2],
+    [1, 2, 1],
+    [0, 2, 1],
+  ] as const) {
+    const text = build(rels, interests, pace);
+    if (text.length <= PROFILE_SUMMARY_MAX_CHARS) return text;
   }
-  if (v.interests.length > 0)
-    lines.push(`into ${andList(v.interests.slice(0, 5).map((i) => INTEREST_LABEL[i]))}`);
-  const shape = [
-    ...v.pace.slice(0, 2).map((p) => PACE_LABEL[p]),
-    ...(v.budget !== undefined ? [`${BUDGET_LABEL[v.budget]} budget`] : []),
-  ];
-  if (shape.length > 0) lines.push(shape.join(' · '));
-  lines.push(PROFILE_FIX_HINT_TEXT);
-  return lines.slice(0, 6).join('\n');
+  return build(0, 1, 0);
 }
 
 const KINDS = new Set<string>(['family', 'friends', 'couple', 'work', 'mixed']);

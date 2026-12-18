@@ -240,7 +240,11 @@ export interface ForgetResult {
   readonly dropped: readonly string[];
 }
 
-/** "forget that we like hiking": everything the target mentions goes, and stays gone from inference. */
+/**
+ * "forget that we like hiking": everything the target mentions that the
+ * profile holds goes, and stays gone from inference. Nothing held ⇒ nothing
+ * dropped, so the loop's other "forget" (the trip journal) still gets the line.
+ */
 export function forgetMentioned(
   p: GroupProfile,
   target: ProfileObservation,
@@ -252,6 +256,7 @@ export function forgetMentioned(
   let statedKind = p.statedKind;
   const kindEvidence: Partial<Record<StatedGroupKind, number>> = { ...p.kindEvidence };
   for (const k of [...target.kinds.map((x) => x.value), ...target.notKinds]) {
+    if (statedKind?.value !== k && (kindEvidence[k] ?? 0) === 0) continue;
     if (statedKind?.value === k) statedKind = undefined;
     delete kindEvidence[k];
     forgotten = forget(forgotten, `kind:${k}`);
@@ -259,30 +264,34 @@ export function forgetMentioned(
   }
   let occasion = p.occasion;
   for (const o of target.occasions) {
-    if (occasion?.value === o.value) occasion = undefined;
+    if (occasion?.value !== o.value) continue;
+    occasion = undefined;
     forgotten = forget(forgotten, `occasion:${o.value}`);
     dropped.push(`occasion:${o.value}`);
   }
   let interests = [...p.interests];
   for (const i of target.interests) {
+    if (!interests.some((x) => x.value === i.value)) continue;
     interests = interests.filter((x) => x.value !== i.value);
     forgotten = forget(forgotten, `interest:${i.value}`);
     dropped.push(`interest:${i.value}`);
   }
   let pace = [...p.pace];
   for (const x of target.pace) {
+    if (!pace.some((y) => y.value === x.value)) continue;
     pace = pace.filter((y) => y.value !== x.value);
     forgotten = forget(forgotten, `pace:${x.value}`);
     dropped.push(`pace:${x.value}`);
   }
   let budget = p.budget;
-  if (target.budget !== undefined) {
-    if (budget?.value === target.budget.value) budget = undefined;
+  if (target.budget !== undefined && budget?.value === target.budget.value) {
+    budget = undefined;
     forgotten = forget(forgotten, `budget:${target.budget.value}`);
     dropped.push(`budget:${target.budget.value}`);
   }
   let rels = [...p.relationships];
   for (const r of target.relationships) {
+    if (!rels.some((x) => x.toMemberId === r.to && x.fromMemberId === fromMemberId)) continue;
     rels = rels.filter((x) => !(x.toMemberId === r.to && x.fromMemberId === fromMemberId));
     forgotten = forget(forgotten, `relationship:${fromMemberId}:${r.to}`);
     dropped.push(`relationship:${r.to}`);

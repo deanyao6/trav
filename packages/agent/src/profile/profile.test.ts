@@ -384,6 +384,33 @@ describe('T-304 safety (pure)', () => {
 });
 
 describe('T-304 lines', () => {
+  it('the answer is always an ordinary reply (≤ 4 lines, < 280 chars, voice-clean)', () => {
+    const many = Array.from({ length: 10 }, (_, i) =>
+      member(`x${String(i)}`, `Christopherson${String(i)}`),
+    );
+    const roster = [DEAN, ...many];
+    const p = feed(
+      [
+        ["@trav we're a mix of family and friends here for a graduation", DEAN] as const,
+        ...many.map((m) => [`${m.displayName.toLowerCase()} is my brother-in-law`, DEAN] as const),
+        [
+          '@trav we love the beach, food, hiking, museums, history, nature, shopping and live music',
+          DEAN,
+        ] as const,
+        [
+          '@trav early starts, packed days, not too much walking, and we want to splurge',
+          DEAN,
+        ] as const,
+      ].map(([t, m]) => [m, t] as const),
+      emptyGroupProfile(),
+      roster,
+    );
+    const text = profileSummaryText(view(p, false, roster));
+    expect(text.split('\n').length).toBeLessThanOrEqual(4);
+    expect(text.length).toBeLessThan(280);
+    expect(safety.lintVoice(text, 'reply').violations).toEqual([]);
+  });
+
   it('nothing yet', () => {
     expect(profileSummaryText(view(emptyGroupProfile()))).toBe(PROFILE_NOTHING_YET_TEXT);
     expect(groupProfileBlock(view(emptyGroupProfile()))).toBeUndefined();
@@ -398,11 +425,9 @@ describe('T-304 lines', () => {
     ]);
     expect(profileSummaryText(view(p))).toBe(
       [
-        "what i've picked up:",
         "you're friends, here for a birthday",
         "Henry is Dean's brother",
-        'into the beach and food',
-        'early starts · mid-range budget',
+        'into the beach and food · early starts · mid-range budget',
         'anything off? "@trav forget that …" and it\'s gone',
       ].join('\n'),
     );
@@ -417,5 +442,17 @@ describe('T-304 lines', () => {
     expect(profileKindAckText('friends', 'family', true)).toBe(
       "got it, friends. all-ages plans stay on, that's set for the group",
     );
+  });
+});
+
+describe('T-304 wording: any group with someone under 18, not only a family', () => {
+  it('names two or three minors, else "everyone under 18"; never "the kids"', async () => {
+    const { keepMinorOffText } = await import('../settings/text.js');
+    expect(keepMinorOffText(['Sam', 'Jo'])).toContain("i'll keep Sam and Jo off that plan");
+    expect(keepMinorOffText(['A', 'B', 'C', 'D'])).toContain(
+      "i'll keep everyone under 18 off that plan",
+    );
+    for (const names of [['Sam', 'Jo'], ['A', 'B', 'C', 'D'], ['everyone under 18']])
+      expect(keepMinorOffText(names)).not.toContain('the kids');
   });
 });

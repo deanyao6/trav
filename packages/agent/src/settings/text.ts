@@ -124,7 +124,13 @@ export function familyModeOnText(
 export function keepMinorOffText(minorNames: readonly string[]): string {
   // T-170 r2: no names (an age told to Trav in a setup DM is never said in the group).
   if (minorNames.length === 0) return KEEP_ADULT_PLAN_APART_TEXT;
-  const who = minorNames.length === 1 ? minorNames[0]! : 'the kids';
+  // T-304: two or three names are said; "the kids" assumed a family (a youth team, a 17-year-old friend)
+  const who =
+    minorNames.length === 1
+      ? minorNames[0]!
+      : minorNames.length <= 3
+        ? nameList(minorNames)
+        : 'everyone under 18';
   // T-240 (D-070): the asker already @'d Trav, so the line says what works:
   // only adults, by name, answered in a DM (never "@ me separately" again).
   return `for something just for the adults, name only who's going and i'll dm you. i'll keep ${who} off that plan`;
