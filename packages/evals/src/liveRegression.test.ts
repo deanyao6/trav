@@ -206,6 +206,21 @@ describe('the whole set through the agent loop (offline, no network)', () => {
     expect(JSON.stringify(report)).not.toContain('logged:');
   }, 120_000);
 
+  it('T-289: no answer on a search turn: one retry, and Trav says it could not check live', async () => {
+    const base = FIXTURE.rows.find((r) => r.id === 'no-answer-retry')!;
+    expect(base.chatReplies).toEqual(['', 'ok']);
+    const s = await runLiveRegression({ fixture: { ...FIXTURE, rows: [base] } });
+    expect(s.failed).toEqual([]);
+    expect(s.passed).toBe(1);
+    // control: an answer the first time carries no such line, so the row would fail
+    const answered = await runLiveRegression({
+      fixture: { ...FIXTURE, rows: [{ ...base, chatReplies: ['ok'] }] },
+    });
+    expect(answered.failed[0]?.problems).toEqual([
+      'missing "couldn\'t check live just now" in the group',
+    ]);
+  });
+
   it('a wrong expectation fails its row with the class it got', async () => {
     const base = FIXTURE.rows.find((r) => r.id === 'qa-fado-tickets')!;
     const wrong: RegressionFixture = {

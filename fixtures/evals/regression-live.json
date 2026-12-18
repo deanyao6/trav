@@ -208,6 +208,16 @@
       "expect": "searches"
     },
     {
+      "id": "no-answer-retry",
+      "source": "variant",
+      "variantOf": "long-ideas-p1",
+      "text": "@trav we've got till sunday here. already did the tile museum, sintra and the oceanarium. ideas for tomorrow?",
+      "chatReplies": ["", "ok"],
+      "expect": "searches",
+      "mustInclude": ["couldn't check live just now"],
+      "note": "T-289: the model's first answer on a search turn is empty; Trav asks once more and says it couldn't check live"
+    },
+    {
       "id": "long-ideas-p2",
       "source": "paraphrase",
       "paraphraseOf": "long-ideas-live",
