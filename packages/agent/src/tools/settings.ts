@@ -348,7 +348,7 @@ function directBoolean(
     if (!lead) return refuse(ROAST_LEAD_ONLY_TEXT);
     // T-170 (D-055): a newcomer still in setup; no attestation covers them.
     if (members.some(isOnboardingPending)) return refuse(ROAST_ON_NEWCOMER_TEXT);
-    if (safety.groupAgeUnconfirmed(group, members)) return refuse(ROAST_AGE_QUESTION_TEXT);
+    if (safety.groupAgeUnconfirmed(group, members, ctx.now)) return refuse(ROAST_AGE_QUESTION_TEXT);
   }
   if (input.setting === 'allAdultsConfirmed') {
     if (!lead) return refuse("that's a lead call. ask one of them");

@@ -32,7 +32,7 @@ export function canBeGuardian(m: Member, now: IsoDateTime): boolean {
     m.role !== 'guest' &&
     m.onboarding === undefined &&
     !safety.isMinor(m, now) &&
-    !safety.isAgeUnknown(m)
+    !safety.isAgeUnknown(m, now)
   );
 }
 

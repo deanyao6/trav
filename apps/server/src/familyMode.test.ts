@@ -108,7 +108,7 @@ function provisioned(groups: readonly ProvisionedGroup[]) {
     return {
       group,
       familyMode: safety.isFamilyMode(group, members, NOW),
-      unconfirmed: safety.groupAgeUnconfirmed(group, members),
+      unconfirmed: safety.groupAgeUnconfirmed(group, members, NOW),
       settingsRows: stores.group.audit
         .listByGroup(groupId)
         .filter((e) => e.type === 'settings.changed')

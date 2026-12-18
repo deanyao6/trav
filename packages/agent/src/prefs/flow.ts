@@ -240,7 +240,7 @@ function canBeAsked(group: Group, m: Member, now: IsoDateTime): boolean {
     m.role !== 'guest' &&
     m.onboarding === undefined &&
     !safety.isMinor(m, now) &&
-    (!safety.isAgeUnknown(m) || group.settings.allAdultsConfirmed)
+    (!safety.isAgeUnknown(m, now) || group.settings.allAdultsConfirmed)
   );
 }
 
@@ -468,7 +468,8 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       safety.isFamilyMode(group, all, now) ||
       going.some(
         (m) =>
-          safety.isMinor(m, now) || (safety.isAgeUnknown(m) && !group.settings.allAdultsConfirmed),
+          safety.isMinor(m, now) ||
+          (safety.isAgeUnknown(m, now) && !group.settings.allAdultsConfirmed),
       );
     return blendPrefs(
       going.map((m) => ({

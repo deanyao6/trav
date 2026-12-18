@@ -279,7 +279,8 @@ const ADDRESSED_REASONS: ReadonlySet<MentionReason> = new Set<MentionReason>([
 /**
  * A confirmed adult for an adults-only ask (SAFETY §2.7.1 A): an active
  * member (never a guest or a newcomer still in setup) whose stored
- * `birthDate` says 18+, or whose `ageBand: 'adult'` came from provisioning.
+ * `birthDate` says 18+, or whose `ageBand: 'adult'` came from provisioning
+ * with no unreadable `birthDate` next to it (T-283).
  * An age the member told Trav in a setup DM (`ageSelfAttested`) is age read
  * from chat, so it never counts here.
  */
@@ -289,6 +290,8 @@ export function isConfirmedAdultForAsk(m: Member, now: IsoDateTime): boolean {
   if (safety.isMinor(m, now)) return false;
   const age = safety.ageOn(m, now);
   if (age !== undefined) return age >= safety.ADULT_AGE;
+  // T-283: a birth date `ageOn` can't read (a typo, a future date) is never adult.
+  if (m.birthDate !== undefined) return false;
   return m.ageBand === 'adult' && m.ageSelfAttested !== true;
 }
 

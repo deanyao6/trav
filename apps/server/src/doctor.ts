@@ -25,10 +25,19 @@
  * The JSON shapes are a reconstruction, like the vendor module's; the doctor
  * reads only `status`, `data`, `guid` and `participants[].address`.
  */
-import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { LiveTransportOptions, RelayEnv, RelayTransport } from '@trav/adapters';
 import {
   URL_SAFE_SECRET,
@@ -362,7 +371,7 @@ export function groupsCheck(
   }
   let groups;
   try {
-    groups = readGroupsFile(config.groupsFile);
+    groups = readGroupsFile(config.groupsFile, now);
   } catch (e) {
     // ProvisionError messages name the field, never its value.
     const why = e instanceof Error && e.name === 'ProvisionError' ? e.message : 'could not be read';
@@ -424,11 +433,14 @@ function yearsBetween(birth: string, day: string): number {
  * A WARN, never a FAIL. Undefined when the file can't be read (the groups
  * check says why). Names field paths, never a value.
  */
-export function birthDatesCheck(config: ServerConfig): DoctorCheck | undefined {
+export function birthDatesCheck(
+  config: ServerConfig,
+  now: IsoDateTime = createSystemClock().now(),
+): DoctorCheck | undefined {
   if (config.groupsFile === undefined) return undefined;
   let groups;
   try {
-    groups = readGroupsFile(config.groupsFile);
+    groups = readGroupsFile(config.groupsFile, now);
   } catch {
     return undefined;
   }
@@ -449,17 +461,42 @@ export function birthDatesCheck(config: ServerConfig): DoctorCheck | undefined {
 // ---------- T-277 r2/r3: family mode per group ----------
 
 /**
- * The stored groups and members of `groupIds`, read-only (the doctor never
- * writes; like `storedHandlesCheck`). Undefined when there is no database
- * yet; throws when it can't be read.
+ * T-283 (T-277 r3 #2): reads the database from a copy in a fresh temp
+ * directory, never in place. Opening the live file, even read-only, makes
+ * SQLite create `-wal` and `-shm` next to it when the server is stopped, and
+ * they were left behind. The `-wal` is copied first (when present: a running
+ * server's recent writes live there), then the main file; the copy is opened,
+ * read, closed and deleted. Nothing is created, locked or changed next to
+ * the real database. Throws when it can't be copied or read.
+ */
+export function readDatabaseCopy<T>(path: string, read: (db: DatabaseSync) => T): T {
+  const dir = mkdtempSync(join(tmpdir(), 'trav-doctor-'));
+  try {
+    const copy = join(dir, basename(path));
+    if (existsSync(`${path}-wal`)) copyFileSync(`${path}-wal`, `${copy}-wal`);
+    copyFileSync(path, copy);
+    const db = new DatabaseSync(copy);
+    try {
+      return read(db);
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The stored groups and members of `groupIds`, from a copy of the database
+ * (`readDatabaseCopy`: the doctor never writes; like `storedHandlesCheck`).
+ * Undefined when there is no database yet; throws when it can't be read.
  */
 function readStoredRoster(
   path: string,
   groupIds: readonly string[],
 ): { groups: Group[]; members: Member[] } | undefined {
   if (!existsSync(path)) return undefined;
-  const db = new DatabaseSync(path, { readOnly: true });
-  try {
+  return readDatabaseCopy(path, (db) => {
     const g = db.prepare('SELECT json FROM groups WHERE pk = ?');
     const m = db.prepare('SELECT json FROM members WHERE group_id = ? ORDER BY seq');
     const groups: Group[] = [];
@@ -472,9 +509,7 @@ function readStoredRoster(
         if (typeof r.json === 'string') members.push(JSON.parse(r.json) as Member);
     }
     return { groups, members };
-  } finally {
-    db.close();
-  }
+  });
 }
 
 /**
@@ -496,9 +531,9 @@ export function familyModeCheck(
   if (config.groupsFile === undefined) return undefined;
   let groups: readonly ProvisionedGroup[];
   try {
-    groups = readGroupsFile(config.groupsFile);
+    groups = readGroupsFile(config.groupsFile, now);
   } catch {
-    return undefined;
+    return undefined; // the groups check FAILS with the reason
   }
   const fresh = () =>
     createMemoryStores({
@@ -816,34 +851,35 @@ export function liveSourcesCheck(env: RelayEnv): DoctorCheck {
  * to them but DMs go to a listed handle. Reads the database read-only, only
  * if it exists; names member ids, never a handle.
  */
-export function storedHandlesCheck(config: ServerConfig): DoctorCheck | undefined {
+export function storedHandlesCheck(
+  config: ServerConfig,
+  now: IsoDateTime = createSystemClock().now(),
+): DoctorCheck | undefined {
   if (config.groupsFile === undefined) return undefined;
   const path = resolve(config.sqlitePath ?? defaultSqlitePath());
   if (!existsSync(path)) return undefined;
   let groups: readonly ProvisionedGroup[];
   try {
-    groups = readGroupsFile(config.groupsFile);
+    groups = readGroupsFile(config.groupsFile, now);
   } catch {
     return undefined; // the groups check reports it
   }
   const unlisted: string[] = [];
-  let db: DatabaseSync | undefined;
   try {
-    db = new DatabaseSync(path, { readOnly: true });
-    const read = db.prepare('SELECT sender_id FROM members WHERE pk = ?');
-    for (const g of groups) {
-      for (const m of g.members) {
-        const row = read.get(m.memberId) as { sender_id?: unknown } | undefined;
-        if (typeof row?.sender_id !== 'string') continue;
-        if (!addressesOf(m).includes(normalizeRelayAddress(row.sender_id))) {
-          unlisted.push(m.memberId);
+    readDatabaseCopy(path, (db) => {
+      const read = db.prepare('SELECT sender_id FROM members WHERE pk = ?');
+      for (const g of groups) {
+        for (const m of g.members) {
+          const row = read.get(m.memberId) as { sender_id?: unknown } | undefined;
+          if (typeof row?.sender_id !== 'string') continue;
+          if (!addressesOf(m).includes(normalizeRelayAddress(row.sender_id))) {
+            unlisted.push(m.memberId);
+          }
         }
       }
-    }
+    });
   } catch {
     return skip('stored handles', 'the database could not be read (is it locked?)');
-  } finally {
-    db?.close();
   }
   return unlisted.length === 0
     ? pass('stored handles', 'every member is stored under a handle the groups file lists')
@@ -875,18 +911,14 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   checks.push(bookingsCheck(env));
   if (config !== undefined) {
     checks.push(databaseCheck(config));
-    checks.push(
-      groupsCheck(config, env, mode.vendor, (options.clock ?? createSystemClock()).now()),
-    );
-    const births = birthDatesCheck(config); // T-232
+    const now = (options.clock ?? createSystemClock()).now();
+    // T-283: one clock for every groups-file read (a birth date after today is refused).
+    checks.push(groupsCheck(config, env, mode.vendor, now));
+    const births = birthDatesCheck(config, now); // T-232
     if (births !== undefined) checks.push(births);
-    const family = familyModeCheck(
-      config,
-      mode.check.status === 'pass',
-      (options.clock ?? createSystemClock()).now(),
-    ); // T-277 r2
+    const family = familyModeCheck(config, mode.check.status === 'pass', now); // T-277 r2
     if (family !== undefined) checks.push(family);
-    const stored = storedHandlesCheck(config);
+    const stored = storedHandlesCheck(config, now);
     if (stored !== undefined) checks.push(stored);
   }
   checks.push(await blueBubblesCheck(env, mode.vendor, options));
@@ -968,7 +1000,9 @@ function provisionedGroups(
     return { note: 'TRAV_SERVER_GROUPS is not set yet, so nothing was checked against it' };
   }
   try {
-    return { groups: readGroupsFile(config.groupsFile) };
+    return {
+      groups: readGroupsFile(config.groupsFile, (options.clock ?? createSystemClock()).now()),
+    };
   } catch (e) {
     return {
       note: `the groups file can't be read: ${

@@ -740,7 +740,7 @@ export function guardianAsk(
         m.onboarding === undefined &&
         !minors.includes(m.memberId) &&
         !safety.isMinor(m, now) &&
-        !safety.isAgeUnknown(m),
+        !safety.isAgeUnknown(m, now),
     )?.memberId;
   if (lead === undefined) return { group: GUARDIAN_PRIVATE_NO_LEAD_TEXT };
   const kids = andList(minors.map((id) => nameOf(members, id)));
