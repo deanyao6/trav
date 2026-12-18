@@ -30,7 +30,7 @@ import type {
   OutboundMessage,
   Trip,
 } from '@trav/core';
-import { safety } from '@trav/core';
+import { createDeterministicIdGenerator, safety } from '@trav/core';
 import * as prefsText from '../prefs/text.js';
 import { readPrefsRules } from '../prefs/read.js';
 import * as settingsText from '../settings/text.js';
@@ -41,6 +41,7 @@ import type { EssentialsAsk } from '../essentials/index.js';
 import { rideAskFor, rideTurnText } from '../rides/index.js'; // T-253
 import { spendAlertText, spendAnswerText } from '../spend/index.js'; // T-244
 import { CITY_RIDES, cityRideFor } from '../rides/index.js'; // T-274
+import { factsOnlyMorning, plainMorningHeader } from '../recaps/morningIdeas.js'; // T-299
 
 interface GroupFixture {
   readonly group: Group;
@@ -391,6 +392,29 @@ const T274_LINES: [string, string][] = CITY_RIDES.flatMap((city) => {
           out.push([`cityRideFor(${city.id}, ${a}, ${now}, adult=${String(askerAdult)})`, m]);
   return out;
 });
+/**
+ * T-299: the facts-only morning's header and message (not named like a line
+ * builder, so pinned here), with the real family trip's city, without it,
+ * and with a holiday line from the T-262 builder's own wording.
+ */
+const T299_HOLIDAY =
+  "heads up: tomorrow's New Year's Day, a public holiday here, so lots of places close. stock up or book today";
+const T299_CTX: Parameters<typeof factsOnlyMorning>[0] = {
+  groupId: TCI.group.groupId,
+  members: TCI.members,
+  timeZone: TCI.trip.timeZone,
+  now: NOW,
+  ids: createDeterministicIdGenerator('t299'),
+};
+const T299_LINES: [string, string][] = [
+  ['plainMorningHeader(first)', plainMorningHeader(1, TCI.trip.city, true)],
+  ['plainMorningHeader', plainMorningHeader(6, TCI.trip.city, false)],
+  ['factsOnlyMorning(first)', factsOnlyMorning(T299_CTX, 1, TCI.trip.city, true).text],
+  [
+    'factsOnlyMorning(holiday)',
+    factsOnlyMorning(T299_CTX, 6, TCI.trip.city, false, T299_HOLIDAY).text,
+  ],
+];
 
 describe('T-240: every fixed Trav line in the agent package passes the minors screen in a family group', () => {
   it('the family group is in family mode (Lily, 14)', () => {
@@ -467,6 +491,12 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
   it('T-271: every essentials line and the emergency number line, with real inputs, are never held', () => {
     expect(T271_LINES.length).toBe(4 * T271_ASKS.length + 3);
     for (const [name, text] of T271_LINES) expect(held(text), name).toEqual([]);
+  });
+
+  it('T-299: the facts-only morning header and message are never held', () => {
+    expect(T299_LINES[0]![1]).toBe(`morning, day 1 in ${TCI.trip.city} ☀️`);
+    expect(T299_LINES[1]![1]).toBe('morning, day 6 ☀️');
+    for (const [name, text] of T299_LINES) expect(held(text), name).toEqual([]);
   });
 
   it('a line builder the sample arguments cannot call is pinned and reviewed (NOT_CALLED)', () => {

@@ -8292,7 +8292,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     withWeather = true, // T-280
   ): Promise<TurnResult> {
     const res = await safeMorningIdeasFor(group, trip, date, now, withWeather);
-    if (res.kind !== 'ok') return silent(`scheduled:morning_ideas:none:${res.reason}`);
     const members = stores.group.members.listByGroup(group.groupId);
     const holiday = await holidaysMod.morningHolidayNote(
       { source: holidaySource, stores },
@@ -8302,14 +8301,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       date,
       now,
     ); // T-262
-    const msg = ideasMod.ideasOnlyMessage(
-      { groupId: group.groupId, members, timeZone: trip.timeZone, now, ids },
-      res.ideas,
-      ideasMod.dayNumberOf(trip, date),
-      trip.city,
-      first,
-      holiday?.line, // T-262: a third idea gives way to the holiday line
-    );
     const r: Resolved = {
       group,
       members,
@@ -8319,10 +8310,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       lane: 'group',
       now,
     };
+    // T-299: no ideas left: the code-written facts (holiday, weather) still go
+    if (res.kind !== 'ok') return morningFactsTurn(r, date, before, first, holiday, res.reason);
+    const msg = ideasMod.ideasOnlyMessage(
+      { groupId: group.groupId, members, timeZone: trip.timeZone, now, ids },
+      res.ideas,
+      ideasMod.dayNumberOf(trip, date),
+      trip.city,
+      first,
+      holiday?.line, // T-262: a third idea gives way to the holiday line
+    );
     if (msg === undefined || !ideasPassScreen(r, msg, res, []))
-      return silent('scheduled:morning_ideas:none:unfit');
-    // T-277: held by the meaning check: no ideas-only message this morning
-    if (await ideasHeld(r, msg, res.ideas)) return silent('scheduled:morning_ideas:none:held');
+      return morningFactsTurn(r, date, before, first, holiday, 'unfit'); // T-299
+    // T-277: held by the meaning check: no ideas this morning (T-299: the facts still go)
+    if (await ideasHeld(r, msg, res.ideas))
+      return morningFactsTurn(r, date, before, first, holiday, 'held');
     sentIdeas.ideas = ideasMod.ideasIn(msg.text, res.ideas);
     // T-260: one weather clause on the header line (nothing when weather is off).
     const day = await morningWeatherFor(group, trip, date, now);
@@ -8338,6 +8340,51 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       first ? 'scheduled:morning_ideas:first_day' : 'scheduled:morning_ideas',
       before,
     );
+  }
+
+  /**
+   * T-299: a morning with nothing to recap and no ideas: the plain header with
+   * the code-written holiday line and weather clause, no ideas section and no
+   * word about them. Ideas the checks dropped (too few, unfit, held): either
+   * line is enough. Any other failure (budget, model, malformed, withheld):
+   * only with a holiday line. Nobody around, or nothing to say: silent.
+   */
+  async function morningFactsTurn(
+    r: Resolved,
+    date: string,
+    before: ReadonlySet<string>,
+    first: boolean,
+    holiday: holidaysMod.HolidayNote | undefined,
+    reason: string,
+  ): Promise<TurnResult> {
+    const quiet = silent(`scheduled:morning_ideas:none:${reason}`);
+    const checked = reason === 'too_few' || reason === 'unfit' || reason === 'held';
+    if (reason === 'nobody' || (!checked && holiday === undefined)) return quiet;
+    const trip = r.trip!;
+    const build = (withCity: boolean): OutboundMessage =>
+      ideasMod.factsOnlyMorning(
+        { groupId: r.group.groupId, members: r.members, timeZone: trip.timeZone, now: r.now, ids },
+        ideasMod.dayNumberOf(trip, date),
+        trip.city,
+        withCity,
+        holiday?.line,
+      );
+    // A city the screen would hold ("Rum Cay" with a minor): the header without it
+    let plain = build(first);
+    if (first) {
+      const dry = safety.screenOutbound(plain, screenCtxOf(r));
+      if (dry.outbound === null || isReaction(dry.outbound) || dry.outbound.text !== plain.text)
+        plain = build(false);
+    }
+    const day = await morningWeatherFor(r.group, trip, date, r.now);
+    const out = withMorningWeather(r, plain, day, []);
+    const lines = out.text.split('\n');
+    const hasHoliday = holiday !== undefined && lines.includes(holiday.line);
+    if (!hasHoliday && (!checked || out.text === plain.text)) return quiet;
+    const sent = await send(r, [out]);
+    holidaysMod.markHolidaySaid(stores, r.group.groupId, trip.tripId, holiday, sent);
+    const note = `scheduled:morning_ideas:none:${reason}+facts${sent.length > 0 ? '' : '_unsent'}`;
+    return turnOf(r, sent, note, before);
   }
 
   /**
