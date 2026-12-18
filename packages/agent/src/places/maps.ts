@@ -622,6 +622,21 @@ export function askIsNightOut(ask: string): boolean {
 }
 
 /**
+ * T-254 r2 #2: in an age-restricted group, an ask after which no reply is
+ * split or linked: a night-out ask (`askIsNightOut`), one that reads as a
+ * night out by the reply's strong signals or names a nightlife venue from the
+ * bundled inventories (`readsAsNightOut`: "how do we get to razzmatazz?"), or
+ * one that names drinks, a bar, a club or a party at all, tonight or not
+ * ("how do we get to the sunset drinks cruise?"). Fails closed: the text
+ * still goes as one message and the screen judges it.
+ */
+export function askBlocksLinks(ask: string): boolean {
+  if (askIsNightOut(ask) || readsAsNightOut(ask)) return true;
+  const t = ask.replace(DAYTIME_PHRASES, ' ').replace(BENIGN_BAR_CLUB, ' ');
+  return NIGHT_ASK.test(t);
+}
+
+/**
  * The first `maxLines` lines, under `maxChars`, cut at a sentence when one is
  * in reach (the same cut as the loop's `clampReply`).
  */
@@ -742,7 +757,11 @@ export function placeMessages(text: string, opts: PlaceMessageOptions): string[]
     opts.ageRestricted &&
     (readsAsNightOut(text, { bareLateHour: false }) ||
       bareLate ||
-      (opts.ask !== undefined && askIsNightOut(opts.ask)))
+      // T-254 r2 #2: an ask that names a nightlife venue ("how do we get to
+      // razzmatazz?", "is razzmatazz open late?") or reads as a night out by
+      // the same strong signals as a reply, or names drinks, a bar or a club
+      // at all ("the sunset drinks cruise"): no split, no links
+      (opts.ask !== undefined && askBlocksLinks(opts.ask)))
   )
     return undefined;
   // r2 flaw 7: a 4th place onward is never dropped silently; its lines ride

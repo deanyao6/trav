@@ -22,8 +22,9 @@
  *   destination that is the group's lodging (`stays`) or a stay word ("the
  *   villa", "our hotel", "home") gets no link.
  * - Travel mode is read from the answer's own words (`travelModeOf`): walk,
- *   drive or taxi, bus or metro, bike. None said: no `travelmode`, and Maps
- *   picks.
+ *   drive or taxi, bus or metro, bike, failing closed (r2 #1): exactly one
+ *   mode family, no negation or caution, the place's own name set aside.
+ *   Otherwise no `travelmode`, and Maps picks.
  */
 import { MAPS_DIRECTIONS_BASE, sanitizePlaceText } from './maps.js';
 
@@ -42,6 +43,14 @@ function fold(s: string): string {
     .trim();
 }
 
+/**
+ * T-254 r2 #3: an ask about the past, money or a limit, never a route: "how
+ * far did we walk today", "how long did it take", "how do we get back the
+ * deposit", "refunds", "how far is too far for a day trip".
+ */
+const NOT_A_ROUTE_ANY =
+  /\bhow (?:far|long) did\b|\bget back (?:the|my|our|your|his|her|their|a)\b|\brefund(?:s|ed|ing)?\b|\bdeposits?\b|\bbalances?\b|\btoo far for\b/;
+
 /** "how far over budget are we", "how far along", "how long are we staying": not a trip to somewhere. */
 const NOT_A_ROUTE =
   /\bhow far (?:over|under|behind|ahead|along|off|in|into|back|up|down|apart)\b|\bhow long (?:are|were|have|has|had|until|till|til|before|ago|since|do we have|do i have|left)\b|\bhow long (?:is|was) (?:the |our |my |your )?(?:flight|trip|stay|wait|queue|line|show|tour|movie|film|game|match|break)\b/;
@@ -56,11 +65,11 @@ const NOT_A_ROUTE =
 const ROUTE_ASK = [
   /\bhow (?:do|can|could|would|should|will|shall|to|does) (?:we|i|you|u|they|one|he|she|the kids|everyone|people)? ?(?:get|go|reach|make it|head) (?:to|there|over|back|down|up|out)\b/,
   /\bhow far\b/,
-  /\bhow long (?:does it|will it|would it|did it|is it|it'?ll|it'?d)? ?(?:take|takes|taking)?\b.*\b(?:to (?:get|walk|drive|cycle|bike|ride|reach|go)|by (?:car|taxi|cab|bus|foot|bike|ferry|train|metro|boat)|walk|drive|cab|taxi|ride)\b/,
+  /\bhow long (?:does it|will it|would it|is it|it'?ll|it'?d)? ?(?:take|takes|taking)?\b.*\b(?:to (?:get|walk|drive|cycle|bike|ride|reach|go)|by (?:car|taxi|cab|bus|foot|bike|ferry|train|metro|boat)|walk|drive|cab|taxi|ride)\b/,
   /\bhow long (?:a|of a) (?:walk|drive|ride|cab|taxi|trip)\b/,
   /\bhow (?:many|much) (?:minutes|mins|hours|miles|km|kilometres|kilometers) (?:to|from|away)\b/,
   /\bdirections\b/,
-  /\b(?:best|quickest|fastest|easiest|cheapest) way (?:to get |to go |of getting )?(?:to|there)\b/,
+  /\b(?:best|quickest|fastest|easiest|cheapest) way (?:(?:to get|to go|of getting) (?:to|there)|there)\b/,
   /\bway to get (?:to|there)\b/,
   /\bcan (?:we|i|you|they|the kids) (?:walk|drive|cycle|bike|get) (?:to|there)\b/,
   /\bwalking distance\b/,
@@ -76,6 +85,7 @@ export function isDirectionsAsk(text: string): boolean {
     .replace(/@trav\b/g, ' ')
     .replace(/\s+/g, ' ');
   if (t.length > 300) return false;
+  if (NOT_A_ROUTE_ANY.test(t)) return false;
   const kept = t.replace(NOT_A_ROUTE, ' ');
   return ROUTE_ASK.some((re) => re.test(kept));
 }
@@ -97,30 +107,57 @@ const MODE_WORDS: readonly (readonly [TravelMode, RegExp])[] = [
   ['bicycling', /\b(?:bike|bikes|biking|bicycle|bicycles|cycle|cycling|by bicycle)\b/g],
 ];
 
-/** A mode word said in the negative ("too far to walk", "don't drive", "no bus"): not the way to go. */
-const NEGATED =
-  /\b(?:too (?:far|hot|long|steep) (?:to |for (?:a |an )?)?|not (?:a |really )?|no |don'?t |do not |won'?t |wouldn'?t |can'?t |cannot |never |skip the |avoid (?:the )?|instead of (?:a |the )?|rather than (?:a |the )?)(?:\w+ ){0,1}(?=(?:walk|walking|walkable|drive|driving|car|taxi|cab|uber|lyft|bus|metro|subway|train|tram|ferry|bike|biking|cycle|cycling)\b)\w+/g;
+/**
+ * T-254 r2 #1: any negation or caution in the answer ("isn't walkable",
+ * "walking there at night is a bad idea", "shouldn't walk", "long walk,
+ * better to drive", "walk? no") means no mode: Maps picks.
+ */
+const CAUTION =
+  /\b(?:not|no|nope|never|skip|skipping|avoid|avoiding|unsafe|dangerous|instead|rather|unless|without)\b|n't\b|\bcannot\b|\bbad idea\b|\btoo (?:far|hot|long|steep|dark|busy|late)\b|\blong walk\b|\bbetter (?:to|off)\b|\?/;
 
 /**
- * The travel mode an answer gives, from its own words: the first mode it
- * names, after negated mentions ("too far to walk") are set aside. Undefined
- * when it names none.
+ * A mode word that is part of a place's name or a thing, not the way to go:
+ * "the ferry building", "train station", "bus stop", "car wash", "car park".
  */
-export function travelModeOf(answer: string): TravelMode | undefined {
-  const t = answer.normalize('NFKC').replace(/[‘’ʼ]/g, "'").toLowerCase().replace(NEGATED, ' ');
-  let best: { mode: TravelMode; at: number } | undefined;
-  for (const [mode, re] of MODE_WORDS) {
-    re.lastIndex = 0;
-    const m = re.exec(t);
-    re.lastIndex = 0;
-    if (m !== null && (best === undefined || m.index < best.at)) best = { mode, at: m.index };
+const MODE_AS_NOUN =
+  /\b(?:bus|buses|train|trains|tram|metro|subway|tube|ferry|ferries|car|cars|taxi|cab|bike|bicycle|cycle|walking)[ -](?:building|station|stations|stop|stops|terminal|terminals|dock|docks|pier|piers|landing|depot|wash|park|parks|rental|rentals|hire|shop|shops|lane|lanes|path|paths|route|routes|tour|tours|street|st|road|rd|cafe|café|bar|museum|market)\b/g;
+
+/**
+ * The travel mode an answer gives, failing closed (T-254 r2 #1): the place's
+ * own name, every `[map: …]` marker and mode words used as nouns ("bus stop",
+ * "train station") are set aside; then the answer must name exactly one mode
+ * family and carry no negation or caution wording anywhere. Two families, a
+ * caution, or none: undefined, and the link has no `travelmode`.
+ */
+export function travelModeOf(answer: string, place?: string): TravelMode | undefined {
+  let t = answer
+    .normalize('NFKC')
+    .replace(/[‘’ʼ]/g, "'")
+    .toLowerCase()
+    .replace(/\[\[?[ \t]*map[ \t]*:[^\]\n]*\]?\]?/g, ' ');
+  if (place !== undefined) {
+    const parts = place
+      .normalize('NFKC')
+      .toLowerCase()
+      .split(',')
+      .map((x) => x.trim())
+      .filter((x) => x.length >= 3);
+    for (const part of parts) t = t.split(part).join(' ');
   }
-  return best?.mode;
+  t = t.replace(MODE_AS_NOUN, ' ');
+  if (CAUTION.test(t)) return undefined;
+  const named = MODE_WORDS.filter(([, re]) => {
+    re.lastIndex = 0;
+    const hit = re.test(t);
+    re.lastIndex = 0;
+    return hit;
+  }).map(([mode]) => mode);
+  return named.length === 1 ? named[0] : undefined;
 }
 
 /** Where someone is staying or lives, by word: never a directions destination. */
 const STAY_WORDS =
-  /\b(?:the|our|my|your|his|her|their|ur|us) (?:hotel|villa|airbnb|air bnb|house|home|flat|apartment|apt|condo|rental|resort|place|room|hostel|cabin|cottage|lodge|digs|accommodation|accomodation|stay|bnb|b&b|vrbo)\b|\bhome\b|\b(?:mum|mom|dad|grandma|grandpa|nan|gran)'?s\b/i;
+  /\b(?:the|our|my|your|his|her|their|ur|us) (?:hotel|villa|airbnb|air bnb|house|home(?! (?:depot|goods|sense|store|bargains))|flat|apartment|apt|condo|rental|resort|place|room|hostel|cabin|cottage|lodge|digs|accommodation|accomodation|stay|bnb|b&b|vrbo)\b|\bhome\b(?! (?:depot|goods|sense|store|bargains))|\bwhere (?:we|i|you|they|he|she)(?:'re|'m|'s| are| am| is| were| re)? (?:staying|sleeping|living|stay|live|sleep)\b|\bback to base\b|\b(?:mum|mom|mommy|mummy|dad|daddy|grandma|grandpa|granny|grandad|nan|nana|nanna|gran|auntie|aunty|aunt|uncle|sister|sis|brother|bro|cousin|friend|mate|boyfriend|girlfriend|wife|husband|son|daughter|parents|folks|in-laws|neighbour|neighbor)'?s\b|\b[\p{L}-]+'s (?:place|house|flat|apartment|home|villa|condo|room|digs)\b/iu;
 
 /**
  * The destination is where the group is staying (one of `stays`: the trip's
@@ -133,7 +170,8 @@ export function isStayDestination(place: string, stays: readonly string[]): bool
   return stays.some((s) => {
     const f = fold(s);
     if (f.length < 4) return false;
-    return p.includes(` ${f} `) || ` ${f} `.includes(p);
+    // r2 #4: forward only: the destination contains the lodging's name or address
+    return p.includes(` ${f} `);
   });
 }
 
@@ -204,6 +242,10 @@ export function directionsLinkFor(
 ): (place: string, body: string) => string | undefined {
   return (place, body) => {
     if (isStayDestination(place, opts.stays)) return undefined;
-    return directionsLink(place, opts.city, travelModeOf(body) ?? travelModeOf(opts.reply));
+    return directionsLink(
+      place,
+      opts.city,
+      travelModeOf(body, place) ?? travelModeOf(opts.reply, place),
+    );
   };
 }

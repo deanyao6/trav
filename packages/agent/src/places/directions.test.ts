@@ -12,7 +12,7 @@ import {
   isStayDestination,
   travelModeOf,
 } from './directions.js';
-import { MAPS_DIRECTIONS_BASE, placeMessages, screenPlaceKinds } from './maps.js';
+import { MAPS_DIRECTIONS_BASE, askBlocksLinks, placeMessages, screenPlaceKinds } from './maps.js';
 
 const DIR = 'https://www.google.com/maps/dir/?api=1&destination=';
 
@@ -31,6 +31,8 @@ describe('isDirectionsAsk', () => {
     'is it walkable from the hotel?',
     'how long is the drive to long bay',
     'how many minutes to the ferry?',
+    'best way to get to the airport?',
+    "what's the quickest way there?",
   ])('%s: a directions ask', (t) => {
     expect(isDirectionsAsk(t)).toBe(true);
   });
@@ -47,6 +49,18 @@ describe('isDirectionsAsk', () => {
     'which direction is the sunset',
     'any good bars tonight',
     '',
+    // r2 #3: past tense, money and limits
+    'how far did we walk today?',
+    'how long will it take to get refunds?',
+    'how do we get back the deposit?',
+    'how far is too far for a day trip?',
+    'how long did it take to walk to dinner last night?',
+    'how far did henry run lol',
+    "what's the balance, how do we get to even?",
+    // r2 #3: "best way to" anything is not a route
+    'best way to split the villa?',
+    'quickest way to pay dean back',
+    'easiest way to book the boat',
   ])('%s: not a directions ask', (t) => {
     expect(isDirectionsAsk(t)).toBe(false);
   });
@@ -61,11 +75,45 @@ describe('travelModeOf', () => {
     ['the L3 metro to drassanes, about 20 min', 'transit'],
     ['the ferry from leeward, 30 min', 'transit'],
     ['rent a bike, 15 min along the seafront', 'bicycling'],
-    ['too far to walk, take a taxi: about 25 min', 'driving'],
-    ["don't drive, the bus is quicker", 'transit'],
-    ['walk there, or a cab if it rains', 'walking'],
+    // r2 #1: a mode word in a thing's name is not the way to go
+    ['the ferry building is a 10 min walk', 'walking'],
+    ['train station is 5 min on foot', 'walking'],
+    ['the car wash is 3 min walk', 'walking'],
+    ['bus stop café is a short walk', 'walking'],
   ] as const)('%s → %s', (answer, mode) => {
     expect(travelModeOf(answer)).toBe(mode);
+  });
+
+  it.each([
+    // r2 #1: negation or caution anywhere: no mode (and never walking)
+    "walking along leeward highway isn't safe, no sidewalk, get a cab",
+    "it isn't walkable, grab a taxi",
+    'walking there at night is a bad idea, taxi',
+    "walking's not safe with kids here, take a cab",
+    "it's a long walk, better to drive",
+    "shouldn't walk there, taxi",
+    'walk? no, taxi',
+    "skip walking, it's hot; taxi",
+    "walking isn't an option, cab",
+    'too far to walk, take a taxi: about 25 min',
+    "don't drive, the bus is quicker",
+    // two mode families: Maps picks
+    'the walk is 45 min in full sun; taxi',
+    'walk there, or a cab if it rains',
+    'walk to the bus',
+  ])('%s → no mode', (answer) => {
+    expect(travelModeOf(answer)).toBeUndefined();
+  });
+
+  it("the destination's own name never gives the mode", () => {
+    expect(
+      travelModeOf('the ferry terminal: about 10 min', 'Ferry Terminal, Leeward'),
+    ).toBeUndefined();
+    expect(travelModeOf('the walking street: 10 min by taxi', 'Walking Street, Pattaya')).toBe(
+      'driving',
+    );
+    expect(travelModeOf('bus stop café: about 10 min')).toBeUndefined();
+    expect(travelModeOf('[map: Ferry Building, Embarcadero]\nabout 10 min')).toBeUndefined();
   });
 
   it('names no mode: undefined', () => {
@@ -139,7 +187,7 @@ describe('directionsLink', () => {
 });
 
 describe('isStayDestination', () => {
-  const stays = ['Villa Azul', '12 Turtle Cove Rd'];
+  const stays = ['Villa Azul', '12 Turtle Cove Rd', 'Eixample 3br apartment', 'Grace Bay Villa'];
   it.each([
     'the villa',
     'Our hotel, Grace Bay',
@@ -148,15 +196,30 @@ describe('isStayDestination', () => {
     'Villa Azul, Grace Bay',
     '12 Turtle Cove Rd',
     'our airbnb',
+    // r2 #4: more stays and homes
+    "nana's",
+    "auntie's place",
+    "sister's flat",
+    'where we are staying',
+    "where we're staying",
+    "Bob's house, Leeward",
+    'the Eixample 3br apartment',
   ])('%s: a stay, no link', (p) => {
     expect(isStayDestination(p, stays)).toBe(true);
   });
-  it.each(['Grace Bay Beach', 'Da Conch Shack, Blue Hills', 'Chalk Sound', 'Hotel Arts beach'])(
-    '%s: not a stay',
-    (p) => {
-      expect(isStayDestination(p, stays)).toBe(false);
-    },
-  );
+  it.each([
+    'Grace Bay Beach',
+    'Da Conch Shack, Blue Hills',
+    'Chalk Sound',
+    'Hotel Arts beach',
+    // r2 #4: forward only: a lodging string does not block a shorter place inside it
+    'Eixample',
+    'Grace Bay',
+    'Home Depot',
+    'the home depot, Leeward',
+  ])('%s: not a stay', (p) => {
+    expect(isStayDestination(p, stays)).toBe(false);
+  });
 });
 
 const MEMBERS = [
@@ -294,5 +357,26 @@ describe('placeMessages with a directions builder', () => {
     expect(dirMessages('[map: Razzmatazz, Poblenou]\n20 min by taxi')![0]).toMatch(
       /destination=Razzmatazz,\+Poblenou,\+Providenciales&travelmode=driving$/,
     );
+  });
+});
+
+describe('askBlocksLinks (r2 #2)', () => {
+  it.each([
+    '@trav how do we get to razzmatazz?',
+    '@trav how do we get to the sunset drinks cruise?',
+    'is razzmatazz open late?',
+    'any good bars tonight',
+    'how far is the beach club',
+  ])('%s: no split, no links in an age-restricted group', (a) => {
+    expect(askBlocksLinks(a)).toBe(true);
+  });
+  it.each([
+    '@trav how do we get to park güell?',
+    '@trav a couple of spots for pastries near the beach',
+    'how far is the juice bar',
+    'any late lunch spots near grace bay',
+    'how do we get to the kids club',
+  ])('%s: unaffected', (a) => {
+    expect(askBlocksLinks(a)).toBe(false);
   });
 });

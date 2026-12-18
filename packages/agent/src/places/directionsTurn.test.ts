@@ -128,8 +128,14 @@ describe('directions answers through the agent loop (T-254)', () => {
       ],
       [
         '@trav how long does it take to get to the bunkers?',
-        "[map: Bunkers del Carmel, El Carmel]\ntoo far to walk, a taxi's about 20 min",
+        "[map: Bunkers del Carmel, El Carmel]\na taxi's about 20 min, then a short climb",
         `${DIR}Bunkers+del+Carmel,+El+Carmel,+Barcelona&travelmode=driving`,
+      ],
+      [
+        // r2 #1: a caution means no mode, Maps picks
+        '@trav how long does it take to get to the bunkers?',
+        "[map: Bunkers del Carmel, El Carmel]\ntoo far to walk, a taxi's about 20 min",
+        `${DIR}Bunkers+del+Carmel,+El+Carmel,+Barcelona`,
       ],
       [
         '@trav how do we get to montjuïc?',
@@ -187,6 +193,56 @@ describe('directions answers through the agent loop (T-254)', () => {
         expect(all).not.toContain('[map:');
       }
     }
+  });
+
+  it('r2 #2: a group with a minor: an ask naming a club or drinks gets no link, whatever the marker says', async () => {
+    const repros: [string, string][] = [
+      [
+        '@trav how do we get to razzmatazz?',
+        '[map: Carrer dels Almogàvers 122, Poblenou, landmark]\n20 min by taxi',
+      ],
+      [
+        '@trav how do we get to razzmatazz?',
+        '[map: Sala Razz, Poblenou, landmark]\n20 min by taxi',
+      ],
+      [
+        '@trav how do we get to the sunset drinks cruise?',
+        '[map: Port Vell Marina, Port Vell, boat trip]\n15 min walk down la rambla',
+      ],
+      // the same hole for a search link
+      ['@trav is razzmatazz open late?', '[map: Sala Razz, Poblenou, landmark]\nthe big hall'],
+    ];
+    for (const [ask, reply] of repros) {
+      for (const setup of [familyMode, minorInGroup]) {
+        const s = stand(reply);
+        const h = harness({ model: s.model, runtime: { bookings: 'off' } });
+        setup(h);
+        await h.say('h_dean', ask);
+        const all = outboundAll(h);
+        expect(all, ask).not.toContain(MAPS_DIRECTIONS_BASE);
+        expect(all, ask).not.toContain(MAPS_SEARCH_BASE);
+        expect(all, ask).not.toContain('[map:');
+      }
+    }
+  });
+
+  it('r2 #2: an ordinary family ask keeps its link; an adults group keeps the club link', async () => {
+    const s = stand(
+      '[map: Forn Baluard, Barceloneta, bakery]\nforn baluard: the custard tarts sell out early',
+    );
+    const h = harness({ model: s.model, runtime: { bookings: 'off' } });
+    minorInGroup(h);
+    const turn = await h.say('h_dean', '@trav a couple of spots for pastries near the beach');
+    expect(groupTexts(turn)).toEqual([
+      'forn baluard: the custard tarts sell out early\n' +
+        'https://www.google.com/maps/search/Forn+Baluard,+Barceloneta,+Barcelona',
+    ]);
+    const a = stand('[map: Sala Razz, Poblenou]\n20 min by taxi');
+    const ha = harness({ model: a.model, runtime: { bookings: 'off' } });
+    const adult = await ha.say('h_dean', '@trav how do we get to razzmatazz?');
+    expect(groupTexts(adult)).toEqual([
+      `20 min by taxi\n${DIR}Sala+Razz,+Poblenou,+Barcelona&travelmode=driving`,
+    ]);
   });
 
   it('a group with a minor: a family-safe destination gets its directions link', async () => {

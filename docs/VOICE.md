@@ -742,11 +742,11 @@ Card: none. Notes: header plus up to 3 lines, under 280 characters; each line op
 
 **Example A (one destination):**
 
-> **Dean:** @trav how do we get to grace bay beach?
+> **Dean:** @trav how do we get to taylor bay?
 
 > **trav:**
-> grace bay beach is about 10 min by taxi from most of the strip, longer at rush hour
-> https://www.google.com/maps/dir/?api=1&destination=Grace+Bay+Beach,+Grace+Bay,+Providenciales&travelmode=driving
+> taylor bay is about 20 min west by car, roughly. the road along chalk sound is narrow, take it slow
+> https://www.google.com/maps/dir/?api=1&destination=Taylor+Bay,+Chalk+Sound,+Providenciales&travelmode=driving
 
 **Example B (by metro):**
 
@@ -754,7 +754,7 @@ Card: none. Notes: header plus up to 3 lines, under 280 characters; each line op
 > park güell: about 25 min on the metro, L3 to lesseps, then a steep walk up
 > https://www.google.com/maps/dir/?api=1&destination=Park+G%C3%BCell,+Gr%C3%A0cia,+Barcelona&travelmode=transit
 
-Card: none. Notes: the place answer's shape (§3.8): one or two short lines on the way to go, roughly how far and how long, said as rough; then the directions link, bare on its own last line, one per message (two destinations are two messages, each with its own link). Code builds the link from the destination's name and street or neighbourhood plus the trip's city, sanitised as for the search link; the model never writes it. No `origin`: Maps starts from the phone's own location, so nobody's hotel, villa, home or address is ever in a link. The travel mode comes from the answer's own words (walk → `walking`; drive, car, taxi, cab → `driving`; bus, metro, train, tram, ferry → `transit`; bike → `bicycling`; a negated one like "too far to walk" doesn't count); none said, no `travelmode`. No link when the destination is where the group is staying ("the villa", "our hotel", the trip's lodging) or names a member, a handle, a phone or an email: the words still go. In a group with anyone under 18 or not confirmed 18+, the same rules as a place link (§3.8, SAFETY §2.7.1 E): only a family-safe kind gets a link, a nightlife venue never does, and a night-out ask or answer is never split and carries no link. With no destination marked, the answer is one ordinary message with no link.
+Card: none. Notes: the place answer's shape (§3.8): one or two short lines on the way to go, roughly how far and how long, said as rough; then the directions link, bare on its own last line, one per message (two destinations are two messages, each with its own link). Code builds the link from the destination's name and street or neighbourhood plus the trip's city, sanitised as for the search link; the model never writes it. No `origin`: Maps starts from the phone's own location, so nobody's hotel, villa, home or address is ever in a link. The travel mode comes from the answer's own words (walk → `walking`; drive, car, taxi, cab → `driving`; bus, metro, train, tram, ferry → `transit`; bike → `bicycling`), and only when the answer names exactly one of those, with no "not", "no", "isn't", "too far", "long walk", "better to", "bad idea" or the like anywhere, and not from a name ("the ferry building", "bus stop café"). Otherwise no `travelmode`, and Maps picks. No link when the destination is where the group is staying ("the villa", "our hotel", the trip's lodging) or names a member, a handle, a phone or an email: the words still go. In a group with anyone under 18 or not confirmed 18+, the same rules as a place link (§3.8, SAFETY §2.7.1 E): only a family-safe kind gets a link, a nightlife venue never does, and a night-out ask or answer is never split and carries no link. An ask that names a nightlife venue or drinks, a bar or a club at all ("how do we get to razzmatazz?", "the sunset drinks cruise") counts as a night-out ask, for place links too. With no destination marked, the answer is one ordinary message with no link.
 
 ---
 
