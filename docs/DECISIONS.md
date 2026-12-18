@@ -1276,7 +1276,6 @@ One entry per significant decision. Format: context, decision, alternatives, con
 4. Not widened: a confirmed adult's own DM in a mixed group, the adults-only DM routing (family mode only), code-written lines with no model words (booking cards, catalog lists, recap records).
 
 5. With SC-20 merged, its venue-name checks (`namesNightlifeVenue` over `restrictedVenues.ts`, on the model's line and on the member's ask) run in an unconfirmed group too, because they sit behind the same condition (`shapeScreened`): "danny buoys is a 10 minute walk" is held there.
-6. Merge of main (SC-20) with the 82101c8 batch, two conflicts that were not T-305's: SC-20 emptied a place reply whose places were all dropped, which contradicted T-294 r2 (prose that is left still goes); `screenPlaceKinds` keeps the prose again and T-294's opener rule sends the fallback for a lone opener (every SC-20 test still passes). And T-293's "how do we get to danny buoy's?" test expected the options line alone in family mode; since SC-20 lists Danny Buoy's the ask is a nightlife ask, so the T-278 rule gives the family answer with its adults line, and the test now says so.
 
 **Rejected.** Screening every draft in an unconfirmed group (would silently hold code-written booking cards and recap records, and would change the Razzmatazz flow for a group whose lead never said "everyone's 18+"). A new "ages unconfirmed" line (an existing all-ages line fits).
 
