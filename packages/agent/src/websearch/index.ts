@@ -774,15 +774,8 @@ export function webSearchAskKind(
  * T-238 r2 flaw 7: what the member says the group already did, read only from
  * a message that passes the search gate (so nothing from a message that logs,
  * books, roasts or changes anything ever reaches the prompt). Empty otherwise.
- */
-export function alreadyDoneForAsk(text: string, memberNames?: readonly string[]): string[] {
-  return [...alreadyDoneScanForAsk(text, memberNames).items];
-}
-
-/**
- * T-272 (SAFETY SC-19): `alreadyDoneForAsk` with what was left out: only
- * place-shaped items survive (no member names, rule, setting or verb words),
- * and the loop logs the counts and pattern names, never the text.
+ * T-272 (SAFETY SC-19): only place-shaped items survive (`alreadyDoneScan`),
+ * with what was left out as counts and pattern names, never the text.
  */
 export function alreadyDoneScanForAsk(
   text: string,

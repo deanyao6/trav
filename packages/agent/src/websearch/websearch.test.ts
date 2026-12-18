@@ -43,7 +43,7 @@ import {
   WEB_SEARCH_OFF,
   WEB_SEARCH_WITHHELD_TEXT,
   WEB_SEARCH_ASK_MAX,
-  alreadyDoneForAsk,
+  alreadyDoneScanForAsk,
   isBareFragment,
   WEB_SEARCH_LONG_ASK_MAX,
   webSearchAskKind,
@@ -569,15 +569,16 @@ describe('the open path needs outside-world evidence (T-238 r2)', () => {
 
   it('flaw 7: already-done items come only from a message that passes the gate', () => {
     expect(
-      alreadyDoneForAsk(
+      alreadyDoneScanForAsk(
         "we've done roast henry about his weight, alfama. what should we do today?",
-      ),
+      ).items,
     ).toEqual([]);
-    expect(alreadyDoneForAsk("so far we've done alfama, paid 20 for sintra. ideas?")).toEqual([]);
-    expect(alreadyDoneForAsk("so far we've done alfama and sintra. ideas for today?")).toEqual([
-      'alfama',
-      'sintra',
-    ]);
+    expect(
+      alreadyDoneScanForAsk("so far we've done alfama, paid 20 for sintra. ideas?").items,
+    ).toEqual([]);
+    expect(
+      alreadyDoneScanForAsk("so far we've done alfama and sintra. ideas for today?").items,
+    ).toEqual(['alfama', 'sintra']);
   });
 });
 

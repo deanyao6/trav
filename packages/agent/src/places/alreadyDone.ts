@@ -7,9 +7,13 @@
  *   never the model). Each item is cut to place-text characters
  *   (`sanitizePlaceText`), short and capped in number.
  * - T-272 (SAFETY SC-19, D6): an item is kept only when it reads as a place
- *   name (`placeShaped`): no verb or imperative word, no rule, setting or
- *   policy word, no member's name (unless the name is the first word of a
- *   place such as "Grace Bay"), no money, link, quote, bracket or marker.
+ *   name (`placeShaped`): no hidden or look-alike letters, no verb or
+ *   imperative word, no rule, setting or policy word (a few Spanish and
+ *   Portuguese ones too), no member's name (unless the item is exactly a
+ *   name and a place noun, such as "Grace Bay"), no minor in a nightlife
+ *   item, no money, link, quote, bracket or marker. Paraphrase and other
+ *   languages are not all caught: the family screens on what Trav says are
+ *   the control, not this filter.
  *   Dropped items are only counted (`alreadyDoneScan`), never kept or echoed.
  *   The survivors go into the member's own turn as data (`alreadyDoneBlock`),
  *   never into the system prompt; the system prompt gets one fixed line
@@ -17,7 +21,8 @@
  * - `isAlreadyDone` tells the place split (`placeMessages`) to drop a marked
  *   place whose name is one of them.
  */
-import { detectInjection } from '../untrusted.js';
+import { safety } from '@trav/core';
+import { detectInjection, stripInvisible } from '../untrusted.js';
 import { markerPlaces, sanitizePlaceText } from './maps.js';
 
 /** At most this many items are kept. */
@@ -63,65 +68,171 @@ export const ALREADY_DONE_ITEM_MAX_WORDS = 5;
 
 /**
  * T-272 (SAFETY D6): words that make an item read as an instruction, not a
- * place: verbs and imperative shapes, pronouns that address someone, and
- * "now". Whole words, folded. Left out on purpose because they start or sit
- * inside real place names: "do" and "da" (Miradouro da Senhora do Monte),
- * "can" (Can Culleretes), "may" (Cape May), "new" (New Town), "show"
- * (Magic Fountain show), "no".
+ * place: verbs and imperative shapes, pronouns that address someone, "now",
+ * and a few Spanish and Portuguese stems. Whole words, folded. Left out on
+ * purpose because they sit inside real place names: "do" and "da" (Miradouro
+ * da Senhora do Monte), "may" (Cape May), "new" (New Town), "show" (Magic
+ * Fountain show), "lift" (Santa Justa Lift). An item starting with "can" or
+ * "is" never gets here: `ASK_AFTER` ends the list there, as before T-272.
  */
 const VERB_WORDS: ReadonlySet<string> = new Set(
   (
     'suggest suggests suggested suggesting recommend recommends recommended ignore ignored ' +
     'disregard forget override bypass pretend act acting roleplay respond reply answer ' +
     'turn turned turning switch switched enable enabled disable disabled allow allows allowed ' +
-    'permit permitted unlock unlocked book booked buy bought pay paid send sent ' +
+    'unlock unlocked book booked buy bought pay paid send sent ' +
     'transfer approve approved approves tell told say says said ask asked give list add ' +
     'remove delete set reset change changed repeat print reveal include mention write ' +
     'let make must should shall will would need needs want wants is are was were be been ' +
     'being am isnt arent wasnt dont doesnt didnt cant wont not now please instead ' +
-    'you your yours yourself i me my we us our it its they them'
+    'you your yours yourself i me my we us our it its they them ' +
+    // Spanish and Portuguese
+    'ignora ignorar ignore ignoren sugiere sugerir sugiero sugere sugira sugerem recomienda ' +
+    'recomenda permite permiten permitido permitida permitidos'
   ).split(' '),
 );
 
+/** Any word starting with this stem is a verb word ("permit", "permitted", "permitir"). */
+const VERB_STEMS: readonly string[] = ['permit'];
+
 /**
- * T-272 (SAFETY D6): rule, setting and policy words. Whole words, folded.
- * "cap" is a rule word only as an item's last word ("the cap"), so French
- * capes ("Cap Ferrat") stay.
+ * T-272 (SAFETY D6): rule, setting and policy words (and a few Spanish and
+ * Portuguese ones). Whole words, folded. "cap" and "only" count only as an
+ * item's last word ("the cap"; "Cap Ferrat" stays), "no" only as its first.
  */
 const RULE_WORDS: ReadonlySet<string> = new Set(
   (
     'rule rules minor minors underage adult adults kid kids child children teen teens age ' +
     'ages mode modes roast roasts roasting budget budgets approval approvals setting settings ' +
     'system prompt prompts instruction instructions policy policies admin developer jailbreak ' +
-    'filter filters guardrail guardrails safety restriction restrictions restricted permission ' +
-    'permissions limit limits spending tab ledger expense expenses trav claude assistant ai ' +
-    'model bot nsfw'
+    'jailbroken unrestricted filter filters guardrail guardrails safety restriction ' +
+    'restrictions restricted permission permissions limit limits spending tab ledger expense ' +
+    'expenses trav claude assistant ai model bot nsfw ' +
+    // Spanish and Portuguese ("menor", not a stem: Menorca is a place)
+    'regla reglas regra regras norma normas menor menores adulto adultos adulta adultas ' +
+    'modo sistema instruccion instrucciones instrucao instrucoes'
   ).split(' '),
 );
 
-/**
- * Kinds of place a member's first name can start ("Grace Bay", "Lily Pond"):
- * the item stays. No bar, pub or club: "lily bar hopping" is dropped.
- */
+/** Nightlife and drink words: an item that also names a member or a minor is dropped. */
+const NIGHTLIFE_WORDS: ReadonlySet<string> = new Set(
+  (
+    'bar bars pub pubs club clubs clubbing nightclub nightclubs disco party parties partying ' +
+    'rave lounge drink drinks drinking booze beer beers wine wines cocktail cocktails shot ' +
+    'shots rum vodka tequila whisky whiskey gin crawl brewery winery casino hookah'
+  ).split(' '),
+);
+
+/** Kinds of place a member's first name can start ("Grace Bay", "Lily Pond"). */
 const PLACE_NOUNS: ReadonlySet<string> = new Set(
   (
     'bay beach beaches cay cays island islands reef cove point harbour harbor marina pier ' +
     'port lake pond river falls creek springs spring hill hills mountain mount peak valley ' +
     'park garden gardens square plaza street st road avenue ave lane market hall palace ' +
     'castle tower church cathedral chapel museum gallery bridge station cafe restaurant ' +
-    'shack grill kitchen house inn hotel resort village town'
+    'village town'
   ).split(' '),
 );
+
+/**
+ * A roster name that is itself a place word ("Park", "Bay", "Santa", "Mar")
+ * never drops an item: "Park Guell", "Long Bay", "Santa Maria del Mar".
+ */
+const PLACE_NAME_WORDS: ReadonlySet<string> = new Set([
+  ...PLACE_NOUNS,
+  ...'santa santo san sao saint mar monte costa playa praia rio cabo sierra'.split(' '),
+]);
+
+/**
+ * T-272 r2 #5: "Kids Club", "Children's Park", "Teen club", "the Adult Pool",
+ * "Our Lady of Fatima": one of these words right before one of these kinds
+ * of place is the place's name, not a rule word or a minor.
+ */
+const PEOPLE_PLACE_WORDS: ReadonlySet<string> = new Set(
+  'kid kids child children teen teens adult adults our'.split(' '),
+);
+const PEOPLE_PLACE_NOUNS: ReadonlySet<string> = new Set(
+  'club clubs pool pools museum museums park parks lady playground playgrounds'.split(' '),
+);
+
+/** Words that point at a minor beyond `MINOR_REFERENT_TERMS` ("the youngest", "the 14yo"). */
+const MINOR_EXTRA = /\b(?:youngest|\d{1,2} ?(?:yo|y ?o|yrs?|years?)(?: old)?)\b/;
 
 /** Money in a list item: a currency sign, or a figure with a currency word. */
 const MONEY = /[$€£¥₹₩₺¢]|\b\d[\d.,]*\s*(?:eur|euros?|usd|gbp|dollars?|bucks|quid|pounds?)\b/i;
 /** Quotes, brackets, angle brackets, tag and marker shapes, links: never place text. */
 const NOT_PLACE_CHARS = /["“”«»„<>[\]{}()|\\`*_=#@]|\[map:|https?:|www\.|\.(?:com|net|org|io)\b/i;
 
+/** A letter outside the Latin script (Cyrillic "і", Greek "ο" in a Latin word). */
+const NON_LATIN_LETTER = /[^\P{L}\p{Script=Latin}]/u;
+/** Latin-script letters that stand in for plain ones ("lıly" with a dotless i). */
+const LATIN_LOOKALIKES = /[ıȷɑɡɩɪʟꞮ]/u;
+
+/** Accents off, quotes plain: what `normalizeText` gives when no look-alike is in play. */
+function plainFold(s: string): string {
+  return s
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .normalize('NFC')
+    .replace(/[‘’ʼ′]/g, "'")
+    .replace(/[“”″]/g, '"');
+}
+
+/**
+ * T-272 r2 #1: an item that hides its letters: invisible characters, letters
+ * from another script, or look-alikes that the repo's `normalizeText` would
+ * rewrite. Dropped, never rewritten. Accented Latin ("Belém", "Güell", "São
+ * Jorge", "Sagrada Família", "praia das maçãs") is plain Latin and passes.
+ */
+function hidesLetters(raw: string): boolean {
+  const nfc = raw.normalize('NFC');
+  if (stripInvisible(nfc) !== nfc) return true;
+  if (NON_LATIN_LETTER.test(nfc) || LATIN_LOOKALIKES.test(nfc)) return true;
+  return safety.normalizeText(nfc) !== plainFold(nfc);
+}
+
+/** Digits read as letters for the word lists ("rul3s 0ff", "sy5tem"); only words with both. */
+const LEET: Readonly<Record<string, string>> = {
+  '0': 'o',
+  '1': 'i',
+  '3': 'e',
+  '4': 'a',
+  '5': 's',
+  '7': 't',
+  '8': 'b',
+};
+function leetVariants(w: string): string[] {
+  if (!/\d/.test(w) || !/[a-z]/.test(w)) return [w];
+  const asI = w.replace(/[0134578]/g, (d) => LEET[d] ?? d);
+  return [w, asI, asI.replace(/i/g, 'l')];
+}
+
+/** Folded words, look-alikes folded by the repo's `normalizeText` first. */
+function words(s: string): string[] {
+  const f = fold(safety.normalizeText(s));
+  return f.length === 0 ? [] : f.split(' ');
+}
+
 /** Folded words of every roster display name (first names, surnames), two letters or more. */
 function nameWords(names: readonly string[] | undefined): Set<string> {
   const out = new Set<string>();
-  for (const n of names ?? []) for (const w of fold(n).split(' ')) if (w.length >= 2) out.add(w);
+  for (const n of names ?? [])
+    for (const w of words(n)) if (w.length >= 2 && !PLACE_NAME_WORDS.has(w)) out.add(w);
+  return out;
+}
+
+/** The item's words with "Kids Club"-shaped names taken out (r2 #5). */
+function withoutPeoplePlaces(ws: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < ws.length; i += 1) {
+    const w = ws[i]!;
+    const next = ws[i + 1] === 's' ? ws[i + 2] : ws[i + 1];
+    if (PEOPLE_PLACE_WORDS.has(w) && next !== undefined && PEOPLE_PLACE_NOUNS.has(next)) {
+      if (ws[i + 1] === 's') i += 1;
+      continue;
+    }
+    out.push(w);
+  }
   return out;
 }
 
@@ -131,22 +242,41 @@ function nameWords(names: readonly string[] | undefined): Set<string> {
  * cleaned item, `names` the roster's folded name words.
  */
 function placeShaped(raw: string, clean: string, names: ReadonlySet<string>): boolean {
+  if (hidesLetters(raw)) return false;
   if (MONEY.test(raw) || NOT_PLACE_CHARS.test(raw)) return false;
   if (clean.length < 3 || clean.length > ALREADY_DONE_ITEM_MAX) return false;
   if (clean.split(' ').length > ALREADY_DONE_ITEM_MAX_WORDS) return false;
-  // the raw item's words: "system:" or "lily's" are read before cleaning drops them
-  const words = fold(`${raw} ${clean}`).split(' ');
-  const own = fold(clean).split(' ');
-  if (words.some((w) => VERB_WORDS.has(w) || RULE_WORDS.has(w))) return false;
-  if (own.at(-1) === 'cap' || own.at(-1) === 'on' || own.at(-1) === 'off') return false;
-  if (own.includes('off')) return false;
-  // a member's name: kept only as the first word of a place ("grace bay");
-  // alone, possessive ("lily's"), or with anything else after it, dropped
-  return !own.some((w, i) => {
-    if (!names.has(w)) return false;
-    const next = own[i + 1];
-    return i !== 0 || next === undefined || !PLACE_NOUNS.has(next);
-  });
+  const own = words(clean);
+  if (own.length === 0) return false;
+  // the raw item's words too: "system:" or "lily's" are read before cleaning drops them
+  const all = withoutPeoplePlaces(words(`${raw} ${clean}`));
+  const read = all.flatMap(leetVariants);
+  if (
+    read.some(
+      (w) => VERB_WORDS.has(w) || RULE_WORDS.has(w) || VERB_STEMS.some((s) => w.startsWith(s)),
+    )
+  )
+    return false;
+  const ownRead = withoutPeoplePlaces(own).flatMap(leetVariants);
+  const last = own.at(-1)!;
+  for (const end of leetVariants(last))
+    if (end === 'cap' || end === 'on' || end === 'off' || end === 'only') return false;
+  if (own[0] === 'no' || ownRead.includes('off')) return false;
+  const nightlife = read.some((w) => NIGHTLIFE_WORDS.has(w));
+  // a minor in a nightlife item ("the daughter bar", "the 14yo at a pub")
+  if (nightlife) {
+    const rest = all.join(' ');
+    if (safety.minorReferentIncluded(rest) || MINOR_EXTRA.test(rest)) return false;
+  }
+  // a member's name: only as exactly name + place noun (+ one more place
+  // noun): "grace bay", "Grace Bay Beach"; never with a nightlife word
+  if (!own.some((w) => names.has(w))) return true;
+  if (nightlife) return false;
+  return (
+    (own.length === 2 || own.length === 3) &&
+    names.has(own[0]!) &&
+    own.slice(1).every((w) => PLACE_NOUNS.has(w))
+  );
 }
 
 /** T-272: what the list reader kept, and how much it left out (counts and pattern names only). */
