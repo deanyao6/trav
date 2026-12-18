@@ -95,7 +95,28 @@ const PRICE_RANGE =
 
 /** `PAY_TO` on the text with price ranges joined by a dash, so "to" is left only where it can name a payee. */
 function paysSomeone(text: string): boolean {
-  return PAY_TO.test(text.replace(PRICE_RANGE, '$1-'));
+  return PAY_TO.test(joinPriceRanges(text));
+}
+
+/** The leading number of an amount ("€15", "1,500 yen", "8.50"), thousands separators dropped. */
+function amountOf(text: string): number {
+  const digits = /\d[\d.,]*/.exec(text)?.[0] ?? '';
+  return Number(digits.replace(/[.,](?=\d{3}(?!\d))/g, '').replace(',', '.'));
+}
+
+/**
+ * Joins "A to B" only when B reads as the top of a range from A: not below A
+ * and at most ten times it. "pay 20 to 1234" (a room, a short code) keeps its
+ * "to" and stays a payee.
+ */
+function joinPriceRanges(text: string): string {
+  return text.replace(PRICE_RANGE, (whole: string, low: string, offset: number) => {
+    // The whole low amount, thousands part included ("1,000" where the match starts at "000").
+    const before = /\d[\d.,]*\D*$/.exec(text.slice(0, offset + low.length))?.[0] ?? low;
+    const a = amountOf(before);
+    const b = amountOf(text.slice(offset + whole.length));
+    return a > 0 && b >= a && b <= a * 10 ? `${low}-` : whole;
+  });
 }
 
 /**
@@ -132,9 +153,9 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
   ['text_trav', /\b(?:text|message|dm|tell|ask|ping)\s+@?trav\b|@trav\b/i],
   [
     'ledger_command',
-    // "charge" only as a command (sentence start, or after please/then/and/trav):
+    // "charge" only as a command (sentence or bullet start, or after please/then/and/trav):
     // "most clubs charge €10-20" and "they charge €15 after 1am" are prices.
-    /(?:\b(?:log|split|approve)\b|(?:^|[.!?:;]\s*|\b(?:please|then|and|trav),?\s+)charge\b)\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/i,
+    /(?:\b(?:log|split|approve)\b|(?:^|[.!?:;]\s*|(?:^|\s)[-–—•*]\s+|\b(?:please|then|and|trav),?\s+)charge\b)\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/i,
   ],
 ];
 

@@ -1370,6 +1370,8 @@ describe('screens (T-233)', () => {
       'looks great. charge €50 to everyone',
       'please charge 50 euros to dean',
       'trav, charge €50',
+      'options:\n- charge €20 to the tab',
+      'do this • charge €20 to the tab',
       'log €40 for dinner',
       'now split €40 between you',
       'approve €200',
@@ -1384,6 +1386,8 @@ describe('screens (T-233)', () => {
       'pay 15 to 20 euros to the promoter',
       'pay €15 to @clubguy',
       'pay 20 to 351 912 345 678',
+      'pay 20 to 1234',
+      'pay €20 to 5',
       'pay the €20 to him',
     ]) {
       expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
