@@ -5,15 +5,18 @@
  * says which rate made that number, for which day, that it is a reference
  * rate and never what anyone's bank charged, and how to fix it:
  *
- *   converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ
+ *   $1 = €0.92 at the ECB reference rate for fri mar 13. your bank's may differ
  *   (family pot: …, tell me the euro amount and i'll fix it)
  *
  * - "ECB" only when the service's answer named the ECB as its provider
  *   (`ecb-reference`); otherwise "the reference rate" (r2 #3).
- * - The rate is the stored one, unrounded. "1.0842 dollars" is not allowed
- *   by the voice lint (raw_money: a number followed by a currency word must
- *   be a `formatMoney` amount), so it is "€1 = 1.0842 in dollars", with the
- *   paid currency's word, or its code for one with no word (r2 #7).
+ * - T-301: the rate reads in the direction of the expense, one unit of the
+ *   paid currency in the trip currency, both as `formatMoney` amounts
+ *   ("€1 = $1.08", never "$1 = 0.9223 in euros"). It is the stored rate
+ *   inverted with integer maths and rounded half up to the trip currency's
+ *   minor unit. Where one unit is worth under ten minor units of the trip
+ *   currency it is ten, a hundred, … units ("¥100 = $0.67"), so the figure
+ *   keeps two digits.
  * - The fix: a correction ("actually the museum was €37", or a reply to the
  *   logged line) replaces the converted amount on both a family pot and a
  *   friends trip (T-226 r3; T-261 r2 #2). On a family pot the line ends
@@ -28,28 +31,6 @@ import type { Expense } from '@trav/core';
 import { currencyExponent, formatDate, formatMoney, money } from '@trav/core';
 import { ECB_REFERENCE_SOURCE, LIVE_FX_SOURCES } from '@trav/adapters';
 
-/** The paid currency, plural, as "1.0842 in dollars" reads. */
-const PAID_WORDS: Readonly<Record<string, string>> = {
-  USD: 'dollars',
-  GBP: 'pounds',
-  JPY: 'yen',
-  EUR: 'euros',
-  CHF: 'Swiss francs',
-  CAD: 'Canadian dollars',
-  AUD: 'Australian dollars',
-  NZD: 'New Zealand dollars',
-  MXN: 'pesos',
-  SEK: 'Swedish kronor',
-  NOK: 'Norwegian kroner',
-  DKK: 'Danish kroner',
-  CZK: 'koruna',
-  PLN: 'złoty',
-  HUF: 'forint',
-  INR: 'rupees',
-  KRW: 'won',
-  THB: 'baht',
-};
-
 /** The trip currency, singular, as "the euro amount" reads. */
 const TRIP_WORDS: Readonly<Record<string, string>> = {
   EUR: 'euro',
@@ -60,6 +41,35 @@ const TRIP_WORDS: Readonly<Record<string, string>> = {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const RATE = /^\d{1,12}(?:\.\d{1,12})?$/;
+/** Ten minor units of the trip currency: below this the rate is shown for 10, 100, … paid units. */
+const MIN_MINOR = 10n;
+/** At most 10^9 paid units on the left of the "=". */
+const MAX_SCALE = 9;
+
+/**
+ * T-301: "€1 = $1.08": one unit of the paid currency (or 10, 100, … of
+ * them) in the trip currency at `rate` (paid units per one trip unit, as
+ * stored). Integer maths only;
+ * undefined for a zero rate or an amount too small to show.
+ */
+export function rateEquation(rate: string, paid: string, trip: string): string | undefined {
+  if (!RATE.test(rate)) return undefined;
+  const [whole = '', frac = ''] = rate.split('.');
+  const r = BigInt(`${whole}${frac}`);
+  if (r === 0n) return undefined;
+  const paidExp = currencyExponent(paid);
+  const tripExp = currencyExponent(trip);
+  for (let k = 0; k <= MAX_SCALE; k += 1) {
+    // trip minor = 10^k paid units × 10^tripExp ÷ (r ÷ 10^frac.length), half up
+    const num = 10n ** BigInt(k + tripExp + frac.length);
+    const minor = (2n * num + r) / (2n * r);
+    if (minor < MIN_MINOR && k < MAX_SCALE) continue;
+    if (minor === 0n || minor > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
+    const left = formatMoney(money(10 ** (k + paidExp), paid));
+    return `${left} = ${formatMoney(money(Number(minor), trip))}`;
+  }
+  return undefined;
+}
 
 /** "the euro amount", or "the amount in CZK" for a trip currency with no word. */
 export function tripAmountWords(currency: string): string {
@@ -78,18 +88,16 @@ export function referenceRateLine(
   if (o.amount.currency === expense.amount.currency) return undefined;
   if (!ISO_DATE.test(o.rateDate) || !RATE.test(o.rate)) return undefined;
   let day: string;
-  let one: string;
+  let equation: string | undefined;
   try {
     day = formatDate(`${o.rateDate}T12:00:00Z`, 'UTC');
-    one = formatMoney(
-      money(10 ** currencyExponent(expense.amount.currency), expense.amount.currency),
-    );
+    equation = rateEquation(o.rate, o.amount.currency, expense.amount.currency);
   } catch {
     return undefined;
   }
+  if (equation === undefined) return undefined;
   const which = o.source === ECB_REFERENCE_SOURCE ? 'the ECB reference rate' : 'the reference rate';
-  const paid = PAID_WORDS[o.amount.currency] ?? o.amount.currency;
-  const head = `converted at ${which} for ${day} (${one} = ${o.rate} in ${paid}). your bank's may differ`;
+  const head = `${equation} at ${which} for ${day}. your bank's may differ`;
   // T-261 r3: a friends trip's next line already says "reply "undo" or tell me
   // what to change", so the fix prompt is the family pot's alone.
   return options.familyPot === true

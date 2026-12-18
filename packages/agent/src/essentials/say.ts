@@ -43,7 +43,8 @@ function callLine(e: EmergencyFact): string {
 export function urgentLine(c: CountryEssentials): string | undefined {
   const e = c.emergency;
   if (e === undefined) return undefined;
-  return `if it's urgent, ${callLine(e)}\n${e.number} from my notes (${asOfText(e.asOf)})`;
+  // T-301: the number is already in the line above; never "911 from my notes"
+  return `if it's urgent, ${callLine(e)}\nfrom my notes (${asOfText(e.asOf)})`;
 }
 
 function nearestLine(place: NearestPlace, c: CountryEssentials): string {
@@ -51,7 +52,7 @@ function nearestLine(place: NearestPlace, c: CountryEssentials): string {
   const lookup = `can't look up the nearest ${place} from here. ${FRONT_DESK}`;
   if (e === undefined) return lookup;
   const urgent = `if it's urgent, ${callLine(e)}`;
-  const notes = `${e.number} from my notes (${asOfText(e.asOf)})`;
+  const notes = `from my notes (${asOfText(e.asOf)})`;
   // a hospital, a clinic, a doctor: the number goes first
   return place === 'pharmacy' ? `${lookup}\n${urgent}\n${notes}` : `${urgent}\n${lookup}\n${notes}`;
 }

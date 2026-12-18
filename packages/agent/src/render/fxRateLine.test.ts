@@ -3,7 +3,7 @@ import type { Expense } from '@trav/core';
 import { ledger, money } from '@trav/core';
 import { ECB_REFERENCE_SOURCE, REFERENCE_SOURCE } from '@trav/adapters';
 import { renderExpenseLogged } from './expenseConfirm.js';
-import { referenceRateLine, tripAmountWords } from './fxRateLine.js';
+import { rateEquation, referenceRateLine, tripAmountWords } from './fxRateLine.js';
 import { voiceViolations } from './lint.js';
 import { renderExpenseLoggedText } from '../tools/ledger.js';
 import { GROUP_ID, NOW, TRIP_ID, barcelonaMembers, barcelonaTrip, renderCtx } from './testkit.js';
@@ -33,8 +33,7 @@ function museum(source: string, over: Partial<Expense> = {}): Expense {
 }
 
 /** Friends trip: the next line already says "tell me what to change" (T-261 r3). */
-const RATE =
-  "converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ";
+const RATE = "$1 = €0.92 at the ECB reference rate for fri mar 13. your bank's may differ";
 /** Family pot: the fix prompt is on the rate line. */
 const POT_RATE = `${RATE}, tell me the euro amount and i'll fix it`;
 
@@ -116,7 +115,7 @@ describe('T-261: the rate line', () => {
     expect(fixture).not.toMatch(/ECB/);
   });
 
-  it('r2 #7: the paid currency by word, or by code; the trip currency by word, or "the amount in <CODE>"', () => {
+  it('T-301: the rate reads in the direction of the expense, both sides as money', () => {
     const czk = museum(ECB_REFERENCE_SOURCE, {
       original: {
         amount: money(90000, 'CZK'),
@@ -125,7 +124,8 @@ describe('T-261: the rate line', () => {
         source: ECB_REFERENCE_SOURCE,
       },
     });
-    expect(referenceRateLine(czk)).toContain('(€1 = 25.12 in koruna)');
+    // one koruna at 25.12 per euro is €0.04, under ten cents, so ten of them
+    expect(referenceRateLine(czk)).toMatch(/^CZK 10 = €0\.40 at the ECB reference rate/);
     const isk = museum(REFERENCE_SOURCE, {
       original: {
         amount: money(500000, 'ISK'),
@@ -134,7 +134,7 @@ describe('T-261: the rate line', () => {
         source: REFERENCE_SOURCE,
       },
     });
-    expect(referenceRateLine(isk)).toContain('(€1 = 150.2 in ISK)');
+    expect(referenceRateLine(isk)).toMatch(/^ISK 100 = €0\.67 at the reference rate/);
     // a trip in Czech koruna, paid in euros
     const tripCzk = museum(ECB_REFERENCE_SOURCE, {
       amount: money(92680, 'CZK'),
@@ -147,10 +147,37 @@ describe('T-261: the rate line', () => {
       },
     });
     const line = referenceRateLine(tripCzk, { familyPot: true })!;
-    expect(line).toContain('in euros');
+    expect(line).toMatch(/^€1 = CZK 25\.13 at /);
     expect(line).toContain('tell me the amount in CZK and');
-    expect(line).not.toMatch(/the CZK amount|the JPY amount/);
+    expect(line).not.toMatch(/the CZK amount|the JPY amount|in euros|in dollars/);
     expect(tripAmountWords('JPY')).toBe('the yen amount');
     expect(tripAmountWords('THB')).toBe('the amount in THB');
+  });
+
+  it('T-301: rateEquation, integer maths, half up, scaled to keep two digits', () => {
+    // QA Q13: €30 souvenirs on a dollar trip, stored as 0.9223 euros per dollar
+    expect(rateEquation('0.9223', 'EUR', 'USD')).toBe('€1 = $1.08');
+    expect(rateEquation('1.0842', 'USD', 'EUR')).toBe('$1 = €0.92');
+    expect(rateEquation('1', 'USD', 'EUR')).toBe('$1 = €1');
+    expect(rateEquation('0.8', 'GBP', 'USD')).toBe('£1 = $1.25');
+    // half up at the cent: 1 / 0.8 exactly 1.25; 1 / 1.6 = 0.625 → 0.63
+    expect(rateEquation('1.6', 'USD', 'EUR')).toBe('$1 = €0.63');
+    // a yen trip: 0 decimals, $1 = ¥150
+    expect(rateEquation('0.006667', 'USD', 'JPY')).toBe('$1 = ¥150');
+    // yen paid on a dollar trip: ¥1 is under a cent, so ¥100
+    expect(rateEquation('150', 'JPY', 'USD')).toBe('¥100 = $0.67');
+    // won on a yen trip: ₩100 = ¥11
+    expect(rateEquation('9.2', 'KRW', 'JPY')).toBe('₩100 = ¥11');
+    // nothing made up from a zero or malformed rate
+    expect(rateEquation('0', 'USD', 'EUR')).toBeUndefined();
+    expect(rateEquation('0.000', 'USD', 'EUR')).toBeUndefined();
+    expect(rateEquation('-1', 'USD', 'EUR')).toBeUndefined();
+    expect(rateEquation('1e3', 'USD', 'EUR')).toBeUndefined();
+    expect(rateEquation('', 'USD', 'EUR')).toBeUndefined();
+    // the line is shorter than the old "converted at … (€1 = 1.0842 in dollars)" one
+    expect(RATE.length).toBeLessThan(
+      "converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ"
+        .length,
+    );
   });
 });
