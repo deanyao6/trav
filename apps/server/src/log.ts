@@ -123,3 +123,13 @@ export function createLogger(options: LoggerOptions): Logger {
 export function errorKind(e: unknown): string {
   return e instanceof Error ? e.name : typeof e;
 }
+
+/**
+ * The `why` of `server.failed` (main.ts): a startup error's message only when
+ * it is one of ours that names a variable, a flag or a groups-file field
+ * (never a value), else empty. A groups-file error (`ProvisionError`, e.g.
+ * T-283's birth date) starts with `groups` and is printed as is.
+ */
+export function startFailureWhy(e: unknown): string {
+  return e instanceof Error && /^TRAV_|^--demo|^groups|^the /.test(e.message) ? e.message : '';
+}

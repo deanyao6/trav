@@ -480,7 +480,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     // T-170: a lead's "everyone's 18+" can't cover someone still in setup.
     if (ctx.members.some(isOnboardingPending))
       return say(ctx, T.ROAST_ON_NEWCOMER_TEXT, 'settings:roast_on:newcomer');
-    if (safety.groupAgeUnconfirmed(group, ctx.members)) {
+    if (safety.groupAgeUnconfirmed(group, ctx.members, ctx.now)) {
       const msg = line(ctx, T.ROAST_AGE_QUESTION_TEXT);
       pending.set(key(ctx.group.groupId, ctx.me.memberId), {
         kind: 'adults_then_roast',

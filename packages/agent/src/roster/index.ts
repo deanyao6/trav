@@ -69,7 +69,7 @@ export function keptOffMembers(
   if (!isAdultOnlyActivity(activity)) return new Set();
   return new Set(
     members
-      .filter((m) => safety.isMinor(m, now) || (!allAdultsConfirmed && safety.isAgeUnknown(m)))
+      .filter((m) => safety.isMinor(m, now) || (!allAdultsConfirmed && safety.isAgeUnknown(m, now)))
       .map((m) => m.memberId),
   );
 }

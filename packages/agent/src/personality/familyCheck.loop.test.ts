@@ -693,7 +693,7 @@ describe('T-277 r2 an under-18 member with no birth date', () => {
         .map(({ birthDate: _b, ...m }) => ({ ...m, ageBand: 'unknown' as const })),
     };
     expect(safety.isFamilyMode(adults.group, adults.members, NOW)).toBe(false);
-    expect(safety.groupAgeUnconfirmed(adults.group, adults.members)).toBe(false);
+    expect(safety.groupAgeUnconfirmed(adults.group, adults.members, NOW)).toBe(false);
     const reply = 'rum punch at danny buoys tonight, then the late bar on the strip';
     const w = world({ fx: adults, reply, answer: 'yes' });
     const turn = await w.say('h_dean', '@trav where should we get drinks tonight?');

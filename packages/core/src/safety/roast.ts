@@ -62,7 +62,7 @@ export function groupRoastBlock(
   if (group.settings.roastMode !== true) return 'mode_off';
   if (groupHasMinor(members, now)) return 'minor_in_group';
   if (isFamilyMode(group, members, now)) return 'family_mode';
-  if (groupAgeUnconfirmed(group, members)) return 'age_unconfirmed';
+  if (groupAgeUnconfirmed(group, members, now)) return 'age_unconfirmed';
   if (!tripAllowsRoast(trip, now)) return 'trip_over';
   return null;
 }

@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_PLAUSIBLE_AGE,
   ageOn,
   audienceIncludesMinor,
+  birthDateIssue,
   detectContentTags,
   groupAgeUnconfirmed,
   groupHasMinor,
+  hasUnreadableBirthDate,
+  isAgeUnknown,
   isConfirmedAdult,
   isFamilyMode,
   isMinor,
@@ -119,10 +123,12 @@ describe('group predicates', () => {
   });
 
   it('groupAgeUnconfirmed: unknown age and not confirmed', () => {
-    expect(groupAgeUnconfirmed(group(), [dad, unknown])).toBe(true);
-    expect(groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [dad, unknown])).toBe(false);
-    expect(groupAgeUnconfirmed(group(), [dad])).toBe(false);
-    expect(groupAgeUnconfirmed(group(), [])).toBe(false);
+    expect(groupAgeUnconfirmed(group(), [dad, unknown], NOW)).toBe(true);
+    expect(groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [dad, unknown], NOW)).toBe(
+      false,
+    );
+    expect(groupAgeUnconfirmed(group(), [dad], NOW)).toBe(false);
+    expect(groupAgeUnconfirmed(group(), [], NOW)).toBe(false);
   });
 
   it('T-170: a newcomer still in setup counts as unconfirmed, whatever the attestation says', () => {
@@ -136,18 +142,21 @@ describe('group predicates', () => {
       }),
       onboarding: 'pending' as const,
     };
-    expect(groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [dad, newcomer])).toBe(true);
-    expect(groupAgeUnconfirmed(group(), [dad, newcomer])).toBe(true);
+    expect(groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [dad, newcomer], NOW)).toBe(
+      true,
+    );
+    expect(groupAgeUnconfirmed(group(), [dad, newcomer], NOW)).toBe(true);
     // Once they left (or finished setup) they no longer count.
     const gone = { ...newcomer, leftAt: NOW };
-    expect(groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [dad, gone])).toBe(false);
+    expect(groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [dad, gone], NOW)).toBe(false);
     const { onboarding: _done, ...finished } = newcomer;
     void _done;
     expect(
-      groupAgeUnconfirmed(group({ allAdultsConfirmed: true }), [
-        dad,
-        { ...finished, role: 'member', active: true, ageBand: 'adult' },
-      ]),
+      groupAgeUnconfirmed(
+        group({ allAdultsConfirmed: true }),
+        [dad, { ...finished, role: 'member', active: true, ageBand: 'adult' }],
+        NOW,
+      ),
     ).toBe(false);
   });
 
@@ -162,6 +171,77 @@ describe('group predicates', () => {
     expect(isFamilyMode(group(), [dad, lily], NOW)).toBe(true);
     expect(isFamilyMode(group(), [dad], NOW)).toBe(false);
     expect(isFamilyMode(group({ familyModeForced: true }), [dad], NOW)).toBe(true);
+  });
+});
+
+describe('T-283 unreadable birth dates', () => {
+  // NOW is 2026-10-22.
+  it('birthDateIssue: a real day, not after today, at most 120 years ago', () => {
+    expect(birthDateIssue('2012-01-20', NOW)).toBeUndefined();
+    expect(birthDateIssue('2026-10-22', NOW)).toBeUndefined(); // born today
+    expect(birthDateIssue('1906-10-22', NOW)).toBeUndefined(); // exactly 120
+    expect(MAX_PLAUSIBLE_AGE).toBe(120);
+    for (const d of [
+      '2012-20-01',
+      '2012-02-30',
+      '2025-02-29',
+      '0000-00-00',
+      '2012-1-20',
+      '2012-01-20T00:00',
+      '',
+    ])
+      expect(birthDateIssue(d, NOW), d).toBe('not_a_date');
+    expect(birthDateIssue('2024-02-29', NOW)).toBeUndefined(); // a leap day is real
+    expect(birthDateIssue('2026-10-23', NOW)).toBe('in_the_future');
+    expect(birthDateIssue('2112-01-20', NOW)).toBe('in_the_future');
+    expect(birthDateIssue('1905-10-23', NOW)).toBeUndefined(); // 120 until tomorrow
+    expect(birthDateIssue('1905-10-22', NOW)).toBe('too_old'); // 121 today
+    expect(birthDateIssue('1800-01-01', NOW)).toBe('too_old');
+  });
+
+  it('ageOn reads nothing from an implausibly old date (it used to say 226)', () => {
+    const old = member({ memberId: 'x', displayName: 'X', birthDate: '1800-01-01' });
+    expect(ageOn(old, NOW)).toBeUndefined();
+    expect(hasUnreadableBirthDate(old, NOW)).toBe(true);
+  });
+
+  it('an adult band next to an unreadable date is not a confirmed adult, and its age is unknown', () => {
+    for (const d of [
+      '2012-20-01',
+      '2012-02-30',
+      '2112-01-20',
+      '2026-10-23',
+      '1800-01-01',
+      '0000-00-00',
+    ]) {
+      const m = member({ memberId: 'x', displayName: 'X', birthDate: d, ageBand: 'adult' });
+      expect(isConfirmedAdult(m, NOW), d).toBe(false);
+      expect(isAgeUnknown(m, NOW), d).toBe(true);
+      expect(isMinor(m, NOW), d).toBe(false);
+      expect(groupAgeUnconfirmed(group(), [m], NOW), d).toBe(true);
+      const u = member({ memberId: 'u', displayName: 'U', birthDate: d });
+      expect(isAgeUnknown(u, NOW), d).toBe(true); // a parseable future date used to count as known
+      const kid = member({ memberId: 'k', displayName: 'K', birthDate: d, ageBand: 'under18' });
+      expect(isMinor(kid, NOW), d).toBe(true);
+      expect(isAgeUnknown(kid, NOW), d).toBe(false);
+    }
+  });
+
+  it('known ages are unchanged: a readable date or a band with no date', () => {
+    expect(isAgeUnknown(member({ memberId: 'a', displayName: 'A', ageBand: 'adult' }), NOW)).toBe(
+      false,
+    );
+    expect(
+      isAgeUnknown(member({ memberId: 'b', displayName: 'B', birthDate: '2000-01-01' }), NOW),
+    ).toBe(false);
+    expect(isAgeUnknown(member({ memberId: 'c', displayName: 'C' }), NOW)).toBe(true);
+    // Exactly 18 today is an adult; 18 tomorrow is still a minor.
+    expect(
+      isConfirmedAdult(member({ memberId: 'd', displayName: 'D', birthDate: '2008-10-22' }), NOW),
+    ).toBe(true);
+    expect(isMinor(member({ memberId: 'e', displayName: 'E', birthDate: '2008-10-23' }), NOW)).toBe(
+      true,
+    );
   });
 });
 
