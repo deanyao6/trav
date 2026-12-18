@@ -45,6 +45,8 @@ import {
   readModelEnv,
   readWebSearchConfig,
 } from '@trav/agent';
+import type { Clock, IsoDateTime } from '@trav/core';
+import { createSystemClock } from '@trav/core';
 import { defaultSqlitePath } from '@trav/core/storage';
 import { LOOPBACK, resolveServerConfig } from './config.js';
 import type { ServerConfig } from './config.js';
@@ -78,6 +80,8 @@ export interface DoctorOptions {
   readonly fetch?: FetchLike;
   /** Per-request timeout for the BlueBubbles calls. Default 5 s. */
   readonly timeoutMs?: number;
+  /** T-240: today, for the under-18 count per group. Default the system clock. */
+  readonly clock?: Clock;
 }
 
 export const MIN_NODE: readonly [number, number] = [22, 13];
@@ -341,7 +345,12 @@ function lineField(file: string, gi: number, mi: number, line: string): string {
   }
 }
 
-function groupsCheck(config: ServerConfig, env: RelayEnv, vendor: string | undefined): DoctorCheck {
+export function groupsCheck(
+  config: ServerConfig,
+  env: RelayEnv,
+  vendor: string | undefined,
+  now: IsoDateTime = createSystemClock().now(),
+): DoctorCheck {
   if (config.groupsFile === undefined) {
     return fail('groups file', 'TRAV_SERVER_GROUPS is not set: Trav would answer no chat');
   }
@@ -376,10 +385,29 @@ function groupsCheck(config: ServerConfig, env: RelayEnv, vendor: string | undef
   }
   const members = groups.reduce((n, g) => n + g.members.length, 0);
   const noLead = groups.filter((g) => !g.members.some((m) => m.role === 'lead')).length;
-  const summary = `${String(groups.length)} group(s), ${String(members)} member(s)`;
+  // T-240: one entry per group (its id, member count, currency and time zone,
+  // and how many are under 18 today: that chat stays all-ages). Ids and
+  // counts only, never a name, an address or a birth date.
+  const today = now.slice(0, 10);
+  const perGroup = groups.map((g) => {
+    const minors = g.members.filter(
+      (m) => m.birthDate !== undefined && yearsBetween(m.birthDate, today) < 18,
+    ).length;
+    const where = g.trip !== undefined ? `, ${g.trip.timeZone}` : '';
+    const kids = minors > 0 ? `, ${String(minors)} under 18 (all-ages chat)` : '';
+    return `${g.groupId} ${String(g.members.length)} member(s), ${g.currency}${where}${kids}`;
+  });
+  const summary = `${String(groups.length)} group(s), ${String(members)} member(s): ${perGroup.join('; ')}`;
   return noLead > 0
     ? warn('groups file', `${summary}; ${String(noLead)} group(s) without a lead`)
     : pass('groups file', summary);
+}
+
+/** Whole years from a YYYY-MM-DD birth date to a YYYY-MM-DD day. */
+function yearsBetween(birth: string, day: string): number {
+  const [by, bm, bd] = birth.split('-').map(Number) as [number, number, number];
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
 }
 
 // ---------- T-232 (D-063): birth dates ----------
@@ -722,7 +750,9 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   checks.push(bookingsCheck(env));
   if (config !== undefined) {
     checks.push(databaseCheck(config));
-    checks.push(groupsCheck(config, env, mode.vendor));
+    checks.push(
+      groupsCheck(config, env, mode.vendor, (options.clock ?? createSystemClock()).now()),
+    );
     const births = birthDatesCheck(config); // T-232
     if (births !== undefined) checks.push(births);
     const stored = storedHandlesCheck(config);

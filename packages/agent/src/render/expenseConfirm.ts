@@ -251,7 +251,7 @@ export function renderExpenseLogged(
     }
     if (input.lowConfidence === true)
       lines.push('double-check the total, i had a hard time reading it');
-    if (fromPhoto) lines.push('👎 to undo, or send fixes ("the wine was mine")');
+    if (fromPhoto) lines.push('👎 to undo, or send fixes ("the fries were mine")');
     else if (isEqual) lines.push('👎 to undo or tell me what to change');
     else lines.push('👎 to undo');
   }

@@ -322,3 +322,35 @@ These are the BlueBubbles-specific checks for receipt photos. Do them once, afte
    - The check line has no `media:`, or says `(note: 1 attachment(s) not kept)`, or a line says FAILED: the server sent the photo in a shape the parser doesn't read yet. Pass the check's output on.
 
    Share only what `pnpm relay:check-capture` prints. Never copy files out of `.trav/relay-capture/` into the repo; delete the folder when you're done.
+
+## 18. Two groups on one server (T-240)
+
+One server, one Trav line, one groups file: the second chat is a second entry in the same `groups` list. Each chat keeps its own tab, members, memory and settings. Nothing from one chat reaches the other.
+
+**What goes in the groups file.** Open the file `TRAV_SERVER_GROUPS` points at (step 5) and add a second object to `groups`. `deploy/groups.tci.example.json` is a filled-in example of a family trip with someone under 18 (all names, numbers, emails and the chat id there are made up):
+
+- `groupId`: new and unique, like `grp_tci`. Never reuse or rename one that has already run: it is how Trav finds that chat's tab.
+- `chatId`: the second chat's GUID from `pnpm server:doctor --chats` (add Trav's Apple ID to that chat and send one message first, step 7). Each chat id can be in the file once.
+- `currency` (`USD`) and the trip's `timeZone` (`America/Grand_Turk`) and `city`: that trip's own, not the first one's. `"splitStyle": "family"` keeps a family's spending as one pot.
+- `members`: everyone in that chat, each with **every** address they might send from (step 8), a `role` (at least one `lead`) and a `birthDate`. Someone in both chats is listed in both, with a different `memberId` in each (ids are unique across the file). When they DM Trav about something open in both chats, Trav asks which trip it's for.
+- `aliases` (optional, per member): the words the chat uses for that person besides their name, like `["dad"]` or `["mom"]` (mom, mum and mam count as one). Trav recognises an adult in an adults-only ask **only** by their `name` or a listed alias, so "me and dad" works only if someone lists `"dad"`. Each alias is one lowercase word, at most 5 per person, never on two people and never another member's name; words like "kids", "us" or "me" are refused. A file without `aliases` still loads. Changing them takes a restart.
+- **Anyone under 18 needs their `birthDate`.** That is what makes the chat all-ages: no bars, wine or nightlife suggested to the group or in their DM, roast mode off, and they never approve or pay. An adult who asks for something just for adults they name ("@trav somewhere for me and dad to get a drink after the kids are in bed") gets the answer by DM, and the group sees only "sent you a dm, <name>" ("dad" counts only if it is in that adult's `aliases`; anything Trav can't match to a listed adult gets the all-ages answer instead). Without a birth date their age is unknown, which also keeps the chat all-ages, but Trav then can't tell the adults apart for that DM answer.
+
+Then restart (step 13): the server reads the file at start and sets up a new group then. The first chat is untouched.
+
+**How `pnpm server:doctor` shows each group.** The `groups file` line lists every group with its id, member count, currency and time zone, and how many members are under 18 today, for example:
+
+```
+PASS  groups file   2 group(s), 6 member(s): grp_lisbon 2 member(s), EUR, Europe/Lisbon; grp_tci 4 member(s), USD, America/Grand_Turk, 1 under 18 (all-ages chat)
+PASS  birth dates   every member has a birthDate
+```
+
+Ids and counts only, never a name, an address or a birth date. A `birth dates` WARN names the member by position (`groups[1].members[3]`). `pnpm server:doctor --chats` then checks both chats against the file, one issue per line, each starting with the chat's `groupId`.
+
+**Before the first message in the second chat:**
+
+1. `pnpm server:doctor` is all PASS, with both groups on the `groups file` line and `1 under 18 (all-ages chat)` (or however many) on the family one. If a child shows no "under 18", check their `birthDate`.
+2. `pnpm server:doctor --chats` says "every provisioned chat matches": everyone in the second chat is listed under one of their addresses.
+3. `birth dates` is PASS. A WARN means someone's age is unknown in one of the chats.
+4. The second trip's `startDate` and `endDate` are right. The morning message and the recaps follow that trip's own time zone.
+5. Send "@trav hi" in the second chat, then check the first chat still answers as before.

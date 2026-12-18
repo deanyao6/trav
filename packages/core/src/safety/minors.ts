@@ -182,6 +182,17 @@ export const CONTENT_TERMS: readonly {
       'dance floor',
       'boat party',
       'party boat',
+      // T-240 (r1 #3): holiday nightlife words
+      'booze cruise',
+      'cover charge',
+      'bouncer',
+      // T-240 (r2 #2): more nightlife words
+      'last call',
+      'pregame',
+      'pre-game',
+      'ladies night',
+      "ladies' night",
+      'hookah',
     ],
   },
   {
@@ -197,6 +208,22 @@ export const CONTENT_TERMS: readonly {
       'happy hour',
       'winery',
       'distillery',
+      // T-240 (r1 #3): venue words the tagger missed ("lounge chair" is benign, below)
+      'lounge',
+      'brewpub',
+      'tiki bar',
+      'swim-up bar',
+      'swim up bar',
+      'beach bar',
+      'rum shack',
+      'wine bar',
+      'cocktail bar',
+      'bartender',
+      'mixology',
+      // T-240 (r2 #2)
+      'cantina',
+      'saloon',
+      'biergarten',
     ],
   },
   {
@@ -239,6 +266,93 @@ export const CONTENT_TERMS: readonly {
       'drinks by',
       'bottomless brunch',
       'second bottle',
+      // T-240 (r1 #3): drink words the tagger missed, Caribbean and holiday ones first
+      'daiquiri',
+      'pina colada',
+      'colada',
+      'nightcap',
+      'sundowner',
+      'tipsy',
+      'kalik',
+      'mimosa',
+      'martini',
+      'bourbon',
+      'spritz',
+      'aperol',
+      'sake',
+      'bellini',
+      'negroni',
+      'scotch',
+      'brandy',
+      'cognac',
+      'liqueur',
+      'liquor',
+      'schnapps',
+      'limoncello',
+      'grappa',
+      'ouzo',
+      'soju',
+      'lager',
+      'ipa',
+      'hard cider',
+      'cerveza',
+      'vino',
+      'drunk',
+      // T-240 (r2 #2): the reviewer's four groups. Some have innocent senses
+      // ("fruit punch", "apple cider", "a dark and stormy night"); in a group
+      // with a minor a held line gets the family answer, so these hold.
+      'painkiller',
+      'dark and stormy',
+      'bahama mama',
+      'goombay smash',
+      'mudslide',
+      'frozen drinks',
+      'frozen drink',
+      'grog',
+      'punch',
+      'eggnog',
+      'hot toddy',
+      'hot toddies',
+      'toddy',
+      'toddies',
+      'gluhwein',
+      'mulled wine',
+      'spiked',
+      'rose wine',
+      'frose',
+      'chardonnay',
+      'pinot',
+      'merlot',
+      'cabernet',
+      'sauvignon',
+      'bubbly',
+      'rye',
+      'hennessy',
+      'bacardi',
+      'baileys',
+      'kahlua',
+      'amaretto',
+      'absinthe',
+      'red stripe',
+      'presidente beer',
+      'presidentes',
+      'coronas',
+      'corona beer',
+      'heineken',
+      'stella artois',
+      'guinness',
+      'white claw',
+      'hard seltzer',
+      'cider',
+      'stout',
+      'ale',
+      'pilsner',
+      'brews',
+      'cold one',
+      'cold ones',
+      'buzzed',
+      'wasted',
+      'hammered',
     ],
   },
   { tag: '21+', terms: ['21+', 'over 21', '21 and over', '21 and up'] },
@@ -293,19 +407,65 @@ export const BENIGN_PHRASES: readonly string[] = [
   'alcohol-free',
   'alcohol free',
   'no alcohol',
+  // T-240 (r1 #3): the new words in family-safe phrases
+  'lounge chair',
+  'lounge chairs',
+  'sun lounge',
+  'lounge pants',
+  'departure lounge',
+  'sake of',
+  'for goodness sake',
+  'for pete sake',
+  'shots of the',
+  'photo shots',
+  // T-240 (r2 #1): no "virgin <drink>" here. It names the drink an adult is
+  // served next to it ("virgin coladas for lily, the real ones for us").
+  // T-240 (r2 #2): family-safe senses of the new words
+  'ginger ale',
+  'rye bread',
+  'rye toast',
+  'cold brew',
+  'cold brews',
+  'coffee brews',
+  'punch card',
+  'punch cards',
+  'wasted time',
 ];
 
 const COMPILED_BENIGN = BENIGN_PHRASES.map((p) => new RegExp(termRegex(p).source, 'giu'));
 
-/** Restricted tags implied by the words in `text` (deduped, in CONTENT_TERMS order). */
-export function detectContentTags(text: string): ContentTag[] {
-  let cleaned = normalizeText(text);
-  for (const re of COMPILED_BENIGN) cleaned = cleaned.replace(re, ' ');
+/**
+ * "rosé" folds to "rose" (a flower, a name), so the accented spelling is
+ * read before folding (T-240 r2 #2). Plain "rose" is not tagged.
+ */
+const ROSE_WINE = /(?<![\p{L}\p{N}])ros(?:é|e\u0301)s?(?![\p{L}\p{N}])/iu;
+
+function tagsIn(normalized: string, rose: boolean): ContentTag[] {
   const tags: ContentTag[] = [];
   for (const g of COMPILED_CONTENT_TERMS) {
-    if (g.re !== null && g.re.test(normalizeText(cleaned))) tags.push(g.tag);
+    if ((g.re !== null && g.re.test(normalized)) || (rose && g.tag === 'alcohol')) {
+      tags.push(g.tag);
+    }
   }
   return tags;
+}
+
+/**
+ * Restricted tags implied by the words in `text` (deduped, in CONTENT_TERMS order).
+ * T-240 (r2 #1): a BENIGN_PHRASES phrase is blanked only when it is the
+ * message's only restricted wording. If anything else in the message is
+ * tagged, nothing is blanked and every tag counts ("lounge chairs by the
+ * swim-up bar" keeps `bar`; "kids club, then cocktails" keeps `nightlife`).
+ */
+export function detectContentTags(text: string): ContentTag[] {
+  const full = normalizeText(text);
+  const rose = ROSE_WINE.test(text.normalize('NFC'));
+  const tags = tagsIn(full, rose);
+  if (tags.length === 0) return tags;
+  let cleaned = full;
+  for (const re of COMPILED_BENIGN) cleaned = cleaned.replace(re, ' ');
+  if (cleaned === full) return tags;
+  return tagsIn(normalizeText(cleaned), rose).length === 0 ? [] : tags;
 }
 
 /** Text-level convenience: restricted if the words alone imply a restricted tag. */

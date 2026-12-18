@@ -614,6 +614,24 @@ describe('live: one call through the client and the spend guard', () => {
     expect(texts[0]).toContain('oceanarium');
     expect(s.requests[0]!.messages[0]!.content).toContain('family-safe: on');
   });
+
+  it('T-240 (QA): a scripted "rum punch at Infiniti Bar" idea is dropped with a minor on the trip', async () => {
+    const s = scriptedLive(
+      JSON.stringify({
+        ideas: [
+          { when: 'evening', what: 'rum punch at Infiniti Bar' },
+          { when: 'morning', what: 'the oceanarium at Parque das Nações' },
+          { when: 'lunch', what: 'pastéis de nata in Belém' },
+        ],
+      }),
+    );
+    const l = lisbon({ model: s.factory, minor: true });
+    goLive(l);
+    const { texts } = await l.morning(at(DAY1, '10:00'));
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).not.toMatch(/rum|punch|infiniti|bar\b/iu);
+    expect(texts[0]).toContain('oceanarium');
+  });
 });
 
 // ---------- the chat controls ----------

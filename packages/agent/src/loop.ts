@@ -237,15 +237,24 @@ import { dropRecapPhoto, parseDropPhoto, type DropPhotoRequest } from './recaps/
 import {
   DM_CHAT_PROMPT,
   GROUP_CHAT_PROMPT,
+  adultsOnlyAnswerLine,
   withAlreadyDonePrompt,
   withPlaceLinksPrompt,
   type PromptTemplate,
 } from './prompts/index.js';
+// T-240 (D-070): adults-only asks in a family-mode group go to the asker's DM.
+import {
+  adultsOnlyAsk,
+  familyAnswerText,
+  isConfirmedAdultForAsk,
+  type AdultsOnlyAsk,
+} from './personality/refusals.js';
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
   placeMessages,
   placeNameRestore,
+  screenPlaceKinds,
   stripPlaceMarkers,
 } from './places/maps.js';
 import { alreadyDoneLine, dropDonePlaces, isAlreadyDone } from './places/alreadyDone.js';
@@ -277,7 +286,12 @@ import {
   type SettingsOutcome,
   type SettingsTurnContext,
 } from './settings/flow.js';
-import { MERGED_CONFIRM_TEXT } from './settings/text.js';
+import {
+  ALL_AGES_DM_ADULT_TEXT,
+  ALL_AGES_DM_MINOR_TEXT,
+  MERGED_CONFIRM_TEXT,
+  adultRoutedGroupText,
+} from './settings/text.js';
 import {
   balancesFor,
   GUARDIAN_PRIVATE_NO_LEAD_TEXT,
@@ -972,7 +986,7 @@ const COMMAND_WORDS =
   /\b(?:leave|delete|forget|privacy|opt(?:\s|-)?(?:in|out)|stop|unsubscribe|mute|quiet|roast|undo|remove|kick|add)\b/i;
 /** T-239 r2: turns that were a command, a setting, a card or onboarding answer, whatever the text read like. */
 const CONTROL_NOTE =
-  /^(?:settings|roast|leave|onboarding|newcomer|guardian|approval|share|undo|correction|morning|prefs|profile|roster|privacy|delete|quiet|consent|cancel|drop_photo|options|pick|looks_shared|cards|emails)\b/;
+  /^(?:adult_routed|settings|roast|leave|onboarding|newcomer|guardian|approval|share|undo|correction|morning|prefs|profile|roster|privacy|delete|quiet|consent|cancel|drop_photo|options|pick|looks_shared|cards|emails)\b/;
 
 /**
  * T-185: where a lane-keyed entry is filed (`laneKey` below): the group lane
@@ -2314,6 +2328,116 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   // ---------- the model loop ----------
 
+  /**
+   * T-240 (D-070, SAFETY §2.7.1 C): an adults-only ask in a family-mode
+   * group. The group-lane turn runs as it would for the same text (search
+   * gate, read-only tools, caps, spend guard), every draft re-addressed to the
+   * asker's DM and screened with `explicitAdultRequest` and the audience. The
+   * group then gets exactly one code-written line with no venue, link,
+   * restricted word, count or audience. Nothing of the answer enters the
+   * group transcript, memory, journal or recaps; the follow-up anchor is
+   * cleared (the note is a control note). No DM lane or handle: the group
+   * gets the §4.12 C family answer and `content.suppressed{no_dm_*}`.
+   */
+  async function adultRoutedTurn(
+    r: Resolved,
+    event: InboundMessage,
+    text: string,
+    reason: MentionReason,
+    ask: AdultsOnlyAsk,
+  ): Promise<TurnResult> {
+    const me = r.me!;
+    const before = snapshotAudit(r.group.groupId);
+    const family = (opts: { noDm?: boolean; optionsOnly?: boolean }): OutboundMessage =>
+      message(
+        r,
+        familyAnswerText(
+          {
+            group: r.group,
+            members: r.members,
+            trip: r.trip,
+            activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
+            now: r.now,
+            me,
+          },
+          opts,
+        ),
+      );
+    const noDm: 'no_dm_lane' | 'no_dm_handle' | undefined = !deps.channel.capabilities.privateDm
+      ? 'no_dm_lane'
+      : sendCtx(r).handleFor(me.memberId) === undefined
+        ? 'no_dm_handle'
+        : undefined;
+    if (noDm !== undefined) {
+      // The DM that could not go out, recorded as the send path records one (ids only).
+      audit(r, {
+        type: 'content.suppressed',
+        actor: TRAV_ACTOR,
+        visibility: 'owner',
+        ownerId: me.memberId,
+        payload: {
+          cause: noDm,
+          messageDraftId: ids.next('msg'),
+          kind: 'message',
+          toMemberId: me.memberId,
+          detail: 'adult_routed',
+        },
+      });
+      const sent = await send(r, [family({ noDm: true })]);
+      return {
+        outbound: sent,
+        toolCalls: [],
+        auditEventIds: auditIdsSince(r.group.groupId, before),
+        silent: sent.length === 0,
+        modelSources: [],
+        note: `adult_routed:${noDm}`,
+      };
+    }
+    const answer = await modelTurn(r, event, text, reason, { adults: ask });
+    const dms = answer.outbound.filter(
+      (o): o is OutboundMessage =>
+        !isReaction(o) && o.to.kind === 'member' && o.to.memberId === me.memberId,
+    );
+    let group: readonly Outbound[];
+    if (dms.length > 0) {
+      audit(r, {
+        type: 'content.adult_routed',
+        actor: TRAV_ACTOR,
+        visibility: 'owner',
+        ownerId: me.memberId,
+        payload: {
+          askerId: me.memberId,
+          audience: [...ask.audience],
+          messageIds: dms.map((d) => d.id),
+        },
+      });
+      group = await send(r, [message(r, adultRoutedGroupText(me.displayName))]);
+    } else {
+      // Nothing reached the DM: never a line about a DM that isn't there, and
+      // never "name who's going" to someone who just did. Dropped on the way
+      // (no lane or handle by send time): say the DM is the problem. Held by
+      // the screen, or the model said nothing: the all-ages options alone.
+      const dropped = stores.group.audit
+        .listByGroup(r.group.groupId)
+        .some(
+          (e) =>
+            !before.has(e.id) &&
+            e.type === 'content.suppressed' &&
+            (e.payload['cause'] === 'no_dm_lane' || e.payload['cause'] === 'no_dm_handle'),
+        );
+      group = await send(r, [family(dropped ? { noDm: true } : { optionsOnly: true })]);
+    }
+    const outbound = [...answer.outbound, ...group];
+    return {
+      outbound,
+      toolCalls: answer.toolCalls,
+      auditEventIds: auditIdsSince(r.group.groupId, before),
+      silent: outbound.length === 0,
+      modelSources: answer.modelSources,
+      note: `adult_routed:${dms.length > 0 ? (answer.note ?? 'model') : 'family'}`,
+    };
+  }
+
   async function modelTurn(
     r: Resolved,
     event: InboundMessage,
@@ -2325,11 +2449,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * tool, and no second rerun. Its context is built fresh from the stores
      * and transcript, so nothing from the search turn is in it.
      */
-    turnOpts: { readonly rerun?: boolean } = {},
+    turnOpts: {
+      readonly rerun?: boolean;
+      /**
+       * T-240 (D-070): an adults-only ask (`adultsOnlyAsk`, on the raw
+       * message). Read-only tools; every draft goes to the asker's DM (a
+       * group-lane turn is re-addressed) and is screened with
+       * `explicitAdultRequest` and the audience.
+       */
+      readonly adults?: AdultsOnlyAsk;
+    } = {},
   ): Promise<TurnResult> {
     const before = snapshotAudit(r.group.groupId);
     const me = r.me;
     if (me === null) return silent('model:guest');
+    const adults = turnOpts.adults;
+    /** The group-lane turn of an adults-only ask: its answer is the asker's private lane. */
+    const routed = adults !== undefined && r.lane === 'group';
+    /** Family mode or an age not confirmed (D-067 r2); never for an adult's own DM answer. */
+    const ageRestricted =
+      !routed &&
+      (safety.isFamilyMode(r.group, r.members, r.now) ||
+        safety.groupAgeUnconfirmed(r.group, r.members));
     const key = laneKey(r.group.groupId, r.lane, me.memberId);
     const template = r.lane === 'dm' ? prompts.dm : prompts.group;
 
@@ -2391,10 +2532,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         lines.push(`what they like on a trip: ${sanitizeInline(readSummary(mine.read), 300)}`);
       system = `${system}\n\n${lines.join('\n')}`;
     }
+    if (adults !== undefined) {
+      const nameOf = (id: string): string =>
+        r.members.find((m) => m.memberId === id)?.displayName ?? '';
+      system = `${system}\n\n${adultsOnlyAnswerLine(
+        me.displayName,
+        adults.audience.map(nameOf),
+        routed,
+      )}`;
+    }
 
     const userText = `${sanitizeInline(me.displayName, 40)}: ${sanitizeInline(text, 1000)}`;
     const messages: ModelMessage[] = [{ role: 'user', content: userText }];
-    const toolSpecs = tools.specs(r.lane);
+    // T-240: an adults-only ask is a suggestion ask only: read tools, nothing written
+    const toolSpecs =
+      adults !== undefined ? readOnlyToolSpecs(tools.specs(r.lane)) : tools.specs(r.lane);
     // `request_settings_change` goes through the settings flow (T-017): the
     // flow's own messages (its "yes to confirm?", its refusals) are what this
     // turn sends. One settings change per turn.
@@ -2500,7 +2652,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // member Trav just answered is read together with the ask Trav answered.
     // r2: only a retarget to a place, area or time that passes every deny
     // rule on its own; the same for "trav what about belém?" as unnamed.
-    const ownKind = webSearchAskKind(text, memberNames);
+    // T-240: an adults-only ask passed every deny rule of the gate and is a
+    // suggestion ask by its grammar (§2.7.1 B4); it never reads an earlier ask.
+    const ownKind =
+      webSearchAskKind(text, memberNames) ?? (adults !== undefined ? 'suggestion' : undefined);
     const retargetText =
       ownKind === undefined
         ? retargetGateText(text, previousAskOf(r, me.memberId), memberNames)
@@ -2554,7 +2709,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // pays or changes anything never gets here (`webSearchAskKind`).
     const placeTurn =
       r.lane === 'group' && reason !== 'reply_window' && bookingReader === undefined && searchAsk;
-    if (placeTurn) system = withPlaceLinksPrompt(system, webTurn);
+    // T-240 (§2.7.1 E): in an age-restricted group each place carries a kind
+    if (placeTurn) system = withPlaceLinksPrompt(system, webTurn, ageRestricted);
     // T-238: "so far we've done alfama, belém, sintra… what should we do today?":
     // the list goes to the model as data, and a marked place that is one of
     // them is not sent.
@@ -2676,7 +2832,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // `ask`. The member's own message runs once more as a normal turn.
       if (catchAllTurn && res.toolCalls.some((c) => c.name === NEEDS_NORMAL_TURN_TOOL)) {
         deps.onWebSearchEvent?.({ type: 'websearch.rerun', groupId: r.group.groupId });
-        const again = await modelTurn(r, event, text, reason, { rerun: true });
+        const again = await modelTurn(r, event, text, reason, {
+          rerun: true,
+          ...(adults !== undefined ? { adults } : {}),
+        });
         return {
           ...again,
           modelSources: [...sources, ...again.modelSources],
@@ -2710,10 +2869,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         let value: unknown;
         try {
           // T-233: web results never drive a write, a booking or a DM.
-          if (webTurn && !WEB_SEARCH_READ_ONLY_TOOLS.has(call.name)) {
+          // T-240: nor does an adults-only ask.
+          if ((webTurn || adults !== undefined) && !WEB_SEARCH_READ_ONLY_TOOLS.has(call.name)) {
             throw new TravError(
               'not_authorized',
-              `tool "${call.name}" is not available on a web search turn`,
+              `tool "${call.name}" is not available on ${webTurn ? 'a web search turn' : 'this turn'}`,
             );
           }
           dmWordingCheck(r, call.name, call.input);
@@ -2843,19 +3003,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // and never for a search reply the web screen withheld (that one goes
     // out as the withheld line, below). Each place's text is cleaned of
     // every model- or page-written link before code adds its own.
+    // T-240 (§2.7.1 E): in an age-restricted group a place with a restricted
+    // kind is dropped whole before anything reads the reply, and only a
+    // family-safe kind may get a link.
+    const kinds =
+      placeTurn && ageRestricted ? screenPlaceKinds(stripMarkdown(rawReply)) : undefined;
     const placeTexts =
       terminal === undefined &&
       placeTurn &&
       toolCalls.every((n) => WEB_SEARCH_READ_ONLY_TOOLS.has(n)) &&
       !(webTurn && replyWithholdPattern(rawReply) !== undefined)
-        ? placeMessages(stripMarkdown(rawReply), {
+        ? placeMessages(kinds?.text ?? stripMarkdown(rawReply), {
             ...(r.trip !== null ? { city: r.trip.city } : {}),
             maxLines: REPLY_MAX_LINES,
             maxChars: REPLY_MAX_CHARS,
             members: r.members,
-            ageRestricted:
-              safety.isFamilyMode(r.group, r.members, r.now) ||
-              safety.groupAgeUnconfirmed(r.group, r.members),
+            ageRestricted,
+            ...(kinds !== undefined ? { linkable: kinds.linkable } : {}),
             privateLeak: (t) => laneText.leaks(r.group.groupId, t, 'strict').length > 0,
             ask: text,
             ...(alreadyDone.length > 0
@@ -2872,11 +3036,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * never put back in an age-restricted group, and (T-238 r2 flaw 5) no
      * place the member said they already did, by marker or by name.
      */
-    const notSplitText = (reply: string): string => {
-      const ageRule = placeNameRestore(
-        safety.isFamilyMode(r.group, r.members, r.now) ||
-          safety.groupAgeUnconfirmed(r.group, r.members),
-      );
+    const notSplitText = (given: string): string => {
+      const ageRule = placeNameRestore(ageRestricted);
+      // T-240 (§2.7.1 E): a place marked with a restricted kind never goes out
+      const reply = ageRestricted ? screenPlaceKinds(given).text : given;
       if (alreadyDone.length === 0) return stripPlaceMarkers(reply, ageRule);
       const kept = stripPlaceMarkers(
         dropDonePlaces(reply, alreadyDone),
@@ -2886,7 +3049,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       return kept.trim().length === 0 && reply.trim().length > 0 ? ALL_PLACES_DONE_TEXT : kept;
     };
 
+    /** T-240: a routed adults-only answer goes to the asker's DM, never the group. */
+    const draftOf = (t: string): OutboundMessage =>
+      routed ? { ...message(r, t), to: { kind: 'member', memberId: me.memberId } } : message(r, t);
     const drafts: Outbound[] = [];
+    /** T-240 r2 #2: drafts the model wrote (place lines, the reply text). */
+    const modelDraftIds = new Set<string>();
     let note = 'model:text';
     if (terminal !== undefined) {
       note = `tool:${terminal.name}:${String((terminal.value as Record<string, unknown>)['kind'])}`;
@@ -2894,10 +3062,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     } else if (placeTexts !== undefined) {
       note = 'model:places';
       for (const t of placeTexts) {
-        const draft = message(r, t);
+        const draft = draftOf(t);
         // T-213: each is model-written, held to the strict private-wording check.
-        modelReplyIds.add(draft.id);
+        if (draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (webTurn) webReplyIds.add(draft.id);
+        modelDraftIds.add(draft.id);
         drafts.push(draft);
       }
     } else {
@@ -2991,9 +3160,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         note = fallback !== undefined ? 'tool:text' : 'model:empty';
       }
       if (text.length > 0) {
-        const draft = message(r, text);
+        const draft = draftOf(text);
         // T-213: the model wrote this one; the group send guard holds it to the strict check.
         if (note === 'model:text' && draft.to.kind === 'group') modelReplyIds.add(draft.id);
+        if (note === 'model:text') modelDraftIds.add(draft.id);
         // T-233 r2: marked in later prompts as from a web search
         if (webTurn) webReplyIds.add(draft.id);
         drafts.push(draft);
@@ -3006,11 +3176,85 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-237 (VOICE §3.7): the place messages are the one other sanctioned
     // multi-message turn. Each goes through the whole send path on its own,
     // in order (screen, private-wording guard, voice lint, pacing, audit).
+    // T-240 (D-070, F11): `explicitAdultRequest` is set here only, from
+    // `adultsOnlyAsk` on the raw message, and only on a draft addressed to
+    // the asker's own DM (a confirmed adult). The screen still runs in full.
+    const adultOptions =
+      adults === undefined
+        ? undefined
+        : (o: Outbound) =>
+            !isReaction(o) && o.to.kind === 'member' && o.to.memberId === me.memberId
+              ? { explicitAdultRequest: true, audience: adults.audience }
+              : undefined;
+    // T-240 r2 #2: in family mode a model-written line that offers a drink
+    // by shape ("a cold one", "a round on dad", "the real ones for the
+    // adults", "cold coronas") is tagged `alcohol` for the screen, so it is
+    // held like a tagged word (the family answer goes instead). A routed
+    // answer in the asker's own DM still passes (explicit, adults only).
+    const familyGroup = safety.isFamilyMode(r.group, r.members, r.now);
+    const shapeNames = r.members.flatMap((m) => [
+      m.displayName,
+      m.displayName.split(/\s+/u)[0] ?? '',
+      ...(m.nameAliases ?? []),
+    ]);
+    const sendOptions = (o: Outbound): OutboundSendOptions | undefined => {
+      const base = adultOptions?.(o);
+      if (
+        !familyGroup ||
+        isReaction(o) ||
+        !modelDraftIds.has(o.id) ||
+        !safety.drinkShaped(o.text, { names: shapeNames })
+      )
+        return base;
+      return { ...(base ?? {}), contentTags: ['alcohol'] };
+    };
     const sent: Outbound[] = [];
     if (placeTexts !== undefined && terminal === undefined) {
-      for (const d of drafts) sent.push(...(await send(r, [d])));
+      for (const d of drafts) sent.push(...(await send(r, [d], sendOptions)));
     } else {
-      sent.push(...(await send(r, drafts)));
+      sent.push(...(await send(r, drafts, sendOptions)));
+    }
+    // T-240: in family mode, a reply the all-ages screen held back is never
+    // silence: one code-written line says what works. In a DM, the all-ages
+    // DM line; in the group (r2 #7: a minor's ask, an adult's ask that was
+    // not routed), the family answer, chosen by who asked. Never for a routed
+    // turn: `adultRoutedTurn` answers the group itself.
+    if (!routed && sent.length === 0 && drafts.length > 0) {
+      const draftIds = new Set(drafts.map((d) => d.id));
+      const held = stores.group.audit
+        .listByGroup(r.group.groupId)
+        .some(
+          (e) =>
+            !before.has(e.id) &&
+            e.type === 'content.suppressed' &&
+            ALL_AGES_CAUSES.has(String(e.payload['cause'])) &&
+            draftIds.has(String(e.payload['messageDraftId'])),
+        );
+      if (held && r.lane === 'dm')
+        sent.push(
+          ...(await send(r, [
+            message(
+              r,
+              isConfirmedAdultForAsk(me, r.now) ? ALL_AGES_DM_ADULT_TEXT : ALL_AGES_DM_MINOR_TEXT,
+            ),
+          ])),
+        );
+      else if (held && safety.isFamilyMode(r.group, r.members, r.now))
+        sent.push(
+          ...(await send(r, [
+            message(
+              r,
+              familyAnswerText({
+                group: r.group,
+                members: r.members,
+                trip: r.trip,
+                activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
+                now: r.now,
+                me,
+              }),
+            ),
+          ])),
+        );
     }
     settingsOutcome?.afterSend?.(sent);
     if (terminal !== undefined) noteRosterCheck(r, me, terminal, sent);
@@ -3971,10 +4215,55 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // rule-made refusals (someone else's card; nightlife with a minor)
     // (T-017, `settings/flow.ts`). Deterministic, never the model. Unaddressed
     // text is only ever the roast kill switch, and only while roast mode is on.
+    // T-240 (D-070, SAFETY §2.7.1): an adults-only ask in a family-mode group,
+    // decided by rules on the raw message before any model runs. Only a
+    // confirmed adult's own words, named or in their DM, can make one.
+    const askEvent =
+      canRequest(r.identity) &&
+      mention.addressed &&
+      mention.reason !== 'thanks' &&
+      safety.isFamilyMode(r.group, r.members, r.now)
+        ? {
+            text: rawText,
+            sender: me,
+            lane: r.lane,
+            reason: mention.reason,
+            ...(event.forwarded === true ? { forwarded: true } : {}),
+            ...(event.replyToMessageId !== undefined
+              ? { replyToMessageId: event.replyToMessageId }
+              : {}),
+            attachments: event.attachments,
+            ...(followUp ? { attachmentFollowUp: true } : {}),
+            pasted: split.quoted.length > 0,
+            ...(r.trip !== null
+              ? {
+                  city: r.trip.city,
+                  // r3 #4: the trip's own places (data, never free text)
+                  areas: stores.group.trips
+                    .listActivities(r.trip.tripId)
+                    .flatMap((a) => [a.venue ?? '', a.address ?? ''])
+                    .filter((x) => x.length > 0),
+                }
+              : {}),
+          }
+        : undefined;
+    /** T-240 (D-070): an adults-only suggestion ask, answered in the asker's DM. */
+    const adultsAsk =
+      askEvent === undefined ? undefined : adultsOnlyAsk(askEvent, r.members, r.now);
+    /**
+     * The same audience on an ask that also books or logs (B4: not routed;
+     * ApprovalPolicy D9 and the screen still apply): not the family answer.
+     */
+    const adultsAudience =
+      adultsAsk ??
+      (askEvent === undefined
+        ? undefined
+        : adultsOnlyAsk(askEvent, r.members, r.now, { suggestionOnly: false }));
+
     if (canRequest(r.identity)) {
       const before = snapshotAudit(r.group.groupId);
       const out = settings.command(
-        settingsCtx(r, me, event),
+        settingsCtx(r, me, event, adultsAudience !== undefined),
         text,
         mention.addressed && mention.reason !== 'thanks',
       );
@@ -3982,6 +4271,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         recordInbound();
         return settingsTurn(r, out, before);
       }
+    }
+
+    // T-240 (D-070): the adults-only ask's answer goes to the asker's DM (one
+    // neutral line in the group); asked in the adult's own DM, it is answered
+    // there. A suggestion ask only (§2.7.1 B4), so nothing below applies.
+    if (adultsAsk !== undefined) {
+      recordInbound();
+      return r.lane === 'group'
+        ? adultRoutedTurn(r, event, text, mention.reason, adultsAsk)
+        : modelTurn(r, event, text, mention.reason, { adults: adultsAsk });
     }
 
     // 4·· payment apps and handles (T-166): "my venmo is @chase-w" or "venmo
@@ -4999,7 +5298,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   // ---------- settings, consent, roast requests (T-017) ----------
 
-  function settingsCtx(r: Resolved, me: Member, event: InboundMessage): SettingsTurnContext {
+  function settingsCtx(
+    r: Resolved,
+    me: Member,
+    event: InboundMessage,
+    adultsOnly = false,
+  ): SettingsTurnContext {
     return {
       group: r.group,
       members: r.members,
@@ -5008,6 +5312,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       lane: r.lane,
       now: r.now,
       messageId: event.messageId,
+      ...(adultsOnly ? { adultsOnly: true } : {}),
     };
   }
 

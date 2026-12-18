@@ -24,6 +24,7 @@ import {
 import type { SettingsCommand } from '../settings/parse.js';
 import {
   ADULTS_CONFIRM_TYPED_TEXT,
+  ADULTS_HAS_MINOR_TEXT,
   ROAST_AGE_QUESTION_TEXT,
   ROAST_LEAD_ONLY_TEXT,
   ROAST_MINOR_TEXT,
@@ -245,7 +246,11 @@ export const requestSettingsChangeTool: ToolDefinition<SettingsChangeInput, Sett
           setting: input.setting,
           before,
           after: before,
-          text: ADULTS_CONFIRM_TYPED_TEXT,
+          // T-240: with a minor in the group the "18+" line would be held by the
+          // all-ages screen (silence); say what is true instead.
+          text: safety.groupHasMinor(ctx.stores.group.members.listByGroup(ctx.groupId), ctx.now)
+            ? ADULTS_HAS_MINOR_TEXT
+            : ADULTS_CONFIRM_TYPED_TEXT,
         };
       }
       const gateway = (ctx as Partial<TurnToolContext>).settings;

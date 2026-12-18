@@ -29,6 +29,8 @@ export {
   restrictedContentAllowed,
 } from './minors.js';
 export type { RestrictedContentInput } from './minors.js';
+export { drinkShaped } from './drinkShapes.js';
+export type { DrinkShapeOptions } from './drinkShapes.js';
 
 export {
   DEFAULT_ROAST_BLOCKLIST,

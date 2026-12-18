@@ -32,16 +32,18 @@ import {
   createModelClient,
   readModelEnv,
 } from '@trav/agent';
-import { createDeterministicIdGenerator, createSimulatedClock } from '@trav/core';
+import { createDeterministicIdGenerator, createSimulatedClock, safety } from '@trav/core';
 import { resolveServerBookings } from './bookings.js';
 import { resolveServerConfig } from './config.js';
 import type { DoctorCheck, FetchLike } from './doctor.js';
 import {
   BLUEBUBBLES_GROUP_GUID,
+  birthDatesCheck,
   chatsFailed,
   doctorFailed,
   formatChats,
   formatChecks,
+  groupsCheck,
   listChats,
   maskHandle,
   runDoctor,
@@ -55,12 +57,13 @@ import {
 } from './env.js';
 import { createLogger } from './log.js';
 import {
+  addressesOf,
   barcelonaAddresses,
   parseGroupsFile,
   provisionGroups,
   readGroupsFile,
 } from './provision.js';
-import { createSqliteStores } from '@trav/core/storage';
+import { createMemoryStores, createSqliteStores } from '@trav/core/storage';
 import type { TravServer } from './server.js';
 import { createTravServer } from './server.js';
 
@@ -316,7 +319,9 @@ describe('T-228: pnpm server:doctor', () => {
       expect(byName(checks, name).status, name).toBe('pass');
     }
     expect(byName(checks, 'relay mode').note).toMatch(/^live bluebubbles/);
-    expect(byName(checks, 'groups file').note).toBe('1 group(s), 2 member(s)');
+    expect(byName(checks, 'groups file').note).toBe(
+      '1 group(s), 2 member(s): grp_lisbon 2 member(s), EUR, Europe/Lisbon',
+    );
     expect(byName(checks, 'spend').note).toBe(
       '$0.00 of $100.00 TRAV_LIVE_BUDGET_USD used on this machine (no spend file yet); keep the budget at or below what the Console limit has left',
     );
@@ -925,6 +930,86 @@ describe('T-228: deploy files', () => {
       // T-226: Dean and his dad are one pot (totals and budget, never who owes whom)
       splitStyle: 'family',
     });
+  });
+
+  it('T-240: the Turks and Caicos example: USD, family split, America/Grand_Turk, one minor with a birth date, fake contacts; runs next to Lisbon on one server', () => {
+    const path = join(REPO, 'deploy', 'groups.tci.example.json');
+    const raw = readFileSync(path, 'utf8');
+    const groups = readGroupsFile(path);
+    expect(groups).toHaveLength(1);
+    const g = groups[0]!;
+    expect(g).toMatchObject({ currency: 'USD' });
+    expect(g.trip).toMatchObject({
+      city: 'Providenciales',
+      countryCode: 'TC',
+      timeZone: 'America/Grand_Turk',
+      splitStyle: 'family',
+    });
+    // obviously fake: 555 numbers and example.com emails only
+    expect(g.members.flatMap((m) => addressesOf(m))).toHaveLength(6);
+    for (const m of g.members)
+      for (const a of addressesOf(m)) expect(a).toMatch(/^\+1555555\d{4}$|@example\.com$/u);
+    expect(raw).not.toMatch(/REPLACE/u);
+    // every member has a birth date, and exactly one is under 18 on the first day
+    expect(g.members.every((m) => m.birthDate !== undefined)).toBe(true);
+    const at = `${g.trip!.startDate}T12:00:00-05:00`;
+    const ageOn = (d: string) => {
+      const [y, mo, da] = d.split('-').map(Number) as [number, number, number];
+      const [ty, tm, td] = g.trip!.startDate.split('-').map(Number) as [number, number, number];
+      return ty - y - (tm < mo || (tm === mo && td < da) ? 1 : 0);
+    };
+    expect(g.members.filter((m) => ageOn(m.birthDate!) < 18)).toHaveLength(1);
+    // provisioned next to the Lisbon example (filled), the server has two groups and
+    // the family one is in family mode from its birth dates alone
+    const lisbon = readFileSync(join(REPO, 'deploy', 'groups.lisbon.example.json'), 'utf8')
+      .replace('REPLACE_WITH_CHAT_GUID_FROM_pnpm_server:doctor_--chats', CHAT)
+      .replace('REPLACE_WITH_DEANS_PHONE_+15551234567', DEAN)
+      .replace('REPLACE_WITH_DEANS_APPLE_ID_EMAIL', 'dean.t240@example.com')
+      .replace('REPLACE_WITH_DADS_PHONE_+15551234567', '+1 555 555 0199')
+      .replace('REPLACE_WITH_DADS_APPLE_ID_EMAIL', DAD)
+      .replace('REPLACE_WITH_DEANS_BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas', '1990-04-02')
+      .replace('REPLACE_WITH_DADS_BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas', '1960-08-09')
+      .replaceAll('REPLACE_YYYY-MM-DD', '2026-12-20');
+    const both = {
+      groups: [
+        ...(JSON.parse(lisbon) as { groups: unknown[] }).groups,
+        ...(JSON.parse(raw) as { groups: unknown[] }).groups,
+      ],
+    };
+    const parsed = parseGroupsFile(both);
+    expect(parsed.map((x) => x.groupId)).toEqual(['grp_lisbon', g.groupId]);
+    const clock = createSimulatedClock(at);
+    const stores = createMemoryStores({ clock, ids: createDeterministicIdGenerator('t240tci') });
+    expect(provisionGroups(stores, parsed, clock.now())).toHaveLength(2);
+    const tciGroup = stores.group.groups.get(g.groupId)!;
+    const tciMembers = stores.group.members.listByGroup(g.groupId);
+    expect(safety.isFamilyMode(tciGroup, tciMembers, clock.now())).toBe(true);
+    expect(
+      tciMembers.filter((m) => safety.isMinor(m, clock.now())).map((m) => m.displayName),
+    ).toEqual(['Kit']);
+    // pnpm server:doctor: one entry per group, ids and counts only
+    const dir = mkdtempSync(join(tmpdir(), 'trav-t240-'));
+    const file = join(dir, 'groups.json');
+    writeFileSync(file, JSON.stringify(both));
+    const check = groupsCheck(
+      { groupsFile: file } as Parameters<typeof groupsCheck>[0],
+      {},
+      'bluebubbles',
+      clock.now(),
+    );
+    expect(check.status).toBe('pass');
+    expect(check.note).toMatch(
+      /^2 group\(s\), 6 member\(s\): grp_lisbon 2 member\(s\), EUR, Europe\/Lisbon; grp_tci_example 4 member\(s\), USD, America\/Grand_Turk, 1 under 18 \(all-ages chat\)$/u,
+    );
+    expect(check.note).not.toMatch(/Kit|Pat|555|example\.com|2012/u);
+    expect(
+      birthDatesCheck({ groupsFile: file } as Parameters<typeof birthDatesCheck>[0])?.status,
+    ).toBe('pass');
+    rmSync(dir, { recursive: true, force: true });
+    const lisbonGroup = stores.group.groups.get('grp_lisbon')!;
+    expect(
+      safety.isFamilyMode(lisbonGroup, stores.group.members.listByGroup('grp_lisbon'), clock.now()),
+    ).toBe(false);
   });
 
   it('real groups files, an edited LaunchAgent and .trav/ are gitignored; the examples are not', () => {

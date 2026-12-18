@@ -125,11 +125,40 @@ export function keepMinorOffText(minorNames: readonly string[]): string {
   // T-170 r2: no names (an age told to Trav in a setup DM is never said in the group).
   if (minorNames.length === 0) return KEEP_ADULT_PLAN_APART_TEXT;
   const who = minorNames.length === 1 ? minorNames[0]! : 'the kids';
-  return `if the adults want something later, @ me separately and i'll keep ${who} off that plan`;
+  // T-240 (D-070): the asker already @'d Trav, so the line says what works:
+  // only adults, by name, answered in a DM (never "@ me separately" again).
+  return `for something just for the adults, name only who's going and i'll dm you. i'll keep ${who} off that plan`;
+}
+
+/**
+ * T-240 (D-070, VOICE §4.12 F): the one group line for an adults-only ask in
+ * a family-mode group, whose answer went to the asker's DM. Written by code:
+ * no venue, no restricted word, no link, no count, no audience.
+ */
+export function adultRoutedGroupText(askerName: string): string {
+  return `sent you a dm, ${askerName}`;
 }
 
 export const KEEP_ADULT_PLAN_APART_TEXT =
-  "if the adults want something later, @ me separately and i'll keep that plan to just them";
+  "for something just for the adults, name only who's going and i'll dm you. i'll keep that plan to just them";
+
+/**
+ * T-240 (§2.7.1 C7): the family answer's second line when the adults-only
+ * ask was right but no DM can reach the asker. Never sends them to do it again.
+ */
+export const ADULT_PLAN_NO_DM_TEXT =
+  "plans just for the adults go by dm, and i can't dm you from here yet";
+
+/**
+ * T-240: a model reply in a member's DM that the all-ages screen held back
+ * (family mode) is never silence. To an adult: how an adults-only ask works.
+ */
+export const ALL_AGES_DM_ADULT_TEXT =
+  "that one stays all-ages on this trip. for something just for the adults, name only who's going and i'll answer here";
+
+/** The same, to anyone who can't make an adults-only ask (a minor, an unconfirmed age): nothing about why. */
+export const ALL_AGES_DM_MINOR_TEXT =
+  'i stick to all-ages ideas on this trip, happy to throw out a few';
 
 // ---------- consent flags (SAFETY §2.6) ----------
 

@@ -138,7 +138,7 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
         'read it: Taverna del Gat Blau, €184 on Piotr',
         'drinks (€58) split 5 ways without Arjun, food 6 ways',
         'Arjun €21 · everyone else €32.60',
-        '👍 to log it, or send fixes ("the wine was mine")',
+        '👍 to log it, or send fixes ("the fries were mine")',
       ].join('\n'),
     );
     expect(card.card).toMatchObject({
@@ -233,7 +233,7 @@ describe('receipt photo → itemized split through the agent loop (T-011)', () =
         'read it: Xiringuito Mar Blava, €108.90 on Chase',
         'paella marinera 2 ways, burrata on Arjun, the rest 3 ways, tax + service by share',
         'Dean €38.72 · Arjun €31.46 · Chase €38.72',
-        '👍 to log it, or send fixes ("the wine was mine")',
+        '👍 to log it, or send fixes ("the fries were mine")',
       ].join('\n'),
     );
     // the first card is stale now: its 👍 does nothing

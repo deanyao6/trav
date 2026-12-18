@@ -583,7 +583,13 @@ export function rejectIdea(idea: Idea, input: MorningIdeasInput): IdeaRejection 
   if (repeatsEarlier(what, input.recentIdeas ?? [], input.city)) return 'repeat';
   if (
     input.familySafe &&
-    (ADULT.test(what) || isNightlifeItem(what.toLowerCase()) || safety.isRestrictedText(what))
+    (ADULT.test(what) ||
+      isNightlifeItem(what.toLowerCase()) ||
+      safety.isRestrictedText(what) ||
+      // T-240 r2 #2: a drink offered by shape ("a cold one", "the real ones")
+      safety.drinkShaped(line, {
+        names: input.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]),
+      }))
   )
     return 'family_safe';
   if (input.privateLeak?.(what) === true) return 'private';
