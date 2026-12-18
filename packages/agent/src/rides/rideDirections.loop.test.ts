@@ -5,7 +5,7 @@
  * airport taxi fare. A stand-in model writes the place answer; code builds
  * the directions link. No network.
  *
- * Decided here (D-0 entry T-293): a way-there ask gets the fare table only
+ * Decided here (D-084): a way-there ask gets the fare table only
  * when it names the airport as the start ("from the airport to …"). With no
  * start named it is the directions answer before the trip, on arrival day
  * and mid-trip alike: nobody said they are at the airport. Fare asks ("how
