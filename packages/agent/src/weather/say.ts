@@ -356,6 +356,24 @@ export function morningClauseWithSource(
   return c === undefined ? undefined : `${c} (via ${sourceLabel})`;
 }
 
+/**
+ * T-280: the clauses to try on the morning message, longest first: the full
+ * clause, then (on a beach trip with UV or wind) the high and rain chance
+ * alone. Each carries its source, so a clause that is said is always
+ * labelled; the caller takes the first that fits the message's limits.
+ */
+export function morningClausesWithSource(
+  d: DayWeather | undefined,
+  ctx: { readonly city: string; readonly countryCode: string },
+  sourceLabel: string,
+): string[] {
+  const full = morningClauseWithSource(d, ctx, sourceLabel);
+  if (d === undefined || full === undefined) return [];
+  const base = summary(d, ctx.countryCode, false);
+  const short = base === undefined ? undefined : `${base} (via ${sourceLabel})`;
+  return short === undefined || short === full ? [full] : [full, short];
+}
+
 /** A rainy day (the ideas lean indoors). */
 export function isRainyDay(d: DayWeather | undefined): boolean {
   if (d === undefined) return false;

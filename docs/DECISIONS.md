@@ -972,6 +972,7 @@ One entry per significant decision. Format: context, decision, alternatives, con
   7. **Failure cache:** a transient failure (provider down, rate limit, timeout, a throw) is retried after one hour (`FAILED_RETRY_MS`); an unknown city or an empty forecast waits for the next day. The in-flight key includes the city. So "one fetch per chat per day" holds for successful days; a failing provider is asked at most once an hour.
   8. **Fetch hardening:** `redirect: 'error'`, and the body is read as a stream through a 256 KB byte cap (the stream is cancelled the moment it passes), then decoded as strict UTF-8.
   9. **Wording:** under 0.05 m of waves reads "barely any waves"; a cold night wins over a hot day ("high 30°C, low 8°C, so bring a jacket for the evening"); rain under 20% "should stay dry", 20–39% "probably dry", 40–59% "maybe pack an umbrella", 60%+ "bring an umbrella".
+- **T-280 note (2026-12-18):** a live-weather morning now gets a short high-and-rain clause when the full clause does not fit (this entry said "no clause"). Fixture weather that cannot show its demo label no longer steers the morning ideas, and that case regenerates the ideas (a second ideas model call; simulator and evals only, since fixture weather is refused on a live line). A suppressed weather answer falls to the normal turn only when an audit row carries its draft id, never on a channel failure.
 
 ## D-072 (T-262): Public-holiday heads-up in the morning message, from Nager.Date behind a HolidaysAdapter with a bundled fixed-date fallback; off by default (2026-12-18, builder T-262)
 
@@ -996,6 +997,8 @@ One entry per significant decision. Format: context, decision, alternatives, con
   4. **Said after the send:** `markHolidaySaid` runs after `send`, and only when a group message the channel accepted carries the line. A suppressed or failed morning leaves it unsaid.
   5. **No "no" next to a regional row:** with a complete list, a date that has any non-nationwide row (Sant Esteve in Barcelona, an observed Monday) gets the normal turn, not "no".
 - **Number:** assigned at merge as D-072.
+- **T-282 note (2026-12-18):** a live holiday list is used only if it covers every date in the static table; a fixed-date name is believed only on its own date or the observed weekday after a weekend, in every country (follow-up T-289: only countries that move holidays, and say "(observed)").
+
 ## D-073 (T-261): Live reference exchange rates: Frankfurter v2 behind the FX adapter, `TRAV_FX=live`, cached per pair and date (2026-12-18, builder T-261)
 
 - **Context:** on a live line `TRAV_FX` was `none` (D-066), so "$40 for the museum" on a euro trip got "what was the museum in euros?". The fixture table is made up, so it stays refused there. Frankfurter serves official reference rates with no key, free including commercial use (research/action-links.md §7, confirmed from its docs on 2026-12-18: `https://api.frankfurter.dev/v2`, `/v2/rate/{from}/{to}`, `/v2/rates?date=`; v1 deprecated but kept; v2 draws on many sources, the ECB among them).

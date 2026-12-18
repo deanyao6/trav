@@ -10,8 +10,22 @@
  * day. While a fetch has failed, the bundled static table answers when the
  * mode allows it (`fallback`), else there are no holidays (Trav says
  * nothing). The request carries the country code and the year only.
+ *
+ * T-282 (wrong provider data, live mode): a row that gives a fixed-date
+ * holiday name (Christmas Day, New Year's Day, Boxing Day…) on another date
+ * is never taken as a nationwide holiday (`believed`), so nothing is said
+ * for that date from it. And a live list counts as complete ("no holiday
+ * tomorrow" may be said) only when it has a nationwide row on every date the
+ * bundled table has for that country and year (`coversStatic`); a list that
+ * misses one (cut short, shifted) is not used: the static table answers, as
+ * for a failed fetch, and the list is asked for again after a day.
  */
-import { cleanHolidayName, isCalendarDate, staticHolidaysFor } from '@trav/adapters';
+import {
+  cleanHolidayName,
+  fixedNameOffDate,
+  isCalendarDate,
+  staticHolidaysFor,
+} from '@trav/adapters';
 import type { HolidaysAdapter, PublicHoliday } from '@trav/adapters';
 import { formatIso, parseIso } from '@trav/core';
 import type { IsoDateTime, Stores } from '@trav/core';
@@ -23,7 +37,8 @@ export const HOLIDAY_FAILED_RETRY_MS = 60 * 60 * 1000;
 export const HOLIDAY_FAILED_WAIT_MS = 24 * 60 * 60 * 1000;
 
 export interface HolidayEvent {
-  readonly type: 'holidays.fetched' | 'holidays.failed';
+  /** T-282 r2: `holidays.demoted`: a fixed-date name on a date it can't fall on (one per row). */
+  readonly type: 'holidays.fetched' | 'holidays.failed' | 'holidays.demoted';
   readonly countryCode: string;
   readonly year: number;
   /** Holidays kept (fetched) or an error code (failed); never provider text. */
@@ -58,6 +73,31 @@ function holidayFrom(v: unknown): PublicHoliday | undefined {
   return { date: v['date'], name, localName, nationwide: v['nationwide'] === true };
 }
 
+/**
+ * T-282: a row is believed as it says, except that a fixed-date holiday name
+ * on another date is not a nationwide holiday (it reads as one Trav can't
+ * vouch for: no line, no name, and never a "no" for that date).
+ */
+export function believed(h: PublicHoliday): PublicHoliday {
+  return h.nationwide && fixedNameOffDate(h) ? { ...h, nationwide: false } : h;
+}
+
+/**
+ * T-282: the list has a nationwide row on every date the bundled table has
+ * for `cc` and `year` (true when the table doesn't cover them: nothing to
+ * check against).
+ */
+export function coversStatic(
+  cc: string,
+  year: number,
+  holidays: readonly PublicHoliday[],
+): boolean {
+  const table = staticHolidaysFor(cc, year);
+  if (table === undefined) return true;
+  const dates = new Set(holidays.filter((h) => h.nationwide).map((h) => h.date));
+  return table.every((t) => dates.has(t.date));
+}
+
 function staticYear(cc: string, year: number): HolidayYear | undefined {
   const list = staticHolidaysFor(cc, year);
   return list === undefined
@@ -80,7 +120,12 @@ export function createHolidaySource(deps: {
     return deps.fallback ? staticYear(cc, year) : undefined;
   }
 
-  function cached(key: string, now: IsoDateTime): HolidayYear | undefined | 'miss' | 'failed' {
+  function cached(
+    cc: string,
+    year: number,
+    key: string,
+    now: IsoDateTime,
+  ): HolidayYear | undefined | 'miss' | 'failed' {
     const v = runtime.get(HOLIDAY_YEAR_NAMESPACE, null, key)?.value;
     if (!isRecord(v)) return 'miss';
     if (v['status'] === 'failed') {
@@ -90,11 +135,15 @@ export function createHolidaySource(deps: {
     if (v['status'] !== 'ok' || !Array.isArray(v['holidays'])) return 'miss';
     const holidays = v['holidays']
       .map(holidayFrom)
-      .filter((h): h is PublicHoliday => h !== undefined);
+      .filter((h): h is PublicHoliday => h !== undefined)
+      .map(believed);
     if (holidays.length === 0) return 'miss';
+    // T-282: a complete list kept before the check is checked again on the way out
+    const complete = v['complete'] === true;
+    if (complete && !coversStatic(cc, year, holidays)) return 'miss';
     return {
       holidays,
-      complete: v['complete'] === true,
+      complete,
       sourceLabel: typeof v['sourceLabel'] === 'string' ? v['sourceLabel'] : adapter.sourceLabel,
     };
   }
@@ -113,8 +162,23 @@ export function createHolidaySource(deps: {
           .map(holidayFrom)
           .filter(
             (h): h is PublicHoliday => h !== undefined && h.date.startsWith(`${String(year)}-`),
-          );
-        if (kept.length > 0) {
+          )
+          .map((h) => {
+            const b = believed(h);
+            if (b !== h)
+              deps.onEvent?.({
+                type: 'holidays.demoted',
+                countryCode: cc,
+                year,
+                count: 1,
+                reason: 'fixed_name_off_date',
+              });
+            return b;
+          });
+        if (kept.length > 0 && adapter.complete && !coversStatic(cc, year, kept)) {
+          // T-282: a live list missing a date the table has is not used (cut short or shifted)
+          reason = 'incomplete';
+        } else if (kept.length > 0) {
           runtime.put({
             namespace: HOLIDAY_YEAR_NAMESPACE,
             groupId: null,
@@ -128,8 +192,9 @@ export function createHolidaySource(deps: {
           });
           deps.onEvent?.({ type: 'holidays.fetched', countryCode: cc, year, count: kept.length });
           return { holidays: kept, complete: adapter.complete, sourceLabel: adapter.sourceLabel };
+        } else {
+          reason = 'empty';
         }
-        reason = 'empty';
       } else {
         reason = res.error.code;
       }
@@ -160,7 +225,7 @@ export function createHolidaySource(deps: {
         const cc = countryCode.trim().toUpperCase();
         if (!/^[A-Z]{2}$/u.test(cc) || !Number.isInteger(year)) return undefined;
         const key = `${cc}|${String(year)}`;
-        const hit = cached(key, now);
+        const hit = cached(cc, year, key, now);
         if (hit === 'failed') return onFailure(cc, year);
         if (hit !== 'miss') return hit;
         let p = inFlight.get(key);
