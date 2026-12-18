@@ -58,6 +58,7 @@ import {
   ROAST_AGE_UNCONFIRMED_REQUEST_TEXT,
   ROAST_NEWCOMER_REQUEST_TEXT,
   ROAST_MINOR_TEXT,
+  ROAST_TRIP_NOT_STARTED_TEXT,
   ROAST_TRIP_OVER_TEXT,
   SELF_NOT_OPTED_IN_TEXT,
   notOptedInText,
@@ -112,6 +113,7 @@ export type RoastRefusalCause =
   | 'mode_off'
   | 'age_unconfirmed'
   | 'trip_over'
+  | 'trip_not_started'
   | 'target_inactive'
   | 'target_not_member'
   | 'member_opted_out'
@@ -182,7 +184,9 @@ function refusalFor(category: safety.RoastTopicCategory, text: string): string {
       if (/\b(?:sleep|slept|asleep|nap|tired)\b/u.test(text)) return REFUSE_HEALTH_TEXT;
       return REFUSE_BODY_TEXT;
     case 'health':
-      return /\bhung\s?over\b|\bhangovers?\b/u.test(text) ? REFUSE_HANGOVER_TEXT : REFUSE_HEALTH_TEXT;
+      return /\bhung\s?over\b|\bhangovers?\b/u.test(text)
+        ? REFUSE_HANGOVER_TEXT
+        : REFUSE_HEALTH_TEXT;
     case 'hardship':
       return REFUSE_HARDSHIP_TEXT;
     case 'minor':
@@ -232,7 +236,9 @@ export function answerRoast(req: RoastRequest, ctx: RoastContext): RoastAnswer {
   if (target.kind === 'outsider') {
     const category = safety.roastTopicBlocked(req.rest) ?? 'outsider';
     return refuse(
-      category === 'outsider' ? refuseOutsiderText(pronounOf(req.rest)) : refusalFor(category, req.rest),
+      category === 'outsider'
+        ? refuseOutsiderText(pronounOf(req.rest))
+        : refusalFor(category, req.rest),
       'topic_blocked',
       category,
     );
@@ -261,6 +267,9 @@ export function answerRoast(req: RoastRequest, ctx: RoastContext): RoastAnswer {
     return refuse(ROAST_AGE_UNCONFIRMED_REQUEST_TEXT, 'age_unconfirmed');
   }
   if (groupBlock === 'trip_over') return refuse(ROAST_TRIP_OVER_TEXT, 'trip_over');
+  if (groupBlock === 'trip_not_started') {
+    return refuse(ROAST_TRIP_NOT_STARTED_TEXT, 'trip_not_started');
+  }
 
   // 5. target gate (SAFETY §2.8 gate 1, target half; consent defaults false).
   if (target.kind === 'member') {
