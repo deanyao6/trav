@@ -25,7 +25,7 @@ export const PROFILE_NOTHING_YET_TEXT =
 export const PROFILE_CLEARED_TEXT = "done, i've cleared what i'd picked up about the group";
 
 /** Last line of the answer: how to fix it. */
-export const PROFILE_FIX_HINT_TEXT = 'anything off? "@trav forget that …" and it\'s gone';
+export const PROFILE_FIX_HINT_TEXT = 'to drop any of it, "@trav forget that …"';
 
 function andList(items: readonly string[]): string {
   if (items.length <= 1) return items[0] ?? '';
@@ -52,7 +52,7 @@ export const PROFILE_SUMMARY_MAX_CHARS = 279;
  *   you're friends, here for a birthday
  *   Henry is Dean's brother
  *   into the beach, food and hiking · early starts · mid-range budget
- *   anything off? "@trav forget that …" and it's gone
+ *   to drop any of it, "@trav forget that …"
  */
 export function profileSummaryText(v: ProfileView): string {
   if (isEmptyView(v)) return PROFILE_NOTHING_YET_TEXT;

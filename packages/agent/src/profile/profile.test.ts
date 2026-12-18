@@ -428,7 +428,7 @@ describe('T-304 lines', () => {
         "you're friends, here for a birthday",
         "Henry is Dean's brother",
         'into the beach and food · early starts · mid-range budget',
-        'anything off? "@trav forget that …" and it\'s gone',
+        'to drop any of it, "@trav forget that …"',
       ].join('\n'),
     );
     const block = groupProfileBlock(view(p))!;

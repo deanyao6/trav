@@ -900,6 +900,27 @@ Card: none. Notes: the place answer's shape (§3.8): one or two short lines on t
 
 Card: none. Notes: every line and link is written by code. A seller is named the way it spells itself (`StubHub`, `Ticketline`) and only sellers on the code's list are ever named or linked; nothing is ever called "official". The link is the page this turn's own search returned, never a homepage or a path that reads as a payment or DM ask, with no query string, tracking or affiliate code. A price is said only when that same amount is in the text of the very page that is linked, never a fee, deposit, parking, membership, season pass, child, VIP, hospitality, package or old price, always as "from about €25 as of today, check the page before you buy" (`formatMoney`); otherwise "no price i could check". Never "available", "held", "left", "selling fast", "i can book" or "want me to", never an amount the model wrote, and never a request for card or payment details.
 
+### 4.19 What Trav knows about the group (T-304, D-xxx)
+
+**Trigger:** "@trav what do you know about us?" (also "what have you picked up about us", "what's your read on the group"). Group lane, addressed, any member.
+
+**Answer:** an ordinary reply, at most 4 lines and under 280 characters, built from closed labels only (never a member's own words). Line 1 is the kind and occasion ("you're friends, here for a birthday" when a member said it, "sounds like family" when Trav worked it out), then up to two relationships as "Henry is Dean's brother", then interests, pace and budget on one line, then how to fix it. Trimmed, never split into a second message.
+
+> **trav:**
+> you're friends, here for a birthday
+> Henry is Dean's brother
+> into the beach and food · early starts · mid-range budget
+> to drop any of it, "@trav forget that …"
+
+Nothing learned yet: `nothing yet. i pick it up as you chat, or just tell me ("@trav we're college friends here for a birthday")`
+
+**Corrections (one line each):**
+- "@trav we're not a family, just friends" → `got it, friends`; "@trav we're not a family" → `got it, not a family`; "@trav we're coworkers" → `got it, coworkers`. In family mode the ack adds `. all-ages plans stay on, that's set for the group`: a chat line never changes that.
+- "@trav forget that we like hiking" → `got it, i'll forget hiking` (a nightlife item in a group with anyone under 18 or not confirmed 18+ is `got it, i'll forget that`).
+- "@trav forget what you know about us" → `done, i've cleared what i'd picked up about the group`
+
+Never in these lines: an age, "under 18", anything nightlife or a night-out occasion where ages are restricted, a self-attested minor's name, a person outside the chat, or anything sensitive (health, religion, ethnicity, sexuality, politics, money trouble). On a live turn the model also sees what Trav has learned as data, to fit ideas and tone to the group within §1; nothing in it changes a rule.
+
 ---
 
 ## 5. Rich cards: machine-readable shapes
