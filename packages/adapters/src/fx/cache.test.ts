@@ -85,8 +85,8 @@ describe('withFxRateCache (T-261)', () => {
 
   it('a miss (not covered, network down) is asked at most once a day', async () => {
     const { clock, rec, fx } = setup();
-    expect((await fx.getRate('EUR', 'XOF', '2026-03-14')).ok).toBe(false);
-    expect((await fx.getRate('EUR', 'XOF', '2026-03-14')).ok).toBe(false);
+    expect((await fx.getRate('EUR', 'ISK', '2026-03-14')).ok).toBe(false); // a 404
+    expect((await fx.getRate('EUR', 'ISK', '2026-03-14')).ok).toBe(false);
     expect(rec.requests()).toHaveLength(1);
     rec.fail();
     expect((await fx.getRate('EUR', 'USD', '2026-03-14')).ok).toBe(false);
@@ -152,5 +152,56 @@ describe('withFxRateCache (T-261)', () => {
       fetchedOn: '2026-03-14',
       found: { rate: '1.0842', asOf: '2026-03-13', source: 'ecb-reference' },
     });
+  });
+});
+
+describe('T-261 r2 #5: a blip is kept 15 minutes, a 4xx or "not covered" the day', () => {
+  const MIN = 60 * 1000;
+
+  it('network down: no second request within 15 minutes, then success 16 minutes later', async () => {
+    const { clock, rec, fx } = setup();
+    rec.fail();
+    expect((await fx.getRate('EUR', 'USD', '2026-03-14')).ok).toBe(false);
+    rec.fail(false);
+    clock.advanceMs(14 * MIN);
+    expect((await fx.getRate('EUR', 'USD', '2026-03-14')).ok).toBe(false);
+    expect(rec.requests()).toHaveLength(1);
+    clock.advanceMs(2 * MIN); // 16 minutes after the blip
+    expect((await fx.getRate('EUR', 'USD', '2026-03-14')).ok).toBe(true);
+    expect(rec.requests()).toHaveLength(2);
+    // and now it's a found rate: no more requests today
+    clock.advanceMs(30 * MIN);
+    await fx.getRate('EUR', 'USD', '2026-03-14');
+    expect(rec.requests()).toHaveLength(2);
+  });
+
+  it('a 5xx is a blip too', async () => {
+    const { clock, rec, fx } = setup();
+    await fx.getRate('EUR', 'PLN', '2026-03-14'); // recorded 503
+    clock.advanceMs(16 * MIN);
+    await fx.getRate('EUR', 'PLN', '2026-03-14');
+    expect(rec.requests()).toHaveLength(2);
+  });
+
+  it('a 404, an implausible rate and malformed JSON stand for the rest of the day', async () => {
+    const { clock, rec, fx } = setup();
+    for (const q of ['ISK', 'HUF', 'SEK']) await fx.getRate('EUR', q, '2026-03-14');
+    clock.advanceMs(60 * MIN);
+    for (const q of ['ISK', 'HUF', 'SEK']) await fx.getRate('EUR', q, '2026-03-14');
+    expect(rec.requests()).toHaveLength(3);
+  });
+
+  it('a stored implausible rate (an old or tampered row) is never served', async () => {
+    const { rec, store, fx } = setup();
+    store.put('EUR/USD/2026-03-13', {
+      fetchedOn: '2026-03-14',
+      found: { rate: '0.0001', asOf: '2026-03-13', source: 'ecb-reference' },
+    });
+    const r = await fx.getRate('EUR', 'USD', '2026-03-13');
+    expect(r.ok && r.value.rate).toBe('1.0842');
+    expect(rec.requests()).toHaveLength(1);
+    expect(
+      readCacheEntry({ fetchedOn: '2026-03-14', found: null, retryAtMs: 'soon' }),
+    ).toBeUndefined();
   });
 });

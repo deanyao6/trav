@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "description": "Frankfurter v2 answers replayed by the T-261 tests (the live FX adapter never reaches the network in tests). Each entry is the request path and query the adapter sends (GET {base URL}/rate/{from}/{to}?date=&providers=ECB), the HTTP status, and the body exactly as text.",
+    "description": "Frankfurter v2 answers replayed by the T-261 tests (the live FX adapter never reaches the network in tests). Each entry is the request path and query the adapter sends (GET {base URL}/rate/{from}/{to}?date=&providers=ECB), the HTTP status, and the body exactly as text. r2: the EUR/USD answers name the ECB as provider (the line then says ECB); the others name none (the line says 'the reference rate'); five well-formed but implausible or inverted rates.",
     "fictional": "Authored, not captured: the build sandbox cannot reach the API. Host, /v2 and /rate/{from}/{to} are confirmed (research/action-links.md §7); the date and providers query names and the answer shape are not, so the bodies cover the shapes the parser accepts (rate object, list, v1 rates map). Rate numbers are invented, not real ECB data.",
     "source": "T-261"
   },
@@ -9,25 +9,25 @@
       "name": "eur-usd-fri",
       "path": "/v2/rate/eur/usd?date=2026-03-13&providers=ECB",
       "status": 200,
-      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"USD\",\"rate\":1.0842}"
+      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"USD\",\"rate\":1.0842,\"provider\":\"ECB\"}"
     },
     {
       "name": "eur-usd-sat-falls-back-to-fri",
       "path": "/v2/rate/eur/usd?date=2026-03-14&providers=ECB",
       "status": 200,
-      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"USD\",\"rate\":1.0842}"
+      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"USD\",\"rate\":1.0842,\"provider\":\"ECB\"}"
     },
     {
       "name": "eur-usd-sun-falls-back-to-fri",
       "path": "/v2/rate/eur/usd?date=2026-03-15&providers=ECB",
       "status": 200,
-      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"USD\",\"rate\":1.0842}"
+      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"USD\",\"rate\":1.0842,\"provider\":\"ECB\"}"
     },
     {
       "name": "eur-usd-mon",
       "path": "/v2/rate/eur/usd?date=2026-03-16&providers=ECB",
       "status": 200,
-      "body": "{\"date\":\"2026-03-16\",\"base\":\"EUR\",\"quote\":\"USD\",\"rate\":1.0871}"
+      "body": "{\"date\":\"2026-03-16\",\"base\":\"EUR\",\"quote\":\"USD\",\"rate\":1.0871,\"provider\":\"ECB\"}"
     },
     {
       "name": "eur-gbp-sat-extra-fields-provider-named",
@@ -54,8 +54,8 @@
       "body": "{\"amount\":1.0,\"base\":\"EUR\",\"date\":\"2026-03-13\",\"rates\":{}}"
     },
     {
-      "name": "not-covered",
-      "path": "/v2/rate/eur/xof?date=2026-03-14&providers=ECB",
+      "name": "not-found-404",
+      "path": "/v2/rate/eur/isk?date=2026-03-14&providers=ECB",
       "status": 404,
       "body": "{\"message\": \"not found\"}"
     },
@@ -100,6 +100,36 @@
       "path": "/v2/rate/eur/pln?date=2026-03-14&providers=ECB",
       "status": 503,
       "body": "Service Unavailable"
+    },
+    {
+      "name": "implausible-tiny",
+      "path": "/v2/rate/eur/huf?date=2026-03-14&providers=ECB",
+      "status": 200,
+      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"HUF\",\"rate\":\"0.0001\",\"provider\":\"ECB\"}"
+    },
+    {
+      "name": "implausible-huge",
+      "path": "/v2/rate/eur/mxn?date=2026-03-14&providers=ECB",
+      "status": 200,
+      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"MXN\",\"rate\":10000,\"provider\":\"ECB\"}"
+    },
+    {
+      "name": "implausible-dust",
+      "path": "/v2/rate/eur/brl?date=2026-03-14&providers=ECB",
+      "status": 200,
+      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"BRL\",\"rate\":\"0.000000000001\",\"provider\":\"ECB\"}"
+    },
+    {
+      "name": "implausible-giant",
+      "path": "/v2/rate/eur/zar?date=2026-03-14&providers=ECB",
+      "status": 200,
+      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"ZAR\",\"rate\":999999999999,\"provider\":\"ECB\"}"
+    },
+    {
+      "name": "inverted-pair",
+      "path": "/v2/rate/eur/inr?date=2026-03-14&providers=ECB",
+      "status": 200,
+      "body": "{\"date\":\"2026-03-13\",\"base\":\"EUR\",\"quote\":\"INR\",\"rate\":\"0.0109\",\"provider\":\"ECB\"}"
     }
   ]
 }

@@ -111,6 +111,7 @@ import type {
 import { convertMoney, convertSplit, formatMoney, ledger, money, parseDecimal } from '@trav/core';
 import { isVerbUse } from '../roster/nameVerbs.js';
 import { stripInvisible } from '../untrusted.js';
+import { liveConversionRoundsToZero } from './fxZero.js'; // T-261 r2
 
 // ---------- inputs and outputs ----------
 
@@ -2018,6 +2019,10 @@ function missingOf(d: ExpenseDraft, ctx: ExpenseTextContext): MissingFact[] {
   ) {
     // no reference rate for that currency and date: ask, never guess (T-084)
     out.push('trip_currency');
+  } else if (
+    liveConversionRoundsToZero(d.amount, ctx.tripCurrency, ctx.fx?.get(d.amount.currency))
+  ) {
+    out.push('trip_currency'); // T-261 r2: a live rate that leaves under a cent is no rate
   }
   if (
     d.amount !== undefined &&

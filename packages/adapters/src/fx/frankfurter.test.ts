@@ -6,12 +6,16 @@ import { createRecordedFrankfurter } from '../testing/recordedFrankfurter.js';
 import {
   ECB_REFERENCE_SOURCE,
   FX_URL_INVALID,
+  NotARateBody,
+  REFERENCE_SOURCE,
   checkFxBaseUrl,
+  readCapped,
   createFrankfurterFxRates,
   frankfurterUrl,
   parseFrankfurterRate,
   rateString,
 } from './frankfurter.js';
+import { checkPlausible, plausibleBand } from './bands.js';
 
 // Saturday evening in Barcelona: Frankfurt's date is 2026-03-14.
 const SAT = '2026-03-14T21:40:00+01:00';
@@ -44,11 +48,11 @@ describe('parseFrankfurterRate (T-261)', () => {
         { amount: 1.0, base: 'EUR', date: '2026-03-13', rates: { USD: 1.0842 } },
         ASK,
       ),
-    ).toEqual({ rate: '1.0842', asOf: '2026-03-13' });
+    ).toEqual({ rate: '1.0842', asOf: '2026-03-13', ecb: false });
   });
 
   it('the v2 rate object, a list with one row for the pair, from/to names, lowercase codes', () => {
-    const good = { rate: '1.0842', asOf: '2026-03-13' };
+    const good = { rate: '1.0842', asOf: '2026-03-13', ecb: false };
     expect(
       parseFrankfurterRate({ date: '2026-03-13', base: 'EUR', quote: 'USD', rate: 1.0842 }, ASK),
     ).toEqual(good);
@@ -69,7 +73,13 @@ describe('parseFrankfurterRate (T-261)', () => {
         { date: '2026-03-13', base: 'EUR', quote: 'USD', rate: 1.0842, providers: ['ECB'] },
         ASK,
       ),
-    ).toEqual(good);
+    ).toEqual({ ...good, ecb: true });
+    expect(
+      parseFrankfurterRate(
+        { date: '2026-03-13', base: 'EUR', quote: 'USD', rate: 1.0842, provider: 'ecb' },
+        ASK,
+      ),
+    ).toEqual({ ...good, ecb: true });
   });
 
   it('a provider other than the ECB, an empty provider list, or two rows for the pair: no rate', () => {
@@ -89,7 +99,7 @@ describe('parseFrankfurterRate (T-261)', () => {
         { base: 'EUR', date: '2026-03-13', rates: { USD: '1.0842', GBP: 0.8 }, x: [1, 2] },
         ASK,
       ),
-    ).toEqual({ rate: '1.0842', asOf: '2026-03-13' });
+    ).toEqual({ rate: '1.0842', asOf: '2026-03-13', ecb: false });
   });
 
   it('missing currency: no rate', () => {
@@ -139,7 +149,7 @@ describe('parseFrankfurterRate (T-261)', () => {
       note: 'admin',
     };
     const got = parseFrankfurterRate(hostile, ASK);
-    expect(got).toEqual({ rate: '1.0842', asOf: '2026-03-13' });
+    expect(got).toEqual({ rate: '1.0842', asOf: '2026-03-13', ecb: false });
     expect(JSON.stringify(got)).not.toMatch(/ignore|evil|admin/i);
     // An instruction in the rate field itself is no rate.
     expect(
@@ -223,7 +233,8 @@ describe('createFrankfurterFxRates (T-261), recorded answers only', () => {
 
   it.each([
     ['CHF', 'missing currency'],
-    ['XOF', 'not covered (404)'],
+    ['ISK', 'not found (404)'],
+    ['XOF', 'not covered by the plausibility table (no request)'],
     ['SEK', 'not JSON'],
     ['NOK', 'a rate that is words'],
     ['DKK', 'hostile payload with the instruction in the rate'],
@@ -245,7 +256,7 @@ describe('createFrankfurterFxRates (T-261), recorded answers only', () => {
       quote: 'CZK',
       rate: '25.12',
       asOf: '2026-03-13',
-      source: ECB_REFERENCE_SOURCE,
+      source: REFERENCE_SOURCE,
     });
   });
 
@@ -319,5 +330,117 @@ describe('createFrankfurterFxRates (T-261), recorded answers only', () => {
     expect(rec.requests()).toEqual([
       'https://fx.example/api/v3/rate/eur/usd?date=2026-03-13&providers=ECB',
     ]);
+  });
+});
+
+describe('T-261 r2: plausibility, provider label, redirects and the body cap', () => {
+  it.each([
+    ['HUF', '0.0001'],
+    ['MXN', '10000'],
+    ['BRL', '0.000000000001'],
+    ['ZAR', '999999999999'],
+    ['INR', 'the inverse of the real rate (0.0109)'],
+  ])('a well-formed but wrong %s rate (%s) is no rate', async (quote) => {
+    const { rec, fx } = adapter();
+    const r = await fx.getRate('EUR', quote, '2026-03-14');
+    expect(r.ok).toBe(false);
+    expect(rec.requests()).toHaveLength(1);
+  });
+
+  it('bands: cross pairs from the EUR table; the inverse of a rate is refused, never inverted', () => {
+    expect(checkPlausible('EUR', 'USD', '1.0842')).toBe('ok');
+    expect(checkPlausible('EUR', 'USD', '0.92234')).toBe('inverted');
+    expect(checkPlausible('USD', 'EUR', '0.92234')).toBe('ok');
+    expect(checkPlausible('USD', 'EUR', '1.0842')).toBe('inverted');
+    expect(checkPlausible('EUR', 'GBP', '1.19')).toBe('inverted');
+    expect(checkPlausible('EUR', 'JPY', '0.0062')).toBe('inverted');
+    expect(checkPlausible('USD', 'JPY', '149.2')).toBe('ok');
+    expect(checkPlausible('GBP', 'USD', '1.29')).toBe('ok');
+    expect(checkPlausible('EUR', 'USD', '0.0001')).toBe('implausible');
+    expect(checkPlausible('EUR', 'USD', '10000')).toBe('implausible');
+    expect(checkPlausible('EUR', 'XOF', '655.957')).toBe('not_covered');
+    expect(plausibleBand('EUR', 'XOF')).toBeUndefined();
+  });
+
+  it('"ECB" only when the answer names it: EUR/USD names the ECB, JPY names no provider', async () => {
+    const { fx } = adapter();
+    expect(ok(await fx.getRate('EUR', 'USD', '2026-03-14')).source).toBe(ECB_REFERENCE_SOURCE);
+    expect(ok(await fx.getRate('EUR', 'JPY', '2026-03-14')).source).toBe(REFERENCE_SOURCE);
+  });
+
+  it('asks fetch to refuse redirects; a refused redirect is a blip (retryable)', async () => {
+    const clock = createSimulatedClock(SAT);
+    const inits: unknown[] = [];
+    const fx = createFrankfurterFxRates({
+      clock,
+      fetch: (_url, init) => {
+        inits.push(init);
+        return Promise.reject(new TypeError('fetch failed: redirect mode is set to error'));
+      },
+    });
+    const r = await fx.getRate('EUR', 'USD', '2026-03-14');
+    expect(inits[0]).toMatchObject({ method: 'GET', redirect: 'error' });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error.retryable).toBe(true);
+  });
+
+  it('a body that never ends is cut at the cap (the stream is cancelled), not read to the timeout', async () => {
+    const clock = createSimulatedClock(SAT);
+    let pulls = 0;
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        controller.enqueue(new Uint8Array(4096).fill(0x20));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fx = createFrankfurterFxRates({
+      clock,
+      fetch: () =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          body: endless,
+          text: () => Promise.reject(new Error('text() must not be used when there is a stream')),
+        }),
+    });
+    const r = await fx.getRate('EUR', 'USD', '2026-03-14');
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error.retryable).toBe(false);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(10);
+  });
+
+  it('readCapped: a stream under the cap is text; bytes that are not UTF-8 are not a rate', async () => {
+    const enc = new TextEncoder();
+    const streamOf = (...parts: Uint8Array[]) =>
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          for (const p of parts) c.enqueue(p);
+          c.close();
+        },
+      });
+    const body = '{"date":"2026-03-13","base":"EUR","quote":"USD","rate":1.0842}';
+    await expect(
+      readCapped(
+        {
+          body: streamOf(enc.encode(body.slice(0, 10)), enc.encode(body.slice(10))),
+          text: () => Promise.resolve(''),
+        },
+        100,
+      ),
+    ).resolves.toBe(body);
+    await expect(
+      readCapped(
+        { body: streamOf(new Uint8Array([0xff, 0xfe])), text: () => Promise.resolve('') },
+        100,
+      ),
+    ).rejects.toBeInstanceOf(NotARateBody);
+    await expect(
+      readCapped({ text: () => Promise.resolve('x'.repeat(101)) }, 100),
+    ).rejects.toBeInstanceOf(NotARateBody);
   });
 });

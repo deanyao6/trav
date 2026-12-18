@@ -17,10 +17,13 @@
  * - `?date=YYYY-MM-DD` on `/rate/{from}/{to}` (confirmed only on `/rates`).
  *   If the service ignores it and answers with the latest rate, that rate's
  *   date is after a past asked date and is refused (never a wrong day).
- * - `providers=ECB` to pin the source to the ECB. Trav's line says "ECB
- *   reference rate", so an answer that names a provider other than the ECB
- *   is refused. An answer that names no provider is accepted on the strength
- *   of the request (the main uncertainty; see the T-261 report).
+ * - `providers=ECB` to pin the source to the ECB. An answer that names a
+ *   provider other than the ECB is refused. Only an answer that names the
+ *   ECB is recorded as `ecb-reference` (Trav's line then says "ECB
+ *   reference rate"); one that names none is `frankfurter-reference` and the
+ *   line says "the reference rate", with no ECB claim (T-261 r2 #3).
+ * - Every rate must also pass the plausibility bands (`bands.ts`, r2 #1);
+ *   redirects are refused and the body is read through a capped stream (r2 #4).
  * - The v2 answer shape. Accepted, all strictly typed: a rate object
  *   `{date, base, quote, rate}`; a list of such objects (the one for the
  *   pair is used); and the v1 shape `{amount: 1, base, date, rates: {USD: n}}`.
@@ -41,9 +44,18 @@ import { addDays, daysBetween, localDate } from '@trav/core';
 import type { Clock, CurrencyCode, IsoDate, TimeZone } from '@trav/core';
 import type { AdapterError, AdapterInfo, Result } from '../interfaces/common.js';
 import type { FxRate, FxRatesAdapter } from '../interfaces/context.js';
+import { checkPlausible, isCovered } from './bands.js';
 
-/** Recorded on a converted expense (`Expense.original.source`); the "logged:" line keys off it. */
+/**
+ * Recorded on a converted expense (`Expense.original.source`); the "logged:"
+ * line keys off them. `ecb-reference` only when the answer itself names the
+ * ECB as its provider (then the line says "ECB"); `frankfurter-reference`
+ * when it names none (the line says "the reference rate", no ECB claim).
+ */
 export const ECB_REFERENCE_SOURCE = 'ecb-reference';
+export const REFERENCE_SOURCE = 'frankfurter-reference';
+/** Every source the live adapter records. */
+export const LIVE_FX_SOURCES: readonly string[] = [ECB_REFERENCE_SOURCE, REFERENCE_SOURCE];
 /** The confirmed v2 base URL. `TRAV_FX_URL` overrides it (https only), so a path change is config. */
 export const FRANKFURTER_BASE_URL = 'https://api.frankfurter.dev/v2';
 /** The provider asked for, and the only one accepted when an answer names one. */
@@ -63,12 +75,55 @@ export type FxFetch = (
     readonly method: 'GET';
     readonly signal: AbortSignal;
     readonly headers: Record<string, string>;
+    /** A redirect is refused, never followed (a moved service is a `TRAV_FX_URL` fix). */
+    readonly redirect: 'error';
   },
 ) => Promise<{
   readonly ok: boolean;
   readonly status: number;
+  /** Read through this when present, so a long body is cut at the cap. */
+  readonly body?: ReadableStream<Uint8Array> | null;
   text(): Promise<string>;
 }>;
+
+/** Thrown by `readCapped` when the body passes the cap or is not UTF-8 text. */
+export class NotARateBody extends Error {}
+
+/**
+ * The body as text, read through the stream and cut off (the stream is
+ * cancelled) as soon as it passes `cap` bytes, so a hostile server can't keep
+ * Trav reading until the timeout. Falls back to `text()` (then length-checked)
+ * when there is no stream.
+ */
+export async function readCapped(
+  res: { readonly body?: ReadableStream<Uint8Array> | null; text(): Promise<string> },
+  cap: number,
+): Promise<string> {
+  const stream = res.body;
+  if (stream === undefined || stream === null || typeof stream.getReader !== 'function') {
+    const t = await res.text();
+    if (typeof t !== 'string' || Buffer.byteLength(t, 'utf8') > cap) throw new NotARateBody();
+    return t;
+  }
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > cap) {
+      await reader.cancel().catch(() => undefined);
+      throw new NotARateBody();
+    }
+    chunks.push(value);
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+  } catch {
+    throw new NotARateBody();
+  }
+}
 
 export interface FrankfurterOptions {
   readonly clock: Clock;
@@ -158,18 +213,31 @@ function quoteOf(o: Obj): unknown {
   return own(o, 'quote') ?? own(o, 'to');
 }
 
-/** A provider field, when the answer names one, must be the ECB. */
-function providerOk(o: Obj): boolean {
+/**
+ * The provider fields: `bad` when one names anything but the ECB (or is
+ * empty or not text), `ecb` when at least one names the ECB and none names
+ * anything else, `unnamed` when the answer names no provider at all.
+ */
+function providerOf(o: Obj): 'ecb' | 'unnamed' | 'bad' {
+  let named = false;
   for (const key of ['provider', 'providers', 'source', 'sources']) {
     const v = own(o, key);
     if (v === undefined) continue;
     const list = Array.isArray(v) ? v : [v];
-    if (list.length === 0) return false;
+    if (list.length === 0) return 'bad';
     for (const p of list) {
-      if (typeof p !== 'string' || p.trim().toUpperCase() !== FRANKFURTER_PROVIDER) return false;
+      if (typeof p !== 'string' || p.trim().toUpperCase() !== FRANKFURTER_PROVIDER) return 'bad';
     }
+    named = true;
   }
-  return true;
+  return named ? 'ecb' : 'unnamed';
+}
+
+export interface ParsedRate {
+  readonly rate: string;
+  readonly asOf: IsoDate;
+  /** The answer itself names the ECB as its provider (only then does Trav say "ECB"). */
+  readonly ecb: boolean;
 }
 
 function dateOk(date: unknown, ask: FrankfurterAsk): date is IsoDate {
@@ -181,23 +249,21 @@ function dateOk(date: unknown, ask: FrankfurterAsk): date is IsoDate {
 }
 
 /** One rate object `{date, base|from, quote|to, rate}` for exactly this pair. */
-function fromRateObject(o: Obj, ask: FrankfurterAsk): { rate: string; asOf: IsoDate } | undefined {
+function fromRateObject(o: Obj, ask: FrankfurterAsk): ParsedRate | undefined {
   if (code(baseOf(o)) !== ask.base || code(quoteOf(o)) !== ask.quote) return undefined;
-  if (!providerOk(o)) return undefined;
+  const provider = providerOf(o);
+  if (provider === 'bad') return undefined;
   const date = own(o, 'date');
   if (!dateOk(date, ask)) return undefined;
   const rate = rateString(own(o, 'rate'));
-  return rate === undefined ? undefined : { rate, asOf: date };
+  return rate === undefined ? undefined : { rate, asOf: date, ecb: provider === 'ecb' };
 }
 
 /**
  * The one rate a Frankfurter body gives for `ask`, or undefined. Pure; never
  * throws. Shapes: a rate object, a list of them, or the v1 `rates` map.
  */
-export function parseFrankfurterRate(
-  raw: unknown,
-  ask: FrankfurterAsk,
-): { readonly rate: string; readonly asOf: IsoDate } | undefined {
+export function parseFrankfurterRate(raw: unknown, ask: FrankfurterAsk): ParsedRate | undefined {
   try {
     if (Array.isArray(raw)) {
       const hits = raw
@@ -209,7 +275,8 @@ export function parseFrankfurterRate(
     if (!isObj(raw)) return undefined;
     if (own(raw, 'rate') !== undefined) return fromRateObject(raw, ask);
     // v1 shape: {amount: 1, base, date, rates: {QUOTE: n}}
-    if (code(baseOf(raw)) !== ask.base || !providerOk(raw)) return undefined;
+    const provider = providerOf(raw);
+    if (code(baseOf(raw)) !== ask.base || provider === 'bad') return undefined;
     const amount = own(raw, 'amount');
     if (amount !== undefined && amount !== 1) return undefined;
     const date = own(raw, 'date');
@@ -217,7 +284,7 @@ export function parseFrankfurterRate(
     const rates = own(raw, 'rates');
     if (!isObj(rates)) return undefined;
     const rate = rateString(own(rates, ask.quote));
-    return rate === undefined ? undefined : { rate, asOf: date };
+    return rate === undefined ? undefined : { rate, asOf: date, ecb: provider === 'ecb' };
   } catch {
     return undefined;
   }
@@ -257,8 +324,12 @@ export function createFrankfurterFxRates(options: FrankfurterOptions): FxRatesAd
     if (base === quote) {
       return {
         ok: true,
-        value: { base, quote, rate: '1', asOf: asked, source: ECB_REFERENCE_SOURCE },
+        value: { base, quote, rate: '1', asOf: asked, source: REFERENCE_SOURCE },
       };
+    }
+    // r2 #1: a currency outside the plausibility table is never converted (no request).
+    if (!isCovered(base, quote)) {
+      return failResult('not_found', `${base}/${quote} is not a covered pair`);
     }
     let body: string;
     try {
@@ -266,6 +337,7 @@ export function createFrankfurterFxRates(options: FrankfurterOptions): FxRatesAd
         method: 'GET',
         signal: AbortSignal.timeout(timeoutMs),
         headers: { accept: 'application/json' },
+        redirect: 'error',
       });
       if (!res.ok) {
         return failResult(
@@ -274,12 +346,18 @@ export function createFrankfurterFxRates(options: FrankfurterOptions): FxRatesAd
           res.status >= 500,
         );
       }
-      body = await res.text();
+      try {
+        body = await readCapped(res, FRANKFURTER_MAX_BODY_BYTES);
+      } catch (e) {
+        if (e instanceof NotARateBody) {
+          // too big, or not UTF-8: not a rate answer (not a blip either)
+          return failResult('provider_unavailable', 'the rates answer was not a rate');
+        }
+        throw e;
+      }
     } catch {
+      // network error, refused redirect, timeout: a blip (retryable)
       return failResult('provider_unavailable', 'the rates service did not answer', true);
-    }
-    if (typeof body !== 'string' || body.length > FRANKFURTER_MAX_BODY_BYTES) {
-      return failResult('provider_unavailable', 'the rates answer was not a rate');
     }
     let parsed: unknown;
     try {
@@ -296,9 +374,21 @@ export function createFrankfurterFxRates(options: FrankfurterOptions): FxRatesAd
     if (got === undefined) {
       return failResult('not_found', `no usable ${base}/${quote} rate for ${asked}`);
     }
+    // r2 #1: a well-formed rate must still be believable for the pair, and
+    // never the inverse of one (bands.ts). Anything else is no rate.
+    const plausible = checkPlausible(base, quote, got.rate);
+    if (plausible !== 'ok') {
+      return failResult('not_found', `${base}/${quote} rate for ${asked} is ${plausible}`);
+    }
     return {
       ok: true,
-      value: { base, quote, rate: got.rate, asOf: got.asOf, source: ECB_REFERENCE_SOURCE },
+      value: {
+        base,
+        quote,
+        rate: got.rate,
+        asOf: got.asOf,
+        source: got.ecb ? ECB_REFERENCE_SOURCE : REFERENCE_SOURCE,
+      },
     };
   }
 

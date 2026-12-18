@@ -17,7 +17,7 @@
  * Off a live line (the fake relay, `pnpm server:demo`) both stay as they
  * were, so the demo, the simulator and the tests are unchanged.
  *
- * T-261 (D-0xx (T-261)): `TRAV_FX=live` is real ECB reference rates
+ * T-261 (D-0xx (T-261)): `TRAV_FX=live` is real reference rates (the ECB asked for)
  * (Frankfurter, no key, read-only), cached per pair and date in the runtime
  * state table. Allowed on a live line and off one; unset stays `none` on a
  * live line and `fixture` off one. A rate that can't be had falls back to

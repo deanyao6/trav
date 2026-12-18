@@ -172,6 +172,7 @@ import {
   CORRECTION_NEW_FALLBACK_TEXT,
   correctionByLine,
   createCorrectionFlow,
+  isLiveConverted,
   latestCorrection,
   latestIsRevert,
   NOTHING_MORE_TO_UNDO_TEXT,
@@ -4231,6 +4232,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       ledger.isFamilyPot(r.trip) &&
       canRequest(r.identity) &&
       !chatExpenses.awaiting(r.group.groupId, me.memberId);
+    // T-261: on a friends trip, the same reader for an amount fix of an expense
+    // converted at a reference rate ("actually the museum was €37"), so the
+    // bank's number replaces the converted one instead of logging a second
+    // expense. `corrections.apply` only acts on converted expenses there.
+    const fxGate =
+      r.lane === 'group' &&
+      r.trip !== null &&
+      !ledger.isFamilyPot(r.trip) &&
+      canRequest(r.identity) &&
+      !chatExpenses.awaiting(r.group.groupId, me.memberId) &&
+      stores.group.expenses.listByTrip(r.trip.tripId).some(isLiveConverted);
     const correctionTurn = async (
       produce: (ctx: CorrectionContext) => CorrectionOutcome | undefined,
     ): Promise<TurnResult | undefined> => {
@@ -4286,7 +4298,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // a quote-reply to that question, a message that names Trav ("@trav yes",
     // "trav, the first one"), or the asker's very next message. A reply to
     // another Trav line or the reply window alone is not enough.
-    if (familyGate && corrections.awaiting(r.group.groupId, me.memberId, r.now)) {
+    if ((familyGate || fxGate) && corrections.awaiting(r.group.groupId, me.memberId, r.now)) {
       const named = mention.reason === 'at_mention' || mention.reason === 'leading_name';
       const answered = await correctionTurn((ctx) =>
         corrections.answer(ctx, rawText, {
@@ -4328,7 +4340,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       };
     }
 
-    if (familyGate) {
+    if (familyGate || fxGate) {
       // r5 #2: the exact same message from the same person within a minute,
       // after the first one logged, is a double-send: asked, not logged twice.
       const twice = await correctionTurn((ctx) => corrections.doubleSend(ctx, text));

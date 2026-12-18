@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Expense } from '@trav/core';
 import { ledger, money } from '@trav/core';
-import { ECB_REFERENCE_SOURCE } from '@trav/adapters';
+import { ECB_REFERENCE_SOURCE, REFERENCE_SOURCE } from '@trav/adapters';
 import { renderExpenseLogged } from './expenseConfirm.js';
-import { referenceRateLine } from './fxRateLine.js';
+import { referenceRateLine, tripAmountWords } from './fxRateLine.js';
 import { voiceViolations } from './lint.js';
 import { renderExpenseLoggedText } from '../tools/ledger.js';
 import { GROUP_ID, NOW, TRIP_ID, barcelonaMembers, barcelonaTrip, renderCtx } from './testkit.js';
@@ -33,13 +33,14 @@ function museum(source: string, over: Partial<Expense> = {}): Expense {
 }
 
 const RATE =
-  "converted at the ECB reference rate for fri mar 13 (1.0842 per €1). your bank's may differ";
+  "converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ, tell me the euro amount and i'll fix it";
 
 describe('T-261: the rate line', () => {
   it('only for a live ECB rate; the fixture table and a trip-currency expense render as before', () => {
     expect(referenceRateLine(museum(ECB_REFERENCE_SOURCE))).toBe(RATE);
-    expect(referenceRateLine(museum(ECB_REFERENCE_SOURCE), { familyPot: true })).toBe(
-      `${RATE}, tell me the euro amount and i'll fix it`,
+    // r2 #3: no ECB claim when the answer didn't name the ECB
+    expect(referenceRateLine(museum(REFERENCE_SOURCE))).toBe(
+      RATE.replace('the ECB reference rate', 'the reference rate'),
     );
     expect(referenceRateLine(museum('mock-fx'))).toBeUndefined();
     const { original: _o, ...plain } = museum(ECB_REFERENCE_SOURCE);
@@ -73,11 +74,7 @@ describe('T-261: the rate line', () => {
       renderCtx(),
     );
     expect(m.text).toBe(
-      [
-        'logged: $40 museum (≈€36.89) on Dean · €36.89 so far',
-        `${RATE}, tell me the euro amount and i'll fix it`,
-        '👎 to undo',
-      ].join('\n'),
+      ['logged: $40 museum (≈€36.89) on Dean · €36.89 so far', RATE, '👎 to undo'].join('\n'),
     );
     expect(voiceViolations(m, barcelonaMembers(), barcelonaTrip())).toEqual([]);
   });
@@ -108,10 +105,48 @@ describe('T-261: the rate line', () => {
     const pot = renderExpenseLoggedText(e, shares, members, [], { total: eur(3689) });
     expect(pot.split('\n')).toEqual([
       'logged: $40 museum (≈€36.89) on Dean · €36.89 so far',
-      `${RATE}, tell me the euro amount and i'll fix it`,
+      RATE,
       '👎 to undo',
     ]);
     const fixture = renderExpenseLoggedText(museum('mock-fx'), shares, members, ['mem_henry']);
     expect(fixture).not.toMatch(/ECB/);
+  });
+
+  it('r2 #7: the paid currency by word, or by code; the trip currency by word, or "the amount in <CODE>"', () => {
+    const czk = museum(ECB_REFERENCE_SOURCE, {
+      original: {
+        amount: money(90000, 'CZK'),
+        rate: '25.12',
+        rateDate: '2026-03-13',
+        source: ECB_REFERENCE_SOURCE,
+      },
+    });
+    expect(referenceRateLine(czk)).toContain('(€1 = 25.12 in koruna)');
+    const isk = museum(REFERENCE_SOURCE, {
+      original: {
+        amount: money(500000, 'ISK'),
+        rate: '150.2',
+        rateDate: '2026-03-13',
+        source: REFERENCE_SOURCE,
+      },
+    });
+    expect(referenceRateLine(isk)).toContain('(€1 = 150.2 in ISK)');
+    // a trip in Czech koruna, paid in euros
+    const tripCzk = museum(ECB_REFERENCE_SOURCE, {
+      amount: money(92680, 'CZK'),
+      paidBy: [{ memberId: 'mem_dean', amount: money(92680, 'CZK') }],
+      original: {
+        amount: eur(3689),
+        rate: '0.0398',
+        rateDate: '2026-03-13',
+        source: ECB_REFERENCE_SOURCE,
+      },
+    });
+    const line = referenceRateLine(tripCzk)!;
+    expect(line).toContain('in euros');
+    expect(line).toContain('tell me the amount in CZK and');
+    expect(line).not.toMatch(/the CZK amount|the JPY amount/);
+    expect(tripAmountWords('JPY')).toBe('the yen amount');
+    expect(tripAmountWords('THB')).toBe('the amount in THB');
   });
 });

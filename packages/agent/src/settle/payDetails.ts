@@ -81,6 +81,8 @@ export async function payDetailsFor(input: PayDetailsInput): Promise<PayDetail[]
     if (target !== transfer.amount.currency) {
       const q = await quote(target);
       send = q === undefined ? undefined : convertByRate(transfer.amount, target, q.rate);
+      // T-261 r2: an amount that converts to nothing is no amount (the link opens empty).
+      if (send !== undefined && send.amountMinor <= 0) send = undefined;
     }
     const link =
       choice.handle !== undefined && railNeedsHandle(choice.rail)

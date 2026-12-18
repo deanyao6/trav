@@ -650,7 +650,7 @@ export function liveSourcesCheck(env: RelayEnv): DoctorCheck {
     const from = custom ? 'TRAV_FX_URL' : 'api.frankfurter.dev';
     const fx =
       s.fx === 'live'
-        ? `fx live (ECB reference rates from ${from}; asked in the trip currency when a rate is missing)`
+        ? `fx live (reference rates, ECB asked, from ${from}; asked in the trip currency when a rate is missing)`
         : `fx ${s.fx} (other currencies are asked in the trip currency)`;
     return pass('live sources', `${fx} · card, email and album imports ${s.imports}`);
   } catch (e) {

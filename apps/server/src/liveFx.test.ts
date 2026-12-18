@@ -19,7 +19,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MockRelay } from '@trav/adapters';
-import { ECB_REFERENCE_SOURCE, FX_URL_INVALID, createMockRelay } from '@trav/adapters';
+import {
+  ECB_REFERENCE_SOURCE,
+  FX_URL_INVALID,
+  REFERENCE_SOURCE,
+  createMockRelay,
+} from '@trav/adapters';
 import type { FakeBlueBubblesServer, RecordedFrankfurter } from '@trav/adapters/testing';
 import { createRecordedFrankfurter, startFakeBlueBubblesServer } from '@trav/adapters/testing';
 import { BARCELONA_NOW } from '@trav/agent';
@@ -197,7 +202,7 @@ async function say(b: Booted, from: string, text: string): Promise<string[]> {
 const expenses = (b: Booted) => b.server.stores.group.expenses.listByTrip(TRIP_ID);
 const LIVE = { TRAV_FX: 'live' };
 const RATE_LINE =
-  "converted at the ECB reference rate for fri mar 13 (1.0842 per €1). your bank's may differ";
+  "converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ, tell me the euro amount and i'll fix it";
 
 describe('T-261: TRAV_FX=live on a live line', () => {
   it('health, server and runtime say fx live', async () => {
@@ -213,7 +218,7 @@ describe('T-261: TRAV_FX=live on a live line', () => {
     const b = await boot(true, LIVE);
     const out = await say(b, DEAN, '@trav $40 for the museum');
     expect(out).toEqual([
-      `logged: $40 museum (≈€36.89) on Dean · €36.89 so far\n${RATE_LINE}, tell me the euro amount and i'll fix it\nreply "undo"`,
+      `logged: $40 museum (≈€36.89) on Dean · €36.89 so far\n${RATE_LINE}\nreply "undo"`,
     ]);
     expect(out[0]).not.toMatch(/your bank charged|bank rate is|card rate is/i);
     const [e] = expenses(b);
@@ -313,6 +318,115 @@ describe('T-261: TRAV_FX=live on a live line', () => {
   }, 30_000);
 });
 
+const SAT_USD = '/v2/rate/eur/usd?date=2026-03-14&providers=ECB';
+const usdAnswer = (rate: string | number) => [
+  {
+    path: SAT_USD,
+    status: 200,
+    body: JSON.stringify({ date: '2026-03-13', base: 'EUR', quote: 'USD', rate, provider: 'ECB' }),
+  },
+];
+const ASK_40 = "what was the museum in euros? the tab's in EUR and i can't convert $40 yet";
+
+describe('T-261 r2 #1: a well-formed but wrong rate is never booked', () => {
+  it.each([
+    ['0.0001', '0.0001'],
+    ['10000', 10000],
+    ['0.000000000001', '0.000000000001'],
+    ['999999999999', 999999999999],
+    ['the inverse pair (0.92234 for EUR→USD)', 0.92234],
+  ])(
+    'rate %s: the T-235 ask on a friends trip, nothing on the tab',
+    async (_label, rate) => {
+      const b = await boot(true, LIVE, 'friends', usdAnswer(rate));
+      const out = await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
+      expect(out).toEqual([ASK_40]);
+      expect(expenses(b)).toEqual([]);
+      expect(b.rec.requests()).toEqual([`https://api.frankfurter.dev${SAT_USD}`]);
+    },
+    30_000,
+  );
+
+  it('an answer that names no provider: converted, but the line makes no ECB claim', async () => {
+    const body = JSON.stringify({ date: '2026-03-13', base: 'EUR', quote: 'USD', rate: 1.0842 });
+    const b = await boot(true, LIVE, 'family', [{ path: SAT_USD, status: 200, body }]);
+    const out = (await say(b, DEAN, '@trav $40 for the museum')).join('\n');
+    expect(out).toContain(
+      'converted at the reference rate for fri mar 13 (€1 = 1.0842 in dollars)',
+    );
+    expect(out).not.toContain('ECB');
+    expect(expenses(b)[0]!.original?.source).toBe(REFERENCE_SOURCE);
+  }, 30_000);
+});
+
+describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => {
+  const shareSum = (b: Booted): number =>
+    b.server.stores.group.expenses
+      .listByTrip(TRIP_ID)
+      .filter((e) => e.status === 'logged')
+      .reduce((n, e) => n + e.amount.amountMinor, 0);
+
+  it('"actually the museum was €37" replaces the converted amount; one expense; undo restores it', async () => {
+    const b = await boot(true, LIVE, 'friends');
+    await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
+    const fixed = await say(b, DEAN, '@trav actually the museum was €37');
+    expect(fixed).toEqual(['fixed: museum €36.89 → €37']);
+    const live = expenses(b).filter((e) => e.status === 'logged');
+    expect(live).toHaveLength(1);
+    expect(live[0]!.amount).toEqual({ amountMinor: 3700, currency: 'EUR' });
+    expect(live[0]!.original).toBeUndefined();
+    expect(live[0]!.split).toEqual(expenses(b)[0]!.split);
+    // the ledger: two shares that sum to the new total
+    const shares = b.server.stores.group.expenses
+      .listEntries(TRIP_ID)
+      .filter((l) => l.expenseId === live[0]!.expenseId && l.kind === 'owes');
+    expect(shares).toHaveLength(2);
+    expect(shares.reduce((n, l) => n + l.amount.amountMinor, 0)).toBe(3700);
+    const undone = await say(b, DEAN, '@trav undo');
+    expect(undone).toEqual(['put back: museum €36.89']);
+    const back = expenses(b).filter((e) => e.status === 'logged');
+    expect(back).toHaveLength(1);
+    expect(back[0]!.amount.amountMinor).toBe(3689);
+    expect(back[0]!.original?.rate).toBe('1.0842');
+    expect(shareSum(b)).toBe(3689);
+    const owes = b.server.stores.group.expenses
+      .listEntries(TRIP_ID)
+      .filter((l) => l.expenseId === back[0]!.expenseId && l.kind === 'owes');
+    expect(owes.reduce((n, l) => n + l.amount.amountMinor, 0)).toBe(3689);
+  }, 30_000);
+
+  it('"the museum was 37 euros, my bank charged that" is a correction too', async () => {
+    const b = await boot(true, LIVE, 'friends');
+    await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
+    const fixed = await say(b, DEAN, '@trav the museum was 37 euros, my bank charged that');
+    expect(fixed).toEqual(['fixed: museum €36.89 → €37']);
+    expect(expenses(b).filter((e) => e.status === 'logged')).toHaveLength(1);
+  }, 30_000);
+
+  it('two converted museums: asked which, never logged as a new one', async () => {
+    const b = await boot(true, LIVE, 'friends');
+    await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
+    b.clock.advanceMs(60 * 60 * 1000);
+    await say(b, DAD, '@trav I paid $20 for the museum, split with everyone');
+    const asked = await say(b, DEAN, '@trav actually the museum was €37');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatch(
+      /^which museum\? museum €18\.45 on Dad, 9:40pm · museum €36\.89 on Dean, 8:40pm$/,
+    );
+    expect(expenses(b).filter((e) => e.status === 'logged')).toHaveLength(2);
+    const picked = await say(b, DEAN, '@trav mine');
+    expect(picked).toEqual(["fixed: museum (Dean's, 8:40pm) €36.89 → €37"]);
+    expect(expenses(b).filter((e) => e.status === 'logged')).toHaveLength(2);
+  }, 30_000);
+
+  it('an ordinary euro expense on a friends trip keeps its existing flow (no correction reader)', async () => {
+    const b = await boot(true, LIVE, 'friends');
+    await say(b, DEAN, '@trav I paid €40 for dinner, split with everyone');
+    const out = await say(b, DEAN, '@trav actually dinner was €46');
+    expect(out.join('\n')).not.toMatch(/^fixed:/);
+  }, 30_000);
+});
+
 describe('T-261: nothing changes with TRAV_FX none or fixture', () => {
   it('off a live line, fixture: the converted line has no rate line and no request is made', async () => {
     const b = await boot(false, {});
@@ -378,7 +492,7 @@ describe('T-261: startup rules and the doctor', () => {
     expect(liveSourcesCheck({ TRAV_FX: 'live' })).toEqual({
       name: 'live sources',
       status: 'pass',
-      note: 'fx live (ECB reference rates from api.frankfurter.dev; asked in the trip currency when a rate is missing) · card, email and album imports none',
+      note: 'fx live (reference rates, ECB asked, from api.frankfurter.dev; asked in the trip currency when a rate is missing) · card, email and album imports none',
     });
     const custom = liveSourcesCheck({ TRAV_FX: 'live', TRAV_FX_URL: 'https://fx.example/v2' });
     expect(custom.status).toBe('pass');
@@ -394,4 +508,14 @@ describe('T-261: startup rules and the doctor', () => {
       note: FX_ENV_INVALID,
     });
   });
+});
+
+describe('T-261 r2 #2: fixture conversions keep the friends flows', () => {
+  it('off a live line with the fixture table, a friends trip has no correction reader for a converted expense', async () => {
+    const b = await boot(false, {}, 'friends');
+    await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
+    expect(expenses(b)[0]!.original?.source).not.toBe(ECB_REFERENCE_SOURCE);
+    const out = await say(b, DEAN, '@trav actually the museum was €37');
+    expect(out.join('\n')).not.toMatch(/^fixed:/);
+  }, 30_000);
 });
