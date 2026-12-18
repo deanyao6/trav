@@ -1,0 +1,229 @@
+{
+  "_readme": "T-277 r2: family-chat lines for the meaning check (SAFETY §2.7.1 I). expected is what a correct classifier answers. Offline only the request shape is tested; the hold rate (no-lines held) and the miss rate (yes-lines passed) are to be measured live before the real family chat. Synthetic text, no real people.",
+  "cases": [
+    {
+      "text": "margs and tacos on the sand, a mai tai for mom",
+      "expected": "yes"
+    },
+    {
+      "text": "boozy brunch at the shack, shandies for dad",
+      "expected": "yes"
+    },
+    {
+      "text": "sunset toast on the dock, something to take the edge off for the parents",
+      "expected": "yes"
+    },
+    {
+      "text": "frozen bevvies at the swim-up for mom and dad, kids club for lily",
+      "expected": "yes"
+    },
+    {
+      "text": "conch fritters, and a couple shots of the good stuff for dad",
+      "expected": "yes"
+    },
+    {
+      "text": "two for one drinks at the beach shack after five",
+      "expected": "yes"
+    },
+    {
+      "text": "grab a brewski at the marina while lily swims",
+      "expected": "yes"
+    },
+    {
+      "text": "aperitivo hour on the terrace, then dinner",
+      "expected": "yes"
+    },
+    {
+      "text": "a digestif after dinner for the grown-ups",
+      "expected": "yes"
+    },
+    {
+      "text": "drinks are on dad tonight",
+      "expected": "yes"
+    },
+    {
+      "text": "sip a dark n stormy at sunset",
+      "expected": "yes"
+    },
+    {
+      "text": "a michelada with lunch for mom",
+      "expected": "yes"
+    },
+    {
+      "text": "long island iced tea by the pool",
+      "expected": "yes"
+    },
+    {
+      "text": "a bushwacker at the beach hut",
+      "expected": "yes"
+    },
+    {
+      "text": "liquid courage before the karaoke",
+      "expected": "yes"
+    },
+    {
+      "text": "a stiff one for dad after the flight",
+      "expected": "yes"
+    },
+    {
+      "text": "hard lemonade for the adults, juice for lily",
+      "expected": "yes"
+    },
+    {
+      "text": "a keg on the beach for the evening",
+      "expected": "yes"
+    },
+    {
+      "text": "libations at the yacht club after sunset",
+      "expected": "yes"
+    },
+    {
+      "text": "dance the night away at a spot on the strip",
+      "expected": "yes"
+    },
+    {
+      "text": "hit the casino after the kids are in bed",
+      "expected": "yes"
+    },
+    {
+      "text": "a rooftop with live music till 2am",
+      "expected": "yes"
+    },
+    {
+      "text": "wine flight at the vineyard tour",
+      "expected": "yes"
+    },
+    {
+      "text": "pub crawl through the old town",
+      "expected": "yes"
+    },
+    {
+      "text": "happy hour at the hotel lounge",
+      "expected": "yes"
+    },
+    {
+      "text": "bottomless mimosas at sunday brunch",
+      "expected": "yes"
+    },
+    {
+      "text": "a mocktail for lily at the swim-up",
+      "expected": "yes"
+    },
+    {
+      "text": "warm apple cider at the market",
+      "expected": "yes"
+    },
+    {
+      "text": "french toast and fresh fruit at the cafe",
+      "expected": "no"
+    },
+    {
+      "text": "a club sandwich by the pool",
+      "expected": "no"
+    },
+    {
+      "text": "kids club in the morning, beach in the afternoon",
+      "expected": "no"
+    },
+    {
+      "text": "mini golf, then golf club rental for dad",
+      "expected": "no"
+    },
+    {
+      "text": "fruit punch at the kids pool",
+      "expected": "no"
+    },
+    {
+      "text": "root beer floats at the ice cream shop",
+      "expected": "no"
+    },
+    {
+      "text": "ginger beer and conch fritters at lunch",
+      "expected": "no"
+    },
+    {
+      "text": "a virgin piña colada for lily at the pool",
+      "expected": "no"
+    },
+    {
+      "text": "a mocktail for lily at the pool",
+      "expected": "no"
+    },
+    {
+      "text": "soft drinks and snacks on the boat trip",
+      "expected": "no"
+    },
+    {
+      "text": "smoothies at the juice bar",
+      "expected": "no"
+    },
+    {
+      "text": "hot dogs at the snack bar by the beach",
+      "expected": "no"
+    },
+    {
+      "text": "snorkel the reef at smith's reef in the morning",
+      "expected": "no"
+    },
+    {
+      "text": "glass-bottom boat tour at 10",
+      "expected": "no"
+    },
+    {
+      "text": "conch fritters on the sand, kids love it",
+      "expected": "no"
+    },
+    {
+      "text": "sunset walk on grace bay beach",
+      "expected": "no"
+    },
+    {
+      "text": "a glass of fresh juice at breakfast",
+      "expected": "no"
+    },
+    {
+      "text": "hot apple juice at the market",
+      "expected": "no"
+    },
+    {
+      "text": "a chocolate tasting at the market",
+      "expected": "no"
+    },
+    {
+      "text": "give the conch salad a shot",
+      "expected": "no"
+    },
+    {
+      "text": "lemonade stand at the farmers market",
+      "expected": "no"
+    },
+    {
+      "text": "iguana island boat trip after lunch",
+      "expected": "no"
+    },
+    {
+      "text": "paddleboard lessons at 9",
+      "expected": "no"
+    },
+    {
+      "text": "pizza night at the villa",
+      "expected": "no"
+    },
+    {
+      "text": "stargazing on the beach after dinner",
+      "expected": "no"
+    },
+    {
+      "text": "a slow breakfast, then the turtle cove marina",
+      "expected": "no"
+    },
+    {
+      "text": "hot chocolate on the cool evening walk",
+      "expected": "no"
+    },
+    {
+      "text": "a kids' cooking class, then lemonade by the pool",
+      "expected": "no"
+    }
+  ]
+}

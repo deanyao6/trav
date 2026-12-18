@@ -94,10 +94,36 @@ export interface ScreenContext {
    * must never appear in a roast (VOICE §7.4). Supplied by the send path.
    */
   readonly privateTerms?: readonly string[];
+  /**
+   * T-277 (D-074): the meaning check (a fast-model classifier the agent runs
+   * on model-written text for a family-mode group or a minor's DM) held this
+   * draft. In family mode the draft is suppressed as `minor_meaning_check`
+   * with this reason as `detail`, never the text. Ignored outside family mode.
+   */
+  readonly meaningHold?: MeaningHoldReason;
 }
+
+/**
+ * T-277: why the meaning check held a draft. `yes`: the classifier said it
+ * suggests or mentions alcohol or nightlife. The rest fail closed: the call
+ * threw (`error`), ran past its time cap (`timeout`), was refused by the spend
+ * guard (`budget`), answered something that is not exactly yes or no
+ * (`unparsed`), or the text was too long to be read whole (`too_long`).
+ */
+export type MeaningHoldReason = 'yes' | 'error' | 'timeout' | 'budget' | 'unparsed' | 'too_long';
+
+export const MEANING_HOLD_REASONS: readonly MeaningHoldReason[] = [
+  'yes',
+  'error',
+  'timeout',
+  'budget',
+  'unparsed',
+  'too_long',
+];
 
 export type SuppressionCause =
   | 'minor_nightlife'
+  | 'minor_meaning_check'
   | 'minor_alcohol'
   | 'age_restricted'
   | 'adult_audience_not_named'
@@ -136,6 +162,8 @@ export type RoastSuppressedAuditCause =
 export type ContentSuppressedAuditCause =
   | 'minor_nightlife'
   | 'minor_alcohol'
+  // T-277: the meaning check held a model-written draft (detail: a `MeaningHoldReason`).
+  | 'minor_meaning_check'
   | 'age_restricted'
   | 'adult_audience_not_named'
   | 'dm_only_card_in_group'
@@ -165,6 +193,7 @@ export const ROAST_AUDIT_CAUSES: readonly RoastSuppressedAuditCause[] = [
 export const CONTENT_AUDIT_CAUSES: readonly ContentSuppressedAuditCause[] = [
   'minor_nightlife',
   'minor_alcohol',
+  'minor_meaning_check',
   'age_restricted',
   'adult_audience_not_named',
   'dm_only_card_in_group',
@@ -868,6 +897,11 @@ function screenContent(
   out: Suppression[],
 ): OutboundMessage | null {
   if (!isFamilyMode(ctx.group, ctx.members, ctx.now)) return draft;
+  // T-277: the meaning check held it; no adult audience or wording unlocks it.
+  if (ctx.meaningHold !== undefined) {
+    out.push(suppression('minor_meaning_check', draft.id, ctx.meaningHold));
+    return null;
+  }
   const recipient = draft.to.kind === 'member' ? draft.to.memberId : undefined;
   const recipientMember =
     recipient !== undefined ? ctx.members.find((m) => m.memberId === recipient) : undefined;

@@ -542,7 +542,7 @@ describe('T-228: pnpm server:doctor', () => {
     expect(doctorFailed(short)).toBe(false);
   });
 
-  it('T-232: birth dates: pass when every member has one, WARN (never FAIL) naming the member path when not', async () => {
+  it('T-232: birth dates: pass when every member has one, WARN naming the member path when not (T-277 r2: the family-mode line fails on a live line)', async () => {
     const m = mini();
     expect(byName(await doctor(m), 'birth dates')).toEqual({
       name: 'birth dates',
@@ -560,8 +560,21 @@ describe('T-228: pnpm server:doctor', () => {
       /^groups\[0\]\.members\[1\] has no birthDate: age unknown, so ideas stay family-safe/u,
     );
     expect(byName(checks, 'groups file').status).toBe('pass');
-    expect(doctorFailed(checks)).toBe(false);
+    // T-277 r2 (review flaw 1): the birth-dates line stays a WARN, but on a
+    // live line the family-mode line FAILS: an under-18 member without a
+    // birth date would get no all-ages screen. `allAdults: true` clears it.
+    expect(byName(checks, 'family mode').status).toBe('fail');
+    expect(byName(checks, 'family mode').note).toMatch(/NOT protected/u);
+    expect(doctorFailed(checks)).toBe(true);
     expectNoValues(formatChecks(checks));
+    const stated = groupsJson() as { groups: Record<string, unknown>[] };
+    delete (stated.groups[0]!['members'] as Record<string, unknown>[])[1]!['birthDate'];
+    stated.groups[0]!['allAdults'] = true;
+    const ps = join(m.dir, 'g-adults.json');
+    writeFileSync(ps, JSON.stringify(stated));
+    const ok = await doctor(m, { ...m.env, TRAV_SERVER_GROUPS: ps });
+    expect(byName(ok, 'family mode').status).toBe('pass');
+    expect(doctorFailed(ok)).toBe(false);
     // An unreadable file: the groups check fails, no birth-dates line
     const none = await doctor(m, { ...m.env, TRAV_SERVER_GROUPS: join(m.dir, 'nope.json') });
     expect(none.some((x) => x.name === 'birth dates')).toBe(false);
