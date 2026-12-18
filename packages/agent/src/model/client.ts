@@ -34,6 +34,8 @@ export {
   DEFAULT_LIVE_BUDGET_USD,
   DEFAULT_MODEL_PRICING,
   estimateCostUsd,
+  parseSpendAlertClaims,
+  SPEND_ALERTS_FILE,
   WEB_SEARCH_USD_PER_SEARCH,
 } from './spend.js';
 export {
@@ -413,8 +415,14 @@ export interface SpendGuard {
  */
 export interface FileSpendGuard extends SpendGuard {
   readonly budgetUsd: number;
-  /** A claim for `level` stands (same budget, spend file not reset). Unreadable claims count as claimed. */
-  alertClaimed(level: SpendAlertLevel): boolean;
+  /**
+   * The levels whose claim stands (same budget, spend file not reset), or
+   * 'unreadable' (a damaged sidecar: counts as claimed, never repeats a DM).
+   * Drops claims that no longer stand on every call, whatever the level now,
+   * so a reset spend file re-arms before it reaches 80% again (r3 #3). Never
+   * read by `record` or `canSpend`.
+   */
+  alertClaims(): readonly SpendAlertLevel[] | 'unreadable';
   /** True only for the call that claimed `level`. */
   claimAlert(level: SpendAlertLevel): boolean;
 }

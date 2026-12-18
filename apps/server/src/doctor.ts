@@ -50,7 +50,9 @@ import {
 import type { BookingsMode, WebSearchConfig } from '@trav/agent';
 import {
   DEFAULT_MODELS,
+  parseSpendAlertClaims,
   parseWebSearchSwitch,
+  SPEND_ALERTS_FILE,
   readModelEnv,
   readWebSearchConfig,
 } from '@trav/agent';
@@ -815,6 +817,34 @@ function spendCheck(env: RelayEnv): DoctorCheck {
     : pass('spend', line);
 }
 
+/**
+ * T-244 r3: `.trav/spend-alerts.json` (the budget DM claims). Absent: no
+ * line. Present and unreadable: a WARN, since Trav then sends no budget DM
+ * (it never risks a repeat). Names the file, never its contents.
+ */
+export function spendAlertsCheck(env: RelayEnv): DoctorCheck | undefined {
+  let stateDir: string;
+  try {
+    stateDir = readModelEnv(env).stateDir;
+  } catch {
+    return undefined; // the spend check says why
+  }
+  const file = join(stateDir, SPEND_ALERTS_FILE);
+  if (!existsSync(file)) return undefined;
+  let claims: ReturnType<typeof parseSpendAlertClaims>;
+  try {
+    claims = parseSpendAlertClaims(readFileSync(file, 'utf8'));
+  } catch {
+    claims = 'unreadable';
+  }
+  return claims === 'unreadable'
+    ? warn(
+        'spend alerts',
+        `.trav/${SPEND_ALERTS_FILE} can't be read, so no budget DM goes out at 80% or 100%: stop Trav, delete the file, start Trav`,
+      )
+    : undefined;
+}
+
 /** `free`, `trav` (a Trav server answers /healthz there) or `busy`. */
 export async function probePort(port: number): Promise<'free' | 'trav' | 'busy'> {
   const free = await new Promise<boolean>((resolve) => {
@@ -974,6 +1004,8 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   checks.push(...modelChecks(env));
   checks.push(webSearchCheck(env));
   checks.push(spendCheck(env));
+  const alerts = spendAlertsCheck(env); // T-244 r3
+  if (alerts !== undefined) checks.push(alerts);
   checks.push(liveSourcesCheck(env));
   checks.push(holidaysCheck(env)); // T-262
   if (config !== undefined) checks.push(await portCheck(config));

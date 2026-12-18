@@ -8538,6 +8538,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   // DM when the estimate has crossed 80% or 100% and it was not sent for this spend file yet.
   // Machine-wide: never chosen by which chat's turn crossed the line.
   let spendNoLaneTold: SpendAlertLevel | undefined;
+  let spendUnreadableTold = false; // r3 #2: once per process
   const withSpendAlert =
     <A extends unknown[]>(op: (...a: A) => Promise<TurnResult>) =>
     async (...a: A): Promise<TurnResult> => {
@@ -8560,6 +8561,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       hasLane: (m) => deps.dmHold?.(m.memberId) !== true && !isOnboardingPending(m),
     });
     if (due === undefined) return turn;
+    if (due.kind === 'unreadable') {
+      if (!spendUnreadableTold)
+        deps.onSpendAlert?.({ type: 'spend.alerts_unreadable', level: due.level, count: 0 });
+      spendUnreadableTold = true;
+      return turn;
+    }
     if (due.kind === 'no_lane') {
       if (spendNoLaneTold !== due.level)
         deps.onSpendAlert?.({ type: 'spend.alert_no_lane', level: due.level, count: 0 });

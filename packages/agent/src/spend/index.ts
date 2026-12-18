@@ -57,8 +57,8 @@ export interface SpendReader {
   readonly budgetUsd: number;
   /** Throws (`spend_unavailable`) when the file is damaged or locked. */
   current(): SpendRecord;
-  /** A claim for `level` stands for this spend file and budget. */
-  alertClaimed(level: SpendAlertLevel): boolean;
+  /** Standing claims (pruning stale ones), or 'unreadable' (counts as claimed). */
+  alertClaims(): readonly SpendAlertLevel[] | 'unreadable';
   /** True only for the call that claimed `level`. */
   claimAlert(level: SpendAlertLevel): boolean;
 }
@@ -75,9 +75,10 @@ export interface SpendPeople {
 
 /** For the runtime log: the level and a count only, never an amount or an address. */
 export interface SpendAlertEvent {
-  readonly type: 'spend.alert_sent' | 'spend.alert_no_lane' | 'spend.alert_not_sent';
+  readonly type:
+    'spend.alert_sent' | 'spend.alert_no_lane' | 'spend.alert_not_sent' | 'spend.alerts_unreadable';
   readonly level: SpendAlertLevel;
-  /** DMs that went out (`alert_sent`) or recipients tried (`alert_not_sent`). */
+  /** DMs that went out (`alert_sent`) or recipients tried (`alert_not_sent`); 0 otherwise. */
   readonly count: number;
 }
 
@@ -226,11 +227,13 @@ export type DueSpendAlert =
       readonly level: SpendAlertLevel;
       readonly text: string;
     }
-  | { readonly kind: 'no_lane'; readonly level: SpendAlertLevel };
+  | { readonly kind: 'no_lane'; readonly level: SpendAlertLevel }
+  /** `spend-alerts.json` can't be read: nothing is sent (never a repeat), the caller warns once. */
+  | { readonly kind: 'unreadable'; readonly level: SpendAlertLevel };
 
 /**
  * After a turn: the budget DM that is due now, claimed machine-wide, or
- * undefined. `hasLane(m)` is false when `m` can't be DMed (opted out, still
+ * undefined. A damaged claims file sends nothing (`unreadable`). `hasLane(m)` is false when `m` can't be DMed (opted out, still
  * in setup): with nobody left to tell, nothing is claimed and the caller
  * logs a warning.
  */
@@ -241,8 +244,13 @@ export function dueSpendAlert(input: {
 }): DueSpendAlert | undefined {
   try {
     const record = input.reader.current();
+    // r3 #3: read (and prune) the claims on every turn, under 80% too, so a reset
+    // spend file re-arms before it crosses the line again.
+    const claims = input.reader.alertClaims();
     const level = spendAlertLevel(record.estimatedUsd, input.reader.budgetUsd);
-    if (level === undefined || input.reader.alertClaimed(level)) return undefined;
+    if (level === undefined) return undefined;
+    if (claims === 'unreadable') return { kind: 'unreadable', level };
+    if (claims.includes(level)) return undefined;
     const to = input.recipients.filter((m) => input.hasLane(m));
     if (to.length === 0) return { kind: 'no_lane', level };
     if (!input.reader.claimAlert(level)) return undefined;

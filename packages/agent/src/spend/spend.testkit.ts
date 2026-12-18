@@ -31,6 +31,8 @@ export interface FakeReader extends SpendReader {
   rec: SpendRecord;
   readonly claims: SpendAlertLevel[];
   fail: boolean;
+  /** A damaged `spend-alerts.json`. */
+  unreadable: boolean;
 }
 
 export function fakeReader(rec: SpendRecord = record(), budgetUsd = 45): FakeReader {
@@ -38,16 +40,18 @@ export function fakeReader(rec: SpendRecord = record(), budgetUsd = 45): FakeRea
     rec,
     claims: [],
     fail: false,
+    unreadable: false,
     budgetUsd,
     current() {
       if (reader.fail) throw new Error('spend file locked');
       return reader.rec;
     },
-    alertClaimed(level) {
-      return reader.claims.includes(level);
+    alertClaims() {
+      if (reader.unreadable) return 'unreadable';
+      return [...reader.claims];
     },
     claimAlert(level) {
-      if (reader.claims.includes(level)) return false;
+      if (reader.unreadable || reader.claims.includes(level)) return false;
       reader.claims.push(level);
       return true;
     },

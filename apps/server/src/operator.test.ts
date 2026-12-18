@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { IsoDateTime } from '@trav/core';
-import { operatorCheck } from './doctor.js';
+import { operatorCheck, spendAlertsCheck } from './doctor.js';
 import { parseGroupsFile, spendPeopleOf } from './provision.js';
 
 const NOW: IsoDateTime = '2026-12-14T10:00:00Z';
@@ -185,5 +185,27 @@ describe('T-244 r2: the doctor names who gets the numbers', () => {
       expect(flagged, name).toHaveLength(1);
       expect(flagged[0]!.role, name).toBe('lead');
     }
+  });
+});
+
+describe('T-244 r3: the doctor and a damaged spend-alerts.json', () => {
+  it('WARN when it exists and cannot be parsed; nothing when absent or fine', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trav-t244-alerts-'));
+    dirs.push(dir);
+    const env = { TRAV_OFFLINE: '1', TRAV_STATE_DIR: dir };
+    expect(spendAlertsCheck(env)).toBeUndefined();
+    writeFileSync(
+      join(dir, 'spend-alerts.json'),
+      JSON.stringify({
+        claims: [{ level: 80, budgetUsd: 45, totalUsd: 36.1, at: '2026-12-14T10:00:00.000Z' }],
+      }),
+    );
+    expect(spendAlertsCheck(env)).toBeUndefined();
+    writeFileSync(join(dir, 'spend-alerts.json'), '{oops');
+    expect(spendAlertsCheck(env)).toEqual({
+      name: 'spend alerts',
+      status: 'warn',
+      note: ".trav/spend-alerts.json can't be read, so no budget DM goes out at 80% or 100%: stop Trav, delete the file, start Trav",
+    });
   });
 });

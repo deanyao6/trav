@@ -4,20 +4,22 @@
  * ("how much did we spend on food?", "spend so far", "how much budget is
  * left") or the trip budget ("budget left?") never matches.
  *
- * `plain`: unmistakably about running Trav ("spend", "spend check", "your
- * api budget", "what do you cost to run", "how much do you cost"). Taken in
- * the group and in anyone's DM.
+ * `plain`: unmistakably about running Trav: the bare word "spend" (no
+ * question mark, nothing else), or a form that names Trav or the model ("your
+ * api budget", "model spend so far", "what do you cost to run", "how much do
+ * you cost"). Taken in the group and in anyone's DM.
  *
- * `operator_only`: "how much did you spend", "what have you spent this
- * trip", "your spend", "your budget". From a member these usually mean what
- * Trav bought for the group, so they are taken only in an operator's DM and
- * keep their old turn everywhere else (r2 #2).
+ * `operator_only`: "spend?", "spend check", "spend report", "spend update",
+ * "how much did you spend", "what have you spent this trip", "your spend",
+ * "your budget". In a trip chat these usually mean the group's own spending
+ * or what Trav bought for it, so they are taken only in an operator's DM and
+ * keep their old turn everywhere else (r2 #2, r3 #1).
  */
 export type SpendAskKind = 'plain' | 'operator_only';
 
 const PLAIN: readonly RegExp[] = [
-  // "spend", "spend?", "@trav spend", "trav spend", "spend check", "spend report"
-  /^spend(?: (?:check|report|update|stats|numbers))?$/,
+  // "spend", "@trav spend", "trav spend" (no question mark: see `parseSpendAsk`)
+  /^spend$/,
   // "your api budget", "trav's model spend", "the api bill so far"
   /^(?:what(?:'s| is|s) )?(?:your|trav'?s|the) (?:api|model|ai|anthropic|claude) (?:spend|spending|costs?|bill|budget|usage)(?: (?:so far|today|left|used))?$/,
   /^(?:api|model) (?:spend|costs?|bill|budget|usage)(?: (?:so far|today|left|used))?$/,
@@ -26,6 +28,8 @@ const PLAIN: readonly RegExp[] = [
 ];
 
 const OPERATOR_ONLY: readonly RegExp[] = [
+  // "spend?", "spend check", "spend report?", "spend update pls": ledger asks in a trip chat
+  /^spend(?: (?:check|report|update|stats|numbers))?$/,
   // "how much have you spent", "how much did you spend this trip", "what have you cost us"
   /^(?:how much|what) (?:have|did|has) (?:you|trav) (?:spent|spend|cost|used)(?: (?:us|me))?(?: (?:so far|today|this trip|on this trip|in total|total|on the model|on the api))?$/,
   // "how much are you costing us"
@@ -56,6 +60,8 @@ function normalize(text: string): string {
 export function parseSpendAsk(text: string): SpendAskKind | undefined {
   const t = normalize(text);
   if (t.length === 0 || t.length > 60) return undefined;
+  // r3 #1: "spend?" asks about spending, so only the bare word is `plain`.
+  if (t === 'spend' && /[?？]/.test(text)) return 'operator_only';
   if (PLAIN.some((re) => re.test(t))) return 'plain';
   if (OPERATOR_ONLY.some((re) => re.test(t))) return 'operator_only';
   return undefined;

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -173,6 +173,13 @@ describe('T-244: hourly spend and the lead budget DM claims', () => {
     createFileSpendGuard({ filePath, budgetUsd, pricing: DEFAULT_MODEL_PRICING, clock: at(iso) });
   // $3 on sonnet: 1M input tokens
   const THREE = { inputTokens: 1_000_000, outputTokens: 0 };
+  /** A standing claim for `level`; a damaged sidecar counts as claimed. */
+  const claimed = (g: { alertClaims(): readonly number[] | 'unreadable' }, level: number) => {
+    const c = g.alertClaims();
+    return c === 'unreadable' || c.includes(level);
+  };
+  // $0.30 on sonnet: 100k input tokens
+  const POINT3 = { inputTokens: 100_000, outputTokens: 0 };
 
   it('records each call in its UTC hour; a fresh file covers everything', () => {
     const file = tmpFile();
@@ -258,9 +265,9 @@ describe('T-244: hourly spend and the lead budget DM claims', () => {
     const a = guardOn(file, '2026-03-14T21:40:00+01:00');
     a.record('claude-sonnet-5-5', THREE);
     expect(a.budgetUsd).toBe(45);
-    expect(a.alertClaimed(80)).toBe(false);
+    expect(claimed(a, 80)).toBe(false);
     expect(a.claimAlert(80)).toBe(true);
-    expect(a.alertClaimed(80)).toBe(true);
+    expect(claimed(a, 80)).toBe(true);
     expect(a.claimAlert(80)).toBe(false);
     const b = guardOn(file, '2026-03-14T22:40:00+01:00');
     expect(b.claimAlert(80)).toBe(false);
@@ -301,7 +308,7 @@ describe('T-244: hourly spend and the lead budget DM claims', () => {
       }),
     );
     const after = guardOn(file, '2026-03-14T22:00:00+01:00');
-    expect(after.alertClaimed(80)).toBe(true);
+    expect(claimed(after, 80)).toBe(true);
     expect(after.claimAlert(80)).toBe(false);
   });
 
@@ -311,10 +318,46 @@ describe('T-244: hourly spend and the lead budget DM claims', () => {
     for (let i = 0; i < 12; i += 1) g.record('claude-sonnet-5-5', THREE);
     expect(g.claimAlert(80)).toBe(true);
     writeFileSync(file, JSON.stringify({ ...g.current(), estimatedUsd: 1 }));
-    expect(g.alertClaimed(80)).toBe(false);
+    expect(claimed(g, 80)).toBe(false);
     expect(g.claimAlert(80)).toBe(true);
     writeFileSync(join(dirname(file), 'spend-alerts.json'), '{oops');
-    expect(g.alertClaimed(100)).toBe(true);
+    expect(claimed(g, 100)).toBe(true);
     expect(g.claimAlert(100)).toBe(false);
+  });
+
+  it('r3 #3: a spend file reset with the same budget re-arms before it reaches 80% again', () => {
+    const file = tmpFile();
+    const old = guardOn(file, '2026-03-14T21:40:00+01:00');
+    for (let i = 0; i < 12; i += 1) old.record('claude-sonnet-5-5', THREE); // $36
+    old.record('claude-sonnet-5-5', POINT3); // $36.30: the claim's total
+    expect(old.claimAlert(80)).toBe(true);
+    rmSync(file); // spend.json deleted; the sidecar stays
+    const g = guardOn(file, '2026-03-15T09:00:00+01:00');
+    for (let i = 0; i < 11; i += 1) g.record('claude-sonnet-5-5', THREE); // $33
+    // a turn's check under 80% drops the old claim
+    expect(g.alertClaims()).toEqual([]);
+    g.record('claude-sonnet-5-5', THREE); // $36
+    for (let i = 0; i < 2; i += 1) g.record('claude-sonnet-5-5', POINT3); // $36.60, above the old claim
+    expect(g.current().estimatedUsd).toBeCloseTo(36.6, 6);
+    expect(g.alertClaims()).toEqual([]);
+    expect(g.claimAlert(80)).toBe(true);
+  });
+
+  it('r3 #2: record and canSpend never read the sidecar; a damaged one is left as it is', () => {
+    const file = tmpFile();
+    const g = guardOn(file, '2026-03-14T21:40:00+01:00');
+    g.record('claude-sonnet-5-5', THREE);
+    const side = join(dirname(file), 'spend-alerts.json');
+    // a directory where the file should be: any read of it throws
+    mkdirSync(side);
+    expect(g.canSpend()).toBe(true);
+    expect(g.record('claude-sonnet-5-5', THREE).estimatedUsd).toBe(6);
+    expect(g.current().estimatedUsd).toBe(6);
+    expect(g.alertClaims()).toBe('unreadable');
+    expect(g.claimAlert(80)).toBe(false);
+    rmSync(side, { recursive: true });
+    writeFileSync(side, '{oops');
+    expect(g.record('claude-sonnet-5-5', THREE).estimatedUsd).toBe(9);
+    expect(readFileSync(side, 'utf8')).toBe('{oops');
   });
 });

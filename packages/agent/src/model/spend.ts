@@ -111,6 +111,42 @@ function round6(n: number): number {
   return Math.round(n * 1e6) / 1e6;
 }
 
+/** T-244 r3: the sidecar's file name (beside `spend.json`). */
+export const SPEND_ALERTS_FILE = 'spend-alerts.json';
+
+/**
+ * T-244 r3: `spend-alerts.json`'s text as claims, or 'unreadable' (not JSON,
+ * not `{claims: [...]}`, or any claim malformed). One parser for the guard
+ * and `pnpm server:doctor`.
+ */
+export function parseSpendAlertClaims(text: string): SpendAlertClaim[] | 'unreadable' {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return 'unreadable';
+  }
+  const list = typeof v === 'object' && v !== null ? (v as { claims?: unknown }).claims : undefined;
+  if (!Array.isArray(list)) return 'unreadable';
+  const nonNeg = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  const out: SpendAlertClaim[] = [];
+  for (const c of list as unknown[]) {
+    const o = (typeof c === 'object' && c !== null ? c : {}) as Record<string, unknown>;
+    const lv = o['level'];
+    const at = o['at'];
+    if (
+      (lv !== 80 && lv !== 100) ||
+      !nonNeg(o['budgetUsd']) ||
+      !nonNeg(o['totalUsd']) ||
+      typeof at !== 'string' ||
+      !Number.isFinite(Date.parse(at))
+    )
+      return 'unreadable';
+    out.push({ level: lv, budgetUsd: o['budgetUsd'], totalUsd: o['totalUsd'], at });
+  }
+  return out;
+}
+
 function isNonNegNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0;
 }
@@ -328,7 +364,7 @@ export function createFileSpendGuard(opts: {
 
   const lockPath = `${filePath}.lock`;
   /** T-244 r2: the budget DM claims, beside the spend file. */
-  const alertsPath = join(dirname(filePath), 'spend-alerts.json');
+  const alertsPath = join(dirname(filePath), SPEND_ALERTS_FILE);
   const timeoutMs = opts.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
 
   /**
@@ -391,14 +427,14 @@ export function createFileSpendGuard(opts: {
       return read();
     },
     budgetUsd,
-    alertClaimed(level: SpendAlertLevel): boolean {
+    alertClaims(): readonly SpendAlertLevel[] | 'unreadable' {
       const total = read().estimatedUsd;
       const claims = readClaims();
-      if (claims === 'unreadable') return true;
+      if (claims === 'unreadable') return 'unreadable';
       const live = claims.filter((c) => stands(c, total));
       // a reset spend file or another budget: drop the old marks (once, under the lock)
       if (live.length < claims.length) withLock(() => pruneLocked());
-      return live.some((c) => c.level === level);
+      return live.map((c) => c.level);
     },
     claimAlert(level: SpendAlertLevel): boolean {
       return withLock(() => {
@@ -434,23 +470,7 @@ export function createFileSpendGuard(opts: {
   function readClaims(): SpendAlertClaim[] | 'unreadable' {
     if (!existsSync(alertsPath)) return [];
     try {
-      const v: unknown = JSON.parse(readFileSync(alertsPath, 'utf8'));
-      const list = (v as { claims?: unknown }).claims;
-      if (!Array.isArray(list)) return 'unreadable';
-      const out: SpendAlertClaim[] = [];
-      for (const c of list as unknown[]) {
-        const o = (typeof c === 'object' && c !== null ? c : {}) as Record<string, unknown>;
-        const lv = o['level'];
-        if (
-          (lv !== 80 && lv !== 100) ||
-          !isNonNegNumber(o['budgetUsd']) ||
-          !isNonNegNumber(o['totalUsd']) ||
-          !isIsoInstant(o['at'])
-        )
-          return 'unreadable';
-        out.push({ level: lv, budgetUsd: o['budgetUsd'], totalUsd: o['totalUsd'], at: o['at'] });
-      }
-      return out;
+      return parseSpendAlertClaims(readFileSync(alertsPath, 'utf8'));
     } catch {
       return 'unreadable';
     }

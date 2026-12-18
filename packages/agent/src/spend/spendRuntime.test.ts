@@ -7,7 +7,7 @@
  * the group, claimed in spend-alerts.json across a restart), and
  * byte-identical turns with no spend ask and spend under 80%.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -83,6 +83,8 @@ describe("T-244: the operator's spend ask", () => {
     'trav spend',
     'spend?',
     'spend check',
+    'spend report',
+    'spend update pls',
     'your api budget',
     'what do you cost to run',
     'how much have you spent',
@@ -127,7 +129,7 @@ describe("T-244: the operator's spend ask", () => {
       expect(turn.note).toBe('spend:group');
       expect(texts(turn.outbound)).toEqual([SPEND_IN_GROUP_TEXT]);
       expect(turn.outbound.map(toOf)).toEqual(['group']);
-      const lead = await h.say(from, 'trav, spend?');
+      const lead = await h.say(from, 'trav, spend');
       expect(texts(lead.outbound)).toEqual([SPEND_IN_GROUP_TEXT]);
       for (const t of notTo(h, 'h_crowley')) expect(t).not.toMatch(/\$\d/);
     }
@@ -261,6 +263,22 @@ describe('T-244: ledger asks with spend words keep their behaviour', () => {
     '@trav spent €20 on snacks',
     '@trav spend €50 max on dinner',
     "@trav what's our spend?",
+    // r3 #1: ledger asks in a trip chat (operator_only)
+    '@trav spend report',
+    '@trav spend update',
+    '@trav spend update pls',
+    '@trav spend stats',
+    '@trav spend numbers',
+    '@trav spend check',
+    '@trav spend?',
+    '@trav spend report?',
+    'trav, spend update',
+    'trav, spend?',
+    // r3: tickets and rides asks with "cost"
+    '@trav how much do the tickets cost',
+    '@trav what does an uber cost',
+    'trav, how much do the tickets cost?',
+    'trav, what does an uber cost to the airport?',
     '@trav set a daily budget of 100',
     '@trav how much did we spend today',
     '@trav we spent too much lol',
@@ -299,13 +317,17 @@ describe('T-244: ledger asks with spend words keep their behaviour', () => {
     expect(runs.slice(4)).toEqual(runs.slice(0, 4));
   });
 
-  it.each(['@trav budget left?', 'budget left?', 'any budget left?'])(
-    "the operator's DM: %s keeps its old turn too",
-    async (ask) => {
-      const h = build(fakeReader(), { spendPeople: CROWLEY_RUNS_IT });
-      expect((await h.dm('h_crowley', ask)).note.startsWith('spend:')).toBe(false);
-    },
-  );
+  it.each([
+    '@trav budget left?',
+    'budget left?',
+    'any budget left?',
+    'how much do the tickets cost',
+    'what does an uber cost',
+    'how much does a taxi cost to the airport?',
+  ])("the operator's DM: %s keeps its old turn too", async (ask) => {
+    const h = build(fakeReader(), { spendPeople: CROWLEY_RUNS_IT });
+    expect((await h.dm('h_crowley', ask)).note.startsWith('spend:')).toBe(false);
+  });
 });
 
 describe('T-244: the budget DM to the operator', () => {
@@ -430,6 +452,59 @@ describe('T-244: the budget DM to the operator', () => {
     const b = build(undefined, { env, spendAlerts: true });
     const second = await b.say('h_chase', '@trav who owes who');
     expect(texts(second.outbound)).not.toContain(ALERT_80);
+  });
+});
+
+describe('T-244 r3: the claims file through the runtime', () => {
+  const write = (dir: string, estimatedUsd: number) =>
+    writeFileSync(join(dir, 'spend.json'), JSON.stringify(record({ estimatedUsd })));
+
+  it('#3: claim at $36.10, spend.json deleted, $33 then $36.30: the new period gets its DM', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trav-t244-'));
+    const env = { TRAV_OFFLINE: '1', TRAV_STATE_DIR: dir };
+    write(dir, 36.1);
+    const h = build(undefined, { env, spendAlerts: true });
+    expect(texts((await h.say('h_chase', '@trav who owes who')).outbound).join('\n')).toContain(
+      "heads up: i've used 80%",
+    );
+    rmSync(join(dir, 'spend.json'));
+    write(dir, 33);
+    const under = await h.say('h_chase', '@trav who owes who');
+    expect(texts(under.outbound).some((t) => t.startsWith('heads up'))).toBe(false);
+    write(dir, 36.3);
+    const again = await h.say('h_chase', '@trav who owes who');
+    expect(
+      again.outbound
+        .filter((o) => !isReaction(o) && o.text.startsWith("heads up: i've used 80%"))
+        .map(toOf),
+    ).toEqual(['mem_dean']);
+  });
+
+  it('#2: a damaged claims file sends nothing and warns once per process, level only', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trav-t244-'));
+    const env = { TRAV_OFFLINE: '1', TRAV_STATE_DIR: dir };
+    write(dir, 40);
+    writeFileSync(join(dir, 'spend-alerts.json'), '{not json');
+    const events: SpendAlertEvent[] = [];
+    const h = build(undefined, { env, spendAlerts: true, onSpendAlert: (e) => events.push(e) });
+    await h.say('h_chase', '@trav who owes who');
+    await h.say('h_chase', '@trav who owes who');
+    write(dir, 46);
+    await h.say('h_chase', '@trav who owes who');
+    expect(events).toEqual([{ type: 'spend.alerts_unreadable', level: 80, count: 0 }]);
+    expect(
+      h.channel.transcript().some((m) => m.type === 'message' && m.text.startsWith('heads up')),
+    ).toBe(false);
+    expect(readFileSync(join(dir, 'spend-alerts.json'), 'utf8')).toBe('{not json');
+  });
+
+  it('#2: the fake reader too: unreadable claims never send', async () => {
+    const reader = fakeReader(record({ estimatedUsd: 40 }));
+    reader.unreadable = true;
+    const h = build(reader, { spendAlerts: true });
+    const turn = await h.say('h_chase', '@trav who owes who');
+    expect(texts(turn.outbound).some((t) => t.startsWith('heads up'))).toBe(false);
+    expect(reader.claims).toEqual([]);
   });
 });
 

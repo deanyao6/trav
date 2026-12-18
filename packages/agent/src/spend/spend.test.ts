@@ -48,13 +48,10 @@ const OFF_SEARCH = { enabled: false, usedToday: 0, maxPerDay: 40 } as const;
 describe('T-244: which messages are a spend ask', () => {
   it.each([
     'spend',
-    'spend?',
     '@trav spend',
     'trav spend',
-    '@trav spend?',
     'hey trav, spend',
     'Spend.',
-    'spend check',
     'your api budget',
     "what's your model spend so far",
     "trav's api bill",
@@ -83,6 +80,17 @@ describe('T-244: which messages are a spend ask', () => {
     "trav's budget left",
     'how much of your budget is left',
     'how much budget do you have left',
+    // r3 #1: in a trip chat these are ledger asks
+    'spend?',
+    '@trav spend?',
+    'spend?!',
+    'spend check',
+    'spend report',
+    'spend report?',
+    'spend update',
+    'spend update pls',
+    'spend stats',
+    'spend numbers',
   ])("operator's DM only: %s", (t) => {
     expect(parseSpendAsk(t)).toBe('operator_only');
   });
@@ -122,6 +130,15 @@ describe('T-244: which messages are a spend ask', () => {
     '@trav budget left',
     'any budget left?',
     'budget remaining',
+    // r3: tickets and rides asks with "cost"
+    'how much do the tickets cost',
+    'how much do the tickets cost?',
+    'what does an uber cost',
+    'what does an uber cost to the airport?',
+    'how much does the tour cost',
+    'what does it cost',
+    'how much does a taxi cost',
+    'what do tickets cost',
   ])('not a spend ask: %s', (t) => {
     expect(parseSpendAsk(t)).toBeUndefined();
   });
