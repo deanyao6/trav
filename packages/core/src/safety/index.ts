@@ -44,6 +44,7 @@ export {
   roastAllowed,
   roastTopicBlocked,
   tripAllowsRoast,
+  tripRoastBlock,
 } from './roast.js';
 export type {
   RoastBlockCause,

@@ -132,6 +132,7 @@ export type SuppressionCause =
   | 'roast_family_mode'
   | 'roast_age_unconfirmed'
   | 'roast_trip_over'
+  | 'roast_trip_not_started'
   | 'roast_member_opted_out'
   | 'roast_target_not_member'
   | 'roast_target_inactive'
@@ -149,6 +150,8 @@ export type RoastSuppressedAuditCause =
   | 'minor_in_group'
   | 'age_unconfirmed'
   | 'trip_over'
+  // T-296: a provisioned trip whose first day (trip-local) hasn't come yet.
+  | 'trip_not_started'
   | 'member_opted_out'
   | 'target_not_member'
   | 'target_inactive'
@@ -181,6 +184,7 @@ export const ROAST_AUDIT_CAUSES: readonly RoastSuppressedAuditCause[] = [
   'minor_in_group',
   'age_unconfirmed',
   'trip_over',
+  'trip_not_started',
   'member_opted_out',
   'target_not_member',
   'target_inactive',
@@ -239,6 +243,7 @@ const ROAST_CAUSE: Readonly<Record<RoastBlockCause, SuppressionCause>> = {
   target_not_member: 'roast_target_not_member',
   target_inactive: 'roast_target_inactive',
   trip_over: 'roast_trip_over',
+  trip_not_started: 'roast_trip_not_started',
 };
 
 /** SAFETY §2.2 payload `cause` for roast.suppressed; causes not listed here are content.suppressed. */
@@ -248,6 +253,7 @@ const ROAST_AUDIT_CAUSE: Partial<Record<SuppressionCause, RoastSuppressedAuditCa
   roast_family_mode: 'minor_in_group',
   roast_age_unconfirmed: 'age_unconfirmed',
   roast_trip_over: 'trip_over',
+  roast_trip_not_started: 'trip_not_started',
   roast_member_opted_out: 'member_opted_out',
   roast_target_not_member: 'target_not_member',
   roast_target_inactive: 'target_inactive',

@@ -44,6 +44,7 @@ import {
   STRIPPED_FIELDS,
   TravError,
   tripDayNumber,
+  tripStatusAt,
 } from '@trav/core';
 import { stripInvisible } from '../untrusted.js';
 import { POT_CATEGORY_LABEL, potFor } from '../balances/pot.js';
@@ -433,7 +434,7 @@ export function renderGroupPrompt(
   if (ctx.trip !== null) {
     const t = ctx.trip;
     lines.push(
-      `trip: ${sanitizeInline(t.name, 80)} (${sid(t.tripId)}) · ${sanitizeInline(t.city, 60)} · ${sid(t.startDate)} to ${sid(t.endDate)} · ${sid(t.status)} · day ${ctx.dayNumber} · tab in ${sid(t.currency)}`,
+      `trip: ${sanitizeInline(t.name, 80)} (${sid(t.tripId)}) · ${sanitizeInline(t.city, 60)} · ${sid(t.startDate)} to ${sid(t.endDate)} · ${sid(tripStatusAt(t, ctx.now))} · day ${ctx.dayNumber} · tab in ${sid(t.currency)}`,
     );
   } else {
     lines.push('trip: none planned yet');

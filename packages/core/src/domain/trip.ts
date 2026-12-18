@@ -17,8 +17,74 @@ import type {
   TripId,
 } from '../primitives.js';
 import type { Money } from '../money.js';
+import { localDate } from '../clock.js';
 
 export type TripStatus = 'planning' | 'active' | 'ended' | 'closed';
+
+/** Where an instant falls against a trip's dates, on the trip's own calendar. */
+export type TripPhase = 'before' | 'during' | 'after';
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
+
+/**
+ * T-296 (D-080): the calendar date of `now` where the trip is (its
+ * `timeZone`), so "today" on a trip in Grand Turk is Grand Turk's today even
+ * when `now` is written in UTC (the server's system clock). A zone Intl can't
+ * read falls back to the date written in `now`; undefined when neither reads.
+ */
+export function tripToday(trip: Pick<Trip, 'timeZone'>, now: IsoDateTime): IsoDate | undefined {
+  try {
+    return localDate(now, trip.timeZone);
+  } catch {
+    const written = /^(\d{4}-\d{2}-\d{2})T/u.exec(String(now))?.[1];
+    if (written === undefined) return undefined;
+    try {
+      localDate(now, 'UTC'); // `now` itself must be a readable instant
+      return written;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/**
+ * T-296: before, during or after the trip, by its own calendar: `during`
+ * from the first local minute of `startDate` to the last of `endDate`, both
+ * days included. Undefined when `now` or a trip date can't be read.
+ */
+export function tripPhase(
+  trip: Pick<Trip, 'timeZone' | 'startDate' | 'endDate'>,
+  now: IsoDateTime,
+): TripPhase | undefined {
+  const today = tripToday(trip, now);
+  if (today === undefined || !ISO_DATE.test(trip.startDate) || !ISO_DATE.test(trip.endDate)) {
+    return undefined;
+  }
+  if (today < trip.startDate) return 'before';
+  if (today > trip.endDate) return 'after';
+  return 'during';
+}
+
+/**
+ * T-296 (D-080): the trip's status as of `now`, the one reader every "is the
+ * trip on / over / not started" question goes through. A stored `planning`
+ * trip (every trip the server provisions from the groups file; nothing in
+ * chat moves it on) reads `active` from its first local day and `ended`
+ * after its last. `active`, `ended` and `closed` are explicit states and
+ * stand as stored, so a seeded trip (the simulator's Barcelona) reads exactly
+ * as before. Nothing is written back: a row stored before this fix reads
+ * correctly with no migration.
+ */
+export function tripStatusAt(
+  trip: Pick<Trip, 'status' | 'timeZone' | 'startDate' | 'endDate'>,
+  now: IsoDateTime,
+): TripStatus {
+  if (trip.status !== 'planning') return trip.status;
+  const phase = tripPhase(trip, now);
+  if (phase === 'during') return 'active';
+  if (phase === 'after') return 'ended';
+  return 'planning';
+}
 
 /**
  * How the trip shares money (T-226, D-060). `friends`: split evenly unless
