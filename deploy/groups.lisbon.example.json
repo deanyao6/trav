@@ -1,5 +1,5 @@
 {
-  "_readme": "Replace every REPLACE_ value (docs/MACMINI.md step 8). Both birthDate values are needed: a member without one has an unknown age, so the morning ideas stay family-safe (no bars or wine) and roast mode stays off. pnpm server:doctor warns about any missing one, and on a live line fails until it is added or the group has allAdults set to true (everyone is 18 or over).",
+  "_readme": "Replace every REPLACE_ value (docs/MACMINI.md step 8). Both birthDate values are needed: a member without one has an unknown age, so the morning ideas stay family-safe (no bars or wine) and roast mode stays off. pnpm server:doctor warns about any missing one, and on a live line fails until it is added or the group has allAdults set to true (everyone is 18 or over). operator set to true marks the adult who runs this Mac: only they get Trav's own running cost (they DM spend) and the budget DMs at 80% and 100%.",
   "groups": [
     {
       "groupId": "grp_lisbon",
@@ -16,7 +16,8 @@
             "REPLACE_WITH_DEANS_APPLE_ID_EMAIL"
           ],
           "birthDate": "REPLACE_WITH_DEANS_BIRTH_DATE_YYYY-MM-DD_needed_for_adult_ideas",
-          "role": "lead"
+          "role": "lead",
+          "operator": true
         },
         {
           "memberId": "mem_dad",

@@ -902,6 +902,48 @@ Card: none. Notes: every line and link is written by code. A seller is named the
 
 ---
 
+### 4.19 What Trav costs to run (T-244, D-081)
+
+**Who sees numbers:** only an **operator**, the adult who runs this Mac's Trav: a member the groups file flags `"operator": true` (never a minor; the server refuses the file). With nobody flagged anywhere on the machine, the adult members with role `lead` (never a guardian) are the fallback, and `pnpm server:doctor` WARNs. An operator is matched by address, so one person in two chats is one operator.
+
+**Trigger:** named or in a DM, the whole message, and nothing else.
+- In any lane: unmistakable forms only: the bare word "spend" ("@trav spend", "trav, spend"; no question mark, nothing else), and forms that name Trav or the model: "your api budget", "model spend so far", "the api bill", "what do you cost to run", "how much do you cost", "how much does trav cost to run".
+- Only in an operator's DM: "spend?", "spend check", "spend report", "spend update", "spend stats", "spend numbers", "how much have you spent", "how much did you spend?", "what did you spend", "how much have you spent this trip", "how much did you spend in total", "what's your spend", "how much of your budget is left". Anywhere else these are about the group's own spending or what Trav bought for it, and keep their old answers.
+- Never: "budget left?" (the trip budget), tickets and ride prices ("how much do the tickets cost", "what does an uber cost"), expense and ledger lines with spend words ("i spend €40 on dinner", "we spent 30 on taxis", "how much did we spend on food?", "spend so far", "how much budget is left").
+
+**Example A (an operator's DM, answered before any "which chat?"):**
+
+> **trav → Dean (private):**
+> what i've cost to run, estimated from this machine's count:
+> today $0.42 · since this trip began $3.10, all chats on this machine · $36.90 of $45 left
+> web searches today: 3, all chats (up to 40 a chat)
+
+With web search off the last line is `web search is off`. Offline, a fourth line says `running offline right now, so nothing new is being spent`. With no trip, or trip days the count can't cover (a spend file from before T-244), the middle part is `since the count began $8.10, all chats on this machine`. Past the budget: `$0 of $45 left` and `budget's used up, so i'm on fixed replies until it's raised`.
+
+**Example B (an unmistakable ask in the group, from anyone):**
+
+> **trav:**
+> what i cost to run is for whoever set me up. they can DM me "spend"
+
+**Example C (anyone else's DM: a trip lead who isn't the operator, a guardian, a member, a minor):**
+
+> **trav → Mom (private):**
+> what i cost to run goes to whoever set me up, so i keep it with them
+
+**Example D (one DM to each operator at 80%, and at 100%):**
+
+> **trav → Dean (private):**
+> heads up: i've used 82% of my model budget on this machine ($37 of $45, estimated)
+> past $45 i switch to fixed replies. DM me "spend" any time
+
+> **trav → Dean (private):**
+> heads up: my model budget on this machine is used up ($45.50 of $45, estimated)
+> i'm on fixed replies until it's raised. DM me "spend" any time
+
+Card: none. Notes: code-written, no model call and no web search. Every number comes from the spend guard's own record (`.trav/spend.json`) and the chats' search counters, in US dollars through `formatMoney` (whole dollars drop the cents), and always says it is an estimate and machine-wide. Rounding never flatters: spent rounds **up** to the cent, left rounds **down**, and the percentage rounds down (a total of $44.004 of $45 is `$44.01` spent and `$0.99 of $45 left`). "Today" and "since this trip began" are in the trip's time zone. Spend numbers never go to a group, to anyone but an operator, or to a log line. If the spend file can't be read: `can't read my spend count right now, so no numbers. @ me again in a minute`. The 80% and 100% DMs go to every distinct operator address once (with nobody flagged, the first adult lead in groups-file order), once per level per spend file and budget, whichever chat's turn crossed the line; never in a group. If the claims file (`.trav/spend-alerts.json`) is damaged, no budget DM goes out (never a repeat): the server logs one warning and `pnpm server:doctor` WARNs.
+
+---
+
 ## 5. Rich cards: machine-readable shapes
 
 Every Trav output is an `Outbound`. Text-only channels send `text` (and `imageUrl`s as attachments). The simulator renders `card` when present and falls back to `text`. Tests assert on the card fields. `Money`, `MemberId`, `MessageId` come from `packages/core` (the architect places these types; this doc owns their semantics).

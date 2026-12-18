@@ -104,6 +104,7 @@ import {
   familyModeStatusOf,
   provisionGroups,
   seedBarcelonaOnRelay,
+  spendPeopleOf,
 } from './provision.js';
 import type { RelayState } from './relayState.js';
 import { createAliasDirectory } from './aliases.js';
@@ -491,6 +492,16 @@ export function createTravServer(options: TravServerOptions): TravServer {
     onJournalError: (e) => {
       log.error(e.type, { groupId: e.groupId, kind: e.stage, reason: e.code });
     },
+    // T-244: one DM to each operator (groups file `"operator": true`; nobody
+    // flagged: the first adult lead) at 80% and 100% of TRAV_LIVE_BUDGET_USD.
+    // The log line has the level and a count only, never an amount or an id.
+    spendAlerts: true,
+    // With no groups file (the Barcelona demo): adult leads, stores order.
+    ...((options.groups ?? []).length > 0 ? { spendPeople: spendPeopleOf(options.groups!) } : {}),
+    onSpendAlert: (e) =>
+      e.type === 'spend.alert_sent'
+        ? log.info(e.type, { kind: `level_${String(e.level)}`, count: e.count })
+        : log.warn(e.type, { kind: `level_${String(e.level)}`, count: e.count }),
     // r1 #1: an opted-out member has no DM lane for the agent. Their DMs drop
     // with the send path's honest count line, and their tickets are held
     // (the receipt says so) until START. The guard below stays as a backstop.
