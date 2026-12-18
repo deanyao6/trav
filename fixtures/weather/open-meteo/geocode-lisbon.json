@@ -1,0 +1,27 @@
+{
+  "results": [
+    {
+      "id": 1,
+      "name": "Lisbon",
+      "latitude": 44.1,
+      "longitude": -70.1,
+      "country_code": "US",
+      "country": "United States",
+      "timezone": "America/New_York"
+    },
+    {
+      "id": 2,
+      "name": "Lisbon",
+      "latitude": 38.71667,
+      "longitude": -9.13333,
+      "elevation": 45.0,
+      "feature_code": "PPLC",
+      "country_code": "PT",
+      "admin1": "Lisbon",
+      "timezone": "Europe/Lisbon",
+      "population": 517802,
+      "country": "Portugal"
+    }
+  ],
+  "generationtime_ms": 0.5
+}

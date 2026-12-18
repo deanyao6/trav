@@ -54,7 +54,7 @@ import { resolveServerBookings } from './bookings.js';
 import type { ProvisionedGroup } from './provision.js';
 import { REPORTED_PHONE, addressesOf, readGroupsFile } from './provision.js';
 import { serverRelayEnv } from './server.js';
-import { resolveServerSources } from './sources.js';
+import { parseWeatherEnv, resolveServerSources, type WeatherSourceKind } from './sources.js';
 
 export type CheckStatus = 'pass' | 'warn' | 'fail' | 'skip';
 
@@ -636,21 +636,32 @@ async function portCheck(config: ServerConfig): Promise<DoctorCheck> {
 // ---------- T-235 (D-066): data sources on a live line ----------
 
 /**
- * The FX and import sources a live line runs with (`resolveServerSources`):
+ * The FX, import and weather (T-260) sources a live line runs with (`resolveServerSources`):
  * no fixture rates, no mock card, email or album source. `TRAV_FX=fixture`
  * would be refused at startup, so it is a fail here.
  */
+/** T-260: the weather part of the live-sources line. */
+function weatherLine(w: WeatherSourceKind): string {
+  return w === 'live'
+    ? 'weather live (Open-Meteo, free tier: non-commercial use only; the city or coordinates only, one fetch per chat per day)'
+    : 'weather none (TRAV_WEATHER=live answers weather asks and adds a line to the morning message)';
+}
+
 export function liveSourcesCheck(env: RelayEnv): DoctorCheck {
   try {
     const s = resolveServerSources(env, { live: true });
-    return pass(
-      'live sources',
-      `fx ${s.fx} (other currencies are asked in the trip currency) · card, email and album imports ${s.imports}`,
-    );
+    const line = `fx ${s.fx} (other currencies are asked in the trip currency) · card, email and album imports ${s.imports} · ${weatherLine(s.weather)}`;
+    // T-260: TRAV_WEATHER=live with TRAV_OFFLINE set quietly stays off.
+    if (s.weather === 'none' && parseWeatherEnv(env['TRAV_WEATHER']) === 'live')
+      return warn(
+        'live sources',
+        `${line}. TRAV_WEATHER=live but off in practice: TRAV_OFFLINE is set`,
+      );
+    return pass('live sources', line);
   } catch (e) {
     return fail(
       'live sources',
-      e instanceof Error && e.message.startsWith('TRAV_FX') ? e.message : 'invalid',
+      e instanceof Error && /^TRAV_(?:FX|WEATHER)/u.test(e.message) ? e.message : 'invalid',
     );
   }
 }

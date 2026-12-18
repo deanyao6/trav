@@ -62,6 +62,9 @@ import { GROUP, textMessage } from '../render/common.js';
 import { lintKindFor } from '../render/lint.js';
 import { stripInvisible, UNTRUSTED_SYSTEM_SENTENCE, wrapUntrusted } from '../untrusted.js';
 import { morningAfterJobFor, morningAfterJobsFor } from './morningAfter.js';
+import type { DayWeather } from '@trav/adapters';
+import { ideasWeatherLines } from '../weather/say.js';
+import { rainyDayFilter } from '../weather/ideas.js';
 
 // ---------- settings ----------
 
@@ -349,6 +352,10 @@ export interface MorningIdeasInput {
   readonly privateLeak?: (text: string) => boolean;
   /** r2 #2: the ideas sent on the last `RECENT_IDEA_DAYS` mornings (never repeated). */
   readonly recentIdeas?: readonly string[];
+  /** T-260: today's forecast (numbers only), when weather is on. A rainy day leans indoors. */
+  readonly weather?: DayWeather;
+  /** T-260: the trip's country (°C or °F, beach or not) for the weather lines. */
+  readonly countryCode?: string;
 }
 
 export type IdeaSlot =
@@ -734,6 +741,8 @@ export function offlineIdeas(input: MorningIdeasInput): Idea[] {
       : [...input.blend.likes];
   const used = new Set<string>();
   const out: Idea[] = [];
+  // T-260: a rainy day leans indoors (no change without a rainy forecast).
+  const rainy = rainyDayFilter(input.weather);
   slots.forEach((slot, i) => {
     const when =
       i === 0 && freeFrom !== undefined && freeFrom > SLOT_START.morning
@@ -753,7 +762,7 @@ export function offlineIdeas(input: MorningIdeasInput): Idea[] {
         .filter((g) => !withheld || !dislikeHits(g, input.blend.likes))
         .map((g) => ({ when, what: g })),
     ];
-    for (const c of candidates) {
+    for (const c of rainy === undefined ? candidates : rainy(candidates, slot, when)) {
       if (out.some((o) => o.what === c.what)) continue;
       if (rejectIdea(c, input) !== undefined) continue;
       if ('like' in c && typeof c.like === 'string') used.add(c.like);
@@ -850,6 +859,13 @@ export function ideasPrompt(input: MorningIdeasInput): string {
     if (b.budget !== undefined) lines.push(`budget feel: ${b.budget}`);
   }
   if (freeFrom !== undefined) lines.push(`someone is busy until ${sayMinutes(freeFrom)} today`);
+  // T-260: code-made from the forecast's numbers (absent when weather is off).
+  lines.push(
+    ...ideasWeatherLines(input.weather, {
+      city: input.city,
+      countryCode: input.countryCode ?? '',
+    }),
+  );
   for (const p of input.bookedToday)
     lines.push(
       `booked today: ${sanitizeInline(p.label, 60)} at ${formatClockTime(p.startsAt, tz)}`,
