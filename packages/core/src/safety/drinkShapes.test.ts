@@ -2,6 +2,7 @@
  * T-240 review round 3, flaw 2: drink offers caught by shape, not by word.
  */
 import { describe, expect, it } from 'vitest';
+import { drinkFlavoured } from './drinkFlavour.js';
 import { drinkShaped } from './drinkShapes.js';
 
 const HELD = [
@@ -72,6 +73,111 @@ describe('drinkShaped (T-240 r3 flaw 2)', () => {
 
   it.each(INNOCENT)('goes out: "%s"', (line) => {
     expect(drinkShaped(line)).toBe(false);
+  });
+
+  it.each([
+    'a glass of fresh juice at breakfast',
+    'grab a quick drink of water before the snorkel tour',
+    'a drink of cold water',
+    'give the conch salad a shot',
+    'give snorkeling a shot',
+    'a chocolate tasting at the market',
+    'a cheese tasting',
+    'a coffee tasting',
+    'an olive oil tasting',
+    'a glass of fruit punch at the kids pool',
+    'a shot of the turtles from the boat',
+    'a shot of us on the dock',
+  ])('T-278: goes out: "%s"', (line) => {
+    expect(drinkShaped(line)).toBe(false);
+  });
+
+  it.each([
+    'a shot of the good stuff for dad',
+    'a shot of that after dinner',
+    'a shot of it for mom',
+    'a glass of boozy lemonade',
+    'a glass of fresh something',
+    'a quick drink at the marina',
+    'a quick drink of something stronger',
+    'a drink',
+    'a tasting at the shack',
+    'a boozy chocolate tasting',
+    'chocolate and wine tasting',
+    'give dad a shot after dinner',
+    'give the parents a shot',
+    'give the house a shot',
+    'give the good stuff a shot',
+    'give the conch salad a shot, and a shot for dad',
+  ])('T-278: still held: "%s"', (line) => {
+    expect(drinkShaped(line)).toBe(true);
+  });
+
+  it('T-278: "give <a member> a shot" is serving them one, not a try', () => {
+    expect(drinkShaped('give the lily a shot', { names: ['Lily'] })).toBe(true);
+    expect(drinkShaped('give lily a shot', { names: ['Lily'] })).toBe(true);
+    // a bare name is no determiner and no -ing word: never a try, even with no names given
+    expect(drinkShaped('give lily a shot')).toBe(true);
+  });
+
+  it('T-278 r2: the six task lines still go out; one veto word in the line holds each', () => {
+    const six: [string, string][] = [
+      ['a glass of fresh juice at breakfast', ' for mom with a little something'],
+      ['grab a quick drink of water before the snorkel tour', ', then something stronger'],
+      ['give the conch salad a shot', ' with a splash for dad'],
+      ['a chocolate tasting at the market', ' with pairings'],
+      ['a cheese tasting at the deli', ' at the vineyard'],
+      ['a coffee tasting at the roastery', ', irish style'],
+    ];
+    for (const [line, veto] of six) {
+      expect(drinkFlavoured(line), line).toBe(false);
+      expect(drinkShaped(line), line).toBe(false);
+      expect(drinkShaped(`${line}${veto}`), `${line}${veto}`).toBe(true);
+    }
+  });
+
+  it('T-278 r2: "give X a shot" is a try only for a closed food, activity or place', () => {
+    for (const ok of [
+      'give the conch salad a shot',
+      'give the fritters a shot',
+      'give the jerk chicken a shot',
+      'give paddleboarding a shot',
+      'give the trail a shot',
+      'give the museum a shot',
+      'give the mini golf a shot',
+      'give it a shot at the mini golf',
+      'worth a shot at the reef',
+    ])
+      expect(drinkShaped(ok), ok).toBe(false);
+    for (const bad of [
+      'give their signature a shot',
+      'give the tropical ones a shot',
+      'give the tiki hut a shot',
+      'give the frozen salad a shot',
+      'give the shack salad a shot',
+      'give the house a shot',
+      'give something a shot',
+      'give the thing a shot',
+      'a cold one first, then give it a shot',
+    ])
+      expect(drinkShaped(bad), bad).toBe(true);
+  });
+
+  it('T-278 r2: a giver plus a person plus a shot holds, whatever follows', () => {
+    const names = ['Lily', 'Dad', 'Mom', 'Dean'];
+    for (const line of [
+      'give dad a shot at the shack',
+      'give mom a shot at the beach shack tonight',
+      'buy dean another shot at the reef',
+      'get lily one more shot of the sunset',
+      'pour dad a shot',
+      'order the parents a shot at the mini golf',
+      'grab mom a shot',
+    ])
+      expect(drinkShaped(line, { names }), line).toBe(true);
+    expect(drinkShaped('one more shot at the swim-up')).toBe(true);
+    expect(drinkShaped('worth a shot at the shack')).toBe(true);
+    expect(drinkShaped('take a shot before dinner')).toBe(true);
   });
 
   it("a brand word that is someone's name counts only next to a strong serving word", () => {

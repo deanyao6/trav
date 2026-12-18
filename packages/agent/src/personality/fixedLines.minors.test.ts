@@ -265,6 +265,9 @@ const T240_LINES: [string, string][] = [
     'familyAnswerText(Lily asks)',
     familyAnswerText({ ...FAMILY_INPUT, me: TCI.members.find((m) => m.memberId === LILY)! }),
   ],
+  // T-278: a held journal answer and a held preferences blend
+  ['TRIP_LOG_HELD_TEXT', settingsText.TRIP_LOG_HELD_TEXT],
+  ['TASTES_HELD_TEXT', settingsText.TASTES_HELD_TEXT],
 ];
 
 /** T-271: every essentials line, for every country in the table and a country with no facts. */
@@ -347,6 +350,16 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
 
   it('the T-240 lines, with their real inputs, are never held', () => {
     for (const [name, text] of T240_LINES) expect(held(text), name).toEqual([]);
+  });
+
+  it('T-278: the held-answer lines are swept and pass the first layer whole (keyword and shape)', () => {
+    const names = SWEPT.lines.map(([n]) => n).join('\n');
+    for (const n of ['settings/text.ts:TRIP_LOG_HELD_TEXT', 'settings/text.ts:TASTES_HELD_TEXT'])
+      expect(names).toContain(n);
+    for (const t of [settingsText.TRIP_LOG_HELD_TEXT, settingsText.TASTES_HELD_TEXT]) {
+      expect(held(t)).toEqual([]);
+      expect(safety.drinkShaped(t)).toBe(false);
+    }
   });
 
   it('T-271: every essentials line and the emergency number line, with real inputs, are never held', () => {

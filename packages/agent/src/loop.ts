@@ -258,11 +258,13 @@ import {
   adultsOnlyAsk,
   familyAnswerText,
   isConfirmedAdultForAsk,
+  nightlifeOrDrinkAsk,
   type AdultsOnlyAsk,
 } from './personality/refusals.js';
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
+  namesNightlifeVenue,
   placeMessages,
   placeNameRestore,
   screenPlaceKinds,
@@ -304,6 +306,8 @@ import {
   ALL_AGES_DM_ADULT_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
   MERGED_CONFIRM_TEXT,
+  TASTES_HELD_TEXT,
+  TRIP_LOG_HELD_TEXT,
   adultRoutedGroupText,
 } from './settings/text.js';
 import {
@@ -726,6 +730,14 @@ export const NOTHING_TO_ADD_TEXT = 'nothing to add on that';
 /** A proposal card the family screen held back: withdrawn, nothing booked (VOICE §4.12 C, all-ages wording). */
 export const UNDELIVERED_PROPOSAL_TEXT =
   "that one's not all-ages, so i won't set it up in this chat. nothing's booked, no charge";
+/**
+ * T-278: what a held answer was answering, so the fallback fits the ask: the
+ * member's own ask text, a trip-journal answer, or the preferences blend.
+ */
+type HeldAsk =
+  | { readonly kind: 'ask'; readonly text: string }
+  | { readonly kind: 'journal' }
+  | { readonly kind: 'tastes' };
 /** Screen causes `UNDELIVERED_PROPOSAL_TEXT` is true for (a family group's all-ages screen). */
 const ALL_AGES_CAUSES: ReadonlySet<string> = new Set([
   'minor_nightlife',
@@ -1920,24 +1932,42 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * T-240 / T-277: a turn whose every draft the all-ages screen held is never
    * silence: in a DM the all-ages DM line, in a family-mode group the family
    * answer (chosen by who asked). Nothing when nothing of `drafts` was held.
+   *
+   * T-278 (T-240 r3 #3): what goes out fits what was asked (`held`):
+   *  - `ask`: in the group, the family answer with its adults line only when
+   *    the member's own words asked for nightlife or a drink
+   *    (`nightlifeOrDrinkAsk`, read on the ask, never on the held text);
+   *    after any other ask ("what should we do this evening?") the all-ages
+   *    options line alone. In a DM, the all-ages DM line as before.
+   *  - `journal` / `tastes`: a held journal answer or preferences blend gets
+   *    its own short neutral line (`TRIP_LOG_HELD_TEXT`, `TASTES_HELD_TEXT`).
+   * `force`: the turn's drafts were dropped before the screen (a place with a
+   * restricted kind, §2.7.1 E), so there is no audit row to find (T-278 #4).
    */
   async function heldFallback(
     r: Resolved,
     me: Member,
     drafts: readonly Outbound[],
     before: ReadonlySet<string>,
+    held: HeldAsk,
+    force = false,
   ): Promise<readonly Outbound[]> {
     const draftIds = new Set(drafts.map((d) => d.id));
-    const held = stores.group.audit
-      .listByGroup(r.group.groupId)
-      .some(
-        (e) =>
-          !before.has(e.id) &&
-          e.type === 'content.suppressed' &&
-          ALL_AGES_CAUSES.has(String(e.payload['cause'])) &&
-          draftIds.has(String(e.payload['messageDraftId'])),
-      );
-    if (!held) return [];
+    const wasHeld =
+      force ||
+      stores.group.audit
+        .listByGroup(r.group.groupId)
+        .some(
+          (e) =>
+            !before.has(e.id) &&
+            e.type === 'content.suppressed' &&
+            ALL_AGES_CAUSES.has(String(e.payload['cause'])) &&
+            draftIds.has(String(e.payload['messageDraftId'])),
+        );
+    if (!wasHeld) return [];
+    if (r.lane !== 'dm' && !safety.isFamilyMode(r.group, r.members, r.now)) return [];
+    if (held.kind === 'journal') return send(r, [message(r, TRIP_LOG_HELD_TEXT)]);
+    if (held.kind === 'tastes') return send(r, [message(r, TASTES_HELD_TEXT)]);
     if (r.lane === 'dm')
       return send(r, [
         message(
@@ -1945,18 +1975,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           isConfirmedAdultForAsk(me, r.now) ? ALL_AGES_DM_ADULT_TEXT : ALL_AGES_DM_MINOR_TEXT,
         ),
       ]);
-    if (!safety.isFamilyMode(r.group, r.members, r.now)) return [];
     return send(r, [
       message(
         r,
-        familyAnswerText({
-          group: r.group,
-          members: r.members,
-          trip: r.trip,
-          activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
-          now: r.now,
-          me,
-        }),
+        familyAnswerText(
+          {
+            group: r.group,
+            members: r.members,
+            trip: r.trip,
+            activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
+            now: r.now,
+            me,
+          },
+          nightlifeOrDrinkAsk(held.text) ? {} : { optionsOnly: true },
+        ),
       ),
     ]);
   }
@@ -1971,12 +2003,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     r: Resolved,
     me: Member | null,
     drafts: readonly Outbound[],
+    held: HeldAsk,
     pick: (o: OutboundMessage) => boolean = () => true,
   ): Promise<readonly Outbound[]> {
     const before = snapshotAudit(r.group.groupId);
     const sent = await send(r, drafts, await familyChecked(r, drafts, pick));
     if (me === null || sent.some((o) => !isReaction(o))) return sent;
-    return [...sent, ...(await heldFallback(r, me, drafts, before))];
+    return [...sent, ...(await heldFallback(r, me, drafts, before, held))];
   }
 
   // ---------- end T-277 ----------
@@ -3402,6 +3435,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // family-safe kind may get a link.
     const kinds =
       placeTurn && ageRestricted ? screenPlaceKinds(stripMarkdown(rawReply)) : undefined;
+    /**
+     * T-278 (#4, the T-254 review): a place the age rules dropped before the
+     * screen (a restricted kind, §2.7.1 E) leaves no audit row; when nothing
+     * else of the turn goes out, the fallback below still answers.
+     */
+    let placesDropped = (kinds?.dropped ?? 0) > 0;
     const placeTexts =
       terminal === undefined &&
       placeTurn &&
@@ -3444,8 +3483,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const notSplitText = (given: string): string => {
       const ageRule = placeNameRestore(ageRestricted);
       // T-240 (§2.7.1 E): a place marked with a restricted kind never goes out
-      const reply = ageRestricted ? screenPlaceKinds(given).text : given;
-      if (alreadyDone.length === 0) return stripPlaceMarkers(reply, ageRule);
+      const screened = ageRestricted ? screenPlaceKinds(given) : undefined;
+      if ((screened?.dropped ?? 0) > 0) placesDropped = true;
+      const reply = screened?.text ?? given;
+      if (alreadyDone.length === 0) {
+        const out = stripPlaceMarkers(reply, ageRule);
+        // T-278 #4: the age rule left nothing of a reply that had words
+        if (ageRestricted && out.trim().length === 0 && given.trim().length > 0)
+          placesDropped = true;
+        return out;
+      }
       const kept = stripPlaceMarkers(
         dropDonePlaces(reply, alreadyDone),
         (name, line) =>
@@ -3604,14 +3651,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     ]);
     const sendOptions = (o: Outbound): OutboundSendOptions | undefined => {
       const base = adultOptions?.(o);
-      if (
-        !familyGroup ||
-        isReaction(o) ||
-        !modelDraftIds.has(o.id) ||
-        !safety.drinkShaped(o.text, { names: shapeNames })
-      )
-        return base;
-      return { ...(base ?? {}), contentTags: ['alcohol'] };
+      if (!familyGroup || isReaction(o) || !modelDraftIds.has(o.id)) return base;
+      if (safety.drinkShaped(o.text, { names: shapeNames }))
+        return { ...(base ?? {}), contentTags: ['alcohol'] };
+      // T-278 r2 (review r1 #4): a nightlife venue the inventories know, named
+      // with no marker ("razzmatazz is about 20 min by metro"), is held too
+      if (namesNightlifeVenue(o.text)) return { ...(base ?? {}), contentTags: ['nightlife'] };
+      return base;
     };
     // T-277 (D-074): the second, meaning-level layer. In a family-mode group
     // every model-written draft of this turn that the first layer passed and
@@ -3636,8 +3682,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // not routed), the family answer, chosen by who asked. Never for a routed
     // turn: `adultRoutedTurn` answers the group itself. T-277: a meaning-check
     // hold is an all-ages hold (`minor_meaning_check`).
-    if (!routed && sent.length === 0 && drafts.length > 0)
-      sent.push(...(await heldFallback(r, me, drafts, before)));
+    // T-278 #4: a family-mode turn whose places were all dropped by kind (or
+    // whose reply the age rule emptied) is never silence either: "@trav how
+    // far is razzmatazz?" gets the family answer, not nothing.
+    const droppedWhole = placesDropped && familyGroup;
+    if (!routed && sent.length === 0 && (drafts.length > 0 || droppedWhole))
+      sent.push(
+        ...(await heldFallback(r, me, drafts, before, { kind: 'ask', text }, droppedWhole)),
+      );
     settingsOutcome?.afterSend?.(sent);
     if (terminal !== undefined) noteRosterCheck(r, me, terminal, sent);
     return {
@@ -4630,10 +4682,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ...(r.trip !== null
               ? {
                   city: r.trip.city,
-                  // r3 #4: the trip's own places (data, never free text)
+                  // r3 #4: the trip's own places (data, never free text). T-278:
+                  // address words count as area words; a venue name only as a place
                   areas: stores.group.trips
                     .listActivities(r.trip.tripId)
-                    .flatMap((a) => [a.venue ?? '', a.address ?? ''])
+                    .map((a) => a.address ?? '')
+                    .filter((x) => x.length > 0),
+                  venues: stores.group.trips
+                    .listActivities(r.trip.tripId)
+                    .map((a) => a.venue ?? '')
                     .filter((x) => x.length > 0),
                 }
               : {}),
@@ -5065,7 +5122,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const journalLine = journalTurnText(r, text);
       if (journalLine !== undefined) {
         // T-277: journal places and notes are stored member and model words
-        const sent = await sendStoredWords(r, r.me, [message(r, journalLine.text)]);
+        const sent = await sendStoredWords(r, r.me, [message(r, journalLine.text)], {
+          kind: 'journal',
+        });
         return {
           outbound: sent,
           toolCalls: [],
@@ -5290,10 +5349,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           const tastes = soleSource(all) ? publicPart(all) : all;
           if (!blendIsEmpty(tastes) && tastes.likes.length + tastes.dislikes.length > 0)
             return withResumed(
-              await suggestTurn(r, sin, {
-                text: offlineSuggestText(tastes),
-                note: 'prefs:suggest',
-              }),
+              await suggestTurn(
+                r,
+                sin,
+                {
+                  text: offlineSuggestText(tastes),
+                  note: 'prefs:suggest',
+                },
+                text,
+              ),
             );
         }
       }
@@ -5333,7 +5397,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         const journalLine = journalTurnText(r, text, true);
         if (journalLine !== undefined) {
           // T-277: journal places and notes are stored member and model words
-          const sent = await sendStoredWords(r, r.me, [message(r, journalLine.text)]);
+          const sent = await sendStoredWords(r, r.me, [message(r, journalLine.text)], {
+            kind: 'journal',
+          });
           return withResumed({
             outbound: sent,
             toolCalls: [],
@@ -5505,6 +5571,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     r: Resolved,
     sin: SuggestTurnInput,
     out: SuggestOutcome,
+    /** T-278: the member's ask, read when a held blend line falls back. */
+    askText = '',
   ): Promise<TurnResult> {
     const before = snapshotAudit(r.group.groupId);
     const draft = message(r, out.text);
@@ -5512,7 +5580,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // catalog's own lines are code data and are not checked).
     const sent =
       out.note === 'prefs:suggest'
-        ? await sendStoredWords(r, sin.me, [draft])
+        ? await sendStoredWords(r, sin.me, [draft], { kind: 'ask', text: askText })
         : await send(r, [draft]);
     if (out.note === 'suggest:question') {
       const first = sent.find((o) => !isReaction(o));
@@ -6925,7 +6993,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-277: "what does everyone like" lists the blend (members' stored tastes)
     const sent =
       out.note === 'prefs:group_blend'
-        ? await sendStoredWords(r, me, drafts)
+        ? await sendStoredWords(r, me, drafts, { kind: 'tastes' })
         : await send(r, drafts);
     const first = drafts[0];
     if (appsAsk !== undefined && first !== undefined && wentOut(sent, first.id)) appsAsk.commit();
