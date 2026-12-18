@@ -84,7 +84,8 @@ function boot(
       ...resolveServerConfig({ TRAV_RELAY_PORT: '0' }),
       sqlitePath: join(w.dir, '.trav', 'trav.sqlite'),
     },
-    env: { TRAV_OFFLINE: '1', TRAV_STATE_DIR: join(w.dir, 'state'), ...env },
+    // T-260: weather off here (these pin the morning text); weather.test.ts has it on.
+    env: { TRAV_OFFLINE: '1', TRAV_STATE_DIR: join(w.dir, 'state'), TRAV_WEATHER: 'none', ...env },
     clock: w.clock,
     ids: createDeterministicIdGenerator(life),
     log: createLogger({ clock: w.clock, write: (l) => logLines.push(l) }),
@@ -136,6 +137,19 @@ describe('T-232: the morning message on the server clock', () => {
     await b.tick();
     await b.paced.tick();
     expect(mornings(w)).toHaveLength(1);
+  });
+
+  it('T-260: off a live line the fixture weather is the default: one clause, one fetch, kept over a restart', async () => {
+    const w = world('2026-12-13T09:00:00+00:00');
+    const a = boot(w, 'a', [LISBON], { TRAV_WEATHER: '' });
+    expect(a.sources.weather).toBe('fixture');
+    w.clock.set('2026-12-13T10:00:00+00:00');
+    await a.tick();
+    await a.paced.tick();
+    expect(mornings(w)[0]!.split('\n')[0]).toBe(
+      'morning, day 1 in Lisbon ☀️ high 21°C, 10% chance of rain. ideas for today:',
+    );
+    await stop(a);
   });
 
   it('down at 10:00, back at 11:15: the missed morning still goes out, once', async () => {

@@ -38,9 +38,12 @@ import type {
   RelayChannel,
   RelayEnv,
   RelayEnvConfig,
+  WeatherAdapter,
 } from '@trav/adapters';
 import {
   createInboundMediaFromEnv,
+  createMockWeather,
+  createOpenMeteoWeather,
   createMemoryMediaHost,
   createMockRelay,
   createRelayFromEnv,
@@ -122,6 +125,8 @@ export interface TravServerOptions {
   /** T-229 test seams: where a live BlueBubbles line saves photos, and its download `fetch`. */
   readonly attachmentsDir?: string;
   readonly downloadFetch?: DownloadFetchLike;
+  /** T-260 test seam: the weather provider, instead of the one `TRAV_WEATHER` picks. */
+  readonly weather?: WeatherAdapter;
 }
 
 export interface ServerHealth {
@@ -135,6 +140,8 @@ export interface ServerHealth {
   readonly fx: ServerSources['fx'];
   /** T-235: mock card, email and album sources (`none` on a live line). */
   readonly imports: ServerSources['imports'];
+  /** T-260: where weather comes from (`none` by default on a live line). */
+  readonly weather: ServerSources['weather'];
   readonly groups: number;
   readonly jobs: number;
   readonly queued: number;
@@ -217,6 +224,14 @@ export function createTravServer(options: TravServerOptions): TravServer {
   const bookings = resolveServerBookings(options.env['TRAV_BOOKINGS'], { live: liveLine });
   // T-235 (D-066): no fixture FX and no mock card, email or album source on a live line.
   const sources = resolveServerSources(options.env, { live: liveLine });
+  // T-260: the weather provider for `sources.weather` (a test may pass its own).
+  const weatherAdapter =
+    options.weather ??
+    (sources.weather === 'live'
+      ? createOpenMeteoWeather()
+      : sources.weather === 'fixture'
+        ? createMockWeather({ clock })
+        : undefined);
   const ids = options.ids ?? createUlidIdGenerator(clock);
   const stores =
     options.stores ??
@@ -343,6 +358,21 @@ export function createTravServer(options: TravServerOptions): TravServer {
     bookings,
     ...(sources.fx === 'none' ? { fx: false as const } : {}),
     ...(sources.imports === 'none' ? { imports: 'off' as const } : {}),
+    // T-260: weather only from TRAV_WEATHER (live: Open-Meteo; fixture: made-up days).
+    ...(weatherAdapter !== undefined
+      ? {
+          weather: weatherAdapter,
+          onWeatherEvent: (e: {
+            type: string;
+            groupId: string;
+            count?: number;
+            reason?: string;
+          }) =>
+            e.type === 'weather.failed'
+              ? log.warn(e.type, { groupId: e.groupId, reason: e.reason })
+              : log.info(e.type, { groupId: e.groupId, count: e.count }),
+        }
+      : {}),
     env: options.env,
     ...(options.model !== undefined ? { model: options.model } : {}),
     ...(options.providers !== undefined ? { providers: options.providers } : {}),
@@ -663,6 +693,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
       model: runtime.model.mode,
       bookings: runtime.bookings,
       fx: runtime.fx,
+      weather: sources.weather,
       imports: runtime.imports === 'off' ? 'none' : 'mock',
       groups: Math.max(0, groups),
       jobs: groups >= 0 ? runtime.scheduler.list().length : 0,

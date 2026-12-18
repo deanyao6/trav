@@ -90,6 +90,8 @@ import type {
   InboundMessage,
   VenuesAdapter,
   TransactionsAdapter,
+  DayWeather,
+  WeatherAdapter,
 } from '@trav/adapters';
 import type {
   ApprovalEvent,
@@ -399,6 +401,8 @@ import {
   readsAsAsk,
 } from './websearch/index.js';
 import type { CompletionRequest, CompletionResponse, WebSearchReport } from './model/client.js';
+// T-260: weather (off unless the runtime is given a WeatherAdapter).
+import * as weatherMod from './weather/index.js';
 import {
   NEEDS_NORMAL_TURN_TOOL,
   partialWebSearchesOf,
@@ -538,6 +542,14 @@ export interface AgentDeps {
    * skip). Group id, local date and a reason code only; error-level.
    */
   readonly onMorningLost?: (e: ideasMod.MorningLost) => void;
+  /**
+   * T-260: the weather provider (`weather/`). Absent ⇒ weather is off and no
+   * turn changes. With it, a group weather ask is answered from the forecast
+   * (no model call, no web search) and the morning message gets one clause.
+   */
+  readonly weather?: WeatherAdapter;
+  /** T-260: weather fetches for the runtime log (counts and codes only). */
+  readonly onWeatherEvent?: (e: weatherMod.WeatherEvent) => void;
 }
 
 export interface TurnResult {
@@ -1135,6 +1147,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   });
   const deps: AgentDeps = { ...input, sendTurn: notices.sendTurn };
   const { stores, model, tools, clock, ids, scheduler } = deps;
+  // T-260: one fetch per group per trip-local day, kept in the runtime state.
+  const weatherSource =
+    deps.weather === undefined
+      ? undefined
+      : weatherMod.createWeatherSource({
+          adapter: deps.weather,
+          stores,
+          ...(deps.onWeatherEvent !== undefined ? { onEvent: deps.onWeatherEvent } : {}),
+        });
   const prompts = deps.prompts ?? { group: GROUP_CHAT_PROMPT, dm: DM_CHAT_PROMPT };
   const bookingsOn = deps.bookings !== 'off';
   const maxRounds = Math.max(1, deps.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS);
@@ -2313,6 +2334,126 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
 
   // ---------- the model loop ----------
+
+  // ---------- T-260: weather asks ----------
+
+  /**
+   * A group weather ask Trav answers from the forecast: one or two code-built
+   * lines naming the source, no model call and no web search. Read through
+   * the search gate and the follow-up anchor as T-238 / T-251 left them
+   * (`weatherMod.weatherAskFor`), with the gate's own guards: a pending
+   * proposal, a quote-reply to a card, a card question in the reply window,
+   * or (for an open question) an answer to Trav's own question keeps the
+   * turn it had. Undefined (the turn goes on as before) when weather is off,
+   * outside the group lane or a trip, or when the forecast has nothing for it.
+   */
+  async function weatherAskTurn(
+    r: Resolved,
+    event: InboundMessage,
+    text: string,
+    reason: MentionReason,
+    me: Member,
+  ): Promise<TurnResult | undefined> {
+    if (weatherSource === undefined || r.lane !== 'group' || r.trip === null) return undefined;
+    if (reason === 'reply_window' || event.forwarded === true) return undefined;
+    const trip = r.trip;
+    const read = weatherMod.weatherAskFor(text, {
+      city: trip.city,
+      memberNames: r.members.map((m) => m.displayName),
+      previousAsk: previousAskOf(r, me.memberId),
+    });
+    if (read === undefined) return undefined;
+    const answersCard =
+      (event.replyToMessageId !== undefined && cards.get(event.replyToMessageId) !== undefined) ||
+      cardIndexFor(r.group.groupId).lastTravQuestion(r.lane, me.memberId) !== undefined ||
+      pendingFor(r).length > 0;
+    if (answersCard) return undefined;
+    if (read.gateKind === undefined || read.gateKind === 'question') {
+      const travQ = travQuestionOf(laneKey(r.group.groupId, r.lane, me.memberId));
+      if (
+        travQ !== undefined &&
+        (isBareFragment(text) ||
+          (travQ.askedMemberId === me.memberId &&
+            parseIso(r.now) - parseIso(travQ.at) <= REPLY_WINDOW_MS))
+      )
+        return undefined;
+    }
+    const days = await weatherSource.forecast(r.group.groupId, trip, r.now);
+    if (days === undefined) return undefined;
+    const reply = weatherMod.weatherReply(read.ask, days, localDate(r.now, trip.timeZone), {
+      city: trip.city,
+      countryCode: trip.countryCode,
+      sourceLabel: weatherSource.sourceLabel,
+    });
+    if (reply === undefined) return undefined;
+    const sent = await send(r, [message(r, reply)]);
+    return {
+      outbound: sent,
+      toolCalls: [],
+      auditEventIds: [],
+      silent: sent.length === 0,
+      modelSources: [],
+      note: `weather:${read.ask.focus}${read.followUp ? ':follow_up' : ''}`,
+    };
+  }
+
+  /** T-260: the ideas input's weather fields, or none (weather off or no forecast). */
+  async function morningIdeasWeather(
+    group: Group,
+    trip: Trip,
+    date: string,
+    now: IsoDateTime,
+  ): Promise<Pick<ideasMod.MorningIdeasInput, 'weather' | 'countryCode'>> {
+    const day = await morningWeatherFor(group, trip, date, now);
+    return day === undefined ? {} : { weather: day, countryCode: trip.countryCode };
+  }
+
+  /** T-260: the trip-local day's forecast for the morning message (undefined: no weather). */
+  async function morningWeatherFor(
+    group: Group,
+    trip: Trip,
+    date: string,
+    now: IsoDateTime,
+  ): Promise<DayWeather | undefined> {
+    if (weatherSource === undefined) return undefined;
+    const days = await weatherSource.forecast(group.groupId, trip, now);
+    return days?.find((d) => d.date === date);
+  }
+
+  /**
+   * T-260: the morning message with its one weather clause, when the day has
+   * one, it fits the message's limits and the screen passes it unchanged;
+   * otherwise the message as it was.
+   */
+  function withMorningWeather(
+    r: Resolved,
+    msg: OutboundMessage,
+    day: DayWeather | undefined,
+    roastLines: readonly string[],
+  ): OutboundMessage {
+    if (r.trip === null) return msg;
+    const clause = weatherMod.morningWeatherClause(day, {
+      city: r.trip.city,
+      countryCode: r.trip.countryCode,
+    });
+    const next = clause === undefined ? undefined : weatherMod.withWeatherClause(msg, clause);
+    if (next === undefined) return msg;
+    const ctx = {
+      group: r.group,
+      members: r.members,
+      trip: r.trip,
+      consent: (memberId: MemberId) => stores.private.getConsent(memberId, r.group.groupId),
+      now: r.now,
+    };
+    const screened = safety.screenOutbound(next, { ...ctx, roastLines });
+    return screened.outbound === null ||
+      isReaction(screened.outbound) ||
+      screened.outbound.text !== next.text
+      ? msg
+      : next;
+  }
+
+  // ---------- end T-260 ----------
 
   async function modelTurn(
     r: Resolved,
@@ -4510,6 +4651,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
     }
 
+    // 5d'. T-260: a weather ask, answered from the forecast (no model call,
+    // no web search). Nothing here when weather is off or the forecast has
+    // nothing for it: the turn goes on exactly as before.
+    const weatherTurnResult = await weatherAskTurn(r, event, text, mention.reason, me);
+    if (weatherTurnResult !== undefined) return withResumed(weatherTurnResult);
+
     if (modelFirst) {
       // 5e. T-183 (D-047): the model reads the message (one strict tool call),
       // code validates every field and the same flows act on it. The open
@@ -6623,6 +6770,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         ideasNote = `+no_ideas:${res.kind === 'none' ? res.reason : 'unfit'}`;
       }
     }
+    // T-260: one weather clause for the day (nothing when weather is off).
+    if (composed.kind === 'ok')
+      draft = withMorningWeather(
+        r,
+        draft,
+        await morningWeatherFor(group, trip, date, now),
+        roastLines,
+      );
     const extra = composed.kind === 'needs_guardian' ? composed.dms : [];
     // SAFETY §2.8: a candidate roast line the gates dropped is audited (cause only, never the line).
     for (const s of composed.kind === 'ok' ? composed.suppressedRoast : []) {
@@ -6757,6 +6912,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       privateLeak: (text) => laneText.leaks(group.groupId, text, 'strict').length > 0,
       // r2 #2: never the same idea (or place) as the last few mornings.
       recentIdeas: ideasMod.recentIdeasFor(stores, group.groupId, date),
+      // T-260: the day's weather (numbers only), so a rainy day leans indoors.
+      ...(await morningIdeasWeather(group, trip, date, now)),
     };
     // T-233 (D-062) reuse contract: same switch, per-group daily cap, spend and screens.
     const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
@@ -6858,7 +7015,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (msg === undefined || !ideasPassScreen(r, msg, res, []))
       return silent('scheduled:morning_ideas:none:unfit');
     sentIdeas.ideas = ideasMod.ideasIn(msg.text, res.ideas);
-    const sent = await send(r, [msg]);
+    // T-260: one weather clause on the header line (nothing when weather is off).
+    const out = withMorningWeather(r, msg, await morningWeatherFor(group, trip, date, now), []);
+    const sent = await send(r, [out]);
     return turnOf(
       r,
       sent,
