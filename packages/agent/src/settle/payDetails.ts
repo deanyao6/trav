@@ -9,8 +9,9 @@
  * never fetched. No money moves: the payer sends it in their own app.
  *
  * Currency: Venmo, Zelle and Apple Cash send dollars only, Cash App dollars
- * or pounds. A transfer in another trip currency is converted at the mock
- * reference rate for today (D-036's table, never live) and shown both ways
+ * or pounds. A transfer in another trip currency is converted at the
+ * runtime's reference rate for today (D-036's table; with `TRAV_FX=live`,
+ * T-261, the ECB reference rate through the same cache) and shown both ways
  * ("€20.70 (≈$22.62)"). No rate ⇒ the link opens with the payee only and the
  * DM says to type the amount.
  */
@@ -80,6 +81,8 @@ export async function payDetailsFor(input: PayDetailsInput): Promise<PayDetail[]
     if (target !== transfer.amount.currency) {
       const q = await quote(target);
       send = q === undefined ? undefined : convertByRate(transfer.amount, target, q.rate);
+      // T-261 r2: an amount that converts to nothing is no amount (the link opens empty).
+      if (send !== undefined && send.amountMinor <= 0) send = undefined;
     }
     const link =
       choice.handle !== undefined && railNeedsHandle(choice.rail)

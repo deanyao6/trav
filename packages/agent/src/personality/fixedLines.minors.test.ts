@@ -132,6 +132,7 @@ const NOT_CALLED = [
   'potSummaryText',
   'profileReplyLines',
   'readJournalLine',
+  'referenceRateLine',
   'refundTooBigText',
   'renderAttendanceLine',
   'renderExpenseLoggedText',

@@ -31,6 +31,7 @@ import type {
   ChannelAdapter,
   ChannelTimers,
   DownloadFetchLike,
+  FxFetch,
   InboundEvent,
   InboundMessage,
   MockRelay,
@@ -78,7 +79,7 @@ import {
 import type { ServerConfig } from './config.js';
 import { LOOPBACK } from './config.js';
 import { resolveServerBookings } from './bookings.js';
-import { resolveServerSources, type ServerSources } from './sources.js';
+import { resolveServerSources, serverFxOption, type ServerSources } from './sources.js';
 import { holidaysConfigFor, resolveHolidaysSource, type HolidaysSourceKind } from './holidays.js'; // T-262
 import { monotonicMs } from './clock.js';
 import type { Logger } from './log.js';
@@ -131,6 +132,8 @@ export interface TravServerOptions {
   readonly weather?: WeatherAdapter;
   /** T-262 test seam: the holidays provider (with the static fallback), instead of `TRAV_HOLIDAYS`'s. */
   readonly holidays?: HolidaysAdapter;
+  /** T-261 test seam: the live FX adapter's `fetch` (recorded Frankfurter answers in tests). */
+  readonly fxFetch?: FxFetch;
 }
 
 export interface ServerHealth {
@@ -367,7 +370,13 @@ export function createTravServer(options: TravServerOptions): TravServer {
     // DM at its own address (`resolveContact` admits a pending row), then is a member.
     onboarding: true,
     bookings,
-    ...(sources.fx === 'none' ? { fx: false as const } : {}),
+    // T-261: `live` is Frankfurter (ECB reference rates) behind the rate cache.
+    ...serverFxOption(sources.fx, {
+      clock,
+      stores,
+      env: options.env,
+      ...(options.fxFetch !== undefined ? { fetch: options.fxFetch } : {}),
+    }),
     ...(sources.imports === 'none' ? { imports: 'off' as const } : {}),
     // T-260: weather only from TRAV_WEATHER (live: Open-Meteo; fixture: made-up days).
     ...(weatherAdapter !== undefined

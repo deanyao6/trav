@@ -21,6 +21,7 @@ import type {
 } from '@trav/core';
 import { TravError, formatClockTime, formatMoney, ledger, safety, sum } from '@trav/core';
 import type { RenderContext } from './common.js';
+import { referenceRateLine } from './fxRateLine.js';
 import {
   GROUP,
   action,
@@ -220,6 +221,9 @@ export function renderExpenseLogged(
   } else if (pot !== undefined) {
     // T-226: one pot. Amount, what, who paid, the trip so far; never a share.
     lines.push(`logged: ${said} ${expense.description}${approx} on ${payerText}${potSoFar(pot)}`);
+    // T-261: a live ECB conversion says which rate and day, never "your bank's".
+    const rateLine = referenceRateLine(expense, { familyPot: true });
+    if (rateLine !== undefined) lines.push(rateLine);
     if (input.lowConfidence === true)
       lines.push('double-check the total, i had a hard time reading it');
     lines.push('👎 to undo');
@@ -249,6 +253,8 @@ export function renderExpenseLogged(
       lines.push(fromPhoto ? head : `${head} · ${unequalShares(participants, payer)}`);
       if (fromPhoto) lines.push(unequalShares(participants, payer));
     }
+    const rateLine = referenceRateLine(expense); // T-261
+    if (rateLine !== undefined) lines.push(rateLine);
     if (input.lowConfidence === true)
       lines.push('double-check the total, i had a hard time reading it');
     if (fromPhoto) lines.push('👎 to undo, or send fixes ("the fries were mine")');

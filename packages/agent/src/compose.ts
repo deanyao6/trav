@@ -248,8 +248,12 @@ export interface TravRuntime {
   readonly bookings: BookingsMode;
   /** T-235: whether any mock card, email or album source is wired. */
   readonly imports: 'on' | 'off';
-  /** T-235: where reference FX rates come from (`fixture`: the mock table; `none`: Trav asks). */
-  readonly fx: 'fixture' | 'none';
+  /**
+   * T-235: where reference FX rates come from (`fixture`: the mock table;
+   * `none`: Trav asks). T-261: `live` when the adapter passed in is a live one
+   * (`info.mode === 'live'`: ECB reference rates, `TRAV_FX=live`).
+   */
+  readonly fx: 'fixture' | 'none' | 'live';
   /** The linked-card provider scheduled imports sync from (undefined when turned off). */
   readonly transactions?: TransactionsAdapter;
   /** Turns produced by the channel subscription and `drain()`, in order. */
@@ -484,7 +488,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     proposals,
     bookings,
     imports: importsOff ? 'off' : 'on',
-    fx: fx === undefined ? 'none' : 'fixture',
+    fx: fx === undefined ? 'none' : fx.info.mode === 'live' ? 'live' : 'fixture',
     ...(transactions !== undefined ? { transactions } : {}),
     turns,
     async drain(drainOptions) {

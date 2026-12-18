@@ -328,7 +328,7 @@ describe('T-235: resolveServerSources and the doctor', () => {
       weather: 'fixture',
     });
     expect(resolveServerSources({ TRAV_FX: 'none' }, { live: false }).fx).toBe('none');
-    expect(() => parseFxEnv('live')).toThrow(/^TRAV_FX must be fixture or none$/);
+    expect(() => parseFxEnv('sometimes')).toThrow(/^TRAV_FX must be live, fixture or none$/);
   });
 
   it('a live server refuses to start with TRAV_FX=fixture', async () => {
@@ -346,7 +346,7 @@ describe('T-235: resolveServerSources and the doctor', () => {
     expect(bad.note).toBe(FX_FIXTURE_ON_LIVE_REFUSED);
     expect(liveSourcesCheck({ TRAV_FX: 'sometimes' })).toMatchObject({
       status: 'fail',
-      note: 'TRAV_FX must be fixture or none',
+      note: 'TRAV_FX must be live, fixture or none',
     });
   });
 });

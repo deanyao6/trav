@@ -667,7 +667,8 @@ async function portCheck(config: ServerConfig): Promise<DoctorCheck> {
 /**
  * The FX, import and weather (T-260) sources a live line runs with (`resolveServerSources`):
  * no fixture rates, no mock card, email or album source. `TRAV_FX=fixture`
- * would be refused at startup, so it is a fail here.
+ * would be refused at startup, so it is a fail here, as is a `TRAV_FX_URL`
+ * that isn't a bare https URL (T-261).
  */
 /** T-260: the weather part of the live-sources line. */
 function weatherLine(w: WeatherSourceKind): string {
@@ -679,7 +680,15 @@ function weatherLine(w: WeatherSourceKind): string {
 export function liveSourcesCheck(env: RelayEnv): DoctorCheck {
   try {
     const s = resolveServerSources(env, { live: true });
-    const line = `fx ${s.fx} (other currencies are asked in the trip currency) · card, email and album imports ${s.imports} · ${weatherLine(s.weather)}`;
+    // T-261: `live` names where the rates come from (the default host, or
+    // that TRAV_FX_URL overrides it; never its value). Nothing is fetched here.
+    const custom = (env['TRAV_FX_URL'] ?? '').trim().length > 0;
+    const from = custom ? 'TRAV_FX_URL' : 'api.frankfurter.dev';
+    const fx =
+      s.fx === 'live'
+        ? `fx live (reference rates, ECB asked, from ${from}; asked in the trip currency when a rate is missing)`
+        : `fx ${s.fx} (other currencies are asked in the trip currency)`;
+    const line = `${fx} · card, email and album imports ${s.imports} · ${weatherLine(s.weather)}`;
     // T-260: TRAV_WEATHER=live with TRAV_OFFLINE set quietly stays off.
     if (s.weather === 'none' && parseWeatherEnv(env['TRAV_WEATHER']) === 'live')
       return warn(

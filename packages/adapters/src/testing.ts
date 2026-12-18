@@ -14,3 +14,9 @@ export type {
   FakeBlueBubblesServer,
   FakeBlueBubblesServerOptions,
 } from './testing/fakeBlueBubblesServer.js';
+// T-261: recorded Frankfurter answers for the live FX adapter (never the network).
+export {
+  createRecordedFrankfurter,
+  recordedFrankfurterResponses,
+} from './testing/recordedFrankfurter.js';
+export type { RecordedFrankfurter } from './testing/recordedFrankfurter.js';
