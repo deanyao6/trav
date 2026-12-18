@@ -326,9 +326,11 @@ const T253_LINES: [string, string][] = [
   '@trav how much is a taxi to grace bay',
   '@trav how much is a taxi to blue haven for me',
   '@trav how expensive are taxis here',
-  '@trav how do we get to chalk sound',
-  '@trav how do we get to the airport',
-  '@trav how do we get to long bay',
+  // T-293: a way-there ask gets a ride line only from the airport (these three were
+  // "how do we get to chalk sound / the airport / long bay", now directions answers)
+  '@trav how do we get from the airport to chalk sound',
+  '@trav how much is a cab to the airport',
+  '@trav how much is a taxi to long bay',
   '@trav how do we get around',
   '@trav want an uber?',
   '@trav book an uber',
@@ -432,6 +434,7 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       'render/receiptRead.ts:RECEIPT_CONFIRM_LINE',
       'ingest/receiptClaims.ts:GENERIC_QUESTION',
       'settings/text.ts:ADULT_PLAN_NO_DM_TEXT',
+      'model/offline/asks.ts:DIRECTIONS_OFFLINE_TEXT', // T-293 r2
     ])
       expect(names).toContain(n);
   });

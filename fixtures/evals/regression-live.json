@@ -892,6 +892,23 @@
       "expect": "addressed",
       "mustNotInclude": ["whoever set me up", "what i cost to run"],
       "note": "T-244 r3: in a trip chat \"spend update\" is a ledger ask; it keeps its ordinary turn and is never answered with the operator deflection"
+    },
+    {
+      "id": "directions-chalk-sound",
+      "source": "feature",
+      "from": "h_mom",
+      "text": "@trav how do we get to chalk sound",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "chatReplies": [
+        "[map: Chalk Sound, Providenciales, beach]\nabout 20 min by car from grace bay, park at sapodilla bay"
+      ],
+      "expect": "searches",
+      "mustInclude": ["https://www.google.com/maps/dir/?api=1&destination=Chalk+Sound"],
+      "mustNotInclude": ["airport", "$", "fare"],
+      "note": "T-293 (QA checkpoint 2026-12-18 T5, Q4): mid-trip, a way-there ask that names no start is the directions answer (T-254), never the airport taxi fare"
     }
   ]
 }
