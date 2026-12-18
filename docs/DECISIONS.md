@@ -1156,7 +1156,7 @@ One entry per significant decision. Format: context, decision, alternatives, con
 - **Unchanged:** with no list (or every item dropped) the request is byte-identical to before. The place split still drops already-done places (`isAlreadyDone`). The acceptance message in a family group still gets the family answer from code before any model call.
 - **Number:** assigned at merge.
 
-## D-0xx (T-276): An answer to Trav's own place question is read with the ask it answers; no new state (2026-12-18, builder T-276)
+## D-080 (T-276): An answer to Trav's own place question is read with the ask it answers; no new state (2026-12-18, builder T-276)
 
 - **Context:** QA F8 (live line 2026-12-18, A3/A4b). "Trav where can we go for pastel de nata near the sunset place?" got "which sunset spot …?"; the answer "north - towards praia das macas." came in through the reply window, and `modelTurn` read the search gate and the place split from that one line only (`reason !== 'reply_window'`, `webSearchAskKind(text)`): no search, the model's `[map: …]` markers flattened into one message, no maps links.
 - **Decision:**
