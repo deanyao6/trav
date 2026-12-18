@@ -162,7 +162,7 @@ export function buildGroupContext(
     group.settings.roastMode &&
     !familyMode &&
     !safety.groupHasMinor(members, now) &&
-    !safety.groupAgeUnconfirmed(group, members);
+    !safety.groupAgeUnconfirmed(group, members, now);
 
   const recentMessages = lastN(
     (opts?.recentMessages ?? []).filter((m) => m.messageId.length > 0),

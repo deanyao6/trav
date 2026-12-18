@@ -14,12 +14,15 @@ export {
   ADULT_AGE,
   BENIGN_PHRASES,
   CONTENT_TERMS,
+  MAX_PLAUSIBLE_AGE,
   RESTRICTED_TAGS,
   ageOn,
   audienceIncludesMinor,
+  birthDateIssue,
   detectContentTags,
   groupAgeUnconfirmed,
   groupHasMinor,
+  hasUnreadableBirthDate,
   isAgeUnknown,
   isConfirmedAdult,
   isFamilyMode,
@@ -28,7 +31,7 @@ export {
   isRestrictedText,
   restrictedContentAllowed,
 } from './minors.js';
-export type { RestrictedContentInput } from './minors.js';
+export type { BirthDateIssue, RestrictedContentInput } from './minors.js';
 export { drinkShaped } from './drinkShapes.js';
 export type { DrinkShapeOptions } from './drinkShapes.js';
 

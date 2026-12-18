@@ -23,6 +23,7 @@ import { fictionalAddress, normalizeRelayAddress } from '@trav/adapters';
 import { BARCELONA, morningIdeas, prefs, seedBarcelona } from '@trav/agent';
 import type { Group, IsoDateTime, Member, MemberRole, SplitStyle, Stores, Trip } from '@trav/core';
 import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, ledger, money, safety } from '@trav/core';
+import { createSystemClock } from './clock.js';
 import { looksLikeAddress } from './relayState.js';
 
 export const RELAY_CHANNEL_KIND = 'imessage_relay';
@@ -71,7 +72,11 @@ export interface ProvisionedMember {
    * confirmed adult by name or by one of these, and nothing else.
    */
   readonly aliases?: readonly string[];
-  /** YYYY-MM-DD. Without it the member's age is unknown (no roast mode, family-safe plans). */
+  /**
+   * YYYY-MM-DD. Without it the member's age is unknown (no roast mode,
+   * family-safe plans). T-283: a date that is not a real calendar day, is
+   * after today or is more than 120 years ago refuses the whole file.
+   */
   readonly birthDate?: string;
   /**
    * T-230: what they like on a trip, free text ("history, scenic views, no
@@ -297,10 +302,64 @@ export interface ProvisionReport {
   readonly familyModeOn: string[];
   /** A stored under-18 member whose file birth date says 18 or over: kept under 18. */
   readonly ageMismatches: { readonly groupId: string; readonly memberId: string }[];
+  /**
+   * T-283: a stored adult whose stored birth date can't be read (not a real
+   * date, in the future, implausibly old): moved to an unknown age.
+   */
+  readonly ageRepaired: { readonly groupId: string; readonly memberId: string }[];
 }
 
 export function emptyProvisionReport(): ProvisionReport {
-  return { familyModeOn: [], ageMismatches: [] };
+  return { familyModeOn: [], ageMismatches: [], ageRepaired: [] };
+}
+
+/**
+ * T-283: the band a provisioned birth date gives. A date `ageOn` can't read
+ * (not a real day, in the future, implausibly old) is an unknown age, never
+ * an adult; the parser refuses such a date, this is the second line.
+ */
+function bandFromBirthDate(member: Member, now: IsoDateTime): 'under18' | 'adult' | 'unknown' {
+  if (safety.ageOn(member, now) === undefined) return 'unknown';
+  return safety.isMinor(member, now) ? 'under18' : 'adult';
+}
+
+/**
+ * T-283: a store written before the birth-date check. A stored member whose
+ * band is 'adult' and whose stored birth date can't be read (a typo such as
+ * "2012-20-01" made them a confirmed adult) is moved to an unknown age, and
+ * the unreadable date is dropped, so the doctor reports the group as
+ * unprotected until the file gives a real date (applied right after this) or
+ * says "familyMode": true. Audited `settings.changed{setting: 'memberAge',
+ * memberId, before: 'adult', after: 'unknown', source: 'birth_date_unreadable'}`,
+ * actor trav: bands only, never the date. A stored 'under18' is never touched.
+ */
+function repairUnreadableBirthDates(
+  stores: Stores,
+  groupId: string,
+  now: IsoDateTime,
+  report: ProvisionReport,
+): void {
+  const tripId = stores.group.trips.current(groupId, now)?.tripId ?? null;
+  for (const stored of stores.group.members.listByGroup(groupId)) {
+    if (stored.ageBand !== 'adult' || !safety.hasUnreadableBirthDate(stored, now)) continue;
+    const { birthDate: _unreadable, ...rest } = stored;
+    stores.group.members.upsert({ ...rest, ageBand: 'unknown' });
+    report.ageRepaired.push({ groupId, memberId: stored.memberId });
+    stores.group.audit.append({
+      groupId,
+      tripId,
+      type: 'settings.changed',
+      actor: { kind: 'trav', id: 'trav' },
+      visibility: 'group',
+      payload: {
+        setting: 'memberAge',
+        memberId: stored.memberId,
+        before: 'adult',
+        after: 'unknown',
+        source: 'birth_date_unreadable',
+      },
+    });
+  }
 }
 
 /**
@@ -322,16 +381,16 @@ function applyFileBirthDates(
     if (pm.birthDate === undefined) continue;
     const stored = stores.group.members.get(pm.memberId);
     if (stored === undefined || stored.groupId !== spec.groupId) continue;
-    const fileMinor = safety.isMinor(
-      { ...stored, birthDate: pm.birthDate, ageBand: 'unknown' },
-      now,
-    );
+    const fromFile: Member = { ...stored, birthDate: pm.birthDate, ageBand: 'unknown' };
+    // T-283: a date `ageOn` can't read says nothing (the parser refuses it; this is the second line).
+    if (bandFromBirthDate(fromFile, now) === 'unknown') continue;
+    const fileMinor = safety.isMinor(fromFile, now);
     const storedMinor = safety.isMinor(stored, now);
     if (storedMinor && !fileMinor) {
       report.ageMismatches.push({ groupId: spec.groupId, memberId: stored.memberId });
       continue;
     }
-    const apply = safety.isAgeUnknown(stored) || (fileMinor && !storedMinor);
+    const apply = safety.isAgeUnknown(stored, now) || (fileMinor && !storedMinor);
     if (!apply) continue;
     const ageBand = fileMinor ? 'under18' : 'adult';
     stores.group.members.upsert({ ...stored, birthDate: pm.birthDate, ageBand });
@@ -365,13 +424,17 @@ function applyAgeStatements(stores: Stores, spec: ProvisionedGroup, now: IsoDate
   if (group === undefined) return;
   const all = stores.group.members.listByGroup(spec.groupId);
   const members = all.filter((m) => m.active && m.leftAt === undefined && m.role !== 'guest');
-  const listed = new Set(spec.members.map((m) => m.memberId));
+  // T-283: the statement covers members the file lists WITHOUT a birth date;
+  // one listed with a date that can't be read is not covered (never adult).
+  const listed = new Set(
+    spec.members.filter((m) => m.birthDate === undefined).map((m) => m.memberId),
+  );
   const forced = spec.familyMode === true && !group.settings.familyModeForced;
   const adults =
     spec.allAdults === true &&
     !group.settings.allAdultsConfirmed &&
     !safety.groupHasMinor(all, now) &&
-    members.every((m) => !safety.isAgeUnknown(m) || listed.has(m.memberId));
+    members.every((m) => !safety.isAgeUnknown(m, now) || listed.has(m.memberId));
   if (!forced && !adults) return;
   stores.group.groups.update({
     ...group,
@@ -421,7 +484,7 @@ export function familyModeStatusOf(
 ): FamilyModeStatus {
   const active = members.filter((m) => m.active && m.leftAt === undefined);
   const minors = active.filter((m) => safety.isMinor(m, now)).length;
-  const unknown = active.filter((m) => m.role !== 'guest' && safety.isAgeUnknown(m)).length;
+  const unknown = active.filter((m) => m.role !== 'guest' && safety.isAgeUnknown(m, now)).length;
   const id = group.groupId;
   if (safety.isFamilyMode(group, members, now))
     return {
@@ -432,7 +495,7 @@ export function familyModeStatusOf(
           ? `${id} family mode ON (${membersCount(minors)} under 18)`
           : `${id} family mode ON (familyMode set)`,
     };
-  if (safety.groupAgeUnconfirmed(group, members))
+  if (safety.groupAgeUnconfirmed(group, members, now))
     return {
       on: false,
       unprotected: true,
@@ -475,8 +538,42 @@ export function familyModeAfterStart(
 
 // ---------- end T-277 r2/r3 ----------
 
-/** Parses and validates a groups file's JSON. Pure. */
-export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
+/**
+ * T-283: a member's `birthDate`, which must be a real calendar day
+ * (YYYY-MM-DD, month before day), not after today and at most 120 years ago
+ * (`safety.birthDateIssue`). A wrong date never becomes an age: before T-283
+ * "2012-20-01" read as a confirmed adult. The error names the field path and
+ * the group and member ids, never the name, a handle or the date.
+ */
+function birthDateOf(
+  m: Record<string, unknown>,
+  mp: string,
+  ids: string,
+  now: IsoDateTime,
+): string | undefined {
+  const birthDate = optStr(m, 'birthDate', mp);
+  if (birthDate === undefined) return undefined;
+  const issue = safety.birthDateIssue(birthDate, now);
+  if (issue === undefined) return birthDate;
+  const why =
+    issue === 'in_the_future'
+      ? 'is after today'
+      : issue === 'too_old'
+        ? `is more than ${String(safety.MAX_PLAUSIBLE_AGE)} years ago`
+        : 'is not a real date (YYYY-MM-DD, month before day)';
+  throw new ProvisionError(
+    `${mp}.birthDate (${ids}) ${why}: fix it, or remove it and set "familyMode": true if they are under 18`,
+  );
+}
+
+/**
+ * Parses and validates a groups file's JSON. Pure: `now` (default the system
+ * clock) is only used to refuse a birth date after today (T-283).
+ */
+export function parseGroupsFile(
+  json: unknown,
+  now: IsoDateTime = createSystemClock().now(),
+): ProvisionedGroup[] {
   const root = obj(json, 'groups file');
   const list = root['groups'];
   if (!Array.isArray(list)) throw new ProvisionError('groups file.groups must be an array');
@@ -555,7 +652,7 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
       if (role !== undefined && role !== 'lead' && role !== 'member') {
         throw new ProvisionError(`${mp}.role must be lead or member`);
       }
-      const birthDate = optStr(m, 'birthDate', mp, DATE);
+      const birthDate = birthDateOf(m, mp, `${groupId} ${memberId}`, now);
       const preferences = optLongStr(m, 'preferences', mp);
       const aliases = parseAliases(m['aliases'], mp);
       return {
@@ -644,14 +741,17 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
   });
 }
 
-export function readGroupsFile(path: string): ProvisionedGroup[] {
+export function readGroupsFile(
+  path: string,
+  now: IsoDateTime = createSystemClock().now(),
+): ProvisionedGroup[] {
   let json: unknown;
   try {
     json = JSON.parse(readFileSync(path, 'utf8'));
   } catch {
     throw new ProvisionError('the groups file is missing or not JSON');
   }
-  return parseGroupsFile(json);
+  return parseGroupsFile(json, now);
 }
 
 /**
@@ -762,10 +862,15 @@ export function provisionGroups(
         ...(pm.birthDate !== undefined ? { birthDate: pm.birthDate } : {}),
         ...(pm.aliases !== undefined && pm.aliases.length > 0 ? { nameAliases: pm.aliases } : {}),
       };
-      const ageBand =
-        pm.birthDate === undefined ? 'unknown' : safety.isMinor(base, now) ? 'under18' : 'adult';
-      stores.group.members.upsert({ ...base, ageBand });
+      // T-283: an unreadable date is stored as no date and an unknown age, never adult.
+      const ageBand = pm.birthDate === undefined ? 'unknown' : bandFromBirthDate(base, now);
+      if (ageBand === 'unknown' && base.birthDate !== undefined) {
+        const { birthDate: _unreadable, ...rest } = base;
+        stores.group.members.upsert(rest);
+      } else stores.group.members.upsert({ ...base, ageBand });
     }
+    // T-283: a stored adult with an unreadable birth date is an unknown age again.
+    repairUnreadableBirthDates(stores, spec.groupId, now, report);
     // T-277 r3: file birth dates reach stored members first, so `allAdults` sees them.
     applyFileBirthDates(stores, spec, now, report);
     applyAgeStatements(stores, spec, now);

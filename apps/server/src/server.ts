@@ -58,8 +58,22 @@ import {
   withOutboundPacing,
 } from '@trav/adapters';
 import type { ModelClient, ProviderRegistry, TravRuntime, TurnResult } from '@trav/agent';
-import { createTravRuntime, defaultAttachmentsDir, sendTurn } from '@trav/agent';
-import type { Clock, Group, IdGenerator, Member, OutboundMessage, Stores } from '@trav/core';
+import {
+  createTravRuntime,
+  defaultAttachmentsDir,
+  familyNoticeAt,
+  familyNoticeJob,
+  sendTurn,
+} from '@trav/agent';
+import type {
+  Clock,
+  Group,
+  IdGenerator,
+  IsoDateTime,
+  Member,
+  OutboundMessage,
+  Stores,
+} from '@trav/core';
 import { createUlidIdGenerator, ledger } from '@trav/core';
 import { createSqliteStores } from '@trav/core/storage';
 import {
@@ -95,6 +109,19 @@ import type { RelayState } from './relayState.js';
 import { createAliasDirectory } from './aliases.js';
 import { createRelayState, looksLikeAddress } from './relayState.js';
 import { createRelayDmChatStore } from './relayDmChats.js';
+
+/**
+ * T-283: the group's local time zone for quiet hours: its current (or
+ * planned) trip's, else its latest trip's, else this machine's own zone (the
+ * Mac mini sits where its owner lives).
+ */
+export function groupTimeZone(stores: Stores, groupId: string, now: IsoDateTime): string {
+  return (
+    stores.group.trips.current(groupId, now)?.timeZone ??
+    stores.group.trips.listByGroup(groupId).at(-1)?.timeZone ??
+    new Intl.DateTimeFormat().resolvedOptions().timeZone
+  );
+}
 
 /** Relay dedupe keys kept (the core's own in-memory default). */
 export const RELAY_SEEN_CAP = 10_000;
@@ -282,6 +309,10 @@ export function createTravServer(options: TravServerOptions): TravServer {
   for (const x of ageReport.ageMismatches) {
     // r3: the file's birth date says adult, the store says under 18: kept under 18.
     log.warn('group.age_mismatch', { groupId: x.groupId, detail: x.memberId });
+  }
+  for (const x of ageReport.ageRepaired) {
+    // T-283: a stored adult whose stored birth date can't be read is an unknown age again.
+    log.warn('group.age_unreadable', { groupId: x.groupId, detail: x.memberId });
   }
   // T-231: every listed handle of a provisioned member is that member.
   const aliases = createAliasDirectory(stores, options.groups ?? []);
@@ -490,8 +521,19 @@ export function createTravServer(options: TravServerOptions): TravServer {
 
   // T-277 r3: a stored group the groups file just put in family mode (a birth
   // date added, or "familyMode": true) gets the family-mode notice, as after
-  // a roster change (VOICE §8; idempotent, audited).
+  // a roster change (VOICE §8; idempotent, audited). T-283: not in quiet
+  // hours (21:00 to the group's morning time, trip time): then it is a stored
+  // job at the morning time, so a restart in between keeps it. The
+  // protections are on already either way.
   for (const groupId of ageReport.familyModeOn) {
+    const group = stores.group.groups.get(groupId);
+    if (group === undefined) continue;
+    const later = familyNoticeAt(group, groupTimeZone(stores, groupId, clock.now()), clock.now());
+    if (later !== undefined) {
+      runtime.scheduler.schedule(familyNoticeJob(groupId, later));
+      log.info('group.family_notice_deferred', { groupId, detail: later.slice(0, 16) });
+      continue;
+    }
     void enqueue(() => runtime.announceFamilyMode(groupId)).catch(() =>
       log.warn('group.family_notice_failed', { groupId }),
     );

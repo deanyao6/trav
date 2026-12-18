@@ -37,6 +37,7 @@ export * from './recaps/dropPhoto.js';
 export * from './settings/parse.js';
 export * from './settings/consent.js';
 export * from './settings/flow.js';
+export * from './settings/familyNotice.js';
 export * from './personality/roast.js';
 export * from './personality/refusals.js';
 export * from './loop.js';
