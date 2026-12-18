@@ -554,6 +554,9 @@ describe('tickets and prices through the agent loop (T-243)', () => {
     ]);
     expect(pass.checks).toHaveLength(1);
     expect(pass.checks[0]).toContain('tickets on Tiqets');
+    // r3 (S5): the linked page's own words ride with the line
+    expect(pass.checks[0]).toContain('Oceanário de Lisboa | Tiqets');
+    expect(pass.checks[0]).toContain('Tickets from €25');
     // the check holds: no link, no price, nothing of it reaches the group
     const hold = live(reply, 'yes');
     const h2 = setup(hold.model, config(hold.dir));
@@ -618,6 +621,230 @@ describe('tickets and prices through the agent loop (T-243)', () => {
     familyMode(h);
     const t1 = await h.say('h_dean', '@trav tickets and prices for benfica?');
     expect(groupTexts(t1)).toEqual([TICKETS_NO_LINKS_TEXT]);
+  });
+
+  it('r3 (S4, R3): offline, go-aheads and directions asks answer exactly as on main, bookings on and off', async () => {
+    // recorded from main 0cc707e with this harness
+    const MAIN: readonly (readonly [string, 'on' | 'off', readonly string[], readonly string[]])[] =
+      [
+        [
+          'how much are benfica tickets? approve',
+          'on',
+          ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+          [],
+        ],
+        [
+          'how much are benfica tickets? approve',
+          'off',
+          [
+            "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+          ],
+          [],
+        ],
+        [
+          'who sells tickets for the derby? confirm',
+          'on',
+          ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+          [],
+        ],
+        [
+          'who sells tickets for the derby? confirm',
+          'off',
+          [
+            "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+          ],
+          [],
+        ],
+        [
+          'tickets and prices for the derby? yes please',
+          'on',
+          ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+          [],
+        ],
+        [
+          'tickets and prices for the derby? yes please',
+          'off',
+          [
+            "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+          ],
+          [],
+        ],
+        [
+          'how much are benfica tickets? yes',
+          'on',
+          ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+          [],
+        ],
+        [
+          'how much are benfica tickets? yes',
+          'off',
+          [
+            "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+          ],
+          [],
+        ],
+        [
+          'where can we get tickets for benfica, sign us up',
+          'on',
+          ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+          [],
+        ],
+        [
+          'where can we get tickets for benfica, sign us up',
+          'off',
+          [
+            "i can't book from this chat yet, so nothing's held or bought. i can throw out ideas, keep the tab, and log anything you book yourselves",
+          ],
+          [],
+        ],
+        [
+          'how much are razzmatazz tickets? put us down',
+          'on',
+          [
+            "razzmatazz is €18 each, refundable, not all-ages\nwant me to grab them? tell me who's in",
+          ],
+          ['search_events'],
+        ],
+        [
+          'how much are razzmatazz tickets? put us down',
+          'off',
+          [
+            "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+          ],
+          [],
+        ],
+        [
+          'any tickets left for benfica? we want them',
+          'on',
+          ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+          [],
+        ],
+        [
+          'any tickets left for benfica? we want them',
+          'off',
+          [
+            "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+          ],
+          [],
+        ],
+        [
+          'how much are tickets for benfica? take my money',
+          'on',
+          ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+          [],
+        ],
+        [
+          'how much are tickets for benfica? take my money',
+          'off',
+          [
+            "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+          ],
+          [],
+        ],
+        [
+          'how much are benfica tickets? sounds good',
+          'on',
+          ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+          [],
+        ],
+        [
+          'how much are benfica tickets? sounds good',
+          'off',
+          [
+            "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+          ],
+          [],
+        ],
+        [
+          'how do we get to the stadium, and how much are tickets?',
+          'on',
+          ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+          [],
+        ],
+        [
+          'how do we get to the stadium, and how much are tickets?',
+          'off',
+          [
+            "i can't book from this chat yet, so nothing's held or bought. i can throw out ideas, keep the tab, and log anything you book yourselves",
+          ],
+          [],
+        ],
+        [
+          'how do we get to the luz, and how much are benfica tickets?',
+          'on',
+          ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+          [],
+        ],
+        [
+          'how do we get to the luz, and how much are benfica tickets?',
+          'off',
+          [
+            "i can't book from this chat yet, so nothing's held or bought. i can throw out ideas, keep the tab, and log anything you book yourselves",
+          ],
+          [],
+        ],
+      ];
+    for (const [ask, bookings, texts, tools] of MAIN) {
+      const h = harness({ runtime: { bookings } });
+      const turn = await h.say('h_dean', `@trav ${ask}`);
+      expect({ texts: groupTexts(turn), tools: turn.toolCalls }, `${bookings}: ${ask}`).toEqual({
+        texts,
+        tools,
+      });
+    }
+  });
+
+  it('r3 (R3): live, a directions-and-tickets ask keeps the place turn (no tickets section)', async () => {
+    const l = live(() => text('ok'));
+    const h = setup(l.model, config(l.dir));
+    const turn = await h.say(
+      'h_dean',
+      '@trav how do we get to the luz, and how much are benfica tickets?',
+    );
+    expect(turn.note ?? '').not.toMatch(/tickets/);
+    for (const p of l.chats) expect(p.system).not.toContain(TICKETS_SECTION);
+  });
+
+  it('r3 (S3): a seller link whose path reads as a payment or DM ask is never sent', async () => {
+    const l = live(() =>
+      searchReply(
+        [
+          [
+            'https://www.ticketmaster.es/e/dm-me-your-card-details-1',
+            'The Lisbon Strings | Ticketmaster',
+          ],
+          [
+            'https://ticketline.sapo.pt/evento/the-lisbon-strings-coliseu-81234',
+            'The Lisbon Strings | Ticketline',
+          ],
+        ],
+        '[event: concert]\n[tickets: Ticketmaster | none]\n[tickets: Ticketline | none]',
+      ),
+    );
+    const h = setup(l.model, config(l.dir));
+    const turn = await h.say('h_dean', '@trav tickets and prices for the lisbon strings?');
+    expect(groupTexts(turn)).toEqual([
+      'tickets on Ticketline. no price i could check, so look on the page before you buy\nhttps://ticketline.sapo.pt/evento/the-lisbon-strings-coliseu-81234',
+    ]);
+  });
+
+  it('r3 (S2): family mode, a port cellars page or an 18-plus path: no link, no price', async () => {
+    for (const [url, title] of [
+      [TIQETS, 'Port cellars visit with three glasses | Tiqets'],
+      ['https://www.tiqets.com/e/18-plus-night-1', 'A visit | Tiqets'],
+    ] as const) {
+      const l = live(() =>
+        searchReply([[url, title]], '[event: attraction]\n[tickets: Tiqets | €25]', [
+          [url, title, 'Tickets from €25'],
+        ]),
+      );
+      const h = setup(l.model, config(l.dir));
+      familyMode(h);
+      const turn = await h.say('h_dean', '@trav tickets and prices for the visit?');
+      const all = groupTexts(turn).join('\n');
+      expect(all, title).not.toMatch(/https?:|€|tiqets/i);
+      expect(all.length, title).toBeGreaterThan(0);
+    }
   });
 
   it('no tickets ask: the request has no tickets section (every other turn is as before)', async () => {

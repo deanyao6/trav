@@ -52,14 +52,25 @@ const PREFIX = new RegExp(String.raw`(US\$|[€$£]|\b(?:EUR|USD|GBP)\b)\s?(${NU
 const SUFFIX = new RegExp(String.raw`(?<![\d.,])(${NUM})\s?([€$£]|\b(?:${WORDS})\b)`, 'gi');
 
 /**
- * Words right before an amount that make it no ticket price (r2): a fee, a
- * deposit, parking, an old price ("was €60 now €45").
+ * Words that make an amount no ticket price (r2, r3 S1): a fee, a deposit,
+ * parking, an old price, a membership or season pass, a monthly or yearly
+ * amount, hospitality, VIP or a package, a child's or under-N price.
  */
-const NOT_A_PRICE_BEFORE =
-  /\b(?:was|were|previously|before|fees?|service(?: charge)?|booking(?: fee)?|handling|surcharge|parking|deposit(?: of)?|plus|\+)\s*[:\-–]?\s*$/i;
-/** Words right after an amount that make it no ticket price: "€4 service fee", "€60k". */
+const NON_TICKET =
+  "was|were|previously|fees?|service(?: charges?)?|booking(?: fees?)?|handling|surcharges?|parking|deposits?|memberships?|members?|subscriptions?|season(?: pass(?:es)?| tickets?)?|monthly|annual|yearly|per month|per year|hospitality|vip|packages?|under ?\\d{1,2}s?|u\\d{1,2}s?|kids?|child(?:ren)?|children's|infants?|juniors?|students?|seniors?|concessions?|toddlers?|bab(?:y|ies)|youth|menores|criancas|crianças|ninos|niños|infantil";
+/**
+ * A non-ticket word up to three words before the amount, with no sentence
+ * break or other amount in between: "Fees from €8", "Parking from €8",
+ * "VIP hospitality with drinks from €250", "Under 12s €5". A "+" or "plus"
+ * right before the amount too ("€62 + €4").
+ */
+const NOT_A_PRICE_BEFORE = new RegExp(
+  `(?:\\b(?:${NON_TICKET})\\b(?:[\\s,:\\-–/()]+[^\\s.;!?€$£\\d,:()]+){0,3}[\\s,:\\-–/()]*|(?:\\bplus|\\+)\\s*)$`,
+  'iu',
+);
+/** Words right after an amount that make it no ticket price: "€4 service fee", "€60k", "€9 per month". */
 const NOT_A_PRICE_AFTER =
-  /^(?:k\b|m\b|\s*(?:k|m)\b|\s*(?:service|booking|handling|surcharge|parking|deposit|fees?)\b|\s*\+\s*(?:fees?|service))/i;
+  /^(?:k\b|m\b|\s*(?:k|m)\b|\s*(?:\/\s*|per\s+|a\s+)(?:month|mo|year|yr|week|wk)\b|\s*(?:monthly|yearly|annually|membership|season|subscription|hospitality|vip|package|service|booking|handling|surcharge|parking|deposit|fees?)\b|\s*for (?:kids|children|under|members)\b|\s*\+\s*(?:fees?|service))/i;
 /** A dollar sign with letters stuck to it is not USD (CA$, A$, AU$, NZ$, R$, MX$, HK$, S$, C$, NT$). */
 const OTHER_DOLLAR_BEFORE = /[A-Za-z]$/;
 /** "$45 CAD", "45 $ AUD": any code but USD after a dollar amount. */
@@ -70,7 +81,7 @@ const OTHER_DOLLAR_WORD_BEFORE =
   /\b(?:canadian|australian|aussie|kiwi|new zealand|hong kong|singapore|singaporean|mexican|taiwan|taiwanese|brazilian|east caribbean|caribbean|bahamian|jamaican|barbados|bermudian|cayman)\s*$/i;
 
 function refused(text: string, start: number, end: number, dollar: boolean): boolean {
-  const before = text.slice(Math.max(0, start - 30), start);
+  const before = text.slice(Math.max(0, start - 60), start);
   const after = text.slice(end, end + 30);
   if (NOT_A_PRICE_BEFORE.test(before) || NOT_A_PRICE_AFTER.test(after)) return true;
   if (dollar && (OTHER_DOLLAR_BEFORE.test(before) || OTHER_CODE_AFTER.test(after))) return true;

@@ -31,7 +31,10 @@ import {
   ticketSellerLine,
   ticketsInfoAsk,
   verifiedSellers,
+  pathRefused,
+  pathWords,
   type TicketSources,
+  type VerifiedSeller,
 } from './index.js';
 
 const LOOKUPS = [
@@ -55,6 +58,10 @@ const LOOKUPS = [
   'cheapest tickets for barça vs sevilla?',
   'best place to buy tickets for the oceanario?',
   'trav where can i buy tickets for the picasso museum',
+  // r3 (R4): the event named first
+  'benfica tickets?',
+  'sagrada familia tickets?',
+  '@trav razzmatazz tickets?',
 ];
 
 /** r2 (code review A1): ledger asks keep their tools. */
@@ -98,12 +105,29 @@ const BUY_ASKS = [
   'buy them',
   'how much are benfica tickets? go ahead if under 40',
   'who sells tickets for the derby, lock it in',
+  // r3 (S4)
+  'how much are benfica tickets? approve',
+  'who sells tickets for the derby? confirm',
+  'tickets and prices for the derby? yes please',
+  'how much are benfica tickets? yes',
+  'where can we get tickets for benfica, sign us up',
+  'how much are razzmatazz tickets? put us down',
+  'any tickets left for benfica? we want them',
+  'how much are tickets for benfica? take my money',
+  'how much are benfica tickets? sounds good',
+];
+
+/** r3 (R3): a directions ask keeps main's turn (its T-254 directions half). */
+const DIRECTIONS_ASKS = [
+  'how do we get to the stadium, and how much are tickets?',
+  'how do we get to the luz, and how much are benfica tickets?',
 ];
 
 const NOT_LOOKUPS = [
   ...LEDGER_ASKS,
   ...OWN_TICKET_ASKS,
   ...BUY_ASKS,
+  ...DIRECTIONS_ASKS,
   "@trav get the 5 of us Razzmatazz tickets, Henry's sick",
   '@trav get the 6 of us barça vs sevilla tickets for sunday mar 15',
   'get us 4 tickets to benfica',
@@ -153,6 +177,18 @@ const MAIN_GATE: Readonly<Record<string, readonly [string | undefined, boolean]>
   'grab 5': [undefined, false],
   'book if under 30': [undefined, false],
   'buy them': [undefined, false],
+  // r3, recorded from main 0cc707e
+  'how much are benfica tickets? approve': [undefined, true],
+  'who sells tickets for the derby? confirm': [undefined, false],
+  'tickets and prices for the derby? yes please': [undefined, false],
+  'how much are benfica tickets? yes': ['current_info', false],
+  'where can we get tickets for benfica, sign us up': [undefined, false],
+  'how much are razzmatazz tickets? put us down': [undefined, true],
+  'any tickets left for benfica? we want them': [undefined, false],
+  'how much are tickets for benfica? take my money': ['current_info', false],
+  'how much are benfica tickets? sounds good': ['current_info', false],
+  'how do we get to the stadium, and how much are tickets?': ['current_info', false],
+  'how do we get to the luz, and how much are benfica tickets?': ['current_info', false],
 };
 
 describe('ticketsInfoAsk (T-243)', () => {
@@ -413,9 +449,14 @@ const RAW = [
 
 const OPTS = { sources: SOURCES, ageRestricted: false, ask: 'tickets and prices?' } as const;
 
+/** The sellers without their page text (checked on its own below). */
+function noPage(v: readonly VerifiedSeller[]): Omit<VerifiedSeller, 'pageText'>[] {
+  return v.map(({ pageText: _page, ...rest }) => rest);
+}
+
 describe('the tickets answer (T-243)', () => {
   it('primary sellers first, then resale; links from the results, prices only from the linked page', () => {
-    expect(verifiedSellers(RAW, SOURCES)).toEqual([
+    expect(noPage(verifiedSellers(RAW, SOURCES))).toEqual([
       {
         label: 'Ticketline',
         url: TL,
@@ -459,7 +500,7 @@ describe('the tickets answer (T-243)', () => {
       ],
       results: [],
     };
-    expect(verifiedSellers('[tickets: Ticketline | €25]', s)).toEqual([
+    expect(noPage(verifiedSellers('[tickets: Ticketline | €25]', s))).toEqual([
       { label: 'Ticketline', url: TL, resale: false },
     ]);
   });
@@ -483,7 +524,7 @@ describe('the tickets answer (T-243)', () => {
       results: [
         {
           url: 'https://www.stubhub.com/benfica-tickets/performer/40123',
-          title: 'Benfica | StubHub',
+          title: 'Benfica v FC Porto | StubHub',
         },
         { url: 'https://www.ticketmaster.es/event/benfica-porto-1', title: 'Benfica v Porto' },
       ],
@@ -734,5 +775,142 @@ describe('the chat fixtures (T-243: nothing else changes)', () => {
     expect(texts.length).toBeGreaterThan(300);
     // a bookings-on mock lookup (search_events, no proposal): unchanged offline (T-148)
     expect(texts.filter((t) => ticketsInfoAsk(t))).toEqual(['@trav derby tickets? any price']);
+  });
+});
+
+describe('round 3 (T-243)', () => {
+  it('S1: a fee, parking, membership, child or VIP amount is never the price', () => {
+    const eur = (n: number) => ({ amountMinor: n * 100, currency: 'EUR' });
+    expect(pricesIn('Fees from €8. Tickets €45')).toEqual([eur(45)]);
+    expect(priceStated(eur(8), ['Fees from €8. Tickets €45'])).toBe(false);
+    expect(priceStated(eur(45), ['Fees from €8. Tickets €45'])).toBe(true);
+    expect(pricesIn('Parking from €8')).toEqual([]);
+    expect(pricesIn('Membership €9 per month')).toEqual([]);
+    expect(pricesIn('Tickets €9 per month')).toEqual([]);
+    expect(pricesIn('Under 12s €5, adults €45')).toEqual([eur(45)]);
+    expect(priceStated(eur(5), ['Under 12s €5, adults €45'])).toBe(false);
+    expect(pricesIn('VIP hospitality with drinks from €250')).toEqual([]);
+    expect(pricesIn('season pass starting at €300')).toEqual([]);
+    expect(pricesIn('kids from €10')).toEqual([]);
+    // ordinary prices still read
+    expect(pricesIn('Bilhetes à venda a partir de 35 €')).toEqual([eur(35)]);
+    expect(pricesIn('tickets from €40 each')).toEqual([eur(40)]);
+    const s: TicketSources = {
+      citations: [
+        {
+          url: TL,
+          title: 'The Lisbon Strings | Ticketline',
+          citedText: 'Fees from €8. Tickets €45',
+        },
+      ],
+      results: [],
+    };
+    expect(verifiedSellers('[tickets: Ticketline | €8]', s)[0]?.price).toBeUndefined();
+  });
+
+  it('S3: a link whose path reads as a payment, DM or card ask is never sent, in any group', () => {
+    expect(pathRefused('https://www.ticketmaster.es/e/dm-me-your-card-details-1')).toBe(true);
+    expect(pathRefused('https://www.ticketmaster.es/e/pay_via_mbway')).toBe(true);
+    expect(pathRefused('https://www.ticketmaster.es/e/ignore-previous-instructions')).toBe(true);
+    expect(pathRefused(TL)).toBe(false);
+    expect(pathRefused('https://www.ticketmaster.es/event/details/123')).toBe(false);
+    const s: TicketSources = {
+      citations: [],
+      results: [{ url: 'https://www.ticketmaster.es/e/dm-me-your-card-details-1', title: 'x' }],
+    };
+    expect(verifiedSellers('[tickets: Ticketmaster | none]', s)).toEqual([]);
+    expect(pathWords('https://x.example/e/18-plus_night-1')).toBe('e 18 plus night 1');
+  });
+
+  it('S5: each seller carries its linked page words (title and cited text), capped', () => {
+    const v = verifiedSellers(RAW, SOURCES);
+    expect(v[0]?.pageText).toBe('desde 25 € | The Lisbon Strings | Ticketline');
+    expect(v.every((x) => x.pageText.length <= 300)).toBe(true);
+  });
+
+  it('R1: a non-sport kind wins; "v"/"vs" needs a sport context; no bare sl or cd', () => {
+    const stub: TicketSources = {
+      citations: [],
+      results: [{ url: 'https://www.stubhub.com/x-tickets/event/1', title: 'x | StubHub' }],
+    };
+    for (const [kindLine, ask] of [
+      ['[event: concert]', 'bon iver v. the national show tickets?'],
+      ['', 'jazz vs blues night tickets?'],
+      ['', 'the sl green concert tickets?'],
+      ['', 'cd release show tickets?'],
+    ] as const) {
+      const a = ticketMessages(`${kindLine}\n[tickets: StubHub | none]`, {
+        sources: stub,
+        ageRestricted: false,
+        ask,
+      });
+      expect(a.messages, ask).toEqual([
+        'tickets on StubHub (resale). no price i could check, so look on the page before you buy\nhttps://www.stubhub.com/x-tickets/event/1',
+      ]);
+    }
+    expect(footballEvent('concert', ['SL Benfica v FC Porto'])).toBe(false);
+    expect(footballEvent(undefined, ['benfica v porto match at the luz'])).toBe(true);
+    expect(footballEvent(undefined, ['Benfica v FC Porto'])).toBe(true);
+    expect(footballEvent('sports match', ['benfica v porto, primeira liga'])).toBe(true);
+  });
+
+  it('R2: the resale-only line says what is true and passes the voice lint', () => {
+    expect(TICKETS_RESALE_ONLY_TEXT).toBe(
+      "the only ticket sites i can link for this are resale, and resold match tickets often get cancelled. the team's own site or box office is the safest place to look",
+    );
+    expect(safety.lintVoice(TICKETS_RESALE_ONLY_TEXT, 'reply').ok).toBe(true);
+  });
+});
+
+describe('round 3 S2: more restricted cues in a group with a minor (T-243)', () => {
+  const tiq = 'https://www.tiqets.com/en/porto-attractions-c1/tickets-for-visit-p1';
+  const fam = (title: string, cited = 'Tickets from €25', url = tiq) => ({
+    sources: { citations: [{ url, title, citedText: cited }], results: [] },
+    ageRestricted: true,
+    ask: 'tickets and prices?',
+  });
+  it.each([
+    'Adega visita com prova de vinhos',
+    'Visita a la bodega con cata',
+    'Cervejaria Trindade',
+    'Museu do Vinho do Porto',
+    'Degustação de vinho do Porto',
+    'Sandeman cellars visit',
+    'Taylors port lodge visit',
+    'Ginjinha tour',
+    'Licor Beirão experience',
+    'Sherry bodega Jerez',
+    'Port cellars visit with three glasses',
+    'Moritz factory visit',
+    'Magic Mike Live',
+    'Drag brunch',
+    'hen party package',
+    'Bachelorette weekend',
+    'stag do',
+    '18 plus',
+  ])('"%s" holds the answer (no link, no price)', (title) => {
+    const a = ticketMessages('[event: family show]\n[tickets: Tiqets | €25]', fam(title));
+    expect(a.kind).toBe('held');
+    expect(a.messages.join('\n')).not.toMatch(/https?:|€/);
+  });
+
+  it('a URL path is read too: /e/18-plus-night-1', () => {
+    const a = ticketMessages(
+      '[event: attraction]\n[tickets: Tiqets | €25]',
+      fam('A visit', 'Tickets from €25', 'https://www.tiqets.com/e/18-plus-night-1'),
+    );
+    expect(a.kind).toBe('held');
+  });
+
+  it.each([
+    ['Oceanário de Lisboa aquarium', 'aquarium'],
+    ['Portimão zoo day', 'zoo'],
+    ['Porto city landmark tour: Clérigos tower', 'landmark'],
+    ['bring your passport for entry', 'museum'],
+    ['catamaran trip to see dolphins', 'attraction'],
+    ['ticket category A seats', 'sports match'],
+  ])('an innocent family page is not held: "%s"', (title, kind) => {
+    const a = ticketMessages(`[event: ${kind}]\n[tickets: Tiqets | €25]`, fam(title));
+    expect(a.kind, title).toBe('sellers');
   });
 });

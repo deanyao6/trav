@@ -24,6 +24,8 @@
  *   - transport tickets ("metro tickets", "train tickets").
  */
 
+import { isDirectionsAsk } from '../places/directions.js';
+
 /** The ticket noun. "seats" alone is left out (a table, a train). */
 const TICKET = /\b(?:tickets?|tix)\b/;
 
@@ -44,6 +46,9 @@ const SOLD_OR_PRICE_CUE: readonly RegExp[] = [
 const PRICE_WORD = /\bhow much\b|\bcosts?\b|\bhow expensive\b/;
 
 /** The whole ask is a short noun phrase with a question mark ("tickets and prices?", "ticket prices for the derby?"). */
+/** r3 (R4): "<event> tickets?" ("benfica tickets?", "sagrada familia tickets?"), the event named first. */
+const NAMED_FRAGMENT = /^[\p{L}\d' .&-]{2,60} (?:tickets?|tix)(?: (?:and|&|\+) prices?)?\?+$/u;
+
 const NOUN_FRAGMENT =
   /^(?:and |so |ok |also )?(?:tickets?|tix|ticket prices?|ticket info)(?: (?:and|&|\+) (?:prices?|price info))?(?: (?:for|to) [^?.!\n]{1,60})?\?+$/;
 
@@ -144,7 +149,7 @@ const BUY_ANYWHERE = new RegExp(`\\b${BUY_VERB}\\b`);
 
 /** A go-ahead: "go ahead", "do it", "lock it in", "if it's under 30". */
 const GO_AHEAD =
-  /\b(?:go ahead|go for it|do it|lock (?:it|them|those) in|pull the trigger|send it|yes please|yes pls|let'?s do it|if (?:it'?s|they'?re|under|less than|below|cheap)|if cheap)\b/;
+  /\b(?:go ahead|go for it|do it|lock (?:it|them|those) in|pull the trigger|send it|yes please|yes pls|let'?s do it|if (?:it'?s|they'?re|under|less than|below|cheap)|if cheap|approved?|confirm(?:ed)?|sign (?:us|me|them) up|put (?:us|me|them) down|we want (?:them|those|some|it)|i want (?:them|those|some|it)|take my money|sounds good|sounds great|deal)\b|(?:^|[?.!,]\s*)(?:yes|yep|yeah|yup|ok|okay|sure)\b[\s!.]*$/;
 
 /** A headcount: "6 tickets", "tickets for the 5 of us", "for all of us". */
 const HEADCOUNT =
@@ -209,6 +214,9 @@ export function ticketsInfoAsk(text: string): boolean {
   if (t.includes('\n')) return false;
   if (!TICKET.test(t)) return false;
   if (TRANSPORT.test(t)) return false;
+  // r3 (R3): a directions ask ("how do we get to the stadium, and how much are tickets?")
+  // keeps main's turn, so its T-254 directions half is never lost
+  if (isDirectionsAsk(text)) return false;
   if (OWN_TICKETS.some((re) => re.test(t))) return false;
   if (LEDGER.test(t)) return false;
   if (MONEY_SAID.test(t) || REPORT.test(t)) return false;
@@ -218,7 +226,7 @@ export function ticketsInfoAsk(text: string): boolean {
   if (SOLD_OR_PRICE_CUE.some((re) => re.test(t))) return true;
   const named = namesEvent(t);
   if (named && PRICE_WORD.test(t)) return true;
-  return named && NOUN_FRAGMENT.test(t);
+  return named && (NOUN_FRAGMENT.test(t) || NAMED_FRAGMENT.test(t));
 }
 
 /**

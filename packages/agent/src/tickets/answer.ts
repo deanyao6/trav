@@ -19,6 +19,7 @@
 import type { Money } from '@trav/core';
 import { formatMoney } from '@trav/core';
 import { readsAsNightOut } from '../places/maps.js';
+import { replyWithholdPattern } from '../websearch/screen.js';
 import { claimedPrice, priceStated } from './price.js';
 import type { TicketSeller } from './sellers.js';
 import { hostIs, hostOfUrl, neverHost, safeTicketUrl, sellerForName } from './sellers.js';
@@ -42,9 +43,9 @@ export const TICKETS_NOT_FOUND_TEXT =
 export const TICKETS_NO_LINKS_TEXT =
   "the event's own site or box office is the safest place to look for tickets and prices";
 
-/** A football match where only resale pages came up: no resale link (many teams cancel resold tickets). */
+/** A football match where the only sellers Trav may link are resale: no link (many teams cancel resold tickets). */
 export const TICKETS_RESALE_ONLY_TEXT =
-  "only resale pages came up, and resold match tickets often get cancelled. the team's own site or box office is the safest place to look";
+  "the only ticket sites i can link for this are resale, and resold match tickets often get cancelled. the team's own site or box office is the safest place to look";
 
 /**
  * One seller line (VOICE §4.15): the seller's own name, "(resale)" for a
@@ -119,6 +120,11 @@ const RESTRICTED_EVENT_CUE: readonly RegExp[] = [
   /\bby night\b|\bclub ?nights?\b|\bnight ?club|\bnight ?life\b|\bafter ?party\b|\bdj set\b|\brave\b/,
   /\btechno\b|\boktoberfest\b|\bbeers?\b|\bbrew(?:ery|eries|pub|house)\b|\btastings?\b|\bburlesque\b|\bcabaret\b|\bwine\b|\bcocktails?\b|\b(?:pub|bar) crawl\b|\bstrip\b/,
   /\b(?:pacha|opium|apolo|shoko|razzmatazz|input|sutton|bling bling|macarena club|moog)\b/,
+  // r3 (S2): wine, port, beer and spirits words in Portuguese, Spanish and English, and drink brands
+  /\b(?:vinhos?|vinos?|adegas?|bodegas?|provas?|catas?|degustacao|degustacion|cervejarias?|cervecerias?|cervezas?|cervejas?|port (?:wines?|lodges?|cellars?|tastings?)|cellars?|sherry|ginjinha|ginja|licor(?:es)?|liqueurs?|winer(?:y|ies)|vineyards?|wines?|glasses of|spirits|whisk(?:e)?y|gin|rum|tequila|sangria)\b/,
+  /\b(?:moritz|estrella damm|damm|sagres|super bock|sandeman|taylor'?s|graham'?s|cockburn'?s|kopke|beirao|mahou|heineken|guinness|jameson|bacardi|jagermeister|absolut|smirnoff)\b/,
+  // r3 (S2): adult parties and shows
+  /\b18 plus\b|\b(?:hen|stag)s?\b|\bbachelorette\b|\bbachelor party\b|\bmagic mike\b|\bdrag brunch\b|\bstrip(?:per|tease)?s?\b/,
   // age markers: 18+, +18, M/18, M/16, 16+, R18, over 18s, mayores/maiores de 18, solo adultos, no menores
   /(?<!\d)(?:1[68]|21) ?\+|\+ ?(?:1[68]|21)(?!\d)|\bm ?\/ ?1[68]\b|\br ?18\b|\bover[- ]?(?:18|21)s?\b|\b(?:18|21) and over\b|\b(?:mayores|maiores) de (?:18|21)\b|\bsolo adultos\b|\bso (?:para )?adultos\b|\bno menores\b|\badults? only\b/,
 ];
@@ -137,14 +143,55 @@ export function restrictedEvent(texts: readonly string[], hosts: readonly string
   return hosts.some((h) => RESTRICTED_HOST_PART.test(h));
 }
 
-/** A football match by its kind or its words: resale is left out. Folded text. */
-const FOOTBALL_CUE =
-  /\b(?:football|soccer|futebol|futbol|calcio|derby|derbi|clasico|la ?liga|primeira liga|premier league|champions league|europa league|conference league|uefa|serie a|bundesliga|ligue 1)\b|\b(?:fc|cf|sl|sc|afc|cd|ud|rcd)\b|\b[a-z]{3,} (?:v|vs)\.? [a-z]{3,}/;
+/** Football words, folded (r3: no bare `sl` or `cd`). */
+const FOOTBALL_WORDS =
+  /\b(?:football|soccer|futebol|futbol|calcio|derby|derbi|clasico|la ?liga|primeira liga|premier league|champions league|europa league|conference league|uefa|serie a|bundesliga|ligue 1|fc|cf|afc|sc|ud|rcd)\b/;
+/** "x v y", "x vs y": football only with a sport context (r3). */
+const VERSUS = /\b[a-z]{3,} (?:v|vs)\.? [a-z]{3,}/;
+const SPORT_CONTEXT =
+  /\b(?:match|game|fixture|kick ?off|stadium|estadio|liga|league|cup|taca|copa|clube|club de futbol)\b/;
 
-/** Whether the event is a football match (kind or words in the ask, the reply or the pages). */
+/**
+ * Whether the event is a football match: by its kind, or (no kind, or a
+ * sports kind) by football words in the ask, the reply or the pages. A
+ * non-sport kind (concert, show, festival…) always wins over the words (r3).
+ */
 export function footballEvent(kind: string | undefined, texts: readonly string[]): boolean {
-  if (kind !== undefined && (/football|soccer/.test(kind) || kind === 'match')) return true;
-  return texts.some((t) => FOOTBALL_CUE.test(foldText(t)));
+  if (kind !== undefined) {
+    if (/football|soccer/.test(kind) || kind === 'match') return true;
+    if (!/\b(?:match|game|sport|sports)\b/.test(kind)) return false;
+  }
+  return texts.some((t) => {
+    const f = foldText(t);
+    return FOOTBALL_WORDS.test(f) || (VERSUS.test(f) && SPORT_CONTEXT.test(f));
+  });
+}
+
+/** A URL path read as words (hyphens, underscores and slashes as spaces). */
+export function pathWords(url: string): string {
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    return '';
+  }
+  let decoded = path;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    // keep it encoded
+  }
+  return decoded.replace(/[-_/.+]+/g, ' ').trim();
+}
+
+/** r3 (S3): payment, DM and card words in a link's path: never linked, in any group. */
+const PAYMENT_PATH =
+  /\b(?:dm|dms|pm|whatsapp|telegram|text me|card|cards|cvv|cvc|iban|swift|venmo|paypal|revolut|bizum|mbway|mb way|zelle|cashapp|cash app|payment|payments|pay|wire|bank|transfer|password|login|verify|crypto|bitcoin|btc|usdt|giftcard|gift card)\b/i;
+
+/** Whether a link's path reads as an instruction or a payment ask (r3 S3). */
+export function pathRefused(url: string): boolean {
+  const words = pathWords(url);
+  return PAYMENT_PATH.test(words) || replyWithholdPattern(words) !== undefined;
 }
 
 export interface VerifiedSeller {
@@ -155,7 +202,15 @@ export interface VerifiedSeller {
   /** Only when the linked page's own text this turn states it. */
   readonly price?: Money;
   readonly resale: boolean;
+  /**
+   * The linked page's own title and cited text this turn (page words, never
+   * sent): read by the T-277 family check next to the seller line (r3 S5).
+   */
+  readonly pageText: string;
 }
+
+/** Longest page text handed to the family check per seller. */
+const PAGE_TEXT_MAX = 300;
 
 interface Source {
   readonly url: string;
@@ -207,6 +262,8 @@ export function verifiedSellers(
     for (const src of sources) {
       if (!listed.hosts.some((h) => hostIs(src.host, h))) continue;
       url = safeTicketUrl(src.url);
+      // r3 (S3): a path that reads as a payment, DM or card ask is never a link
+      if (url !== undefined && pathRefused(url)) url = undefined;
       if (url !== undefined) break;
     }
     if (url === undefined) continue;
@@ -223,6 +280,9 @@ export function verifiedSellers(
       url: linked,
       ...(price !== undefined ? { price } : {}),
       resale: listed.resale,
+      pageText: [...new Set(pageTexts.map((t) => t.trim()).filter((t) => t.length > 0))]
+        .join(' | ')
+        .slice(0, PAGE_TEXT_MAX),
     });
   }
   // primary sellers first, then resale, each in the model's order
@@ -284,9 +344,17 @@ export function ticketMessages(raw: string, opts: TicketAnswerOptions): TicketAn
       ...opts.sources.citations.map((c) => hostOfUrl(c.url) ?? ''),
       ...opts.sources.results.map((r) => hostOfUrl(r.url) ?? ''),
     ];
+    // r3 (S2): every result's URL path too, read as words ("/e/18-plus-night-1")
+    const paths = [
+      ...opts.sources.citations.map((c) => pathWords(c.url)),
+      ...opts.sources.results.map((r) => pathWords(r.url)),
+    ];
     // the ask, the model's own words (its kind and seller names too) and every page this turn
     if (
-      restrictedEvent([opts.ask, raw, ...(kind !== undefined ? [kind] : []), ...pageTexts], hosts)
+      restrictedEvent(
+        [opts.ask, raw, ...(kind !== undefined ? [kind] : []), ...pageTexts, ...paths],
+        hosts,
+      )
     )
       return { kind: 'held', messages: [TICKETS_NOT_FOUND_TEXT] };
     if (kind === undefined || !FAMILY_SAFE_EVENT_KINDS.includes(kind))

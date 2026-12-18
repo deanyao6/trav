@@ -16,6 +16,8 @@ export {
   TICKETS_SECTION,
   eventKindOf,
   footballEvent,
+  pathRefused,
+  pathWords,
   restrictedEvent,
   ticketMessages,
   ticketSellerLine,

@@ -1901,6 +1901,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     drafts: readonly Outbound[],
     pick: (o: OutboundMessage) => boolean,
     optionsFor?: TurnSendContext['optionsFor'],
+    /** T-243 r3 (S5): words the draft stands for (a ticket line's linked page), read with it. */
+    context?: (o: OutboundMessage) => string | undefined,
   ): Promise<TurnSendContext['optionsFor']> {
     if (!safety.isFamilyMode(r.group, r.members, r.now)) return optionsFor;
     const ctx = screenCtxOf(r);
@@ -1920,7 +1922,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
       if (dry.outbound === null || isReaction(dry.outbound)) continue;
       checked.add(d.id);
-      texts.push(dry.outbound.text);
+      const page = context?.(d); // T-243 r3 (S5)
+      texts.push(
+        page === undefined ? dry.outbound.text : `${dry.outbound.text}\n(the linked page: ${page})`,
+      );
     }
     if (checked.size === 0) return optionsFor;
     const verdict = await familyVerdict(texts);
@@ -3504,6 +3509,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         : undefined;
     /** T-243: tickets drafts the screen must read as nightlife (an age-restricted group). */
     const ticketHeldIds = new Set<string>();
+    /** T-243 r3 (S5): per seller draft, its linked page's title and cited text (never sent). */
+    const ticketPageText = new Map<string, string>();
 
     /**
      * A reply that is not split: every marker out (T-247), a nightlife name
@@ -3536,8 +3543,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     } else if (ticketAnswer !== undefined) {
       // T-243: each message on its own through the whole send path
       note = ticketsNoSearch ? 'tickets:no_search' : `model:tickets:${ticketAnswer.kind}`;
-      for (const t of ticketAnswer.messages) {
+      for (const [i, t] of ticketAnswer.messages.entries()) {
         const draft = draftOf(t);
+        // T-243 r3 (S5): the linked page's own words go to the family check with the line
+        if (ticketAnswer.kind === 'sellers') {
+          const page = ticketAnswer.sellers[i]?.pageText ?? '';
+          if (page.length > 0) ticketPageText.set(draft.id, page);
+        }
         if (draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (!ticketsNoSearch) webReplyIds.add(draft.id);
         // T-277: seller lines carry the model's seller pick and the search's page paths, so
@@ -3712,6 +3724,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       drafts,
       (o) => !routed && modelDraftIds.has(o.id),
       sendOptions,
+      (o) => ticketPageText.get(o.id), // T-243 r3 (S5)
     );
     const sent: Outbound[] = [];
     if ((placeTexts !== undefined || ticketAnswer !== undefined) && terminal === undefined) {
