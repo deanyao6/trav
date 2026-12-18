@@ -390,6 +390,14 @@ export const IDEAS_MIN = 2;
 export const IDEAS_MAX = 3;
 /** Longest idea text kept (a bubble line is ~35 chars; two lines at most). */
 export const IDEA_MAX_CHARS = 72;
+/**
+ * T-289: the smallest ideas section a message can carry (two empty ideas),
+ * for measuring room before the ideas are made. Never sent.
+ */
+export const IDEAS_PLACEHOLDER: readonly Idea[] = [
+  { when: '', what: '' },
+  { when: '', what: '' },
+];
 
 // ---------- blocks people mentioned ("dad's at the conference till 3") ----------
 

@@ -15,9 +15,11 @@
  * date in that country, or one of `KNOWN_HOLIDAY_NAMES`; what is said is
  * Trav's own copy of the name. Anything else: "a public holiday", no name.
  * T-282: a fixed-date name is never said for another date (its observed
- * weekday after a weekend aside).
+ * weekday after a weekend aside, only in a country that moves it: T-289).
+ * T-289: on that observed day the line says "the Boxing Day holiday
+ * (observed)", never "Boxing Day" for a date that isn't Boxing Day.
  */
-import { acceptedOn, fixedDateOf, staticHolidaysFor } from '@trav/adapters';
+import { acceptedOn, fixedDateOf, isObservedDate, staticHolidaysFor } from '@trav/adapters';
 import type { PublicHoliday } from '@trav/adapters';
 
 /** r2 #3: well-known public holiday names (English), said as written here. */
@@ -77,7 +79,7 @@ export function sayableName(
     // T-282: a fixed-date name (Christmas Day, New Year's Day…) only on its own
     // date, or its observed weekday after a weekend (r2)
     const fixed = fixedDateOf(raw);
-    if (fixed !== undefined && !acceptedOn(fixed, h.date)) continue;
+    if (fixed !== undefined && !acceptedOn(fixed, h.date, countryCode)) continue;
     const own = table.find((t) => keyOf(t.name) === k || keyOf(t.localName) === k);
     if (own !== undefined) return own.name;
     const known = KNOWN.get(k);
@@ -88,13 +90,23 @@ export function sayableName(
 
 export type HolidayKind = 'eve' | 'day';
 
+/**
+ * T-289: the name as said for `h`'s date: "Boxing Day" on Dec 26, "the
+ * Boxing Day holiday (observed)" on the weekday it is observed on.
+ */
+function nameOnDate(h: PublicHoliday, countryCode: string): string | undefined {
+  const n = sayableName(h, countryCode);
+  if (n === undefined) return undefined;
+  return isObservedDate(n, h.date) ? `the ${n} holiday (observed)` : n;
+}
+
 /** "today's Christmas Day" / "today's a public holiday". */
 function named(
   when: 'today' | 'tomorrow',
   h: PublicHoliday | undefined,
   countryCode: string,
 ): string | undefined {
-  const n = h === undefined ? undefined : sayableName(h, countryCode);
+  const n = h === undefined ? undefined : nameOnDate(h, countryCode);
   return n === undefined ? undefined : `${when}'s ${n}`;
 }
 
@@ -150,7 +162,7 @@ export function holidayAskReply(opts: {
   const { when, holiday } = opts;
   const via = opts.complete ? `\nvia ${opts.sourceLabel}` : '';
   if (holiday !== undefined) {
-    const n = sayableName(holiday, opts.countryCode);
+    const n = nameOnDate(holiday, opts.countryCode);
     const head =
       n !== undefined
         ? `yes, ${when}'s ${n}, a public holiday here`

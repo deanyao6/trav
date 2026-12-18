@@ -13,8 +13,11 @@ import type { HolidaysAdapter, PublicHoliday } from '@trav/adapters';
 import {
   createNagerHolidays,
   createStaticHolidays,
+  acceptedOn,
   fixedNameOffDate,
+  isObservedDate,
   observedDay,
+  OBSERVES_NEXT_WEEKDAY,
 } from '@trav/adapters';
 import { withWeatherClause } from '../weather/morning.js';
 import { holidayAskFor, holidayAskOf } from './ask.js';
@@ -638,8 +641,8 @@ describe('T-282: wrong provider data (live mode)', () => {
     expect(sayableName(h('2026-01-01', "New Year's Day"), 'PT')).toBe("New Year's Day");
     // a name whose date moves by country is not checked here
     expect(sayableName(h('2026-09-07', 'Labor Day'), 'US')).toBe('Labor Day');
-    expect(believed(h('2026-12-24', 'Christmas Day')).nationwide).toBe(false);
-    expect(believed(XMAS)).toBe(XMAS);
+    expect(believed(h('2026-12-24', 'Christmas Day'), 'TC').nationwide).toBe(false);
+    expect(believed(XMAS, 'TC')).toBe(XMAS);
   });
 
   it('r2: observed days after a weekend are accepted; anything else is demoted and logged', () => {
@@ -650,13 +653,13 @@ describe('T-282: wrong provider data (live mode)', () => {
     expect(observedDay('12-26', 2026)).toBe('2026-12-28');
     expect(observedDay('01-01', 2022)).toBe('2022-01-03');
     expect(observedDay('12-25', 2026)).toBeUndefined(); // a friday
-    expect(fixedNameOffDate(h('2021-12-27', 'Christmas Day'))).toBe(false);
-    expect(fixedNameOffDate(h('2021-12-28', 'Boxing Day'))).toBe(false);
-    expect(fixedNameOffDate(h('2022-01-03', "New Year's Day"))).toBe(false);
+    expect(fixedNameOffDate(h('2021-12-27', 'Christmas Day'), 'GB')).toBe(false);
+    expect(fixedNameOffDate(h('2021-12-28', 'Boxing Day'), 'GB')).toBe(false);
+    expect(fixedNameOffDate(h('2022-01-03', "New Year's Day"), 'GB')).toBe(false);
     // never a day before, never on a weekday christmas's next day, never Jan 7
-    expect(fixedNameOffDate(h('2026-12-24', 'Christmas Day'))).toBe(true);
-    expect(fixedNameOffDate(h('2026-12-28', 'Christmas Day'))).toBe(true);
-    expect(fixedNameOffDate(h('2027-01-07', 'Christmas Day'))).toBe(true);
+    expect(fixedNameOffDate(h('2026-12-24', 'Christmas Day'), 'GB')).toBe(true);
+    expect(fixedNameOffDate(h('2026-12-28', 'Christmas Day'), 'GB')).toBe(true);
+    expect(fixedNameOffDate(h('2027-01-07', 'Christmas Day'), 'GB')).toBe(true);
   });
 
   it('r2: London, Sun 27 Dec 2026: "yes, tomorrow\'s Boxing Day" (observed Mon 28)', async () => {
@@ -683,7 +686,7 @@ describe('T-282: wrong provider data (live mode)', () => {
     } as unknown as Trip;
     const at27 = '2026-12-27T15:00:00+00:00';
     expect((await holidayAskAnswer(src, london, ASK, at27))?.reply).toMatch(
-      /^yes, tomorrow's Boxing Day, a public holiday here/u,
+      /^yes, tomorrow's the Boxing Day holiday \(observed\), a public holiday here/u,
     );
     const y = await src.year('GB', 2026, at27);
     expect(y?.holidays.find((x) => x.date === '2026-01-07')?.nationwide).toBe(false);
@@ -697,5 +700,108 @@ describe('T-282: wrong provider data (live mode)', () => {
         reason: 'fixed_name_off_date',
       },
     ]);
+  });
+
+  describe('T-289: observed days only where the country moves them, and said as observed', () => {
+    it('an observed row is believed in GB, TC and IE, never in PT, ES or the US', () => {
+      const obs = h('2021-12-27', 'Christmas Day'); // Sat 25 → Mon 27 (GB: Tue 28 is Boxing Day's)
+      for (const cc of ['GB', 'TC', 'IE', 'gb ']) expect(fixedNameOffDate(obs, cc)).toBe(false);
+      for (const cc of ['PT', 'ES', 'US', 'FR', ''])
+        expect(fixedNameOffDate(obs, cc)).toBe(true);
+      // its own date is believed everywhere
+      for (const cc of ['GB', 'PT', 'ES', 'US'])
+        expect(fixedNameOffDate(h('2021-12-25', 'Christmas Day'), cc)).toBe(false);
+      expect(acceptedOn('12-26', '2026-12-28', 'GB')).toBe(true);
+      expect(acceptedOn('12-26', '2026-12-28', 'ES')).toBe(false);
+      expect(acceptedOn('12-26', '2026-12-26', 'ES')).toBe(true);
+      expect(believed(h('2026-12-28', 'Boxing Day'), 'ES').nationwide).toBe(false);
+      expect(believed(h('2026-12-28', 'Boxing Day'), 'GB').nationwide).toBe(true);
+      expect(OBSERVES_NEXT_WEEKDAY.has('US')).toBe(false);
+      expect(OBSERVES_NEXT_WEEKDAY.has('PT')).toBe(false);
+      expect(OBSERVES_NEXT_WEEKDAY.has('ES')).toBe(false);
+    });
+
+    it('a name is never said for an observed day in a country that does not move it', () => {
+      expect(sayableName(h('2026-12-28', 'Boxing Day'), 'GB')).toBe('Boxing Day');
+      expect(sayableName(h('2026-12-28', 'Boxing Day'), 'PT')).toBeUndefined();
+      expect(sayableName(h('2022-01-03', "New Year's Day"), 'ES')).toBeUndefined();
+      expect(sayableName(h('2022-01-03', "New Year's Day"), 'IE')).toBe("New Year's Day");
+    });
+
+    it('isObservedDate: only a fixed-date name off its own date', () => {
+      expect(isObservedDate('Boxing Day', '2026-12-28')).toBe(true);
+      expect(isObservedDate('Boxing Day', '2026-12-26')).toBe(false);
+      expect(isObservedDate('Labour Day', '2026-05-04')).toBe(false);
+      expect(isObservedDate('Good Friday', '2026-04-03')).toBe(false);
+    });
+
+    it('the morning line and the ask say "the Boxing Day holiday (observed)" on the observed day', () => {
+      const obs = h('2026-12-28', 'Boxing Day');
+      expect(morningHolidayLine({ tomorrow: obs, countryCode: 'GB' })).toBe(
+        "heads up: tomorrow's the Boxing Day holiday (observed), a public holiday here, so lots of places close. stock up or book today",
+      );
+      expect(morningHolidayLine({ today: obs, countryCode: 'TC' })).toBe(
+        "today's the Boxing Day holiday (observed), a public holiday here, so check hours before you head out",
+      );
+      expect(
+        morningHolidayLine({
+          today: h('2021-12-27', 'Christmas Day'),
+          tomorrow: h('2021-12-28', 'Boxing Day'),
+          countryCode: 'GB',
+        }),
+      ).toBe(
+        "heads up: today's the Christmas Day holiday (observed), tomorrow's the Boxing Day holiday (observed), both public holidays here. check hours and stock up today",
+      );
+      expect(
+        holidayAskReply({
+          when: 'tomorrow',
+          holiday: obs,
+          complete: false,
+          sourceLabel: 'x',
+          countryCode: 'GB',
+        }),
+      ).toBe(
+        "yes, tomorrow's the Boxing Day holiday (observed), a public holiday here. lots of places close, so stock up or book today",
+      );
+      // own dates are unchanged
+      expect(morningHolidayLine({ tomorrow: XMAS, countryCode: 'TC' })).toBe(
+        "heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. stock up or book today",
+      );
+      expect(morningHolidayLine({ today: BOXING, countryCode: 'TC' })).toBe(
+        "today's Boxing Day, a public holiday here, so check hours before you head out",
+      );
+      // a name whose date moves is never "(observed)"
+      expect(
+        morningHolidayLine({ tomorrow: h('2026-09-07', 'Labor Day'), countryCode: 'US' }),
+      ).toBe(
+        "heads up: tomorrow's Labor Day, a public holiday here, so lots of places close. stock up or book today",
+      );
+      for (const line of [
+        morningHolidayLine({ tomorrow: obs, countryCode: 'GB' }),
+        morningHolidayLine({ today: obs, countryCode: 'GB' }),
+      ]) {
+        expect(safety.lintVoice(line ?? '', { kind: 'reply' }).violations, line).toEqual([]);
+        expect(safety.isRestrictedText(line ?? ''), line).toBe(false);
+      }
+    });
+
+    it('Madrid: a live list with Christmas "observed" on Mon 27 Dec 2021: demoted, not said, logged', async () => {
+      const s = stores();
+      const events: HolidayEvent[] = [];
+      const src = createHolidaySource({
+        adapter: live([
+          h('2021-01-01', "New Year's Day"),
+          h('2021-12-25', 'Christmas Day'),
+          h('2021-12-27', 'Christmas Day'),
+        ]),
+        fallback: true,
+        stores: s,
+        onEvent: (e) => events.push(e),
+      });
+      const y = await src.year('ES', 2021, '2021-12-20T12:00:00+00:00');
+      expect(y?.holidays.find((x) => x.date === '2021-12-27')?.nationwide).toBe(false);
+      expect(y?.holidays.find((x) => x.date === '2021-12-25')?.nationwide).toBe(true);
+      expect(events.filter((e) => e.type === 'holidays.demoted')).toHaveLength(1);
+    });
   });
 });

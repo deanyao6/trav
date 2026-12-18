@@ -94,7 +94,12 @@ import type { ServerConfig } from './config.js';
 import { LOOPBACK } from './config.js';
 import { resolveServerBookings } from './bookings.js';
 import { resolveServerSources, serverFxOption, type ServerSources } from './sources.js';
-import { holidaysConfigFor, resolveHolidaysSource, type HolidaysSourceKind } from './holidays.js'; // T-262
+import {
+  holidaysConfigFor,
+  logHolidayEvent,
+  resolveHolidaysSource,
+  type HolidaysSourceKind,
+} from './holidays.js'; // T-262, T-289
 import { monotonicMs } from './clock.js';
 import type { Logger } from './log.js';
 import { errorKind } from './log.js';
@@ -452,16 +457,14 @@ export function createTravServer(options: TravServerOptions): TravServer {
     ...(holidays !== undefined
       ? {
           holidays,
+          // T-289: the demoted line keeps its reason code
           onHolidayEvent: (e: {
             type: string;
             countryCode: string;
             year: number;
             count?: number;
             reason?: string;
-          }) =>
-            e.type === 'holidays.failed'
-              ? log.warn(e.type, { note: `${e.countryCode} ${String(e.year)}`, reason: e.reason })
-              : log.info(e.type, { note: `${e.countryCode} ${String(e.year)}`, count: e.count }),
+          }) => logHolidayEvent(log, e),
         }
       : {}),
     env: options.env,

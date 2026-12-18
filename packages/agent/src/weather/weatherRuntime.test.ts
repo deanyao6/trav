@@ -26,6 +26,8 @@ import { createSendPathSender, createTravRuntime } from '../compose.js';
 import type { TurnSender } from '../loop.js';
 import { morningClausesWithSource } from './say.js';
 import type { TurnResult } from '../loop.js';
+import type { CompletionRequest, ModelClient } from '../model/client.js';
+import { MORNING_IDEAS_PROMPT_ID } from '../recaps/morningIdeas.js';
 import { offlineModel, spyModel, tempStateDir } from '../runtime.testkit.js';
 
 const G = 'grp_w';
@@ -34,6 +36,14 @@ const at = (date: string, hhmm: string): IsoDateTime => `${date}T${hhmm}:00+00:0
 // Lisbon is UTC+0 in December; 2026-12-13 is a sunday.
 const DAY1 = '2026-12-13';
 const DAY2 = '2026-12-14';
+/** T-289: the stand-in's ideas, a fresh set per call (a morning never repeats yesterday's). */
+const standInIdeas = (n: number) => ({
+  ideas: [
+    { when: 'morning', what: `the tile museum, room ${String(n)}` },
+    { when: 'lunch', what: `the food hall, stall ${String(n)}` },
+    { when: 'evening', what: `fado in Alfama, show ${String(n)}` },
+  ],
+});
 
 interface Opts {
   readonly weather?: WeatherAdapter | 'mock';
@@ -47,6 +57,11 @@ interface Opts {
   readonly holdBack?: RegExp;
   /** T-280: the channel delivers a group line matching this, then reports a timeout. */
   readonly timeoutAfterSend?: RegExp;
+  /**
+   * T-289: morning drains read as live and the ideas calls are answered by a
+   * stand-in (never the network) and recorded here; everything else offline.
+   */
+  readonly liveIdeas?: CompletionRequest[];
 }
 
 function member(
@@ -182,7 +197,31 @@ function build(o: Opts = {}, now = at(DAY1, '12:00')) {
             ...sent,
           ]);
         };
-  const spy = spyModel(offlineModel(clock));
+  const offline = offlineModel(clock);
+  const ideasLog = o.liveIdeas;
+  let liveNow = false;
+  const base: ModelClient =
+    ideasLog === undefined
+      ? offline
+      : {
+          get mode() {
+            return liveNow ? 'live' : 'offline';
+          },
+          complete(req) {
+            if (req.systemPromptId !== MORNING_IDEAS_PROMPT_ID) return offline.complete(req);
+            ideasLog.push(req);
+            return Promise.resolve({
+              text: '',
+              json: standInIdeas(ideasLog.length),
+              toolCalls: [],
+              usage: { inputTokens: 0, outputTokens: 0 },
+              source: 'script',
+              scriptKey: 'stand-in',
+            });
+          },
+          classify: (req) => offline.classify(req),
+        };
+  const spy = spyModel(base);
   const inner = o.weather === 'mock' ? createMockWeather({ clock }) : o.weather;
   const c = inner === undefined ? undefined : counted(inner);
   const events: string[] = [];
@@ -196,7 +235,7 @@ function build(o: Opts = {}, now = at(DAY1, '12:00')) {
     seed: 'none',
     offline: true,
     env: { TRAV_OFFLINE: '1', TRAV_STATE_DIR: tempStateDir() },
-    model: spy.client,
+    model: ideasLog === undefined ? spy.client : base, // T-289: the spy would freeze `mode`
     voice: 'strict',
     transactions: false,
     ...(c !== undefined
@@ -232,8 +271,13 @@ function build(o: Opts = {}, now = at(DAY1, '12:00')) {
     },
     async morning(when: IsoDateTime) {
       clock.set(when);
-      const turns = await runtime.drain({ groupId: G });
-      return { turns, texts: turns.flatMap(texts) };
+      liveNow = true;
+      try {
+        const turns = await runtime.drain({ groupId: G });
+        return { turns, texts: turns.flatMap(texts) };
+      } finally {
+        liveNow = false;
+      }
     },
   };
 }
@@ -657,5 +701,71 @@ describe('the morning message', () => {
     ]);
     // a member under 18 asking gets the same weather line
     expect((await w.say('h_lily', '@trav is it going to rain?')).turn.note).toBe('weather:rain');
+  });
+});
+
+describe('T-289: whether made-up weather steers the ideas is decided before they are made', () => {
+  const table = parseMockWeatherTable({
+    cities: {
+      lisbon: {
+        daily: {
+          time: ['2026-01-01'],
+          temperature_2m_max: [14.2],
+          precipitation_probability_max: [90],
+        },
+      },
+    },
+  });
+  const steered = (r: CompletionRequest) =>
+    JSON.stringify(r.messages).includes('weather today (forecast)');
+
+  it('a label that can never fit: one ideas call, made without the weather (no second call)', async () => {
+    const rainy = createMockWeather({ clock: createSimulatedClock(at(DAY1, '08:00')), table });
+    const long =
+      `a made-up demo forecast ${'far too long to fit any morning message, '.repeat(16)}`.trim();
+    const calls: CompletionRequest[] = [];
+    const w = build(
+      { weather: { ...rainy, sourceLabel: long }, liveIdeas: calls },
+      at(DAY1, '08:00'),
+    );
+    const first = await w.morning(at(DAY1, '10:00'));
+    expect(first.texts[0]).toMatch(/tile museum/u);
+    expect(first.texts.join('\n')).not.toMatch(/demo forecast|chance of rain/u);
+    expect(calls).toHaveLength(1);
+    expect(steered(calls[0]!)).toBe(false);
+    // a recap morning: the same, one call, no weather in it
+    w.clock.set(at(DAY1, '21:00'));
+    await w.say('h_dean', '@trav i paid €84 for dinner, split with everyone');
+    const second = await w.morning(at(DAY2, '10:00'));
+    expect(second.texts[0]).toMatch(/tile museum/u);
+    expect(calls).toHaveLength(2);
+    expect(steered(calls[1]!)).toBe(false);
+  });
+
+  it('a label that fits: one ideas call, made with the weather, and the clause is in the message', async () => {
+    const rainy = createMockWeather({ clock: createSimulatedClock(at(DAY1, '08:00')), table });
+    const calls: CompletionRequest[] = [];
+    const w = build({ weather: rainy, liveIdeas: calls }, at(DAY1, '08:00'));
+    const first = await w.morning(at(DAY1, '10:00'));
+    expect(first.texts[0]).toMatch(/\(via a made-up demo forecast\)/u);
+    expect(first.texts[0]).toMatch(/tile museum/u);
+    expect(calls).toHaveLength(1);
+    expect(steered(calls[0]!)).toBe(true);
+  });
+
+  it('steered ideas that crowd the label out give way one at a time; still one call', async () => {
+    const rainy = createMockWeather({ clock: createSimulatedClock(at(DAY1, '08:00')), table });
+    // a label long enough that three ideas push the clause out, short enough for two
+    const label = `a made-up demo forecast ${'y'.repeat(90)}`;
+    const calls: CompletionRequest[] = [];
+    const w = build({ weather: { ...rainy, sourceLabel: label }, liveIdeas: calls }, at(DAY1, '08:00'));
+    const text = (await w.morning(at(DAY1, '10:00'))).texts[0]!;
+    expect(text).toContain(`(via ${label})`);
+    expect(text).toMatch(/tile museum/u);
+    expect(text).toMatch(/food hall/u);
+    expect(text).not.toMatch(/fado/u);
+    expect([...text].length).toBeLessThanOrEqual(279);
+    expect(calls).toHaveLength(1);
+    expect(steered(calls[0]!)).toBe(true);
   });
 });
