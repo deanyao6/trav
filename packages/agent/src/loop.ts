@@ -617,6 +617,16 @@ export interface AgentDeps {
    * was on main. Default on. `rides: 'off'` turns these off too.
    */
   readonly rideLinks?: 'off';
+  /** T-274: a held ride answer, for the runtime log (rule names only; never shown to members). */
+  readonly onRideEvent?: (e: RideEvent) => void;
+}
+
+/** T-274: a ride answer held by the voice check (the turn fell through to the one it was). */
+export interface RideEvent {
+  readonly type: 'rides.voice_held';
+  readonly groupId: GroupId;
+  /** Voice rule names only ("too_long"): no message text, no member data. */
+  readonly rules: readonly string[];
 }
 
 export interface TurnResult {
@@ -5355,11 +5365,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 lane: r.lane,
               },
             );
-      // r2 #1: a line that fails the voice check is never sent (the turn is the one it was)
-      const voiceOk = (t: string) =>
-        voiceViolations(message(r, t, {}, 'msg_t274_check' as MessageId), r.members, r.trip)
-          .length === 0;
-      if (city !== undefined && city.messages.every(voiceOk)) {
+      // r2 #1: a line that fails the voice check is never sent (the turn is the one it was);
+      // the runtime log gets the rule names only (no text, no member data)
+      const held = (city?.messages ?? []).flatMap((t) =>
+        voiceViolations(message(r, t, {}, 'msg_t274_check' as MessageId), r.members, r.trip),
+      );
+      if (held.length > 0)
+        deps.onRideEvent?.({
+          type: 'rides.voice_held',
+          groupId: r.group.groupId,
+          rules: [...new Set(held.map((v) => v.split(':')[0]!.trim()))],
+        });
+      if (city !== undefined && held.length === 0) {
         // the figures, then the link message: one send each (VOICE §3.7, as a place answer)
         const sent: Outbound[] = [];
         for (const t of city.messages) {

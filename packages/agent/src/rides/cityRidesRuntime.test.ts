@@ -60,7 +60,7 @@ describe('T-274: rides in Barcelona (six adults, saturday night)', () => {
     const t = await h.say('h_chase', '@trav how much is a taxi to sagrada família?');
     expect(t.note).toBe('rides:links:fare');
     expect(texts(t)).toEqual([
-      "taxi from the centre to Sagrada Família: about €6 to €8 (weekend rate)\nan estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it, per taxi (most take 4)",
+      "taxi from the centre to Sagrada Família: about €6 to €8 (weekend rate)\nan estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it. that's per taxi (most take 4)",
       `an Uber link with the dropoff set, you book it in the app:\n${SAGRADA_LINK}`,
     ]);
     expect(t.outbound.every((m) => !isReaction(m) && m.to.kind === 'group')).toBe(true);

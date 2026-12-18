@@ -229,6 +229,8 @@ export interface TravRuntimeOptions {
   readonly rides?: 'off';
   /** T-274: `'off'` turns off the Lisbon and Barcelona ride answers and Uber links. */
   readonly rideLinks?: 'off';
+  /** T-274: a held ride answer, for the runtime log (rule names only). */
+  readonly onRideEvent?: AgentDeps['onRideEvent'];
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
   /** Subscribe `agent.handleInbound` to `channel.onEvent` (default false: the caller feeds events). */
@@ -469,6 +471,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
       : {}),
     ...(options.rides !== undefined ? { rides: options.rides } : {}), // T-253
     ...(options.rideLinks !== undefined ? { rideLinks: options.rideLinks } : {}), // T-274
+    ...(options.onRideEvent !== undefined ? { onRideEvent: options.onRideEvent } : {}), // T-274
   };
   const agent = createTravAgent(deps);
 

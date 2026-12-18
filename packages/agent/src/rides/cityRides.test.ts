@@ -314,7 +314,7 @@ describe('the answers (VOICE §4.16, T-274)', () => {
       input({ now: MON_DAY, going: 6 }),
     )!;
     expect(r.messages[0]).toBe(
-      `taxi from the airport to Sagrada Família: about €34 to €41 (day rate)\nan estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it, per taxi (most take ${String(TAXI_SEATS)})`,
+      `taxi from the airport to Sagrada Família: about €34 to €41 (day rate)\nan estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it. that's per taxi (most take ${String(TAXI_SEATS)})`,
     );
     expect(r.messages[1]).toContain('dropoff%5Bnickname%5D=Sagrada%20Fam%C3%ADlia');
     // to the airport: the dropoff says which airport
@@ -555,7 +555,7 @@ describe('the answers (VOICE §4.16, T-274)', () => {
       input({ trip: LIS, now: '2026-11-07T12:00:00+00:00', going: 6 }),
     )!;
     expect(r.messages[0]).toBe(
-      'taxi from the airport to Castelo de São Jorge: about €16 to €23 at the fixed fare, if offered\nairport fixed fares (since oct 2026) vary by zone and time. not a quote, per taxi (most take 4)',
+      "taxi from the airport to Castelo de São Jorge: about €16 to €23 at the fixed fare, if offered\nairport fixed fares (since oct 2026) vary by zone and time. not a quote. that's per taxi (most take 4)",
     );
     expect(r.messages[0]!.length).toBeLessThanOrEqual(279);
   });
@@ -709,6 +709,25 @@ describe('the answers (VOICE §4.16, T-274)', () => {
   it('r2 #7: to the centre with no start: "where from?", no figure, no link', () => {
     const r = cityRideFor('@trav how much is a taxi to the centre', [], input())!;
     expect(r.messages).toEqual([CITY_WHERE_FROM_TEXT]);
+    // an ask to act or an app question: no "where from?", the can't-book or apps line and the link
+    const act = cityRideFor('@trav get us an uber to the centre', [], input())!;
+    expect(act.messages[0]).toBe("i can't book rides, nothing's booked or on its way");
+    expect(act.messages[1]).toMatch(
+      /^an Uber link with the dropoff set, you book it in the app:\nhttps:\/\/m\.uber\.com\/ul\/\?.*nickname%5D=Pla%C3%A7a%20de%20Catalunya$/u,
+    );
+    const info = cityRideFor('@trav should we get a taxi to the centre', [], input())!;
+    expect(info.messages[0]).toBe(
+      "in Barcelona it's metered taxis, or Uber, Cabify and FREENOW in the apps",
+    );
+    expect(info.messages).toHaveLength(2);
+    // no link allowed (an age-restricted group lane): the line alone, still no "where from?"
+    expect(
+      cityRideFor('@trav get us an uber to the centre', [], input({ ageRestricted: true }))!
+        .messages,
+    ).toEqual([
+      "i can't book rides, nothing's booked or on its way. in Barcelona it's metered taxis, or Uber, Cabify and FREENOW in the apps",
+    ]);
+    for (const m of [...act.messages, ...info.messages]) expect(m).not.toContain('where from');
     expect(CITY_WHERE_FROM_TEXT).not.toMatch(/€|http/u);
   });
 });

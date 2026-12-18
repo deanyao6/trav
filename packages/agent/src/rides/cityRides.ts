@@ -110,7 +110,8 @@ export function cityEstimateLines(
   const low = formatMoney(money(est.lowMinor, est.currency));
   const high = formatMoney(money(est.highMinor, est.currency));
   const range = est.lowMinor === est.highMinor ? `about ${low}` : `about ${low} to ${high}`;
-  const perTaxi = goingCount > TAXI_SEATS ? `, per taxi (most take ${String(TAXI_SEATS)})` : '';
+  const perTaxi =
+    goingCount > TAXI_SEATS ? `. that's per taxi (most take ${String(TAXI_SEATS)})` : '';
   if (est.basis === 'airport_fixed') {
     const since = city.airportFixed!.sinceLabel;
     return [
@@ -182,11 +183,17 @@ export function cityRideTurn(ask: RideAsk, input: CityRideInput): CityRideTurn |
   const start = from ?? centreOf(city);
   const head = ask.kind === 'ride_action' ? [CANT_BOOK] : [];
   if (start.id === to.id) {
-    // r2 #7: no figure; a fare ask gets no link either
-    const messages = [[...head, CITY_WHERE_FROM_TEXT].join('\n')];
-    const link = linkOk && ask.kind !== 'fare' ? linkTo(to, city) : undefined;
-    if (link !== undefined) messages.push(`${UBER_LINK_LEAD}\n${link}`);
-    return { messages, note };
+    // r2 #7: a fare ask: "where from?", no figure, no link
+    if (ask.kind === 'fare') return { messages: [CITY_WHERE_FROM_TEXT], note };
+    // an ask to act or an app question: the can't-book or apps line, then the link where allowed
+    const link = linkOk ? linkTo(to, city) : undefined;
+    const apps = cityAppsLine(city);
+    if (link === undefined)
+      return { messages: [ask.kind === 'ride_action' ? `${CANT_BOOK}. ${apps}` : apps], note };
+    return {
+      messages: [ask.kind === 'ride_action' ? CANT_BOOK : apps, `${UBER_LINK_LEAD}\n${link}`],
+      note,
+    };
   }
   const est = taxiEstimate(start, to, input.now, city);
   // r2 #3: a party the line states ("for 2") is the party
