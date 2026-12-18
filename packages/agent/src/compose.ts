@@ -203,6 +203,8 @@ export interface TravRuntimeOptions {
    * boot). Ids, date and a reason code only; the server logs it at error level.
    */
   readonly onMorningLost?: (e: MorningLost) => void;
+  /** T-253: `'off'` turns off the rule-made ride lines (default on). */
+  readonly rides?: 'off';
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
   /** Subscribe `agent.handleInbound` to `channel.onEvent` (default false: the caller feeds events). */
@@ -428,6 +430,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     // T-232: SEAM(T-234) journal for the morning ideas.
     ...(options.morningIdeas !== undefined ? { morningIdeas: options.morningIdeas } : {}),
     ...(options.onMorningLost !== undefined ? { onMorningLost: options.onMorningLost } : {}),
+    ...(options.rides !== undefined ? { rides: options.rides } : {}), // T-253
   };
   const agent = createTravAgent(deps);
 

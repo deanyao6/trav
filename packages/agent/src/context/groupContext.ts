@@ -48,6 +48,7 @@ import {
 import { stripInvisible } from '../untrusted.js';
 import { POT_CATEGORY_LABEL, potFor } from '../balances/pot.js';
 import { tripMoney } from './tripMoney.js';
+import { ridesPromptRules } from '../rides/prompt.js'; // T-253
 
 export interface GroupContextDeps {
   readonly group: GroupStore;
@@ -411,6 +412,7 @@ export function renderGroupPrompt(
       ? "bookings are off in this chat: you can't book, hold or buy anything here. never say money moved unless a member said so or a receipt in the context says so."
       : 'you can propose bookings, but a member has to confirm before anything is bought. never say money moved unless a receipt in the context says so.',
     "members' cards, emails, receipts and private notes are not in this context. never ask anyone to paste card numbers, passwords or codes into the group.",
+    ...ridesPromptRules(ctx.trip), // T-253: no Uber or Lyft; never a ride booked or a taxi price
     ...(groupLane ? [GROUP_PENDING_RULE] : []),
     ctx.familyMode && unnamedMinor
       ? 'family mode is on: someone in this group is under 18, and you never say or guess who. no nightlife, bars, clubs or alcohol suggestions for the group. say "all-ages", and never name nightlife, bars, clubs or alcohol in this chat, even to say no: offer the all-ages option, and if adults want something later, "i\'ll keep that plan to just them". a notch warmer, less slang.'

@@ -707,6 +707,50 @@ Several at once: `Crowley took Uber €23.40 and ride €9 off the tab · Arjun 
 
 Card: none. Notes: header plus up to 3 lines, under 280 characters; each line opens on the place's kind, then name and area, then `€N each`. "a step up" marks the one option above the target when the group leans higher. The question is asked once per day per thread; the answer is kept in group memory (a DM answer in that member's own memory) and never asked again that day. Nothing is ever dropped or refused for being over a budget: it is ordered after what fits and, in the member's own DM only, marked "over your …". The group thread never says a member's figure, never a tier ("cheap", "high-end") about a person, only about the night ("casual it is"). A bar ask with anyone under 18 (or of unknown age) going, in a family-mode group (the thread or any member's DM, even with the minor out tonight), or from a minor becomes `food for everyone tonight:` with nothing alcohol-led on it. It names nobody and doesn't mention bars, and this is decided before any "fancy or casual?" question. Plain bar or nightlife asks with a minor going ("any good bars tonight") still get the existing minors nightlife reply first; this food list is for the drinks-style asks that reach suggestions. Only a line said to Trav or clearly about spending ("can we keep it cheap tonight") counts as a stated want; a question about something ("is the dress code casual?", even said to Trav), a look back ("we spent a fortune at that fancy place last night") or a suggestion ask itself doesn't.
 
+### 4.15 Rides where there is no Uber or Lyft (T-253, D-0xx)
+
+**Trigger:** a whole-line ride ask said to Trav on a trip with a bundled fare table (today: Providenciales, Turks and Caicos): a fare ask ("how much is a taxi to grace bay?", "taxi fare from the airport to turtle cove for the 5 of us"), a way-there ask ("how do we get to grace bay"), "how do we get around", an app ask ("want an uber?", "is there uber here?") or an ask to act ("get us a ride", "book an uber", "call us a taxi"). Anything more in the line (a comma clause, a time, a price, a member's name) gets the normal turn.
+
+**Example A (fare, the people going; a 15-year-old among them):**
+
+> **trav:**
+> no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+> airport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up count)
+> as of sep 2026. confirm the total with the driver before you get in
+
+**Example B (asked to book or call one; bookings on or off):**
+
+> **trav:**
+> i can't book rides, nothing's on its way. no Uber or Lyft on Provo, call a taxi
+> airport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up count)
+> as of sep 2026. confirm the total with the driver before you get in
+
+**Example C (a leg the table has no figure for):**
+
+> **trav:**
+> no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+> i don't have a fare for that leg. ask the driver or your hotel for the total before you get in
+
+(For Long Bay or Northwest Point: "i don't have a fare for that leg, and the remote beaches cost more. …")
+
+**Example D (one rider; the table lists fares for two):**
+
+> **trav:**
+> no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+> airport to Grace Bay is listed at $28 for two (as of sep 2026). i don't have a one-rider fare, so confirm the total with the driver before you get in
+
+**Example E (getting around):**
+
+> **trav:**
+> no Uber or Lyft on Provo. it's taxis (no meters, they charge per person, call ahead) or a rental car, and you drive on the left
+
+**Example F (a fare ask on a trip with no table):**
+
+> **trav:**
+> i don't have taxi fares for Barcelona, so no figure from me. the driver or your hotel can tell you the total before you get in
+
+Card: none. Notes: every number is a table figure or computed from one (`rides/say.ts`): the listed fare covers two, each extra rider pays half of it, children 2 and up pay the full fare and count, under 2s ride free ("under 2s free" in the parenthesis), and the count is the people going (the roster minus anyone out of the plan in play) unless the line says "for 5". No destination named: the airport to Grace Bay leg as the example. Always "typically" and "confirm the total with the driver"; never a quote, never an app link, never "booked" or "on its way". The extra-rider price is written "per extra rider", never "$14 each" after another amount (the family pot screen reads that as a share). No nightlife words, so the line is the same in a family-mode group. On a trip with no table, only a fare ask is answered (F); every other ride ask is the turn it was.
+
 ---
 
 ## 5. Rich cards: machine-readable shapes

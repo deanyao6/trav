@@ -232,6 +232,8 @@ import { composeWrapped } from './recaps/wrapped.js';
 import { composeMorningAfter, nextMorningAfterJob, RECAP_STALE_MS } from './recaps/morningAfter.js';
 // T-232 (D-063): the morning message's ideas section and its chat controls.
 import * as ideasMod from './recaps/morningIdeas.js';
+// T-253: rides where there is no Uber or Lyft (fare table estimates, never a booking).
+import * as ridesMod from './rides/index.js';
 import { parseMorningCommand, runMorningCommand } from './recaps/morningCommand.js';
 import { dropRecapPhoto, parseDropPhoto, type DropPhotoRequest } from './recaps/dropPhoto.js';
 import {
@@ -538,6 +540,8 @@ export interface AgentDeps {
    * skip). Group id, local date and a reason code only; error-level.
    */
   readonly onMorningLost?: (e: ideasMod.MorningLost) => void;
+  /** T-253: `'off'` turns off the rule-made ride lines (`rides/`); default on. */
+  readonly rides?: 'off';
 }
 
 export interface TurnResult {
@@ -4374,6 +4378,38 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
     }
     // ---- end T-234 ----
+
+    // ---- T-253: a ride ask (`rides/`): a typical fare from the dated table for
+    // the people going, "confirm the total with the driver", never a booking
+    // (bookings on or off). Not an answer to a card, a proposal or an open
+    // expense question. A trip with no table: a fare ask gets no figure.
+    if (
+      deps.rides !== 'off' &&
+      r.trip !== null &&
+      canRequest(r.identity) &&
+      mention.reason !== 'reply_window' &&
+      event.forwarded !== true &&
+      boundRef === undefined &&
+      askedRef === undefined &&
+      pendingFor(r).length === 0 &&
+      !chatExpenses.awaiting(r.group.groupId, me.memberId)
+    ) {
+      const rideAsk = ridesMod.rideAskFor(
+        text,
+        r.members.map((m) => m.displayName),
+      );
+      // the people going (the group's, even in a DM: the ride is for the party)
+      const ride =
+        rideAsk === undefined
+          ? undefined
+          : ridesMod.rideTurnText(rideAsk, {
+              trip: r.trip,
+              going: goingNow({ stores, ...r, me, lane: 'group' }),
+              now: r.now,
+            });
+      if (ride !== undefined) return bookingsOffTurn(r, ride.text, ride.note);
+    }
+    // ---- end T-253 ----
 
     // 5a·. T-227 (D-058): bookings are off on this line. A booking ask gets
     // one honest line: no proposal, no search, no model turn that could
