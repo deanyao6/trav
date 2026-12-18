@@ -1,5 +1,5 @@
 {
-  "_readme": "Replace every REPLACE_ value (docs/MACMINI.md step 8). Both birthDate values are needed: a member without one has an unknown age, so the morning ideas stay family-safe (no bars or wine) and roast mode stays off. pnpm server:doctor warns about any missing one.",
+  "_readme": "Replace every REPLACE_ value (docs/MACMINI.md step 8). Both birthDate values are needed: a member without one has an unknown age, so the morning ideas stay family-safe (no bars or wine) and roast mode stays off. pnpm server:doctor warns about any missing one, and on a live line fails until it is added or the group has allAdults set to true (everyone is 18 or over).",
   "groups": [
     {
       "groupId": "grp_lisbon",

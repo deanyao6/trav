@@ -116,6 +116,18 @@ export interface ProvisionedGroup {
   readonly morningIdeas?: boolean;
   /** T-232: the morning message's local trip time, "HH:MM" between 06:00 and 12:00 (default 10:00). */
   readonly morningTime?: string;
+  /**
+   * T-277 r2: `true` forces family mode on (`settings.familyModeForced`):
+   * the all-ages screens and the meaning check run whatever the birth dates
+   * say. Only ever turns it on; absent or `false` leaves it as stored.
+   */
+  readonly familyMode?: boolean;
+  /**
+   * T-277 r2: the owner's statement that every listed member without a
+   * `birthDate` is an adult (`settings.allAdultsConfirmed`). Never overrides
+   * a known under-18 birth date: that member still turns family mode on.
+   */
+  readonly allAdults?: boolean;
 }
 
 const ID = /^[a-z][a-z0-9_]{1,63}$/;
@@ -277,6 +289,192 @@ function checkAliases(members: readonly ProvisionedMember[], p: string): void {
   }
 }
 
+// ---------- T-277 r2/r3: family mode from the groups file ----------
+
+/** What a start changed or refused about ages (r3: for the log and the family notice). */
+export interface ProvisionReport {
+  /** Stored groups that were not in family mode before this start and are now. */
+  readonly familyModeOn: string[];
+  /** A stored under-18 member whose file birth date says 18 or over: kept under 18. */
+  readonly ageMismatches: { readonly groupId: string; readonly memberId: string }[];
+}
+
+export function emptyProvisionReport(): ProvisionReport {
+  return { familyModeOn: [], ageMismatches: [] };
+}
+
+/**
+ * r3 #1a: a stored member's age from the file, on every start. The file's
+ * birth date is applied when the stored member has no known age, or when it
+ * makes them under 18 and the store does not. Never from under 18 to adult:
+ * that is kept and reported as a mismatch. Audited `settings.changed
+ * {setting: 'memberAge', memberId, before, after, source: 'groups_file'}`,
+ * actor trav: age bands, never the date.
+ */
+function applyFileBirthDates(
+  stores: Stores,
+  spec: ProvisionedGroup,
+  now: IsoDateTime,
+  report: ProvisionReport,
+): void {
+  const tripId = stores.group.trips.current(spec.groupId, now)?.tripId ?? null;
+  for (const pm of spec.members) {
+    if (pm.birthDate === undefined) continue;
+    const stored = stores.group.members.get(pm.memberId);
+    if (stored === undefined || stored.groupId !== spec.groupId) continue;
+    const fileMinor = safety.isMinor(
+      { ...stored, birthDate: pm.birthDate, ageBand: 'unknown' },
+      now,
+    );
+    const storedMinor = safety.isMinor(stored, now);
+    if (storedMinor && !fileMinor) {
+      report.ageMismatches.push({ groupId: spec.groupId, memberId: stored.memberId });
+      continue;
+    }
+    const apply = safety.isAgeUnknown(stored) || (fileMinor && !storedMinor);
+    if (!apply) continue;
+    const ageBand = fileMinor ? 'under18' : 'adult';
+    stores.group.members.upsert({ ...stored, birthDate: pm.birthDate, ageBand });
+    stores.group.audit.append({
+      groupId: spec.groupId,
+      tripId,
+      type: 'settings.changed',
+      actor: { kind: 'trav', id: 'trav' },
+      visibility: 'group',
+      payload: {
+        setting: 'memberAge',
+        memberId: stored.memberId,
+        before: stored.ageBand,
+        after: ageBand,
+        source: 'groups_file',
+      },
+    });
+  }
+}
+
+/**
+ * The file's `familyMode` / `allAdults`, applied on every start after the
+ * birth dates (they only ever add protection or state what the owner said):
+ *  - `familyMode: true` sets `familyModeForced` (never cleared from here).
+ *  - `allAdults: true` sets `allAdultsConfirmed` only when no active member is
+ *    under 18 and every active member whose age is unknown is one the file
+ *    lists (someone who joined in chat is not covered by it).
+ */
+function applyAgeStatements(stores: Stores, spec: ProvisionedGroup, now: IsoDateTime): void {
+  const group = stores.group.groups.get(spec.groupId);
+  if (group === undefined) return;
+  const all = stores.group.members.listByGroup(spec.groupId);
+  const members = all.filter((m) => m.active && m.leftAt === undefined && m.role !== 'guest');
+  const listed = new Set(spec.members.map((m) => m.memberId));
+  const forced = spec.familyMode === true && !group.settings.familyModeForced;
+  const adults =
+    spec.allAdults === true &&
+    !group.settings.allAdultsConfirmed &&
+    !safety.groupHasMinor(all, now) &&
+    members.every((m) => !safety.isAgeUnknown(m) || listed.has(m.memberId));
+  if (!forced && !adults) return;
+  stores.group.groups.update({
+    ...group,
+    settings: {
+      ...group.settings,
+      ...(forced ? { familyModeForced: true } : {}),
+      ...(adults ? { allAdultsConfirmed: true } : {}),
+    },
+  });
+  // Safety state: audited like a chat command, actor trav, source the file.
+  const tripId = stores.group.trips.current(spec.groupId, now)?.tripId ?? null;
+  for (const setting of [
+    ...(forced ? ['familyModeForced' as const] : []),
+    ...(adults ? ['allAdultsConfirmed' as const] : []),
+  ]) {
+    stores.group.audit.append({
+      groupId: spec.groupId,
+      tripId,
+      type: 'settings.changed',
+      actor: { kind: 'trav', id: 'trav' },
+      visibility: 'group',
+      payload: { setting, before: false, after: true, source: 'groups_file' },
+    });
+  }
+}
+
+export interface FamilyModeStatus {
+  /** Family mode is on (`isFamilyMode`). */
+  readonly on: boolean;
+  /** Off, with an age nobody has confirmed (`groupAgeUnconfirmed`): a minor among them is not protected. */
+  readonly unprotected: boolean;
+  /** One line, ids and counts only: `grp_tci family mode ON (1 member under 18)`. */
+  readonly note: string;
+}
+
+const membersCount = (n: number): string => `${String(n)} member${n === 1 ? '' : 's'}`;
+
+/**
+ * r3 #1b: a group's family mode as the server runs it, from the stored group
+ * and members (after provisioning). Counts every active stored member,
+ * listed in the file or not (a newcomer who joined in chat counts). Pure.
+ */
+export function familyModeStatusOf(
+  group: Group,
+  members: readonly Member[],
+  now: IsoDateTime,
+): FamilyModeStatus {
+  const active = members.filter((m) => m.active && m.leftAt === undefined);
+  const minors = active.filter((m) => safety.isMinor(m, now)).length;
+  const unknown = active.filter((m) => m.role !== 'guest' && safety.isAgeUnknown(m)).length;
+  const id = group.groupId;
+  if (safety.isFamilyMode(group, members, now))
+    return {
+      on: true,
+      unprotected: false,
+      note:
+        minors > 0
+          ? `${id} family mode ON (${membersCount(minors)} under 18)`
+          : `${id} family mode ON (familyMode set)`,
+    };
+  if (safety.groupAgeUnconfirmed(group, members))
+    return {
+      on: false,
+      unprotected: true,
+      note: `${id} family mode OFF, ${membersCount(Math.max(unknown, 1))} with no birth date: an under-18 member without a birth date is NOT protected`,
+    };
+  if (unknown === 0)
+    return {
+      on: false,
+      unprotected: false,
+      note: `${id} family mode OFF (every member is 18 or over)`,
+    };
+  return {
+    on: false,
+    unprotected: false,
+    note: `${id} family mode OFF (${membersCount(unknown)} with no birth date, stated adults)`,
+  };
+}
+
+/**
+ * What the server's next start makes of each group: `provisionGroups` run on
+ * a copy (`stores`, already holding what is stored, or empty), then
+ * `familyModeStatusOf` per group. Writes only to the stores it is given.
+ */
+export function familyModeAfterStart(
+  stores: Stores,
+  groups: readonly ProvisionedGroup[],
+  now: IsoDateTime,
+): { readonly states: readonly FamilyModeStatus[]; readonly report: ProvisionReport } {
+  const report = emptyProvisionReport();
+  provisionGroups(stores, groups, now, report);
+  const states = groups.map((g) =>
+    familyModeStatusOf(
+      stores.group.groups.get(g.groupId)!,
+      stores.group.members.listByGroup(g.groupId),
+      now,
+    ),
+  );
+  return { states, report };
+}
+
+// ---------- end T-277 r2/r3 ----------
+
 /** Parses and validates a groups file's JSON. Pure. */
 export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
   const root = obj(json, 'groups file');
@@ -411,6 +609,15 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
     if (ideas !== undefined && typeof ideas !== 'boolean') {
       throw new ProvisionError(`${p}.morningIdeas must be true or false`);
     }
+    // T-277 r2: family mode and the adults statement, booleans only.
+    const familyMode = g['familyMode'];
+    if (familyMode !== undefined && typeof familyMode !== 'boolean') {
+      throw new ProvisionError(`${p}.familyMode must be true or false`);
+    }
+    const allAdults = g['allAdults'];
+    if (allAdults !== undefined && typeof allAdults !== 'boolean') {
+      throw new ProvisionError(`${p}.allAdults must be true or false`);
+    }
     const morningTime = optStr(g, 'morningTime', p);
     if (morningTime !== undefined && morningIdeas.parseMorningTime(morningTime) === undefined) {
       throw new ProvisionError(`${p}.morningTime must be "HH:MM" between 06:00 and 12:00`);
@@ -424,6 +631,8 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
       members,
       ...(trip !== undefined ? { trip } : {}),
       ...(ideas !== undefined ? { morningIdeas: ideas } : {}),
+      ...(familyMode !== undefined ? { familyMode } : {}),
+      ...(allAdults !== undefined ? { allAdults } : {}),
       ...(morningTime !== undefined
         ? {
             morningTime: morningIdeas.formatMorningTime(
@@ -477,10 +686,14 @@ export function provisionGroups(
   stores: Stores,
   groups: readonly ProvisionedGroup[],
   now: IsoDateTime,
+  report: ProvisionReport = emptyProvisionReport(),
 ): string[] {
   const created: string[] = [];
   for (const spec of groups) {
     const existing = stores.group.groups.get(spec.groupId);
+    const familyBefore =
+      existing !== undefined &&
+      safety.isFamilyMode(existing, stores.group.members.listByGroup(spec.groupId), now);
     if (existing === undefined) {
       const byChat = stores.group.groups.getByConversation(spec.chatId);
       if (byChat !== undefined) {
@@ -552,6 +765,14 @@ export function provisionGroups(
       const ageBand =
         pm.birthDate === undefined ? 'unknown' : safety.isMinor(base, now) ? 'under18' : 'adult';
       stores.group.members.upsert({ ...base, ageBand });
+    }
+    // T-277 r3: file birth dates reach stored members first, so `allAdults` sees them.
+    applyFileBirthDates(stores, spec, now, report);
+    applyAgeStatements(stores, spec, now);
+    if (existing !== undefined && !familyBefore) {
+      const g = stores.group.groups.get(spec.groupId)!;
+      if (safety.isFamilyMode(g, stores.group.members.listByGroup(spec.groupId), now))
+        report.familyModeOn.push(spec.groupId);
     }
     // T-230: each listed member gets the one "what do you like on a trip?" DM
     // (or their preset preferences). Idempotent per member, also for members

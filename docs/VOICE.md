@@ -130,6 +130,7 @@ Trav **sends** tapbacks instead of messages when a message would add nothing: �
 ### 3.8 Links and images
 - Max one link per message, bare URL, on its own last line (both platforms auto-preview it). Never "click here".
 - Place answers (T-237, D-067): when Trav names specific places to go in the group thread (an ideas ask, a "what are people saying" ask, with or without live search), each place is its own message, at most 3, and ends with a Google Maps link for that place, bare on its own last line, so the preview card is tappable. An opener line rides with the first place; a "couldn't check live" note rides with the last, above its link. Each message keeps the §3.1 limits with the link counted. The link is built by code from the place's name and street or neighbourhood plus the trip's city (`https://www.google.com/maps/search/<place>`, no query string), never written by the model or taken from a page; any other link in a place message is cut. A link is a way to find the place, not a booking or an availability claim. No link for a place that names a member or anything from a private thread. In a group with anyone under 18 or not confirmed 18+, a reply or ask that reads as a night out (bars, clubs, drinks, late hours) is never split and carries no links: it goes out as one message and the usual screen decides. A 4th place onward rides with the 3rd message, with no link of its own. When a place answer is not split (a DM, a state-change turn, a marker written mid-sentence), it goes out as one message with every word the model wrote and the place's name in the sentence, never a "[map:" marker; in an age-restricted group a nightlife name is left out (T-247). When the member says what they've already done ("so far we've done alfama, belém, sintra…"), none of it is suggested again (T-238); when everything Trav had in mind is already done, it says so in one line and names none of it: "everything i had in mind, you've already done. want ideas a bit further out?"
+- Directions answers (T-254, §4.15): the same one-link-per-message shape, ending in a code-built Google Maps directions link (`https://www.google.com/maps/dir/?api=1&destination=…`) in place of the search link, never with a starting point.
 - Receipts and QR codes are **images** in text-only channels, **cards** in the simulator. The text above the image stands alone if the image fails to load.
 - Photos pulled from the shared album (opt-in only) attach to recaps as images, max 3 per recap, 6 in Wrapped.
 
@@ -734,6 +735,127 @@ Several at once: `Crowley took Uber €23.40 and ride €9 off the tab · Arjun 
 > chef's tasting menu · Sala Nòmada, Eixample · €120 each · over your €10 a day
 
 Card: none. Notes: header plus up to 3 lines, under 280 characters; each line opens on the place's kind, then name and area, then `€N each`. "a step up" marks the one option above the target when the group leans higher. The question is asked once per day per thread; the answer is kept in group memory (a DM answer in that member's own memory) and never asked again that day. Nothing is ever dropped or refused for being over a budget: it is ordered after what fits and, in the member's own DM only, marked "over your …". The group thread never says a member's figure, never a tier ("cheap", "high-end") about a person, only about the night ("casual it is"). A bar ask with anyone under 18 (or of unknown age) going, in a family-mode group (the thread or any member's DM, even with the minor out tonight), or from a minor becomes `food for everyone tonight:` with nothing alcohol-led on it. It names nobody and doesn't mention bars, and this is decided before any "fancy or casual?" question. Plain bar or nightlife asks with a minor going ("any good bars tonight") still get the existing minors nightlife reply first; this food list is for the drinks-style asks that reach suggestions. Only a line said to Trav or clearly about spending ("can we keep it cheap tonight") counts as a stated want; a question about something ("is the dress code casual?", even said to Trav), a look back ("we spent a fortune at that fancy place last night") or a suggestion ask itself doesn't.
+
+### 4.15 Local essentials (T-271, D-075)
+
+**Trigger:** an @trav line that is only an essentials ask for the trip's country. That covers the emergency number ("what's the emergency number?", "is it 911 here?"), tipping ("do we tip here?", "how much do we tip at restaurants?"), plugs ("do we need an adapter here?", "will our chargers work here?") and the nearest pharmacy, hospital, clinic, doctor or urgent care ("where's the hospital?" too). It only applies to a country in the bundled table (`packages/agent/src/essentials/data.ts`: Turks and Caicos, Portugal, Spain). Any other country gets the normal turn. So does anything more in the line ("do we tip the boat captain?", "does Lily need an adapter?") and "is tipping included?", which is about one bill.
+
+**Examples (Turks and Caicos):**
+
+> **trav:**
+> emergency in Turks and Caicos: call 911 (999 works too) for police, ambulance or fire
+> from my notes (dec 2026). the TCI police site lists it
+
+> **trav:**
+> tipping in Turks and Caicos: restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual
+> from my notes (dec 2026)
+
+> **trav:**
+> plugs in Turks and Caicos: type A and B (the US kind), 120V. chargers marked 100-240V work fine
+> from my notes (dec 2026). the IEC world plugs page lists it
+
+> **trav:** (Portugal, Spain: a US plug doesn't fit)
+> plugs in Portugal: type C and F (the European two-pin kind), 230V. chargers marked 100-240V work fine with a plug adapter
+> from my notes (dec 2026). the IEC world plugs page lists it
+
+> **trav:** (nearest pharmacy, when no live search will run)
+> can't look up the nearest pharmacy from here. your host or the hotel front desk will know
+> if it's urgent, call 911 (999 works too) for police, ambulance or fire
+> 911 from my notes (dec 2026)
+
+> **trav:** (nearest hospital, clinic, doctor, urgent care or emergency room: the number goes first)
+> if it's urgent, call 911 (999 works too) for police, ambulance or fire
+> can't look up the nearest hospital from here. your host or the hotel front desk will know
+> 911 from my notes (dec 2026)
+
+**The number line first:** this message goes out first, and then the turn runs exactly as it would have. It covers two cases. One is a hospital-type ask on a turn where live search will run (the search turn then answers where). The other is a line that sounds like someone needs help now ("lily got stung, where's the hospital", "someone is hurt", "call 911"):
+
+> **trav:**
+> if it's urgent, call 911 (999 works too) for police, ambulance or fire
+> 911 from my notes (dec 2026)
+
+**A fact the table leaves out:** `don't have the plug type for <country> in my notes. your host or the hotel front desk will know`. The same goes for "the emergency number" and "the tipping custom". Never a guess.
+
+**Rules:**
+- **Shape:** one message, at most 3 lines, no card.
+- **Where it came from:** the last line always says it is from Trav's notes and gives the month. Where there is one, it names the public page a member can check, as "<page> lists it". Trav never says it consulted that page.
+- **Facts:** every fact comes from the table. Nothing else reaches the chat.
+- **Plain on purpose:** no joke, no emoji and never a roast line on these. The emergency number is never buried under anything else.
+- **Minors:** the table has no drinking-age, bar or nightlife fact, so the same line goes to a group with a minor. It still passes the outbound screen.
+- **Links:** a nearest-place ask on a turn where live search will run goes to the search turn. It names its source, and the place path adds the maps link. These lines build no links.
+
+### 4.16 Rides where there is no Uber or Lyft (T-253, D-076)
+
+**Trigger:** a whole-line ride ask said to Trav on a trip with a bundled fare table (today: Providenciales, Turks and Caicos) whose place, if it names one, is in the table (a listed leg, the airport, or a remote beach): a fare ask ("how much is a taxi to grace bay?", "taxi fare from the airport to turtle cove for the 5 of us", "how expensive are taxis here?"), a way-there ask ("how do we get to grace bay"), "how do we get around", an app or taxi question ("want an uber?", "is there uber here?", "should we get a taxi") or an ask to act ("get us a ride", "book an uber", "call us a taxi to grace bay"). A place the table doesn't know ("the hospital", "miami", "the restaurant you suggested"), "the taxi" with no leg (it may be the ledger), or anything more in the line (a comma clause, a time, a price, a member's name) gets the normal turn.
+
+**Example A (fare, the people going; a 15-year-old among them):**
+
+> **trav:**
+> no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+> airport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up pay)
+> as of sep 2026, Provo fares. confirm the total with the driver before you get in
+
+In a DM the count is still the group going: "for the 4 going". With a baby going, the count is everyone and the fare is on the payers: "for the 4 of you: typically $42 ($28 for two, $14 per extra rider, kids 2 and up pay, under 2s free)".
+
+**Example B (asked to book or call one; bookings on or off):**
+
+> **trav:**
+> i can't book rides, nothing's booked or on its way. no Uber or Lyft on Provo, call a taxi or ask your hotel
+
+With a listed leg named ("call us a taxi to grace bay"), the figure lines follow a shorter first line: "i can't book rides. no Uber or Lyft here, call a taxi".
+
+**Example C (an app or taxi question with no place: no figure):**
+
+> **trav:**
+> no Uber or Lyft on Provo. it's taxis, no meters, priced per person. call one or ask your hotel
+
+**Example D (a known place with no figure: the reverse leg, another start, a remote beach):**
+
+> **trav:**
+> no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+> i don't have a fare for that leg. ask the driver or your hotel for the total before you get in
+
+(For Long Bay or Northwest Point: "i don't have a fare for that leg, and the remote beaches cost more. …")
+
+**Example E (one rider; the table lists fares for two):**
+
+> **trav:**
+> no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+> airport to Grace Bay is listed at $28 for two (Provo fares as of sep 2026). i don't have a one-rider fare, so confirm the total with the driver before you get in
+
+(More than 12 paying riders: "airport to Grace Bay is listed at $28 for two, $14 per extra rider (Provo fares as of sep 2026). confirm the total with the driver before you get in".)
+
+**Example F (getting around):**
+
+> **trav:**
+> no Uber or Lyft on Provo. it's taxis (no meters, they charge per person, call ahead) or a rental car, and you drive on the left
+
+**Example G (a fare ask on a trip with no table, when the turn would not search the web):**
+
+> **trav:**
+> i don't have taxi fares for Barcelona, so no figure from me. the taxi rank or your hotel can give you a rough total
+
+Card: none. Notes: every number is a table figure or computed from one (`rides/say.ts`): the listed fare covers two, each extra rider pays half of it, children 2 and up pay the full fare, under 2s ride free. The count is the people going (the roster minus anyone out of the plan in play) unless the line says "for 5". Figures only for a fare ask or a named listed leg; a fare ask with no place gets the airport to Grace Bay leg as the example. Every figure says it is Provo's and dated. Always "typically" and "confirm the total with the driver"; never a quote, never an app or maps link, never "booked" or "on its way". The extra-rider price is written "per extra rider", never "$14 each" after another amount (the family pot screen reads that as a share). No drink or nightlife words, so the line is the same in a family-mode group. On a trip with no table, only a fare ask is answered (G), and only when the turn would not offer live web search; a search turn is left alone so a grounded answer is never replaced. Every other ride ask there is the turn it was.
+
+### 4.17 Directions (T-254, D-077)
+
+**Trigger:** an @trav ask in the group thread for how to get somewhere, how far or how long ("how do we get to grace bay?", "how far is chalk sound", "how long to walk to the sagrada familia", "best way to get to the airport"), on a turn that already takes a place answer (§3.8: nothing that logs, pays, books or changes anything; not a DM; not a reply-window answer).
+
+**Example A (one destination):**
+
+> **Dean:** @trav how do we get to taylor bay?
+
+> **trav:**
+> taylor bay is about 20 min west by car, roughly. the road along chalk sound is narrow, take it slow
+> https://www.google.com/maps/dir/?api=1&destination=Taylor+Bay,+Chalk+Sound,+Providenciales&travelmode=driving
+
+**Example B (by metro):**
+
+> **trav:**
+> park güell: about 25 min on the metro, L3 to lesseps, then a steep walk up
+> https://www.google.com/maps/dir/?api=1&destination=Park+G%C3%BCell,+Gr%C3%A0cia,+Barcelona&travelmode=transit
+
+Card: none. Notes: the place answer's shape (§3.8): one or two short lines on the way to go, roughly how far and how long, said as rough; then the directions link, bare on its own last line, one per message (two destinations are two messages, each with its own link). Code builds the link from the destination's name and street or neighbourhood plus the trip's city, sanitised as for the search link; the model never writes it. No `origin`: Maps starts from the phone's own location, so nobody's hotel, villa, home or address is ever in a link. The travel mode comes from the answer's own words (walk → `walking`; drive, car, taxi, cab → `driving`; bus, metro, train, tram, ferry → `transit`; bike → `bicycling`), and only when the answer names exactly one of those, with no "not", "no", "isn't", "if", "too far", "long walk", "better to", "bad idea" or the like anywhere, and not from a name ("the ferry building", "bus stop café"); with two places in one answer, each place's mode comes only from its own lines. Otherwise no `travelmode`, and Maps picks. No link when the destination is where the group is staying ("the villa", "our hotel", the trip's lodging) or someone's home ("mom's", "grandma's house", a member's place; a venue like "Mom's Kitchen" still gets one) or names a member, a handle, a phone or an email: the words still go. In a group with anyone under 18 or not confirmed 18+, the same rules as a place link (§3.8, SAFETY §2.7.1 E): only a family-safe kind gets a link, a nightlife venue never does, and a night-out ask or answer is never split and carries no link. An ask that names a nightlife venue or drinks, a bar or a club at all ("how do we get to razzmatazz?", "the sunset drinks cruise", "the tasting", "a pint") counts as a night-out ask, for place links too; a golf or yacht club, a coffee bar or a birthday party does not. With no destination marked, the answer is one ordinary message with no link.
 
 ---
 

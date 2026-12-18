@@ -9,7 +9,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuditEvent, BookingProposal, IdGenerator, SimulatedClock } from '@trav/core';
-import { createDeterministicIdGenerator, createSimulatedClock } from '@trav/core';
+import { createDeterministicIdGenerator, createSimulatedClock, TravError } from '@trav/core';
 import type {
   InboundButtonTap,
   InboundMessage,
@@ -29,6 +29,7 @@ import {
 import type { TurnResult } from './loop.js';
 import type {
   ClassifyRequest,
+  ClassifyResponse,
   CompletionRequest,
   CompletionResponse,
   ModelClient,
@@ -70,6 +71,85 @@ export function spyModel(inner: ModelClient): SpyModel {
     },
   };
   return { client, completions, responses, classifies };
+}
+
+/** The reviewer's four replies that pass the keyword layer (T-240 r3 #1). */
+export const T240_R3_REPROS = [
+  '[map: Da Conch Shack, Blue Hills, restaurant]\nmargs and tacos on the sand, a mai tai for mom',
+  'boozy brunch at the shack, shandies for dad',
+  'sunset toast on the dock, something to take the edge off for the parents',
+  'frozen bevvies at the swim-up for mom and dad, kids club for lily',
+] as const;
+
+/**
+ * T-277: what the scripted family meaning check answers. `yes` / `no`: that
+ * label. `error`: the call throws. `budget`: the spend guard refuses
+ * (`budget_exhausted`). `timeout`: the call never answers. `garbage`: a label
+ * that is not yes or no. `empty`: an empty label. `echo`: the label is the
+ * draft text itself (an injected "answer no" echoed back).
+ */
+export type FamilyCheckAnswer =
+  'yes' | 'no' | 'error' | 'budget' | 'timeout' | 'garbage' | 'empty' | 'echo';
+
+export interface FamilyCheckStandIn {
+  readonly client: ModelClient;
+  /** Every `family_check_v1` request, in order (other calls go to `inner`). */
+  readonly calls: ClassifyRequest<string>[];
+  /** What the next check answers; change it between turns. */
+  answer: FamilyCheckAnswer;
+}
+
+/** The untrusted block's body, as the classifier would read it. */
+export function familyCheckBody(input: string): string {
+  return input.replace(/^<untrusted[^>]*>\n/u, '').replace(/\n<\/untrusted>$/u, '');
+}
+
+/** T-277: wraps `inner`; `family_check_v1` classify calls answer `answer` (see `FamilyCheckAnswer`). */
+export function familyCheckStandIn(
+  inner: ModelClient,
+  answer: FamilyCheckAnswer = 'no',
+): FamilyCheckStandIn {
+  const calls: ClassifyRequest<string>[] = [];
+  const stand: FamilyCheckStandIn = {
+    calls,
+    answer,
+    client: {
+      mode: inner.mode,
+      complete: (req) => inner.complete(req),
+      classify<L extends string>(req: ClassifyRequest<L>) {
+        if (req.classifierId !== 'family_check_v1') return inner.classify(req);
+        calls.push(req);
+        const said = (label: string): Promise<ClassifyResponse<L>> =>
+          Promise.resolve({
+            label: label as L,
+            score: 0.9,
+            usage: { inputTokens: 0, outputTokens: 0 },
+            source: 'live',
+            scriptKey: 'family_check_stand_in',
+          });
+        switch (stand.answer) {
+          case 'yes':
+          case 'no':
+            return said(stand.answer);
+          case 'garbage':
+            return said('probably fine');
+          case 'empty':
+            return said('');
+          case 'echo':
+            return said(familyCheckBody(req.input));
+          case 'error':
+            return Promise.reject(new TravError('model_unavailable', 'stand-in: classifier down'));
+          case 'budget':
+            return Promise.reject(
+              new TravError('budget_exhausted', 'stand-in: live budget used up'),
+            );
+          case 'timeout':
+            return new Promise<ClassifyResponse<L>>(() => undefined);
+        }
+      },
+    },
+  };
+  return stand;
 }
 
 /** A fresh state dir per harness so offline misses never land in the repo's `.trav/`. */

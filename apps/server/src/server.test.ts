@@ -1261,3 +1261,99 @@ describe('T-226 r4: fixing the family tab over the relay (Lisbon, one pot)', () 
     expect(undos).toHaveLength(3);
   }, 60_000);
 });
+
+describe('T-277 r2: the startup log says each group’s family mode in plain words', () => {
+  const group = (over: Partial<ProvisionedGroup>, birth?: string): ProvisionedGroup => ({
+    groupId: 'grp_fm',
+    name: 'family trip',
+    chatId: 'chat_fm',
+    currency: 'USD',
+    members: [
+      { memberId: 'mem_fm_a', name: 'Pat', address: '+12135550131', birthDate: '1972-03-14' },
+      {
+        memberId: 'mem_fm_b',
+        name: 'Kit',
+        address: '+12135550132',
+        ...(birth !== undefined ? { birthDate: birth } : {}),
+      },
+    ],
+    ...over,
+  });
+  const familyLines = (w: World) =>
+    w.logs
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((r) => r['event'] === 'group.family_mode');
+
+  it('ON with a known minor; OFF and a warn with a member without a birth date; ids and counts only', () => {
+    const on = world();
+    boot(on, 'a', { demo: false, groups: [group({}, '2012-07-01')] });
+    expect(familyLines(on)).toEqual([
+      expect.objectContaining({
+        level: 'info',
+        groupId: 'grp_fm',
+        note: 'grp_fm family mode ON (1 member under 18)',
+      }),
+    ]);
+    const off = world();
+    boot(off, 'a', { demo: false, groups: [group({})] });
+    expect(familyLines(off)).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        note: 'grp_fm family mode OFF, 1 member with no birth date: an under-18 member without a birth date is NOT protected',
+      }),
+    ]);
+    const forced = world();
+    const server = boot(forced, 'a', { demo: false, groups: [group({ familyMode: true })] });
+    expect(familyLines(forced)[0]).toMatchObject({
+      level: 'info',
+      note: 'grp_fm family mode ON (familyMode set)',
+    });
+    expect(server.stores.group.groups.get('grp_fm')!.settings.familyModeForced).toBe(true);
+    for (const w of [on, off, forced])
+      for (const l of w.logs) expect(l).not.toMatch(/Pat|Kit|2135550|2012-07-01/u);
+  });
+
+  it('r3: a birth date added to the file on a later start reaches the store; the log says ON from the store and the group gets the family-mode notice once', async () => {
+    const w = world();
+    const first = boot(w, 'a', { demo: false, groups: [group({})] });
+    await first.idle();
+    await first.close();
+    servers.splice(servers.indexOf(first), 1);
+    const sendsBefore = w.mock!.sends().length;
+    w.logs.length = 0;
+    const second = boot(w, 'b', { demo: false, groups: [group({}, '2012-07-01')] });
+    await second.idle();
+    expect(second.stores.group.members.get('mem_fm_b')!.ageBand).toBe('under18');
+    expect(familyLines(w)).toEqual([
+      expect.objectContaining({ level: 'info', note: 'grp_fm family mode ON (1 member under 18)' }),
+    ]);
+    const notices = w
+      .mock!.sends()
+      .slice(sendsBefore)
+      .filter((x) => x.chat.kind === 'group' && /family mode/iu.test(x.text));
+    expect(notices).toHaveLength(1);
+    await second.close();
+    servers.splice(servers.indexOf(second), 1);
+    const third = boot(w, 'c', { demo: false, groups: [group({}, '2012-07-01')] });
+    await third.idle();
+    expect(
+      w.mock!.sends().filter((x) => x.chat.kind === 'group' && /family mode/iu.test(x.text)),
+    ).toHaveLength(1);
+    for (const l of w.logs) expect(l).not.toMatch(/Pat|Kit|2135550|2012-07-01/u);
+  });
+
+  it('r3: the file never makes a stored minor an adult; the mismatch is logged by id', async () => {
+    const w = world();
+    const first = boot(w, 'a', { demo: false, groups: [group({}, '2012-07-01')] });
+    await first.close();
+    servers.splice(servers.indexOf(first), 1);
+    w.logs.length = 0;
+    const second = boot(w, 'b', { demo: false, groups: [group({}, '1990-07-01')] });
+    expect(second.stores.group.members.get('mem_fm_b')!.ageBand).toBe('under18');
+    const rows = w.logs.map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(rows.filter((r) => r['event'] === 'group.age_mismatch')).toEqual([
+      expect.objectContaining({ level: 'warn', groupId: 'grp_fm', detail: 'mem_fm_b' }),
+    ]);
+    expect(familyLines(w)[0]).toMatchObject({ note: 'grp_fm family mode ON (1 member under 18)' });
+  });
+});

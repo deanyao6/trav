@@ -51,12 +51,14 @@ export type {
 export {
   CONTENT_AUDIT_CAUSES,
   MAX_ROAST_LINES_PER_MESSAGE,
+  MEANING_HOLD_REASONS,
   ROAST_AUDIT_CAUSES,
   cardTexts,
   screenOutbound,
 } from './screen.js';
 export type {
   ContentSuppressedAuditCause,
+  MeaningHoldReason,
   RoastSuppressedAuditCause,
   ScreenContext,
   ScreenResult,

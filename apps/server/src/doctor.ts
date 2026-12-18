@@ -45,16 +45,21 @@ import {
   readModelEnv,
   readWebSearchConfig,
 } from '@trav/agent';
-import type { Clock, IsoDateTime } from '@trav/core';
-import { createSystemClock } from '@trav/core';
-import { defaultSqlitePath } from '@trav/core/storage';
+import type { Clock, Group, IsoDateTime, Member } from '@trav/core';
+import {
+  createDeterministicIdGenerator,
+  createSimulatedClock,
+  createSystemClock,
+} from '@trav/core';
+import { createMemoryStores, defaultSqlitePath } from '@trav/core/storage';
 import { LOOPBACK, resolveServerConfig } from './config.js';
 import type { ServerConfig } from './config.js';
 import type { EnvFileStatus } from './env.js';
 import { anchorConfigPaths, repoEnvPath } from './env.js';
 import { resolveServerBookings } from './bookings.js';
 import type { ProvisionedGroup } from './provision.js';
-import { REPORTED_PHONE, addressesOf, readGroupsFile } from './provision.js';
+import type { FamilyModeStatus, ProvisionReport } from './provision.js';
+import { REPORTED_PHONE, addressesOf, familyModeAfterStart, readGroupsFile } from './provision.js';
 import { serverRelayEnv } from './server.js';
 import { parseWeatherEnv, resolveServerSources, type WeatherSourceKind } from './sources.js';
 import { holidaysCheck } from './holidays.js'; // T-262
@@ -435,11 +440,110 @@ export function birthDatesCheck(config: ServerConfig): DoctorCheck | undefined {
   if (missing.length === 0) return pass('birth dates', 'every member has a birthDate');
   return warn(
     'birth dates',
-    `${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} no birthDate: age unknown, so ideas stay family-safe (no bars or wine) until every member has one or a lead says "@trav everyone's 18+"`,
+    `${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} no birthDate: age unknown, so ideas stay family-safe (no bars or wine) and roast mode stays off until every member has one or a lead says "@trav everyone's 18+"; chat answers are not screened as all-ages (see family mode)`,
   );
 }
 
 // ---------- end T-232 ----------
+
+// ---------- T-277 r2/r3: family mode per group ----------
+
+/**
+ * The stored groups and members of `groupIds`, read-only (the doctor never
+ * writes; like `storedHandlesCheck`). Undefined when there is no database
+ * yet; throws when it can't be read.
+ */
+function readStoredRoster(
+  path: string,
+  groupIds: readonly string[],
+): { groups: Group[]; members: Member[] } | undefined {
+  if (!existsSync(path)) return undefined;
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const g = db.prepare('SELECT json FROM groups WHERE pk = ?');
+    const m = db.prepare('SELECT json FROM members WHERE group_id = ? ORDER BY seq');
+    const groups: Group[] = [];
+    const members: Member[] = [];
+    for (const id of groupIds) {
+      const row = g.get(id) as { json?: unknown } | undefined;
+      if (typeof row?.json !== 'string') continue;
+      groups.push(JSON.parse(row.json) as Group);
+      for (const r of m.all(id) as { json?: unknown }[])
+        if (typeof r.json === 'string') members.push(JSON.parse(r.json) as Member);
+    }
+    return { groups, members };
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * One line per group saying whether family mode is on, in plain words (ids
+ * and counts only), as the server will run it: the stored groups and members
+ * (read-only, copied into memory) with this groups file applied the way the
+ * next start applies it; from the file alone when there is no database yet
+ * (and the line says so). A group with an age nobody has confirmed and no
+ * minor (`groupAgeUnconfirmed`, family mode off) is a FAIL on a live relay
+ * line and a WARN otherwise; a stored under-18 member the file's birth date
+ * calls 18 or over (kept under 18) is a WARN. Undefined when the file can't
+ * be read.
+ */
+export function familyModeCheck(
+  config: ServerConfig,
+  liveLine: boolean,
+  now: IsoDateTime = createSystemClock().now(),
+): DoctorCheck | undefined {
+  if (config.groupsFile === undefined) return undefined;
+  let groups: readonly ProvisionedGroup[];
+  try {
+    groups = readGroupsFile(config.groupsFile);
+  } catch {
+    return undefined;
+  }
+  const fresh = () =>
+    createMemoryStores({
+      clock: createSimulatedClock(now),
+      ids: createDeterministicIdGenerator('doctor'),
+    });
+  let states: readonly FamilyModeStatus[] | undefined;
+  let report: ProvisionReport | undefined;
+  let source = 'from the groups file (the database could not be read)';
+  try {
+    const copy = fresh();
+    const stored = readStoredRoster(
+      resolve(config.sqlitePath ?? defaultSqlitePath()),
+      groups.map((g) => g.groupId),
+    );
+    for (const g of stored?.groups ?? []) copy.group.groups.create(g);
+    for (const m of stored?.members ?? []) copy.group.members.upsert(m);
+    ({ states, report } = familyModeAfterStart(copy, groups, now));
+    source =
+      stored === undefined
+        ? 'from the groups file (no database yet)'
+        : 'from the database with this groups file applied';
+  } catch {
+    // Unreadable or locked: the file alone, said so (never a silent pass).
+    try {
+      ({ states, report } = familyModeAfterStart(fresh(), groups, now));
+    } catch {
+      return undefined; // the groups check reports a file that can't be applied
+    }
+  }
+  const mismatch = report.ageMismatches.map(
+    (x) =>
+      `${x.groupId} ${x.memberId}: stored as under 18, the groups file's birthDate says 18 or over; kept under 18`,
+  );
+  const note = `${source}: ${states.map((x) => x.note).join('; ')}${
+    mismatch.length > 0 ? `. ${mismatch.join('; ')}` : ''
+  }`;
+  if (!states.some((x) => x.unprotected))
+    return mismatch.length > 0 ? warn('family mode', note) : pass('family mode', note);
+  const fix =
+    'give every member a birthDate, or set "familyMode": true for a family chat, or "allAdults": true when everyone is 18+ (docs/MACMINI.md §18)';
+  return liveLine ? fail('family mode', `${note}. ${fix}`) : warn('family mode', `${note}. ${fix}`);
+}
+
+// ---------- end T-277 r2/r3 ----------
 
 function bbTransport(env: RelayEnv, options: DoctorOptions): RelayTransport {
   const origin = blueBubblesServerOrigin(env['TRAV_BLUEBUBBLES_URL'] ?? '');
@@ -776,6 +880,12 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
     );
     const births = birthDatesCheck(config); // T-232
     if (births !== undefined) checks.push(births);
+    const family = familyModeCheck(
+      config,
+      mode.check.status === 'pass',
+      (options.clock ?? createSystemClock()).now(),
+    ); // T-277 r2
+    if (family !== undefined) checks.push(family);
     const stored = storedHandlesCheck(config);
     if (stored !== undefined) checks.push(stored);
   }

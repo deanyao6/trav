@@ -1,0 +1,208 @@
+/**
+ * T-253: the fare arithmetic and Trav's ride lines. Every number in a line
+ * is a table figure or computed from one here (integer minor units only);
+ * nothing else can reach the chat. VOICE §4.16.
+ */
+import { formatMoney, money } from '@trav/core';
+import type { IsoDate, Money } from '@trav/core';
+import type { FareRoute, FareTable } from './fares.js';
+import { MAX_RIDERS, namesPlace, type RideAsk } from './ask.js';
+
+/** Who rides, as far as the fare is concerned. */
+export interface RiderCount {
+  /** Riders who pay: adults, and children `freeUnderAge` and up. */
+  readonly paying: number;
+  /** Children under `freeUnderAge` (ride free). */
+  readonly free: number;
+  /** A paying rider is a child (2 to 17): the "kids 2 and up" note. */
+  readonly kids: boolean;
+  /** The count came from the line ("for 5"), not the roster. */
+  readonly stated: boolean;
+}
+
+/** Whole years from `birthDate` to `on` (both YYYY-MM-DD). */
+export function ageOn(birthDate: IsoDate, on: IsoDate): number {
+  const [by, bm, bd] = birthDate.split('-').map(Number) as [number, number, number];
+  const [y, m, d] = on.split('-').map(Number) as [number, number, number];
+  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
+}
+
+/**
+ * The riders from the people going: under `freeUnderAge` ride free, that
+ * age and up pay the full fare, unknown ages pay (research: "Children under
+ * 2 ride free; age 2 and up pay the full adult fare").
+ */
+export function countRiders(
+  riders: readonly { readonly birthDate?: IsoDate }[],
+  today: IsoDate,
+  table: Pick<FareTable, 'freeUnderAge'>,
+): RiderCount {
+  let paying = 0;
+  let free = 0;
+  let kids = false;
+  for (const r of riders) {
+    const age = r.birthDate === undefined ? undefined : ageOn(r.birthDate, today);
+    if (age !== undefined && age >= 0 && age < table.freeUnderAge) {
+      free++;
+      continue;
+    }
+    paying++;
+    if (age !== undefined && age < 18) kids = true;
+  }
+  return { paying, free, kids, stated: false };
+}
+
+/** What each rider past the listed two pays: half the listed fare (rounded to the cent). */
+export function extraRiderFare(route: FareRoute, table: FareTable): Money {
+  const { num, den } = table.extraRiderFraction;
+  return money(Math.round((route.listedMinor * num) / den), table.currency);
+}
+
+/**
+ * The typical total for `paying` riders: the listed fare covers two, each
+ * extra rider pays half of it. Undefined for one rider: the research gives
+ * no one-rider figure.
+ */
+export function typicalFare(route: FareRoute, paying: number, table: FareTable): Money | undefined {
+  if (!Number.isSafeInteger(paying) || paying < table.partyListed) return undefined;
+  const extra = extraRiderFare(route, table).amountMinor;
+  return money(route.listedMinor + (paying - table.partyListed) * extra, table.currency);
+}
+
+/** The leg a ride ask names, read against the table. */
+export type Leg =
+  | { readonly kind: 'route'; readonly route: FareRoute }
+  /** No place named (a fare ask): Trav gives the commonest leg as an example. */
+  | { readonly kind: 'example'; readonly route: FareRoute }
+  /** A place the table knows, with no figure for this leg (the reverse leg, a remote beach). */
+  | { readonly kind: 'no_figure'; readonly costsMore: boolean }
+  /** No place named, and the ask is not a fare ask: no figure at all. */
+  | { readonly kind: 'none' }
+  /** A place the table does not know: not Trav's by rule (the normal turn). */
+  | { readonly kind: 'unresolved' };
+
+/** Where a lowercase place phrase sits in the table, if anywhere. */
+function placeOf(
+  phrase: string,
+  table: FareTable,
+): { route?: FareRoute; origin?: true; costsMore?: true } | undefined {
+  const route = table.routes.find((r) => namesPlace(phrase, r.aliases));
+  if (route !== undefined) return { route };
+  if (namesPlace(phrase, table.origin.aliases)) return { origin: true };
+  if (table.costsMore.some((p) => namesPlace(phrase, [p]))) return { costsMore: true };
+  return undefined;
+}
+
+/**
+ * The leg an ask names. r2 #1: a "to" or "from" the table does not know
+ * ("the hospital", "miami", "bed", "pay") is `unresolved`: the ask is not
+ * a ride ask Trav answers by rule. r2 #7: only a fare ask with no place gets
+ * the example leg.
+ */
+export function legOf(ask: Pick<RideAsk, 'to' | 'from' | 'kind'>, table: FareTable): Leg {
+  const to = ask.to === undefined ? undefined : placeOf(ask.to, table);
+  const from = ask.from === undefined ? undefined : placeOf(ask.from, table);
+  if ((ask.to !== undefined && to === undefined) || (ask.from !== undefined && from === undefined))
+    return { kind: 'unresolved' };
+  const fromAirport = from === undefined || from.origin === true;
+  if (to === undefined) {
+    if (!fromAirport) return { kind: 'no_figure', costsMore: from.costsMore === true };
+    return ask.kind === 'fare' ? { kind: 'example', route: table.routes[0]! } : { kind: 'none' };
+  }
+  if (to.route !== undefined && fromAirport) return { kind: 'route', route: to.route };
+  return { kind: 'no_figure', costsMore: to.costsMore === true || from?.costsMore === true };
+}
+
+export const CONFIRM_TAIL = 'confirm the total with the driver before you get in';
+
+function appsLine(table: FareTable): string {
+  return `no Uber or Lyft on ${table.area}. it's taxis, no meters, priced per person`;
+}
+
+function actionLine(table: FareTable, withFigures: boolean): string {
+  return withFigures
+    ? "i can't book rides. no Uber or Lyft here, call a taxi"
+    : `i can't book rides, nothing's booked or on its way. no Uber or Lyft on ${table.area}, call a taxi or ask your hotel`;
+}
+
+function aroundLine(table: FareTable): string {
+  return `no Uber or Lyft on ${table.area}. it's taxis (no meters, they charge per person, call ahead) or a rental car, and you drive on the left`;
+}
+
+export interface ReplyOptions {
+  /** r2 #6: in a DM the count is the group's: "for the 4 going", not "of you". */
+  readonly lane?: 'group' | 'dm';
+}
+
+/** The figure lines for a leg (none for `none`). */
+function fareLines(leg: Leg, riders: RiderCount, table: FareTable, o: ReplyOptions): string[] {
+  if (leg.kind === 'none' || leg.kind === 'unresolved') return [];
+  if (leg.kind === 'no_figure')
+    return [
+      `i don't have a fare for that leg${leg.costsMore ? ', and the remote beaches cost more' : ''}. ask the driver or your hotel for the total before you get in`,
+    ];
+  const r = leg.route;
+  const place = r.name;
+  const listed = formatMoney(money(r.listedMinor, table.currency));
+  // "Provo fares": the table is one island's, so every figure says whose
+  const asOf = `${table.area} fares as of ${table.asOfLabel}`;
+  const extra = formatMoney(extraRiderFare(r, table));
+  if (riders.paying > MAX_RIDERS)
+    // a party past one van's worth: the rule, not a total
+    return [
+      `airport to ${place} is listed at ${listed} for two, ${extra} per extra rider (${asOf}). ${CONFIRM_TAIL}`,
+    ];
+  const total = typicalFare(r, riders.paying, table);
+  if (total === undefined)
+    return [
+      `airport to ${place} is listed at ${listed} for two (${asOf}). i don't have a one-rider fare, so ${CONFIRM_TAIL}`,
+    ];
+  const n = riders.paying;
+  // r2 #3: the headcount is everyone going; the fare is on the paying riders
+  const heads = riders.paying + riders.free;
+  const who = o.lane === 'dm' ? `the ${String(heads)} going` : `the ${String(heads)} of you`;
+  // never "$14 each" after another amount: that reads as a share and the
+  // family-pot screen (T-226) rightly cuts it, so "per extra rider"
+  const notes = [
+    ...(n === table.partyListed ? [] : [`${listed} for two`, `${extra} per extra rider`]),
+    ...(riders.kids ? ['kids 2 and up pay'] : []),
+    ...(riders.free > 0 ? ['under 2s free'] : []),
+  ];
+  const breakdown = notes.length === 0 ? '' : ` (${notes.join(', ')})`;
+  return [
+    `airport to ${place} for ${who}: typically ${formatMoney(total)}${breakdown}`,
+    // never a capital at a sentence start that is not the trip's (VOICE lint)
+    `as of ${table.asOfLabel}, ${table.area} fares. ${CONFIRM_TAIL}`,
+  ];
+}
+
+/**
+ * Trav's reply to a ride ask on a trip with a fare table, or undefined when
+ * the ask names a place the table does not know (the normal turn).
+ */
+export function rideReply(
+  ask: RideAsk,
+  riders: RiderCount,
+  table: FareTable,
+  o: ReplyOptions = {},
+): string | undefined {
+  const leg = legOf(ask, table);
+  if (leg.kind === 'unresolved') return undefined;
+  if (ask.kind === 'get_around') return aroundLine(table);
+  const figures = fareLines(leg, riders, table, o);
+  if (ask.kind === 'ride_action')
+    return [actionLine(table, figures.length > 0), ...figures].join('\n');
+  // r2 #7: an app or taxi question with no place: the apps line alone
+  if (figures.length === 0) return `${appsLine(table)}. call one or ask your hotel`;
+  return [appsLine(table), ...figures].join('\n');
+}
+
+/**
+ * A fare ask on a trip with no table: says so and gives no figure
+ * (backlog T-253). `city` is the trip's own city (config, not chat text).
+ * r2 #2: no word on meters (many places have them).
+ */
+export function noTableText(city: string): string {
+  const where = city.trim().length > 0 ? city.trim() : 'here';
+  return `i don't have taxi fares for ${where}, so no figure from me. the taxi rank or your hotel can give you a rough total`;
+}

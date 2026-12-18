@@ -138,6 +138,24 @@ export const looksSharedHeuristicResponder: FallbackResponder = {
   },
 };
 
+// ---------- family_check_v1 (T-277) ----------
+
+/**
+ * T-277 (D-074): the offline stand-in for the family meaning check answers
+ * `no`, so offline the keyword screen and `drinkShaped` are the only layer
+ * (SAFETY §2.7.1 I). Deterministic; tests script yes, an error, a timeout or
+ * a garbage label by wrapping the client (`familyCheckStandIn`).
+ */
+export const familyCheckResponder: FallbackResponder = {
+  id: 'family_check_v1',
+  classify<L extends string>(req: ClassifyRequest<L>): ClassifyResponse<L> | undefined {
+    if (req.classifierId !== 'family_check_v1') return undefined;
+    const no = pickLabel(req.labels, ['no']);
+    if (no === undefined) return undefined;
+    return classifyResult(req, no, 1, 'offline stand-in: the keyword screen is the only layer');
+  },
+};
+
 // ---------- roast_guard_v1 ----------
 
 function escapeRegExp(s: string): string {
@@ -360,6 +378,7 @@ export function createReceiptFixtureResponder(
 /** The default responder chain, in order. */
 export function defaultFallbacks(): readonly FallbackResponder[] {
   return [
+    familyCheckResponder,
     mentionRuleResponder,
     looksSharedHeuristicResponder,
     createRoastGuardResponder(),

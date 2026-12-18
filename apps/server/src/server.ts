@@ -85,7 +85,12 @@ import { monotonicMs } from './clock.js';
 import type { Logger } from './log.js';
 import { errorKind } from './log.js';
 import type { ProvisionedGroup } from './provision.js';
-import { provisionGroups, seedBarcelonaOnRelay } from './provision.js';
+import {
+  emptyProvisionReport,
+  familyModeStatusOf,
+  provisionGroups,
+  seedBarcelonaOnRelay,
+} from './provision.js';
 import type { RelayState } from './relayState.js';
 import { createAliasDirectory } from './aliases.js';
 import { createRelayState, looksLikeAddress } from './relayState.js';
@@ -257,8 +262,27 @@ export function createTravServer(options: TravServerOptions): TravServer {
 
   // ---- groups the server knows (before the runtime, so it schedules their recaps)
   if (config.demo === 'barcelona') seedBarcelonaOnRelay(stores);
-  const created = provisionGroups(stores, options.groups ?? [], clock.now());
+  const ageReport = emptyProvisionReport();
+  const created = provisionGroups(stores, options.groups ?? [], clock.now(), ageReport);
   if (created.length > 0) log.info('groups.provisioned', { count: created.length });
+  // T-277 r2/r3: each group's family mode as it will run (from the store,
+  // after provisioning), in plain words, ids and counts only.
+  for (const spec of options.groups ?? []) {
+    const group = stores.group.groups.get(spec.groupId);
+    if (group === undefined) continue;
+    const state = familyModeStatusOf(
+      group,
+      stores.group.members.listByGroup(spec.groupId),
+      clock.now(),
+    );
+    if (state.unprotected)
+      log.warn('group.family_mode', { groupId: spec.groupId, note: state.note });
+    else log.info('group.family_mode', { groupId: spec.groupId, note: state.note });
+  }
+  for (const x of ageReport.ageMismatches) {
+    // r3: the file's birth date says adult, the store says under 18: kept under 18.
+    log.warn('group.age_mismatch', { groupId: x.groupId, detail: x.memberId });
+  }
   // T-231: every listed handle of a provisioned member is that member.
   const aliases = createAliasDirectory(stores, options.groups ?? []);
   // (A setup that never finished, under a handle that is now someone's alias,
@@ -463,6 +487,15 @@ export function createTravServer(options: TravServerOptions): TravServer {
     tail = run.catch(() => undefined);
     return run;
   };
+
+  // T-277 r3: a stored group the groups file just put in family mode (a birth
+  // date added, or "familyMode": true) gets the family-mode notice, as after
+  // a roster change (VOICE §8; idempotent, audited).
+  for (const groupId of ageReport.familyModeOn) {
+    void enqueue(() => runtime.announceFamilyMode(groupId)).catch(() =>
+      log.warn('group.family_notice_failed', { groupId }),
+    );
+  }
 
   // ---- inbound
   // T-170 r3 #6: the agent's own resolver (DMs by `onboarding/route.ts`), so
