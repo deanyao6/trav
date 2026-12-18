@@ -55,6 +55,8 @@ export const LOG_FIELDS: ReadonlySet<string> = new Set([
   'tickMs',
   'type',
   'vendor',
+  // T-260: the startup line's TRAV_WEATHER (live, fixture or none).
+  'weather',
 ]);
 
 export const REDACTED = '[redacted]';

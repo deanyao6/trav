@@ -8,7 +8,7 @@
  * - `holidayAskAnswer`: the reply to "is tomorrow a public holiday?", or
  *   undefined (the normal turn).
  */
-import { addDays, isReaction, safety } from '@trav/core';
+import { addDays, isReaction, localDate, safety } from '@trav/core';
 import type {
   Group,
   IsoDateTime,
@@ -18,7 +18,7 @@ import type {
   Stores,
   Trip,
 } from '@trav/core';
-import { tripDayOf, weatherWindowOpen } from '../weather/index.js';
+import { weatherWindowOpen } from '../weather/index.js';
 import { holidayAskFor } from './ask.js';
 import { holidayNoteFor, holidayOn, tripCountry, withHolidayLine } from './morning.js';
 import type { HolidayNote } from './morning.js';
@@ -72,8 +72,8 @@ export function withMorningHoliday(
 
 /**
  * "is tomorrow a public holiday?" (`ask.ts`) around the trip's dates (from
- * two days before the start through the end, trip days from 06:00, as
- * T-260's weather asks): the reply, or undefined. A yes names the holiday; a
+ * two days before the start through the end, as T-260's weather asks; the
+ * day asked about is a calendar day in the trip's zone): the reply, or undefined. A yes names the holiday; a
  * no is said only from a complete (live) list.
  */
 export async function holidayAskAnswer(
@@ -87,10 +87,16 @@ export async function holidayAskAnswer(
   if (ask === undefined) return undefined;
   const cc = tripCountry(trip);
   if (cc === undefined) return undefined;
-  const day = addDays(tripDayOf(now, trip.timeZone), ask.days);
+  // r2 #2: holidays are calendar days: "today" is the trip-local date, even
+  // in the small hours (never the 06:00 trip day the weather uses).
+  const day = addDays(localDate(now, trip.timeZone), ask.days);
   const found = await holidayOn(source, cc, day, now);
   if (found === undefined) return undefined;
-  const reply = holidayAskReply({ when: ask.days === 0 ? 'today' : 'tomorrow', ...found });
+  const reply = holidayAskReply({
+    when: ask.days === 0 ? 'today' : 'tomorrow',
+    countryCode: cc,
+    ...found,
+  });
   if (reply === undefined) return undefined;
   return { reply, note: `holiday:${found.holiday !== undefined ? 'yes' : 'no'}` };
 }

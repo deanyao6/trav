@@ -13,8 +13,16 @@
  * ideas-only or ideas-carrying morning a third idea gives way to it
  * (`ideasOnlyMessage` / `appendIdeas` take it as `extraLine`).
  */
-import { addDays, safety } from '@trav/core';
-import type { GroupId, IsoDate, IsoDateTime, OutboundMessage, Stores, Trip } from '@trav/core';
+import { addDays, isReaction, safety } from '@trav/core';
+import type {
+  GroupId,
+  IsoDate,
+  IsoDateTime,
+  Outbound,
+  OutboundMessage,
+  Stores,
+  Trip,
+} from '@trav/core';
 import type { PublicHoliday } from '@trav/adapters';
 import { lintKindFor } from '../render/lint.js';
 import type { HolidaySource } from './source.js';
@@ -50,12 +58,20 @@ export async function holidayOn(
   date: IsoDate,
   now: IsoDateTime,
 ): Promise<
-  { holiday: PublicHoliday | undefined; complete: boolean; sourceLabel: string } | undefined
+  | {
+      holiday: PublicHoliday | undefined;
+      /** r2 #5: the list has a regional (or otherwise not nationwide) row that day. */
+      regional: boolean;
+      complete: boolean;
+      sourceLabel: string;
+    }
+  | undefined
 > {
   const y = await source.year(cc, Number(date.slice(0, 4)), now);
   if (y === undefined) return undefined;
   return {
     holiday: nationwideOn(y.holidays, date),
+    regional: y.holidays.some((h) => h.date === date && !h.nationwide),
     complete: y.complete,
     sourceLabel: y.sourceLabel,
   };
@@ -85,7 +101,7 @@ export async function holidayNoteFor(
   const tomorrow = said(stores, groupId, eveKey)
     ? undefined
     : (await holidayOn(source, cc, tomorrowDate, now))?.holiday;
-  const line = morningHolidayLine({ today, tomorrow });
+  const line = morningHolidayLine({ today, tomorrow, countryCode: cc });
   if (line === undefined) return undefined;
   return {
     line,
@@ -93,15 +109,23 @@ export async function holidayNoteFor(
   };
 }
 
-/** Records the note as said when the message going out carries its line. */
+/**
+ * r2 #4: records the note as said, after the send, only when a group message
+ * that actually went out (`sent`: what the channel accepted) carries its
+ * line. A suppressed or failed morning leaves it unsaid.
+ */
 export function markHolidaySaid(
   stores: Stores,
   groupId: GroupId,
   tripId: Trip['tripId'],
   note: HolidayNote | undefined,
-  outgoing: Pick<OutboundMessage, 'text'>,
+  sent: readonly Outbound[],
 ): void {
-  if (note === undefined || !outgoing.text.split('\n').includes(note.line)) return;
+  if (note === undefined) return;
+  const carried = sent.some(
+    (o) => !isReaction(o) && o.to.kind === 'group' && o.text.split('\n').includes(note.line),
+  );
+  if (!carried) return;
   for (const key of note.keys)
     stores.group.runtime.put({
       namespace: HOLIDAY_SAID_NAMESPACE,

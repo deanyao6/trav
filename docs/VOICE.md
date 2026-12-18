@@ -489,7 +489,7 @@ Card: `recap` with `photos[]` (may be empty). Notes: one ☀️, that's the emoj
 > lunch · a long, slow lunch somewhere local
 > evening · sunset somewhere with a view, then dinner
 
-**Public holidays (T-262; servers with `TRAV_HOLIDAYS` on):** when today or tomorrow (the morning's trip-local day) is a nationwide public holiday in the trip's country, one line at the end of the morning message, after the ideas. Said once per holiday per kind (the eve, the day) per group. Generic: "lots of places close", "check hours"; never that a specific place is closed, nothing about drinks or nights out. The name is said only when it reads as a holiday name; otherwise "a public holiday". The line wins over the weather clause and over a third idea when the message is full; it never breaks the limits (if it can't fit, it isn't said).
+**Public holidays (T-262; servers with `TRAV_HOLIDAYS` on):** when today or tomorrow (the morning's trip-local day) is a nationwide public holiday in the trip's country, one line at the end of the morning message, after the ideas. Said once per holiday per kind (the eve, the day) per group. Generic: "lots of places close", "check hours"; never that a specific place is closed, nothing about drinks or nights out. The name is said only when it is the built-in list's name for that date or a well-known holiday name, in Trav's own spelling; otherwise "a public holiday" (no provider text is ever said). The line wins over the weather clause and over a third idea when the message is full; it never breaks the limits (if it can't fit, it isn't said).
 
 > **trav:**
 > morning, day 2 ☀️ ideas for today:

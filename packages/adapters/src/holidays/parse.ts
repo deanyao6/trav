@@ -29,6 +29,8 @@ export const MAX_NAME_CHARS = 60;
 /** A raw name longer than this is not a holiday name: dropped before cleaning. */
 export const MAX_RAW_NAME = 200;
 export const MAX_ROWS = 100;
+/** r2 #6: no country has this many nationwide public holidays in a year; more is a broken list. */
+export const MAX_NATIONWIDE = 30;
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
@@ -95,7 +97,15 @@ function isPublic(row: Record<string, unknown>): boolean {
   return list.some((t) => typeof t === 'string' && t.trim().toLowerCase() === 'public');
 }
 
-/** The public holidays in a Nager.Date-shaped body for `countryCode` in `year`, date order. */
+/**
+ * The public holidays in a Nager.Date-shaped body for `countryCode` in `year`,
+ * date order. Empty (unreadable, so the caller falls back and never says "no
+ * holiday" from it) when (r2 #1, #6):
+ * - the list has more than `MAX_ROWS` rows (it would be cut, so never complete);
+ * - no kept row says `global` / `nationwide` as a boolean (an unknown shape:
+ *   every row would read as regional);
+ * - no row is nationwide, or more than `MAX_NATIONWIDE` are.
+ */
 export function parseNagerHolidays(
   raw: unknown,
   countryCode: string,
@@ -104,7 +114,10 @@ export function parseNagerHolidays(
   const cc = countryCode.trim().toUpperCase();
   const out: PublicHoliday[] = [];
   const seen = new Set<string>();
-  for (const row of rowsOf(raw).slice(0, MAX_ROWS)) {
+  const rows = rowsOf(raw);
+  if (rows.length > MAX_ROWS) return [];
+  let explicit = false;
+  for (const row of rows) {
     if (!isRecord(row)) continue;
     const date = row['date'];
     if (!isCalendarDate(date) || !date.startsWith(`${String(year)}-`)) continue;
@@ -118,7 +131,11 @@ export function parseNagerHolidays(
     const key = `${date}|${name}|${localName}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const g = row['global'] ?? row['nationwide'];
+    if (typeof g === 'boolean') explicit = true;
     out.push({ date, localName, name, nationwide: nationwideOf(row) });
   }
+  const nationwide = out.filter((h) => h.nationwide).length;
+  if (!explicit || nationwide === 0 || nationwide > MAX_NATIONWIDE) return [];
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }

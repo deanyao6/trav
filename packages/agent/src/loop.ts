@@ -6882,11 +6882,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         },
       });
     }
-    holidaysMod.markHolidaySaid(stores, group.groupId, trip.tripId, holiday, draft); // T-262
     const draftId = draft.id;
     const sent = await send(r, [draft, ...extra], (o) =>
       o.id === draftId ? { roastLines } : undefined,
     );
+    holidaysMod.markHolidaySaid(stores, group.groupId, trip.tripId, holiday, sent); // T-262
     return {
       outbound: sent,
       toolCalls: [],
@@ -7117,8 +7117,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     sentIdeas.ideas = ideasMod.ideasIn(msg.text, res.ideas);
     // T-260: one weather clause on the header line (nothing when weather is off).
     const out = withMorningWeather(r, msg, await morningWeatherFor(group, trip, date, now), []);
-    holidaysMod.markHolidaySaid(stores, group.groupId, trip.tripId, holiday, out); // T-262
     const sent = await send(r, [out]);
+    holidaysMod.markHolidaySaid(stores, group.groupId, trip.tripId, holiday, sent); // T-262
     return turnOf(
       r,
       sent,

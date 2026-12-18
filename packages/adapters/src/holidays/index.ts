@@ -16,6 +16,7 @@ export {
   cleanHolidayName,
   isCalendarDate,
   MAX_NAME_CHARS,
+  MAX_NATIONWIDE,
   MAX_RAW_NAME,
   MAX_ROWS,
   parseNagerHolidays,

@@ -146,13 +146,89 @@ describe('parseNagerHolidays', () => {
       expect(parseNagerHolidays(raw, 'TC', 2026)).toEqual([]);
   });
 
-  it('at most 100 rows are read', () => {
-    const rows = Array.from({ length: 150 }, (_, i) => ({
+  it('r2 #1: more than 100 rows is a list that would be cut: unreadable, never complete', () => {
+    const row = (i: number) => ({
       date: `2026-${String(1 + Math.floor(i / 28)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`,
       name: `Day ${String(i)}`,
-      global: true,
-    }));
-    expect(parseNagerHolidays(rows, 'TC', 2026)).toHaveLength(100);
+      global: i < 10,
+    });
+    expect(
+      parseNagerHolidays(
+        Array.from({ length: 100 }, (_, i) => row(i)),
+        'TC',
+        2026,
+      ),
+    ).toHaveLength(100);
+    expect(
+      parseNagerHolidays(
+        Array.from({ length: 101 }, (_, i) => row(i)),
+        'TC',
+        2026,
+      ),
+    ).toEqual([]);
+  });
+
+  it('r2 #1: no row with a boolean global / nationwide is an unknown shape: unreadable', () => {
+    expect(
+      parseNagerHolidays(
+        [
+          {
+            date: '2026-12-25',
+            name: 'Christmas Day',
+            localName: 'Christmas Day',
+            countryCode: 'TC',
+          },
+        ],
+        'TC',
+        2026,
+      ),
+    ).toEqual([]);
+    expect(
+      parseNagerHolidays(
+        [
+          { date: '2026-12-25', name: 'Christmas Day', global: 'true' },
+          { date: '2026-12-26', name: 'Boxing Day', nationwide: 'yes' },
+        ],
+        'TC',
+        2026,
+      ),
+    ).toEqual([]);
+  });
+
+  it('r2 #1: no nationwide row at all: unreadable', () => {
+    expect(
+      parseNagerHolidays(
+        [
+          { date: '2026-12-25', name: 'Christmas Day', global: false },
+          { date: '2026-12-26', name: 'Boxing Day', global: false, counties: ['TC-PR'] },
+        ],
+        'TC',
+        2026,
+      ),
+    ).toEqual([]);
+  });
+
+  it('r2 #6: more than 30 nationwide rows is a broken list: unreadable; 30 is read', () => {
+    const rows = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        date: `2026-${String(1 + Math.floor(i / 28)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`,
+        name: `Day ${String(i)}`,
+        global: true,
+      }));
+    expect(parseNagerHolidays(rows(30), 'TC', 2026)).toHaveLength(30);
+    expect(parseNagerHolidays(rows(31), 'TC', 2026)).toEqual([]);
+  });
+
+  it('r2 #1: the adapter reports an unreadable list as not_found (so the fallback applies)', async () => {
+    const a = createNagerHolidays({
+      fetch: fakeFetch(() => ({
+        body: JSON.stringify([{ date: '2026-12-25', name: 'Christmas Day', countryCode: 'TC' }]),
+      })),
+    });
+    expect(await a.holidaysFor('TC', 2026)).toMatchObject({
+      ok: false,
+      error: { code: 'not_found', retryable: false },
+    });
   });
 });
 

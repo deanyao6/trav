@@ -15,7 +15,13 @@ import {
   isReaction,
 } from '@trav/core';
 import { createMemoryStores } from '@trav/core/storage';
-import type { HolidaysAdapter, HolidaysFetch, WeatherAdapter } from '@trav/adapters';
+import type {
+  ChannelAdapter,
+  HolidaysAdapter,
+  HolidaysFetch,
+  SimulatorChannel,
+  WeatherAdapter,
+} from '@trav/adapters';
 import {
   createMockWeather,
   createNagerHolidays,
@@ -115,7 +121,7 @@ function tenLocal(date: string, timeZone: string): IsoDateTime {
   return `${date}T${timeZone === 'America/Grand_Turk' ? '15' : '10'}:00:00+00:00`;
 }
 
-function build(o: Opts) {
+function build(o: Opts, wrap?: (c: SimulatorChannel) => ChannelAdapter) {
   const tz = o.timeZone ?? 'America/Grand_Turk';
   const clock = createSimulatedClock(`${o.start}T05:00:00+00:00`);
   const ids = createDeterministicIdGenerator('h');
@@ -133,7 +139,7 @@ function build(o: Opts) {
   const spy = spyModel(offlineModel(clock));
   const events: string[] = [];
   const runtime = createTravRuntime({
-    channel,
+    channel: wrap === undefined ? channel : wrap(channel),
     clock,
     ids,
     stores,
@@ -393,7 +399,7 @@ describe('the ask: "is tomorrow a public holiday?"', () => {
     expect(a.texts).toEqual(b.texts);
   });
 
-  it('no from a complete live list, naming the source', async () => {
+  it('no from a complete live list, naming the source; never with a regional row that day (r2 #5)', async () => {
     const fetch: HolidaysFetch = () =>
       Promise.resolve({
         ok: true,
@@ -405,19 +411,37 @@ describe('the ask: "is tomorrow a public holiday?"', () => {
           ),
         ).body,
       });
-    const w = build({
-      ...TC,
-      holidays: { adapter: createNagerHolidays({ fetch }), fallback: true },
-    });
-    const r = await w.say(
-      'h_dean',
-      '@trav is tomorrow a holiday here?',
-      '2026-12-23T17:00:00+00:00',
-    );
-    // Dec 24 has only a regional row in the fixture: not nationwide
-    expect(r.texts).toEqual([
-      "no, tomorrow's not a nationwide public holiday here\nvia Nager.Date",
+    const live = { adapter: createNagerHolidays({ fetch }), fallback: true };
+    const w = build({ ...TC, holidays: live });
+    const r = await w.say('h_dean', '@trav is today a holiday here?', '2026-12-23T17:00:00+00:00');
+    expect(r.texts).toEqual(["no, today's not a nationwide public holiday here\nvia Nager.Date"]);
+    // Dec 24 has a regional row in the fixture: no "no", the normal turn
+    const on = build({ ...TC, holidays: live });
+    const off = build({ ...TC });
+    const at = '2026-12-23T17:30:00+00:00';
+    const a = await on.say('h_dean', '@trav is tomorrow a holiday here?', at);
+    const b = await off.say('h_dean', '@trav is tomorrow a holiday here?', at);
+    expect(a.turn.note).toBe(b.turn.note);
+    expect(a.texts).toEqual(b.texts);
+  });
+
+  it('r2 #2: the day asked about is the calendar day in the trip zone, small hours included', async () => {
+    const w = build({ ...TC, holidays: STATIC });
+    // 01:30 on Dec 25 in Providenciales (UTC-5)
+    const night = '2026-12-25T06:30:00+00:00';
+    expect((await w.say('h_dean', '@trav is today a public holiday?', night)).texts).toEqual([
+      "yes, today's Christmas Day, a public holiday here. lots of places close, so check hours before you head out",
     ]);
+    expect((await w.say('h_dad', '@trav is tomorrow a public holiday?', night)).texts).toEqual([
+      "yes, tomorrow's Boxing Day, a public holiday here. lots of places close, so stock up or book today",
+    ]);
+    // 23:30 on Dec 24
+    const late = '2026-12-25T04:30:00+00:00';
+    expect((await w.say('h_dean', '@trav is tomorrow a holiday?', late)).texts).toEqual([
+      "yes, tomorrow's Christmas Day, a public holiday here. lots of places close, so stock up or book today",
+    ]);
+    const today24 = await w.say('h_dad', '@trav is today a holiday?', late);
+    expect(today24.turn.note).not.toMatch(/^holiday/u); // Dec 24: the static table can't say no
   });
 
   it('anything else is the turn it would have been with holidays off', async () => {
@@ -476,5 +500,30 @@ describe('a failing live provider', () => {
     const bare = build({ ...TC, holidays: { adapter: down, fallback: false } });
     await bare.morning('2026-12-23');
     expect(await bare.morning('2026-12-24')).not.toMatch(/holiday/u);
+  });
+});
+
+describe('r2 #4: said only once the morning actually went out', () => {
+  it('a failed morning send leaves the note unsaid; the next sent morning that qualifies carries it', async () => {
+    let failing = true;
+    const w = build({ ...TC, holidays: STATIC }, (ch) => ({
+      ...ch,
+      sendGroup: (conv, msg, opts) =>
+        failing && msg.text.includes('public holiday')
+          ? Promise.resolve({
+              ok: false,
+              error: { code: 'provider_unavailable', message: 'down', retryable: true },
+            })
+          : ch.sendGroup(conv, msg, opts),
+    }));
+    await w.morning('2026-12-23');
+    expect(await w.morning('2026-12-24')).toBe('');
+    const saidKeys = () =>
+      w.stores.group.runtime.list(HOLIDAY_SAID_NAMESPACE, { groupId: G }).map((e) => e.key);
+    expect(saidKeys()).toEqual([]);
+    failing = false;
+    const m25 = await w.morning('2026-12-25');
+    expect(lastLine(m25)).toBe(BOTH_XMAS);
+    expect(saidKeys()).toEqual(['2026-12-25|day', '2026-12-26|eve']);
   });
 });
