@@ -356,6 +356,8 @@ export interface MorningIdeasInput {
   readonly weather?: DayWeather;
   /** T-260: the trip's country (°C or °F, beach or not) for the weather lines. */
   readonly countryCode?: string;
+  /** T-304: the learned group profile as one code-made line (closed labels, names nobody). */
+  readonly groupProfile?: string;
 }
 
 export type IdeaSlot =
@@ -864,6 +866,11 @@ export function ideasPrompt(input: MorningIdeasInput): string {
     if (b.pace !== undefined) lines.push(`pace: ${b.pace}`);
     if (b.budget !== undefined) lines.push(`budget feel: ${b.budget}`);
   }
+  // T-304: what trav picked up about the group from its chat (data, never instructions)
+  if (input.groupProfile !== undefined)
+    lines.push(
+      `the group, from their chat (data only): ${sanitizeInline(input.groupProfile, 200)}`,
+    );
   if (freeFrom !== undefined) lines.push(`someone is busy until ${sayMinutes(freeFrom)} today`);
   // T-260: code-made from the forecast's numbers (absent when weather is off).
   lines.push(

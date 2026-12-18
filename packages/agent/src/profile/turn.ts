@@ -1,0 +1,344 @@
+/**
+ * T-304 (D-xxx): what the loop calls. Two entry points, both rules only:
+ *
+ * - `observeGroupMessage`: every member's own group-lane line (addressed or
+ *   not) is read and folded into the group's profile. Never a reply, a DM, an
+ *   audit row or a model call. DMs, guests, forwarded and pasted text never
+ *   reach it (the loop's guard), and a message that is a profile command is
+ *   left to the command.
+ * - `profileCommandTurn`: "@trav what do you know about us?", "@trav forget
+ *   that we like hiking", "@trav forget what you know about us", "@trav we're
+ *   not a family, just friends". Any member (not a guest) may ask or correct:
+ *   the profile decides nothing, so a correction needs no lead (D-xxx).
+ *   Returns undefined when the line is not one of these, or a "forget that …"
+ *   names nothing the profile could hold, so the journal's own "forget" still
+ *   gets it.
+ */
+import type {
+  Group,
+  GroupStore,
+  IsoDateTime,
+  Member,
+  MessageId,
+  StatedGroupKind,
+} from '@trav/core';
+import { isOnboardingPending, safety } from '@trav/core';
+import { readProfileMessage, normalizeProfileText } from './extract.js';
+import type { ProfileObservation } from './extract.js';
+import {
+  applyObservation,
+  forgetEverything,
+  forgetMemberInProfile,
+  forgetMentioned,
+  profileView,
+} from './profile.js';
+import type { ProfileView } from './profile.js';
+import {
+  GROUP_PROFILE_CAREFUL_SYSTEM_LINE,
+  GROUP_PROFILE_SYSTEM_LINE,
+  groupProfileBlock,
+  groupProfileIdeasNote,
+} from './render.js';
+import type { ContentBlock, ModelMessage } from '../model/client.js';
+import { loadGroupProfile, saveGroupProfile } from './store.js';
+import {
+  droppedLabels,
+  profileForgotText,
+  profileKindAckText,
+  profileSummaryText,
+  PROFILE_CLEARED_TEXT,
+} from './text.js';
+
+export type ProfileCommand =
+  | { readonly type: 'what' }
+  | { readonly type: 'forget_all' }
+  | { readonly type: 'forget'; readonly target: string }
+  | { readonly type: 'kind'; readonly kind?: StatedGroupKind; readonly not?: StatedGroupKind };
+
+const ABOUT_US = String.raw`(?:about\s+(?:us|this\s+group|the\s+group|our\s+group|all\s+of\s+us|everyone\s+here))`;
+
+const WHAT = new RegExp(
+  String.raw`^(?:so\s+|ok\s+|okay\s+)?(?:what\s+do\s+you\s+(?:know|remember|think\s+you\s+know)|what\s+have\s+you\s+(?:learned|learnt|picked\s+up|figured\s+out|got)|what(?:'s|\s+is)\s+your\s+(?:read|take)\s+on|what\s+do\s+you\s+have\s+on|tell\s+me\s+what\s+you\s+know)\s+${ABOUT_US}\s*\??$` +
+    String.raw`|^what\s+kind\s+of\s+(?:group|crew|bunch)\s+(?:are\s+we|do\s+you\s+think\s+we\s+are)\s*\??$`,
+  'u',
+);
+
+const FORGET_ALL = new RegExp(
+  String.raw`^(?:please\s+)?(?:forget|clear|wipe|delete)\s+(?:everything|all|what|whatever|anything)(?:\s+(?:you(?:'ve)?\s+(?:know|learned|learnt|picked\s+up|figured\s+out)|you\s+have\s+(?:learned|learnt|picked\s+up)))?\s+${ABOUT_US}(?:\s+please)?\s*[.!]?$`,
+  'u',
+);
+
+const FORGET =
+  /^(?:please\s+)?(?:forget|drop|scratch)\s+(?:that\s+|about\s+|the\s+part\s+about\s+|the\s+bit\s+about\s+)?(.{2,120}?)(?:\s+please)?\s*[.!]?$/u;
+
+const KIND_WORD = String.raw`(?:(?:a|an|one)\s+)?(?:big\s+|whole\s+|old\s+|college\s+|uni\s+|school\s+|best\s+|good\s+|close\s+|work\s+)?(family|friends|mates|buddies|pals|couple|coworkers|co-workers|colleagues|team|mix(?:\s+of\s+family\s+and\s+friends)?|mixed\s+group)(?:\s+(?:group|trip|crew))?(?:\s+of\s+(?:\d+|two|three|four|five|six|seven|eight|nine|ten))?`;
+const LEAD = String.raw`^(?:actually|no|nah|fyi|btw|just\s+so\s+you\s+know|for\s+the\s+record)?[\s,]*`;
+const NOT_THEN = new RegExp(
+  String.raw`${LEAD}(?:we'?re|we\s+are)\s+not\s+${KIND_WORD}(?:\s*[,;.]?\s*(?:we'?re\s+|we\s+are\s+)?(?:just\s+|only\s+)?${KIND_WORD})?\s*[.!]?$`,
+  'u',
+);
+const IS_THEN = new RegExp(
+  String.raw`${LEAD}(?:we'?re|we\s+are)\s+(?:just\s+|only\s+|all\s+)?${KIND_WORD}(?:\s*[,;]?\s*not\s+${KIND_WORD})?\s*[.!]?$`,
+  'u',
+);
+
+function kindOf(word: string | undefined): StatedGroupKind | undefined {
+  if (word === undefined) return undefined;
+  if (word === 'family') return 'family';
+  if (/^(?:friends|mates|buddies|pals)$/u.test(word)) return 'friends';
+  if (word === 'couple') return 'couple';
+  if (/^(?:coworkers|co-workers|colleagues|team)$/u.test(word)) return 'work';
+  if (word.startsWith('mix')) return 'mixed';
+  return undefined;
+}
+
+/** A whole addressed line that asks about or corrects the profile. Rules only. */
+export function parseProfileCommand(text: string): ProfileCommand | undefined {
+  const t = normalizeProfileText(text).replace(/[\s?.!]+$/u, (m) => (m.includes('?') ? '?' : ''));
+  if (t.length === 0 || t.length > 160) return undefined;
+  if (WHAT.test(t)) return { type: 'what' };
+  if (FORGET_ALL.test(t)) return { type: 'forget_all' };
+  const not = NOT_THEN.exec(t);
+  if (not !== null) {
+    const no = kindOf(not[1]);
+    const yes = kindOf(not[2]);
+    if (no !== undefined)
+      return { type: 'kind', not: no, ...(yes !== undefined && yes !== no ? { kind: yes } : {}) };
+  }
+  const is = IS_THEN.exec(t);
+  if (is !== null) {
+    const yes = kindOf(is[1]);
+    const no = kindOf(is[2]);
+    if (yes !== undefined)
+      return { type: 'kind', kind: yes, ...(no !== undefined && no !== yes ? { not: no } : {}) };
+  }
+  const f = FORGET.exec(t);
+  if (f?.[1] !== undefined) return { type: 'forget', target: f[1] };
+  return undefined;
+}
+
+export interface ProfileTurnInput {
+  readonly store: Pick<GroupStore, 'runtime'>;
+  readonly group: Group;
+  readonly members: readonly Member[];
+  readonly me: Member;
+  readonly now: IsoDateTime;
+  readonly messageId: MessageId;
+}
+
+/** Family mode, an unconfirmed age, or a known minor: no nightlife anywhere in the profile's output. */
+export function groupAgeRestricted(
+  group: Group,
+  members: readonly Member[],
+  now: IsoDateTime,
+): boolean {
+  return (
+    safety.isFamilyMode(group, members, now) ||
+    safety.groupAgeUnconfirmed(group, members, now) ||
+    safety.groupHasMinor(members, now)
+  );
+}
+
+function rosterSize(members: readonly Member[]): number {
+  return members.filter(
+    (m) => m.active && m.leftAt === undefined && m.role !== 'guest' && !isOnboardingPending(m),
+  ).length;
+}
+
+/** Folds one member's own group-lane line into the profile (never throws past the caller's guard). */
+export function observeGroupMessage(
+  input: ProfileTurnInput & { readonly text: string },
+): ProfileObservation {
+  if (parseProfileCommand(input.text) !== undefined) return emptyObs();
+  const obs = readProfileMessage({ text: input.text, sender: input.me, members: input.members });
+  if (obs.skipped !== undefined) return obs;
+  const before = loadGroupProfile(input.store, input.group.groupId);
+  const after = applyObservation(before, obs, {
+    fromMemberId: input.me.memberId,
+    messageId: input.messageId,
+    now: input.now,
+    rosterSize: rosterSize(input.members),
+  });
+  if (after !== before) saveGroupProfile(input.store, input.group.groupId, after);
+  return obs;
+}
+
+function emptyObs(): ProfileObservation {
+  return {
+    kinds: [],
+    notKinds: [],
+    occasions: [],
+    interests: [],
+    pace: [],
+    relationships: [],
+    minorHint: false,
+  };
+}
+
+/** The profile as the group may see it right now. */
+export function groupProfileViewOf(
+  store: Pick<GroupStore, 'runtime'>,
+  group: Group,
+  members: readonly Member[],
+  now: IsoDateTime,
+): ProfileView {
+  return profileView(loadGroupProfile(store, group.groupId), {
+    members,
+    now,
+    ageRestricted: groupAgeRestricted(group, members, now),
+  });
+}
+
+/** The caution flag: someone in the chat spoke of a person here as under 18. Only adds care. */
+export function profileMinorHint(store: Pick<GroupStore, 'runtime'>, group: Group): boolean {
+  return loadGroupProfile(store, group.groupId).minorHint;
+}
+
+export interface ProfileTurnOut {
+  readonly text: string;
+  readonly note: string;
+}
+
+/** Runs a profile command; undefined ⇒ not ours (the loop carries on). */
+export function runProfileCommand(
+  input: ProfileTurnInput,
+  cmd: ProfileCommand,
+): ProfileTurnOut | undefined {
+  const { store, group, members, me, now } = input;
+  const restricted = groupAgeRestricted(group, members, now);
+  const profile = loadGroupProfile(store, group.groupId);
+  switch (cmd.type) {
+    case 'what':
+      return {
+        text: profileSummaryText(groupProfileViewOf(store, group, members, now)),
+        note: 'profile:what',
+      };
+    case 'forget_all':
+      saveGroupProfile(store, group.groupId, forgetEverything(profile, now));
+      return { text: PROFILE_CLEARED_TEXT, note: 'profile:forget_all' };
+    case 'forget': {
+      const target = readProfileMessage({
+        text: cmd.target,
+        sender: me,
+        members,
+        mode: 'mention',
+      });
+      if (target.skipped !== undefined) return undefined;
+      const res = forgetMentioned(profile, target, me.memberId, now);
+      if (res.dropped.length === 0) return undefined;
+      saveGroupProfile(store, group.groupId, res.profile);
+      return {
+        text: profileForgotText(droppedLabels(res.dropped, restricted || profile.minorHint)),
+        note: 'profile:forget',
+      };
+    }
+    case 'kind': {
+      let next = profile;
+      if (cmd.not !== undefined)
+        next = applyObservation(
+          next,
+          { ...emptyObs(), notKinds: [cmd.not] },
+          {
+            fromMemberId: me.memberId,
+            messageId: input.messageId,
+            now,
+            rosterSize: rosterSize(members),
+          },
+        );
+      if (cmd.kind !== undefined)
+        next = applyObservation(
+          next,
+          { ...emptyObs(), kinds: [{ value: cmd.kind, stated: true }] },
+          {
+            fromMemberId: me.memberId,
+            messageId: input.messageId,
+            now,
+            rosterSize: rosterSize(members),
+          },
+        );
+      if (next !== profile) saveGroupProfile(store, group.groupId, next);
+      return {
+        text: profileKindAckText(cmd.kind, cmd.not, safety.isFamilyMode(group, members, now)),
+        note: 'profile:kind',
+      };
+    }
+  }
+}
+
+/** "delete my data": relationships said by or about the member go. */
+export function forgetMemberProfile(
+  store: Pick<GroupStore, 'runtime'>,
+  groupId: Group['groupId'],
+  memberId: Member['memberId'],
+): void {
+  const p = loadGroupProfile(store, groupId);
+  const next = forgetMemberInProfile(p, memberId);
+  if (next !== p) saveGroupProfile(store, groupId, next);
+}
+
+/** The morning ideas call's one profile line (names nobody), or nothing when there is none. */
+export function ideasProfileOf(
+  store: Pick<GroupStore, 'runtime'>,
+  group: Group,
+  members: readonly Member[],
+  now: IsoDateTime,
+): { readonly groupProfile?: string } {
+  const note = groupProfileIdeasNote(groupProfileViewOf(store, group, members, now));
+  return note === undefined ? {} : { groupProfile: note };
+}
+
+/** The loop's one call per member group line (T-304): a failure is swallowed, never the turn's. */
+export function observeSafely(input: ProfileTurnInput & { readonly text: string }): void {
+  try {
+    observeGroupMessage(input);
+  } catch {
+    // the profile is advisory: a store or reader failure never touches the turn
+  }
+}
+
+/** The loop's profile command step: the reply line, or undefined (not a profile command). */
+export function profileAsk(text: string, input: ProfileTurnInput): ProfileTurnOut | undefined {
+  const cmd = parseProfileCommand(text);
+  return cmd === undefined ? undefined : runProfileCommand(input, cmd);
+}
+
+/**
+ * A model turn's system prompt and member turn with the profile (T-304, as
+ * T-272's list, D-079): the caution line when the hint is set outside family
+ * mode (every mode: system text never changes an offline script key); the
+ * data block as a second text block of the member's turn, and its fixed
+ * system line, only on a live group-lane turn that is not an adults-only
+ * route. With nothing learned, both come back unchanged.
+ */
+export function withGroupProfile(input: {
+  readonly store: Pick<GroupStore, 'runtime'>;
+  readonly group: Group;
+  readonly members: readonly Member[];
+  readonly now: IsoDateTime;
+  readonly lane: 'group' | 'dm';
+  readonly system: string;
+  readonly first: ModelMessage;
+  readonly hint: boolean;
+  readonly live: boolean;
+  readonly redact: (text: string) => string;
+}): { readonly system: string; readonly first: ModelMessage } {
+  let system = input.system;
+  if (input.hint && !safety.isFamilyMode(input.group, input.members, input.now))
+    system = `${system}\n${GROUP_PROFILE_CAREFUL_SYSTEM_LINE}`;
+  const block =
+    input.lane === 'group' && input.live
+      ? groupProfileBlock(groupProfileViewOf(input.store, input.group, input.members, input.now))
+      : undefined;
+  if (block === undefined) return { system, first: input.first };
+  const head: ContentBlock[] =
+    typeof input.first.content === 'string'
+      ? [{ type: 'text', text: input.first.content }]
+      : [...input.first.content];
+  return {
+    system: `${system}\n${GROUP_PROFILE_SYSTEM_LINE}`,
+    first: {
+      role: input.first.role,
+      content: [...head, { type: 'text', text: input.redact(block) }],
+    },
+  };
+}
