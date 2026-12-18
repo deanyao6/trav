@@ -259,8 +259,8 @@ export function adultsOnlyAnswerLine(
 
 /**
  * T-238: the system prompt of a place turn whose ask lists what the group
- * already did (`places/alreadyDone.ts`): one line, the items cut to place
- * characters, marked as the member's data.
+ * already did (`places/alreadyDone.ts`). T-272: `line` is the fixed
+ * `ALREADY_DONE_SYSTEM_LINE`; the items themselves go in the member's turn.
  */
 export function withAlreadyDonePrompt(system: string, line: string): string {
   return `${system}\n${line}`;

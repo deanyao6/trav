@@ -268,7 +268,12 @@ import {
   screenPlaceKinds,
   stripPlaceMarkers,
 } from './places/maps.js';
-import { alreadyDoneLine, dropDonePlaces, isAlreadyDone } from './places/alreadyDone.js';
+import {
+  ALREADY_DONE_SYSTEM_LINE, // T-272
+  alreadyDoneBlock, // T-272
+  dropDonePlaces,
+  isAlreadyDone,
+} from './places/alreadyDone.js';
 // T-254: a directions ask's place message ends in a code-built directions link.
 import { directionsLinkFor, isDirectionsAsk } from './places/directions.js';
 import { retargetGateText, type FollowUpAnchor } from './followUp.js';
@@ -411,7 +416,7 @@ import {
   suggestionModelOptions,
   NEEDS_NORMAL_TURN_LINE,
   NEEDS_NORMAL_TURN_SPEC,
-  alreadyDoneForAsk,
+  alreadyDoneScanForAsk, // T-272
   closingIdeasAsk,
   isBareFragment,
   webSearchAskKind,
@@ -3108,10 +3113,37 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-238: "so far we've done alfama, belém, sintra… what should we do today?":
     // the list goes to the model as data, and a marked place that is one of
     // them is not sent.
-    // r2 flaw 7: only on a turn that passes the search gate (`alreadyDoneForAsk`)
-    const alreadyDone = placeTurn ? alreadyDoneForAsk(text, memberNames) : [];
-    if (alreadyDone.length > 0)
-      system = withAlreadyDonePrompt(system, alreadyDoneLine(alreadyDone));
+    // r2 flaw 7: only on a turn that passes the search gate (`alreadyDoneScanForAsk`)
+    // T-272 (SAFETY SC-19, D6): only place-shaped items survive, and they go
+    // into the member's own turn as data; the system prompt gets one fixed
+    // line. Dropped items and injection hits are logged as counts and
+    // pattern names, never their text.
+    const doneScan = placeTurn ? alreadyDoneScanForAsk(text, memberNames) : undefined;
+    const alreadyDone = doneScan?.items ?? [];
+    if (doneScan !== undefined && doneScan.dropped > 0)
+      deps.onWebSearchEvent?.({
+        type: 'websearch.done_dropped',
+        groupId: r.group.groupId,
+        count: doneScan.dropped,
+      });
+    for (const pattern of doneScan?.injection ?? [])
+      deps.onWebSearchEvent?.({
+        type: 'websearch.injection',
+        groupId: r.group.groupId,
+        kind: 'already_done',
+        pattern,
+      });
+    if (alreadyDone.length > 0) {
+      system = withAlreadyDonePrompt(system, ALREADY_DONE_SYSTEM_LINE);
+      messages[0] = {
+        role: 'user',
+        content: [
+          { type: 'text', text: userText },
+          { type: 'text', text: alreadyDoneBlock(alreadyDone) },
+        ],
+      };
+    }
+    // ---------- end T-272 ----------
     // T-238 r3: a catch-all search turn (no named search wording) gets the
     // no-argument "this is not a lookup" signal; the loop reruns the message
     // once as a normal turn when the model gives it.

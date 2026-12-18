@@ -39,7 +39,7 @@ import type { GroupId, IsoDateTime, Member, Stores, Trip } from '@trav/core';
 import { localDate, TravError } from '@trav/core';
 import { classifyApprovalText } from '../approval/events.js';
 import { detectInjection } from '../untrusted.js';
-import { alreadyDoneOf } from '../places/alreadyDone.js';
+import { alreadyDoneScan, NO_ALREADY_DONE, type AlreadyDoneScan } from '../places/alreadyDone.js';
 import { parseBalanceAsk } from '../balances/ask.js';
 import { isBookingAsk, isIdeasAsk } from '../booking/disabled.js';
 import { detectRollCall, parseRosterUpdate } from '../roster/index.js';
@@ -776,7 +776,21 @@ export function webSearchAskKind(
  * books, roasts or changes anything ever reaches the prompt). Empty otherwise.
  */
 export function alreadyDoneForAsk(text: string, memberNames?: readonly string[]): string[] {
-  return webSearchAskKind(text, memberNames) === undefined ? [] : alreadyDoneOf(text);
+  return [...alreadyDoneScanForAsk(text, memberNames).items];
+}
+
+/**
+ * T-272 (SAFETY SC-19): `alreadyDoneForAsk` with what was left out: only
+ * place-shaped items survive (no member names, rule, setting or verb words),
+ * and the loop logs the counts and pattern names, never the text.
+ */
+export function alreadyDoneScanForAsk(
+  text: string,
+  memberNames?: readonly string[],
+): AlreadyDoneScan {
+  return webSearchAskKind(text, memberNames) === undefined
+    ? NO_ALREADY_DONE
+    : alreadyDoneScan(text, memberNames);
 }
 
 /**
