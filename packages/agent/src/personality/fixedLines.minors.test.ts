@@ -35,6 +35,8 @@ import * as prefsText from '../prefs/text.js';
 import { readPrefsRules } from '../prefs/read.js';
 import * as settingsText from '../settings/text.js';
 import { familyAnswerText } from './refusals.js';
+import { ESSENTIALS, essentialsLine, urgentLine } from '../essentials/index.js';
+import type { EssentialsAsk } from '../essentials/index.js';
 
 interface GroupFixture {
   readonly group: Group;
@@ -98,6 +100,8 @@ const NOT_CALLED = [
   'classifyApprovalText',
   'closestSlotText',
   'correctionByLine',
+  // T-271: needs an ask and a country entry; called with real inputs in T271_LINES below
+  'essentialsLine',
   'expenseCorrectionText',
   'expenseNoticeText',
   'familyAnswerText',
@@ -144,6 +148,8 @@ const NOT_CALLED = [
   'savedText',
   'settingsText',
   'showText',
+  // T-271: needs a country entry; called with real inputs in T271_LINES below
+  'urgentLine',
   'withHolidayLine',
   'withJournalLine',
   'wrappedPlacesLine',
@@ -258,6 +264,26 @@ const T240_LINES: [string, string][] = [
   ],
 ];
 
+/** T-271: every essentials line, for every country in the table and a country with no facts. */
+const T271_ASKS: readonly EssentialsAsk[] = [
+  { topic: 'emergency' },
+  { topic: 'tipping' },
+  { topic: 'plugs' },
+  ...(['pharmacy', 'hospital', 'clinic', 'doctor', 'urgent care', 'emergency room'] as const).map(
+    (place): EssentialsAsk => ({ topic: 'nearest', place }),
+  ),
+];
+const T271_COUNTRIES = [...ESSENTIALS, { countryCode: 'XX', name: 'Testland', aliases: [] }];
+const T271_LINES: [string, string][] = T271_COUNTRIES.flatMap((c) => [
+  ...T271_ASKS.map((a): [string, string] => [
+    `essentialsLine(${c.countryCode}, ${a.topic}${a.place !== undefined ? `:${a.place}` : ''})`,
+    essentialsLine(a, c),
+  ]),
+  ...(urgentLine(c) !== undefined
+    ? [[`urgentLine(${c.countryCode})`, urgentLine(c)!] as [string, string]]
+    : []),
+]);
+
 describe('T-240: every fixed Trav line in the agent package passes the minors screen in a family group', () => {
   it('the family group is in family mode (Lily, 14)', () => {
     expect(safety.isFamilyMode(TCI.group, TCI.members, NOW)).toBe(true);
@@ -288,6 +314,11 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
 
   it('the T-240 lines, with their real inputs, are never held', () => {
     for (const [name, text] of T240_LINES) expect(held(text), name).toEqual([]);
+  });
+
+  it('T-271: every essentials line and the emergency number line, with real inputs, are never held', () => {
+    expect(T271_LINES.length).toBe(4 * T271_ASKS.length + 3);
+    for (const [name, text] of T271_LINES) expect(held(text), name).toEqual([]);
   });
 
   it('a line builder the sample arguments cannot call is pinned and reviewed (NOT_CALLED)', () => {
