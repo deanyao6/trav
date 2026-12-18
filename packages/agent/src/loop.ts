@@ -290,6 +290,7 @@ import {
 } from './places/alreadyDone.js';
 // T-254: a directions ask's place message ends in a code-built directions link.
 import { directionsLinkFor, isDirectionsAsk } from './places/directions.js';
+import * as groupProfile from './profile/index.js'; // T-304
 import { placeAnswerGateText, retargetGateText, type FollowUpAnchor } from './followUp.js';
 import { placeAskOwnedElsewhere, tripPlaceNames } from './websearch/placeAnswerOwner.js';
 import {
@@ -3115,11 +3116,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const adults = turnOpts.adults;
     /** The group-lane turn of an adults-only ask: its answer is the asker's private lane. */
     const routed = adults !== undefined && r.lane === 'group';
+    const profileHint = !routed && groupProfile.profileMinorHint(stores.group, r.group); // T-304: the caution line
+    // T-304: the caution flag gates only where ages are unconfirmed (never an adult group)
+    const hintGates = profileHint && groupProfile.profileHintGates(stores.group, r.group, r.members, r.now); // prettier-ignore
     /** Family mode or an age not confirmed (D-067 r2); never for an adult's own DM answer. */
     const ageRestricted =
       adults === undefined && // T-294: routed, or asked in the adult's own DM (§2.7.1 C6)
       (safety.isFamilyMode(r.group, r.members, r.now) ||
-        safety.groupAgeUnconfirmed(r.group, r.members, r.now));
+        safety.groupAgeUnconfirmed(r.group, r.members, r.now) ||
+        hintGates); // T-304
     const key = laneKey(r.group.groupId, r.lane, me.memberId);
     const template = r.lane === 'dm' ? prompts.dm : prompts.group;
 
@@ -3454,6 +3459,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       };
     }
     // ---------- end T-272 ----------
+    // T-304 (D-088): the learned profile, as T-272's list: data in the member's own turn, fixed system lines
+    const withProfile = groupProfile.withGroupProfile({ store: stores.group, ...r, system, first: messages[0]!, hint: profileHint, live: model.mode === 'live' && adults === undefined, redact: forModel }); // prettier-ignore
+    system = withProfile.system; // T-304
+    messages[0] = withProfile.first; // T-304
     // T-238 r3: a catch-all search turn (no named search wording) gets the
     // no-argument "this is not a lookup" signal; the loop reruns the message
     // once as a normal turn when the model gives it.
@@ -4502,6 +4511,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       );
     }
     // ---- end T-234 ----
+    // T-304: the learned group profile reads a member's own group-lane words (never a reply; never fails the turn)
+    if (r.lane === 'group' && me !== null && canRequest(r.identity) && !followUp && event.forwarded !== true && split.quoted.length === 0) // prettier-ignore
+      groupProfile.observeSafely({ store: stores.group, group: r.group, members: r.members, me, now: r.now, messageId: event.messageId, text: split.remainder }); // prettier-ignore
 
     /**
      * What the next tool-enabled prompt may see of this message: a member's
@@ -5176,6 +5188,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       );
       if (out !== undefined) {
         recordInbound();
+        // T-304: a lead's "everyone's 18+" also clears the profile's caution flag
+        if (out.note === 'settings:adults' || out.note === 'settings:adults:already')
+          groupProfile.clearProfileMinorHint(stores.group, r.group.groupId, r.now); // T-304
         return settingsTurn(r, out, before);
       }
     }
@@ -5188,6 +5203,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       return r.lane === 'group'
         ? adultRoutedTurn(r, event, text, mention.reason, adultsAsk)
         : modelTurn(r, event, text, mention.reason, { adults: adultsAsk });
+    }
+
+    // T-304: "@trav what do you know about us?", "@trav forget that …", "@trav we're not a family, just friends"
+    const profileOut = r.lane === 'group' && me !== null && canRequest(r.identity) && mention.addressed && mention.reason !== 'thanks' && event.forwarded !== true && split.quoted.length === 0 ? groupProfile.profileAsk(text, { store: stores.group, group: r.group, members: r.members, me, now: r.now, messageId: event.messageId }) : undefined; // prettier-ignore
+    if (profileOut !== undefined) {
+      recordInbound();
+      const before = snapshotAudit(r.group.groupId);
+      return turnOf(r, await send(r, [message(r, profileOut.text)]), profileOut.note, before);
     }
 
     // 4·· payment apps and handles (T-166): "my venmo is @chase-w" or "venmo
@@ -6477,6 +6500,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       now: r.now,
       messageId: event.messageId,
       ...(adultsOnly ? { adultsOnly: true } : {}),
+      ...(groupProfile.profileMinorHint(stores.group, r.group) ? { ageCaution: true } : {}), // T-304
     };
   }
 
@@ -8262,6 +8286,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const blend = prefs.blendOf(group, going, now);
     const familySafe =
       safety.isFamilyMode(group, members, now) ||
+      groupProfile.profileHintGates(stores.group, group, members, now) || // T-304: only where ages are unconfirmed
       going.some(
         (m) =>
           safety.isMinor(m, now) ||
@@ -8335,6 +8360,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       recentIdeas: ideasMod.recentIdeasFor(stores, group.groupId, date),
       // T-260: the day's weather (numbers only), so a rainy day leans indoors.
       ...(await morningIdeasWeather(group, trip, date, now, withWeather)),
+      ...groupProfile.ideasProfileOf(stores.group, group, members, now), // T-304
     };
     // T-233 (D-062) reuse contract: same switch, per-group daily cap, spend and screens.
     const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
@@ -9014,6 +9040,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // T-234 (D-064): "delete my data" takes the member's words out of the trip journal.
         const self = stores.group.members.get(target.memberId);
         if (self !== undefined) forgetMemberJournal(stores.group, self.groupId, target.memberId);
+        if (self !== undefined)
+          groupProfile.forgetMemberProfile(stores.group, self.groupId, target.memberId); // T-304
       } else {
         stateRegistry.evictTrip(target.tripId);
       }

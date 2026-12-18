@@ -84,6 +84,11 @@ export interface SettingsTurnContext {
    * (`adultsOnlyAsk`); the family refusal does not run, the loop routes it.
    */
   readonly adultsOnly?: boolean;
+  /**
+   * T-304 (D-088): the learned profile's caution flag (someone spoke of a
+   * person here as under 18). Only ever adds caution: roast mode stays off.
+   */
+  readonly ageCaution?: boolean;
 }
 
 export interface SettingsOutcome {
@@ -474,6 +479,8 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       });
       return { drafts: [msg], note: 'settings:roast_on:minor' };
     }
+    // T-304: only the chat's caution flag says someone may be under 18: a hedged line
+    if (ctx.ageCaution === true) return say(ctx, T.ROAST_HINT_TEXT, 'settings:roast_on:hint');
     if (!isLead(ctx.me)) return say(ctx, T.ROAST_LEAD_ONLY_TEXT, 'settings:roast_on:not_lead');
     if (group.settings.roastMode)
       return say(ctx, T.ROAST_ALREADY_ON_TEXT, 'settings:roast_on:already');
@@ -1244,6 +1251,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     }
     // "everyone's 18+?" → yes: confirm ages, then the roast mode the lead asked for.
     if (familyOrMinor(ctx)) return say(ctx, T.ROAST_MINOR_TEXT, 'settings:roast_on:minor');
+    if (ctx.ageCaution === true) return say(ctx, T.ROAST_HINT_TEXT, 'settings:roast_on:hint'); // T-304
     if (!isLead(ctx.me)) return say(ctx, T.ROAST_LEAD_ONLY_TEXT, 'settings:roast_on:not_lead');
     // T-170: someone new arrived between the question and the "yes".
     if (ctx.members.some(isOnboardingPending))

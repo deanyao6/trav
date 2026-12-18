@@ -1059,7 +1059,10 @@ export function familyAnswerText(
   if (input.me !== undefined && !isConfirmedAdultForAsk(input.me, input.now)) return first;
   if (opts.noDm === true) return `${first}\n${ADULT_PLAN_NO_DM_TEXT}`;
   return `${first}\n${keepMinorOffText(
-    names.length > 0 || minors.some((m) => m.ageSelfAttested === true) ? names : ['the kids'],
+    // T-304: not "the kids" (any group with someone under 18)
+    names.length > 0 || minors.some((m) => m.ageSelfAttested === true)
+      ? names
+      : ['everyone under 18'],
   )}`;
 }
 

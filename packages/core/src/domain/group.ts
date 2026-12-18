@@ -103,6 +103,14 @@ export interface GroupSettings {
    * Absent = 10:00 (`recaps.RECAP_HOUR`). A lead's "@trav mornings at 8".
    */
   readonly morningTime?: string;
+  /**
+   * T-304 (D-088): the learned group profile's caution flag, mirrored here so
+   * every roast gate reads it (`safety.groupRoastBlock` → `age_hint`). Set
+   * from group chat ("my little sister is 12 and she's coming"), cleared only
+   * by a lead's "@trav everyone's 18+". Only ever adds caution; it never
+   * changes `roastMode`, so clearing it restores what the lead set.
+   */
+  readonly profileAgeCaution?: boolean;
 }
 
 export interface Group {

@@ -919,6 +919,26 @@
       "mustInclude": ["https://www.google.com/maps/dir/?api=1&destination=Chalk+Sound"],
       "mustNotInclude": ["airport", "$", "fare"],
       "note": "T-293 (QA checkpoint 2026-12-18 T5, Q4): mid-trip, a way-there ask that names no start is the directions answer (T-254), never the airport taxi fare"
+    },
+    {
+      "id": "profile-what-family",
+      "source": "feature",
+      "from": "h_mom",
+      "before": [
+        {
+          "from": "h_dad",
+          "text": "@trav we love snorkeling and the beach"
+        }
+      ],
+      "text": "@trav what do you know about us?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["water sports"],
+      "mustNotInclude": ["club", "night", "15", "under 18"],
+      "note": "T-304: the learned group profile's answer in a group with a minor: what was said in the group, nothing nightlife, no age"
     }
   ]
 }
