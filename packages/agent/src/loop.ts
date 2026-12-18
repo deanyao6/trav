@@ -2173,7 +2173,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         );
     if (!wasHeld) return [];
     const family = safety.isFamilyMode(r.group, r.members, r.now);
-    // T-294: a forced fallback (places dropped by kind) also answers in a group whose ages are unconfirmed
+    // T-294 / SC-20 r2: a forced fallback (every place dropped by kind or name) also answers in a
+    // group whose ages are only unconfirmed: never silence, the all-ages options line.
     // T-305: and so does any hold there (its model-written text is screened like family mode)
     const unconfirmed = ageUnconfirmedOnly(r);
     if (r.lane !== 'dm' && !family && !unconfirmed && !force) return [];

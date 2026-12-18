@@ -398,7 +398,8 @@ export async function sendOutbound(
     if (neutral !== undefined) {
       // T-290: a ledger change is never silent. The held record goes out as its
       // neutral form (amounts, no description), same id, screened again in full.
-      const again = await sendOutbound(neutral, deps, options);
+      // T-305: in full also where ages are unconfirmed, as in family mode (the mark is gone)
+      const again = await sendOutbound(neutral, deps, { ...options, modelWritten: true });
       return { ...again, suppressions: [...screen.suppressed, ...again.suppressions] };
     }
     return outcome(outbound, { suppressed: true, suppressions: screen.suppressed });
