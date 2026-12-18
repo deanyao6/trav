@@ -382,3 +382,36 @@ describe('emergencySignal', () => {
     expect(emergencySignal('')).toBe(false);
   });
 });
+
+describe('emergencySignal follow-ups (review of 409b430)', () => {
+  it.each([
+    'mom fainted',
+    'he passed out',
+    "dad fell and can't walk",
+    "she's having trouble breathing",
+    'we need a doctor',
+    'lily hit her head',
+    'henry cut his hand on the coral',
+    'grandpa collapsed by the pool',
+  ])('a family would type it: %s → the number line first', (t) => {
+    expect(emergencySignal(t)).toBe(true);
+    expect(reply(`@trav ${t}`, TC)?.kind).toBe('first');
+  });
+
+  it.each([
+    'nobody got hurt, all good',
+    'no one got stung',
+    'he never fainted',
+    'it was not an ambulance, just a tour bus',
+    'henry is choking on his words',
+    'we are drowning in receipts',
+    "i can't breathe from laughing",
+    'got stung by the resort fee',
+    'i paid 80 for the epipen, split with everyone',
+    'spent 40 at the pharmacy, lily got stung',
+    'she cut her hair',
+  ])('not an emergency: %s', (t) => {
+    expect(emergencySignal(t)).toBe(false);
+    expect(reply(`@trav ${t}`, TC)).toBeUndefined();
+  });
+});

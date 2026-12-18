@@ -7,7 +7,9 @@
  * Narrow on purpose (a wrong hit costs one extra line, a miss costs nothing
  * the member didn't already have): whole words, person-shaped phrasing for
  * "hurt" and "stung", nothing on a line with an amount (an expense: "paid
- * $40 at the clinic") or a laugh ("lol", "haha", "😂", "💀").
+ * $40 at the clinic", "i paid 80 for the epipen") or a laugh ("lol", "haha",
+ * "😂", "💀", "laughing"), and a signal right after a negation ("nobody got
+ * hurt", "he never fainted") doesn't count.
  */
 
 const SIGNALS: readonly RegExp[] = [
@@ -24,11 +26,21 @@ const SIGNALS: readonly RegExp[] = [
   /\bheart\s+attack\b|\bseizure\b|\bchoking\b|\bdrowning\b/u,
   /\bambulance\b/u,
   /\bcall\s+(?:911|112|999)\b/u,
+  // follow-up: what a family would type
+  /\bfainted\b|\bpassed\s+out\b|\bcollapsed\b/u,
+  /\bfell\b[^.?!]{0,40}\b(?:can't|cant|cannot|can not)\s+(?:walk|move|get\s+up|stand(?:\s+up)?)\b/u,
+  /\b(?:trouble|difficulty|hard\s+time)\s+breathing\b/u,
+  /\bneeds?\s+(?:a|an)\s+(?:doctor|medic|paramedic)\b/u,
+  /\bhit\s+(?:his|her|my|their|your|our)\s+head\b/u,
+  /\bcut\s+(?:his|her|my|their|your)\s+(?:hand|finger|thumb|foot|leg|arm|head|face|knee|toe|lip|chin|wrist)\b/u,
 ];
+
+/** A negation just before a signal ("nobody got hurt", "it wasn't an ambulance"): not a signal. */
+const NEGATED = /\b(?:nobody|no one|noone|not|never|wasn't|wasnt|isn't|isnt)(?:\s+\S+)?\s*$/u;
 
 /** An amount or a laugh: an expense line or a joke, never an emergency here. */
 const NOT_THIS =
-  /[$€£]\s?\d|\d\s?(?:usd|eur|gbp|dollars?|euros?|bucks)\b|\b(?:lol|lmao|lmfao|haha\w*|jk|rofl)\b|😂|🤣|💀|\b(?:feelings|ego|pride|wallet|bank account)\b/u;
+  /[$€£]\s?\d|\d\s?(?:usd|eur|gbp|dollars?|euros?|bucks)\b|\b(?:lol|lmao|lmfao|haha\w*|jk|rofl)\b|😂|🤣|💀|\b(?:feelings|ego|pride|wallet|bank account|laughing|receipts|fee|fees)\b|\bon\s+(?:his|her|their|my|your|our)\s+words\b|\b(?:paid|spent)\s+(?:about\s+|like\s+|around\s+)?\d/u;
 
 function fold(text: string): string {
   return text.replace(/[‘’ʼ]/gu, "'").toLowerCase().replace(/\s+/gu, ' ');
@@ -39,5 +51,8 @@ export function emergencySignal(text: string): boolean {
   const t = fold(text);
   if (t.length === 0 || t.length > 400) return false;
   if (NOT_THIS.test(t)) return false;
-  return SIGNALS.some((re) => re.test(t));
+  for (const re of SIGNALS)
+    for (const m of t.matchAll(new RegExp(re.source, 'gu')))
+      if (!NEGATED.test(t.slice(0, m.index))) return true;
+  return false;
 }
