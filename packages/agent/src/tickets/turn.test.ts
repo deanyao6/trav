@@ -29,6 +29,7 @@ import { harness } from '../runtime.testkit.js';
 import { BOOKINGS_OFF_TEXT } from '../approval/text.js';
 import type { WebSearchConfig, WebSearchEvent } from '../websearch/index.js';
 import { WEB_SEARCH_OFF, WEB_SEARCH_WITHHELD_TEXT } from '../websearch/index.js';
+import { FAMILY_CHECK_SYSTEM } from '../outbound/familyCheck.js';
 import {
   TICKETS_CANT_CHECK_TEXT,
   TICKETS_NO_LINKS_TEXT,
@@ -66,13 +67,22 @@ const text = (t: string): Message => msg([{ type: 'text', text: t, citations: nu
 interface Live {
   readonly model: ModelClient;
   readonly chats: MessageCreateParamsNonStreaming[];
+  /** T-277: what the family check was asked about (its input), in order. */
+  readonly checks: string[];
   readonly dir: string;
 }
 
-/** The real live client over a fake transport; the interpreter always passes to chat. */
-function live(chat: (n: number, params: MessageCreateParamsNonStreaming) => Message): Live {
+/**
+ * The real live client over a fake transport; the interpreter always passes to
+ * chat; the T-277 family check answers `family` (default no: nothing held).
+ */
+function live(
+  chat: (n: number, params: MessageCreateParamsNonStreaming) => Message,
+  family: 'yes' | 'no' = 'no',
+): Live {
   const dir = mkdtempSync(join(tmpdir(), 'trav-tickets-'));
   const chats: MessageCreateParamsNonStreaming[] = [];
+  const checks: string[] = [];
   const model = createLiveModelClient({
     env: readModelEnv({ TRAV_ANTHROPIC_API_KEY: 'sk-test-not-real', TRAV_STATE_DIR: dir }),
     spendGuard: createFileSpendGuard({
@@ -83,6 +93,11 @@ function live(chat: (n: number, params: MessageCreateParamsNonStreaming) => Mess
     }),
     transport: {
       async createMessage(params) {
+        if (params.system === FAMILY_CHECK_SYSTEM) {
+          const m0 = params.messages[0];
+          checks.push(typeof m0?.content === 'string' ? m0.content : JSON.stringify(m0?.content));
+          return text(JSON.stringify({ label: family, score: 0.9 }));
+        }
         const names = (params.tools ?? []).map((t) => ('name' in t ? t.name : ''));
         if (names.includes('pass_to_chat')) {
           return msg(
@@ -95,7 +110,7 @@ function live(chat: (n: number, params: MessageCreateParamsNonStreaming) => Mess
       },
     },
   });
-  return { model, chats, dir };
+  return { model, chats, checks, dir };
 }
 
 function config(dir: string, over: Partial<WebSearchConfig> = {}): WebSearchConfig {
@@ -520,6 +535,54 @@ describe('tickets and prices through the agent loop (T-243)', () => {
     expect(groupTexts(turn)).toEqual([
       `tickets on Tiqets: from about €25 as of today, check the page before you buy\n${TIQETS}`,
     ]);
+  });
+
+  it('T-277: in family mode the seller lines go through the family check; a hold keeps them out of the group', async () => {
+    const reply = (): Message =>
+      searchReply(
+        [[`${TIQETS}/?partner=x`, 'Oceanário de Lisboa | Tiqets']],
+        '[event: aquarium]\nthe sharks are fed at 3pm\n[tickets: Tiqets | €25]',
+        [[`${TIQETS}/?partner=x`, 'Oceanário de Lisboa | Tiqets', 'Tickets from €25']],
+      );
+    // the check passes: the line goes out, and it was what the check read
+    const pass = live(reply, 'no');
+    const h1 = setup(pass.model, config(pass.dir));
+    familyMode(h1);
+    const t1 = await h1.say('h_dean', '@trav tickets and prices for the oceanario?');
+    expect(groupTexts(t1)).toEqual([
+      `tickets on Tiqets: from about €25 as of today, check the page before you buy\n${TIQETS}`,
+    ]);
+    expect(pass.checks).toHaveLength(1);
+    expect(pass.checks[0]).toContain('tickets on Tiqets');
+    // the check holds: no link, no price, nothing of it reaches the group
+    const hold = live(reply, 'yes');
+    const h2 = setup(hold.model, config(hold.dir));
+    familyMode(h2);
+    const audit0 = h2.runtime.stores.group.audit.listByGroup(G).length;
+    const t2 = await h2.say('h_dean', '@trav tickets and prices for the oceanario?');
+    expect(hold.checks).toHaveLength(1);
+    const out = groupTexts(t2).join('\n');
+    expect(out).not.toMatch(/https?:|€|tiqets|sharks/i);
+    expect(
+      h2.runtime.stores.group.audit
+        .listByGroup(G)
+        .slice(audit0)
+        .some(
+          (e) => e.type === 'content.suppressed' && e.payload['cause'] === 'minor_meaning_check',
+        ),
+    ).toBe(true);
+    noPurchaseTrail(h2, audit0);
+  });
+
+  it('T-277: the fixed no-search line is code text: no family check call', async () => {
+    const l = live(() => {
+      throw new Error('no model call expected');
+    }, 'yes');
+    const h = setup(l.model, undefined);
+    familyMode(h);
+    const turn = await h.say('h_dean', '@trav tickets and prices for the oceanario?');
+    expect(groupTexts(turn)).toEqual([TICKETS_CANT_CHECK_TEXT]);
+    expect(l.checks).toEqual([]);
   });
 
   it.each([

@@ -93,6 +93,12 @@ export interface WrappedComposeDeps {
   readonly ids: IdGenerator;
   /** The shared album (T-029). Absent ⇒ no photos and no Photographer. */
   readonly album?: AlbumAdapter;
+  /**
+   * T-277 (D-074): in a family-mode group, the journal's "places: ..." line
+   * (member and model words) goes through the meaning check; false leaves it
+   * out of Wrapped. Absent ⇒ the line goes as before (the keyword filter only).
+   */
+  readonly placesCheck?: (line: string) => Promise<boolean>;
 }
 
 /** What the awards and photos were computed from, for tests, evals and the audit. */
@@ -319,6 +325,14 @@ export async function buildWrappedInput(
 
   const familyMode = safety.isFamilyMode(group, members, now);
   const familyPot = ledger.isFamilyPot(trip);
+  const journalPlaces = wrappedPlacesLine(stores, tripId, now, familyMode);
+  const placesLine =
+    journalPlaces !== undefined &&
+    familyMode &&
+    deps.placesCheck !== undefined &&
+    !(await deps.placesCheck(journalPlaces))
+      ? undefined
+      : journalPlaces;
   const minorIds = members.filter((m) => safety.isMinor(m, now)).map((m) => m.memberId);
   const window = {
     startDate: trip.startDate,
@@ -436,11 +450,8 @@ export async function buildWrappedInput(
     photos: recapPhotos.filter((p) => p.url.length > 0),
     finalSettle: (({ mode: _mode, ...rest }) => rest)(settle.input),
     closing: WRAPPED_CLOSING,
-    // T-234 (D-064): the places from the trip journal.
-    ...((): { places?: string } => {
-      const line = wrappedPlacesLine(stores, tripId, now, familyMode);
-      return line === undefined ? {} : { places: line };
-    })(),
+    // T-234 (D-064): the places from the trip journal (T-277: checked in a family group).
+    ...(placesLine === undefined ? {} : { places: placesLine }),
   };
   return {
     kind: 'ok',

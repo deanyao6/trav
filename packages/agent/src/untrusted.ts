@@ -19,7 +19,9 @@ export type UntrustedSource =
   /** T-232: trip journal entries (T-234) read by the morning ideas call (zero tools). */
   | 'trip_journal'
   /** T-234: members' group-thread lines read for the trip journal (fast model only, zero tools). */
-  | 'group_chat';
+  | 'group_chat'
+  /** T-277: Trav's own model-written draft, read by the family meaning check (fast model, zero tools). */
+  | 'model_draft';
 
 /** The fixed sentence the system prompt must contain whenever an `<untrusted>` block is present. */
 export const UNTRUSTED_SYSTEM_SENTENCE =
