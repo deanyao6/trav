@@ -504,39 +504,118 @@ export function retargetGateText(
  * sunset spot?" that names no place the gate's own words know.
  */
 const AREA_WORD =
-  /\b(?:north|south|east|west|northern|southern|eastern|western|north-?east|north-?west|south-?east|south-?west|up north|down south|towards?|coast|coastal|seaside|beachside|beach|praia|playa|plage|town|centre|center|downtown|uptown|old town|side|hills?|river|riverside|waterfront|seafront|harbou?r|cliffs?|bay|village|outskirts|city|island|mountains?)\b/iu;
+  /\b(?:north|south|east|west|northern|southern|eastern|western|north-?east|north-?west|south-?east|south-?west|coast|coastal|seaside|beachside|beach|praia|playa|plage|town|centre|center|downtown|uptown|old town|side|hills?|river|riverside|waterfront|seafront|harbou?r|cliffs?|bay|village|outskirts|city|island|mountains?)\b/iu;
+
+/** T-276 r2: reaction tokens; one at either end makes the line chatter ("lol the north remembers"). */
+const REACTION =
+  /^(?:lol+|lmao+|lmfao+|rofl|haha+|hehe+|ha+|omg+|ugh+|wow+|yay+|ooh+|aww+|damn|bruh|fr|ngl|tbh)$/i;
+
+/** T-276 r2: "idk, somewhere with a view", "maybe the coast": hedges in front of an answer. */
+const ANSWER_LEAD =
+  /^(?:(?:idk|i dunno|dunno|hm+|um+|uh+|erm|maybe|probably|prob|i think|i guess|i'?d say)[\s,.:-]+)+/i;
+
+/**
+ * T-276 r2: a finite verb or a copula makes a line a statement or a plan,
+ * not an answer naming a place ("the beach was packed", "natas are
+ * overrated", "coast is clear", "heading to the beach now", "wanna go").
+ * `FRAGMENT_VERB` plus the everyday verbs of chat.
+ */
+const ANSWER_VERB =
+  /\b(?:remembers?|heading|headed|going|gonna|wanna|want|wants|go|goes|come|comes|coming|leave|leaving|love|loved|loves|like|liked|likes|hate|hated|think|thought|pick|choose|know|knew|need|needs|lets|let's|guess|reckon|prefer|say|said|feel|felt|walk|walked|drive|drove|meet|eat|ate|try|tried|stay|staying|stayed|saw|seen|see|loving|packed)\b|\b\w+(?:'|’)(?:re|m|ll|ve|d)\b|\b(?:it|that|there|here|what|who|he|she|this)(?:'|’)s\b/i;
+
+/** T-276 r2: words that answer something, never "which spot?" ("yes", "both", "later", "thanks"). */
+const NOT_A_PLACE_ANSWER =
+  /^(?:yes|yeah|yep|yup|no|nope|nah|ok|okay|k|sure|both|neither|none|all|any|anything|nvm|nevermind|never mind|later|tomorrow|today|tonight|thanks|thank you|thx|ty|maybe|idk|dunno|whatever|same|fine|good|great|cool|nice|perfect|true|right|wait|hmm+|what|why|how|who|where|when|which|hungry|tired|starving|lovely|awesome|amazing|beautiful|exactly|agreed|deal|bet|word|facts|noted|got it|gotcha|ofc|obviously|definitely|absolutely|totally|honestly|literally|seriously|really|either way|same here|love it|no idea|not sure|up to you|dealer'?s choice|surprise me)$/i;
+
+/** T-276 r2: money in an answer (an amount, a currency word): never a place. */
+const MONEY_WORD = /\d|[€$£]|\b(?:euros?|eur|dollars?|usd|bucks|quid|pounds?|gbp|cents?)\b/i;
+
+/** T-276 r2: what a "towards / near / by" phrase may not point at ("towards the end of the day"). */
+const ABSTRACT_OBJECT =
+  /\b(?:end|start|beginning|middle|day|days|night|morning|evening|afternoon|time|times|week|weekend|bit|point|way|top|bottom|rest|moment|minute|hour|idea|plan)\b/i;
+
+/** T-276 r2: a place preposition and its object; the object has to be a place. */
+const DIRECTED =
+  /\b(?:towards?|toward|near|nearby|by|close to|next to|around)\s+(?:the\s+)?([^,.;!?]+)/gi;
+
+/** T-276 r2: "in / at / on / by the <thing>" opening the line: a status line (T-251) unless the ask said that thing. */
+const STATUS_LINE = /^(?:in|at|on|by)\s+the\s+(.+)$/i;
+
+/** T-276 r2: Trav's question asks which place or where. Only matched against, never an instruction. */
+const WHICH_QUESTION =
+  /\b(?:which|where|what (?:spot|place|area|part|beach|one|town|side|neighbou?rhood))\b/i;
+
+/**
+ * T-276 r3 item 3: the words of Trav's own question that may anchor an
+ * answer: place-like words only (an area word, the gate's place words, a
+ * thing people look for). Trav's question is model text: it is never part
+ * of the gate text, and only these words of it are matched against.
+ */
+function placeWordsOf(question: string): string {
+  return words(question)
+    .filter((w) => AREA_WORD.test(w) || namesPlace(w) || LOOKED_FOR.test(w))
+    .join(' ');
+}
 
 /**
  * T-276: true when `answer` reads as the asker's answer to Trav's own
- * clarifying question about a place: a short line that says where (a place
- * after a place preposition, a place by the gate's words, an area or
- * direction word, or a word of the ask or of Trav's question), and nothing
- * else: no reaction, no new question, no person, belonging or possessed
- * thing, no plan for the people in the chat. Positive evidence only; when in
- * doubt the turn stays the reply-window turn it always was.
- * `thread`: the member's ask and Trav's question, used only to see whether
- * the answer picks up one of their words.
+ * clarifying question about a place. Positive evidence only; when in doubt
+ * the turn stays the reply-window turn it always was. In order:
+ *  - never: over 240 characters, a line ending in "!", a reaction token at
+ *    either end or alone, an exclamation, an either/or question, a finite
+ *    verb or copula, a new question or request, a person, a pronoun, own
+ *    news, a plan for the people in the chat, a status line, a belonging,
+ *    a possessed thing, an everyday location, money, a time word, a word
+ *    that answers something else ("yes", "both", "later", "thanks");
+ *  - "towards / near / by / around X" counts only when X is a place, not
+ *    "the end of the day"; "in / at / on / by the X" opening the line only
+ *    when the ask or Trav's question said X (T-251: "on the beach" is a status);
+ *  - then: an area or direction word, a place by the gate's words or after
+ *    a place preposition, a word of the member's ask or a place word of
+ *    Trav's question, "either" to a which-question, or (r2 item 2) a bare
+ *    1 to 3 word name ("sintra", "guincho") when Trav asked which or where.
  */
 export function answersPlaceQuestion(
   answer: string,
-  thread: string,
+  ask: string,
+  travQuestion: string,
   otherNames: readonly string[] = [],
 ): boolean {
   const t = clean(answer);
   if (t.length === 0 || t.length > FOLLOW_UP_MAX_CHARS) return false;
-  const core = t
-    .replace(TRAILING_NOISE, '')
+  if (/!\s*$/.test(t)) return false;
+  const body = t.replace(TRAILING_NOISE, '');
+  const asked = /\?$/.test(body);
+  const core = body
     .replace(/[?!.,\s]+$/, '')
     .replace(LEAD, '')
+    .replace(ANSWER_LEAD, '')
     .trim();
-  if (core.length === 0) return false;
+  const ws = words(core);
+  if (ws.length === 0) return false;
+  if (REACTION.test(ws[0]!) || REACTION.test(ws.at(-1)!)) return false;
   if (INTERJECTION.test(core) || EXCLAMATION.test(core) || statusOnly(core, t)) return false;
-  // a new question or request, or a line about people or their own news
+  // a new either/or question ("beach or pool?") asks; it does not answer
+  if (asked && /\bor\b/i.test(core)) return false;
+  const which = WHICH_QUESTION.test(travQuestion);
+  if (/^either(?: one| of them)?$/i.test(core)) return which;
+  if (FRAGMENT_VERB.test(core) || ANSWER_VERB.test(core)) return false;
   if (FRAGMENT_OPENER.test(core) || LOOKUP_REQUEST.test(core)) return false;
   if (TO_PEOPLE.test(core) || PEOPLE_SHAPES.test(core) || PERSON_PRONOUN.test(core)) return false;
-  if (OWN_NEWS.test(core)) return false;
-  if (isAnchored(core, thread, otherNames)) return true;
-  return AREA_WORD.test(core) && !blocked(core, otherNames) && !NOT_A_THING.test(core);
+  if (OWN_NEWS.test(core) || NOT_A_THING.test(core) || blocked(core, otherNames)) return false;
+  if (MONEY_WORD.test(core) || TIME_WORD.test(core) || NOT_A_PLACE_ANSWER.test(core)) return false;
+  // the member's own ask, and only the place-like words of Trav's question
+  const thread = `${ask}\n${placeWordsOf(travQuestion)}`;
+  const status = STATUS_LINE.exec(core);
+  if (status !== null && !inThread(status[1]!, thread)) return false;
+  for (const m of core.matchAll(DIRECTED)) {
+    const object = m[1]!.trim();
+    if (object.length === 0 || ABSTRACT_OBJECT.test(object)) return false;
+  }
+  if (AREA_WORD.test(core) || namesPlace(core) || PLACE_PREP_ANY.test(core)) return true;
+  if (inThread(core, thread)) return true;
+  // r2 item 2: a bare name answering "which …?" / "where …?" ("sintra", "guincho")
+  return which && ws.length <= 3;
 }
 
 /**
@@ -545,10 +624,11 @@ export function answersPlaceQuestion(
  * ("where can we go for pastel de nata near the sunset place?" → "which
  * sunset spot?" → "north - towards praia das macas."). Like a retarget
  * (`retargetGateText`), the gate reads the ask and the answer together, so
- * every deny rule sees both member lines; Trav's question is never part of
- * it (it only shows whether the answer picks up one of its words). Undefined
- * when there is no such ask, the ask was no search or place ask on its own,
- * or the line does not read as an answer (`answersPlaceQuestion`).
+ * every deny rule sees both member lines. Trav's question is never part of
+ * the gate text: only its place-like words are matched against, to see
+ * whether the answer picks one of them up. Undefined when there is no such
+ * ask, the ask was no search or place ask on its own, or the line does not
+ * read as an answer (`answersPlaceQuestion`).
  */
 export function placeAnswerGateText(
   answer: string,
@@ -560,6 +640,6 @@ export function placeAnswerGateText(
   const prev = withoutAddress(originalAsk);
   if (prev.length === 0 || webSearchAskKind(prev, memberNames) === undefined) return undefined;
   const said = withoutAddress(answer);
-  if (!answersPlaceQuestion(said, `${prev}\n${travQuestion}`, memberNames)) return undefined;
+  if (!answersPlaceQuestion(said, prev, travQuestion, memberNames)) return undefined;
   return `${prev}\n${said}`;
 }

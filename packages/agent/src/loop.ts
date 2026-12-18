@@ -273,6 +273,7 @@ import { alreadyDoneLine, dropDonePlaces, isAlreadyDone } from './places/already
 // T-254: a directions ask's place message ends in a code-built directions link.
 import { directionsLinkFor, isDirectionsAsk } from './places/directions.js';
 import { placeAnswerGateText, retargetGateText, type FollowUpAnchor } from './followUp.js';
+import { placeAskOwnedElsewhere } from './websearch/placeAnswerOwner.js';
 import {
   detectMention,
   detectMentionRules,
@@ -1565,12 +1566,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (delta < 0 || delta > REPLY_WINDOW_MS) return undefined;
     if (event.replyToMessageId !== undefined && event.replyToMessageId !== travQ.messageId)
       return undefined;
-    const joined = placeAnswerGateText(
-      text,
-      previousAskOf(r, me.memberId, { evenIfInterrupted: true }),
-      travQ.text,
-      memberNames,
-    );
+    const ask = previousAskOf(r, me.memberId, { evenIfInterrupted: true });
+    // r2 item 4: never an ask the ledger, a booking flow or a rule-made answer owns
+    if (
+      ask === undefined ||
+      placeAskOwnedElsewhere(ask, {
+        city: r.trip?.city ?? '',
+        ...(r.trip !== null ? { countryCode: r.trip.countryCode } : {}),
+        senderName: me.displayName,
+        memberNames,
+      })
+    )
+      return undefined;
+    const joined = placeAnswerGateText(text, ask, travQ.text, memberNames);
     // In a family-mode group, the ask and the answer said in one message would
     // get the rule-made family answer, never a search turn (SAFETY §2.7.1):
     // the answer then keeps the reply-window turn it always had, screened as ever.

@@ -20,6 +20,7 @@ import type { OutboundMessage } from '@trav/core';
 import { createSimulatedClock, isReaction } from '@trav/core';
 import { BARCELONA, BARCELONA_NOW } from '../compose.js';
 import { answersPlaceQuestion, placeAnswerGateText } from '../followUp.js';
+import { placeAskOwnedElsewhere } from './placeAnswerOwner.js';
 import type { TurnResult } from '../loop.js';
 import { REPLY_WINDOW_MS } from '../mention.js';
 import type {
@@ -162,13 +163,32 @@ async function asked(
 
 // ---------- the text rule ----------
 
+/** T-276 r2: the reviewer's chatter lines, wrongly inherited at 27413af. */
+const R2_CHATTER = [
+  'lol the north remembers',
+  'the beach was packed',
+  'natas are overrated',
+  'downtown is wild lol',
+  'coast is clear',
+  'towards the end of the day',
+  'beach!!',
+  'beach or pool?',
+  'on the beach',
+];
+
 describe('answersPlaceQuestion: a short line that says where, nothing else (T-276)', () => {
-  const thread = `where can we go for pastel de nata near the sunset place?\n${QUESTION}`;
+  const ask = 'where can we go for pastel de nata near the sunset place?';
   it.each([
     ANSWER,
+    'the north one',
+    'praia das macas',
+    'near the castle?',
+    'idk, somewhere with a view',
+    'either',
     'north',
     'out on the coast',
     'the coast',
+    'the coast one',
     'in cascais',
     'the one in cascais',
     'near the castle',
@@ -177,18 +197,52 @@ describe('answersPlaceQuestion: a short line that says where, nothing else (T-27
     'praia da ursa',
     'belém side',
     'ok the one in town',
+    'maybe the miradouro in town',
+    // r2 item 2: a bare name, when Trav asked which or where
+    'sintra',
+    'cascais',
+    'guincho',
+    'cabo da roca',
   ])('answers: %s', (line) => {
-    expect(answersPlaceQuestion(line, thread, NAMES)).toBe(true);
+    expect(answersPlaceQuestion(line, ask, QUESTION, NAMES)).toBe(true);
   });
 
   it.each([
+    ...R2_CHATTER,
+    // must be left alone (reviewer r2)
+    'sunset was nice yesterday',
+    'at the hotel now',
+    'in the car',
+    'heading to the beach now',
+    'wanna go to the beach',
+    "either way i'm tired",
+    'you pick',
+    // r2 item 2 guards
+    'yes',
+    'no',
+    'ok',
+    'sure',
+    'both',
+    'neither',
+    'nvm',
+    'later',
+    'tomorrow',
+    '12',
+    'euros',
+    'me',
+    'Henry',
+    'chase',
+    '🌅',
+    '👍👍',
+    'thanks',
+    // round 1
     '',
     'lol',
     'haha',
-    'ok',
-    'yes',
     'nope',
     'wow',
+    'omg cascais',
+    'cascais lmao',
     'what time is dinner?',
     'where is everyone?',
     'can you find my charger',
@@ -196,7 +250,6 @@ describe('answersPlaceQuestion: a short line that says where, nothing else (T-27
     'henry is in town',
     'dad wants the coast one',
     'near our hotel',
-    'in the car',
     'at home',
     'we went there yesterday',
     'i paid 12 for coffee',
@@ -204,9 +257,31 @@ describe('answersPlaceQuestion: a short line that says where, nothing else (T-27
     'you there?',
     'still at the beach?',
     'that one',
+    'saturday',
+    'near the end',
     `${'north '.repeat(60)}`,
   ])('does not answer: %j', (line) => {
-    expect(answersPlaceQuestion(line, thread, NAMES)).toBe(false);
+    expect(answersPlaceQuestion(line, ask, QUESTION, NAMES)).toBe(false);
+  });
+
+  it('a bare name needs Trav to have asked which or where', () => {
+    expect(answersPlaceQuestion('sintra', ask, QUESTION, NAMES)).toBe(true);
+    expect(answersPlaceQuestion('sintra', ask, 'want me to look closer to the hotel?', NAMES)).toBe(
+      false,
+    );
+    expect(answersPlaceQuestion('either', ask, 'want me to look closer to the hotel?', NAMES)).toBe(
+      false,
+    );
+  });
+
+  it("r2 item 3: only place-like words of Trav's question anchor an answer", () => {
+    // "lovely" and "honestly" are words of the question, not places: no anchor
+    const q = 'honestly lovely choice, do you want it fancy or casual?';
+    expect(answersPlaceQuestion('lovely', ask, q, NAMES)).toBe(false);
+    expect(answersPlaceQuestion('honestly fancy', ask, q, NAMES)).toBe(false);
+    // a place word of the question still anchors ("on the coast" after "… or on the coast?")
+    expect(answersPlaceQuestion('on the coast', ask, QUESTION, NAMES)).toBe(true);
+    expect(answersPlaceQuestion('on the beach', ask, QUESTION, NAMES)).toBe(false);
   });
 });
 
@@ -516,6 +591,16 @@ describe("with Trav's place question open, everything but the answer is unchange
     ['a new question', [OPEN, asker('what time is dinner?')]],
     ['a question about a person', [OPEN, asker('is dad coming?')]],
     ['a new place question of its own', [OPEN, asker('is there a pharmacy near the castle?')]],
+    // r2 item 1: the asker's chatter inside the window
+    ...R2_CHATTER.map((line): [string, Step[]] => [`chatter: ${line}`, [OPEN, asker(line)]]),
+    ['chatter: sunset was nice yesterday', [OPEN, asker('sunset was nice yesterday')]],
+    ['chatter: heading to the beach now', [OPEN, asker('heading to the beach now')]],
+    ['chatter: you pick', [OPEN, asker('you pick')]],
+    // r2 item 2 guards, at the loop
+    ['a member name', [OPEN, asker('Henry')]],
+    ['an emoji', [OPEN, asker('🌅')]],
+    ['thanks', [OPEN, asker('thanks')]],
+    ['both', [OPEN, asker('both')]],
     ['the answer after the reply window', [OPEN, asker(ANSWER, REPLY_WINDOW_MS + 1_000)]],
     ['the answer forwarded', [OPEN, { ...asker(ANSWER), forwarded: true }]],
     [
@@ -602,6 +687,27 @@ describe('answers that change state keep the normal turn (T-276, against the hoo
       ],
     ],
     [
+      'an expense currency question, then a bare place name',
+      [
+        { from: 'h_dean', text: '@trav venmo me 20 for the cab, split with everyone' },
+        { from: 'h_dean', text: 'cascais', advanceMs: 20_000 },
+      ],
+    ],
+    [
+      'a settings question, then a bare place name',
+      [
+        { from: 'h_dean', text: '@trav set the per-person cap to €200' },
+        { from: 'h_dean', text: 'sintra', advanceMs: 20_000 },
+      ],
+    ],
+    [
+      'a booking card, then a bare place name',
+      [
+        { from: 'h_dean', text: "@trav get the 5 of us Razzmatazz tickets, Henry's sick" },
+        { from: 'h_dean', text: 'guincho', advanceMs: 20_000 },
+      ],
+    ],
+    [
       'an expense who question: "me arjun and crowley"',
       [
         { from: 'h_chase', text: '@trav €40 for the club entry, me and the girls' },
@@ -650,6 +756,70 @@ describe('answers that change state keep the normal turn (T-276, against the hoo
 });
 
 // ---------- the same safety rules as a direct ask ----------
+
+describe('r2 item 2: a bare place name answering "which sunset spot?" is inherited', () => {
+  it.each(['sintra', 'cascais', 'guincho'])('%s', async (name) => {
+    const { h, s } = await asked();
+    const turn = await h.say('h_dean', name);
+    expect(s.chats[1]!.webSearch).toBeDefined();
+    expect(turn.note).toBe('model:places');
+  });
+});
+
+/** r2 item 4: asks the place hook must never own, whatever the search gate says of them. */
+const OWNED_ASKS = [
+  ['weather', '@trav will it rain tomorrow?'],
+  ['public holiday', '@trav is tomorrow a public holiday?'],
+  ['taxi fare', '@trav how much is a taxi to the airport?'],
+  ['essentials: tipping', '@trav do people tip in restaurants here?'],
+  ['essentials: emergency number', "@trav what's the emergency number here?"],
+  ['ledger', '@trav who owes who?'],
+  ['booking', '@trav get us 2 tickets for the fado show tonight'],
+] as const;
+
+describe('r2 item 4: an answer after an ask another part of Trav owns is never inherited', () => {
+  const ctx = { city: 'Barcelona', countryCode: 'ES', senderName: 'Dean', memberNames: NAMES };
+
+  it.each(OWNED_ASKS)('%s is owned elsewhere', (_kind, ask) => {
+    expect(placeAskOwnedElsewhere(ask, ctx)).toBe(true);
+  });
+
+  it('a place ask, a current-info ask and a nearest-place ask are not', () => {
+    for (const ask of [
+      ASK,
+      '@trav a couple of spots for pastel de nata near alfama',
+      '@trav is the castle open on monday?',
+      "@trav where's the nearest pharmacy?",
+    ])
+      expect(placeAskOwnedElsewhere(ask, ctx), ask).toBe(false);
+  });
+
+  it('the check is load-bearing: the gate alone would join some of them with a place answer', () => {
+    const joinable = OWNED_ASKS.filter(
+      ([, ask]) =>
+        placeAnswerGateText('near the castle', ask, 'which part of town?', NAMES) !== undefined,
+    ).map(([kind]) => kind);
+    expect(joinable).toContain('taxi fare');
+    expect(joinable.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it.each(OWNED_ASKS)(
+    'through the loop: %s, then "saturday" / "near the castle"',
+    async (_kind, ask) => {
+      for (const answer of ['saturday', 'near the castle']) {
+        const steps: Step[] = [{ from: 'h_dean', text: ask }, asker(answer)];
+        const replies = ['which part of town do you mean, and which day?'];
+        const on = await play(steps, { off: false, live: true, replies });
+        const off = await play(steps, { off: true, live: true, replies });
+        expect(on, answer).toEqual(off);
+        const reqs = JSON.parse(on.requests) as CompletionRequest[];
+        const chats = reqs.filter((r) => r.systemPromptId === 'group_chat_v1');
+        // the answer turn (if it reached the model) was offered no search
+        if (chats.length > 1) expect(chats.at(-1)!.webSearch, answer).toBeUndefined();
+      }
+    },
+  );
+});
 
 describe('family mode: the inherited turn keeps every family rule (T-276)', () => {
   it('a bar ask gets the family answer; the answer after it is unchanged, and no link goes out', async () => {
