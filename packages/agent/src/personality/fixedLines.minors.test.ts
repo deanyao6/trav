@@ -314,7 +314,7 @@ const T253_LINES: [string, string][] = [
   ]),
 );
 
-// T-244: every spend line shape (they go only to a lead's DM, but are screened like any line).
+// T-244: every spend line shape (they go only to an operator's DM, but are screened like any line).
 const T244_FIGURES = [
   { todayUsd: 0.42, tripUsd: 3.1, totalUsd: 8.1, budgetUsd: 45 },
   { todayUsd: undefined, tripUsd: undefined, totalUsd: 45.2, budgetUsd: 45 },

@@ -84,6 +84,14 @@ export interface ProvisionedMember {
    * Without it, Trav asks once in DM at the group's first "@trav hi".
    */
   readonly preferences?: string;
+  /**
+   * T-244 r2 (D-0xx (T-244)): this person runs this Mac's Trav. Only they get
+   * Trav's own running cost ("spend" in their DM) and the 80% / 100% budget
+   * DMs. An adult only: a `birthDate` 18 or more years ago, or the group's
+   * `allAdults: true` with no `birthDate`; anything else refuses the file.
+   * Nobody flagged on the machine: the adult leads (doctor WARN).
+   */
+  readonly operator?: boolean;
 }
 
 export interface ProvisionedTrip {
@@ -567,6 +575,68 @@ function birthDateOf(
 }
 
 /**
+ * T-244 r2: an operator is an adult. A `birthDate` under 18 refuses the
+ * file; so does no `birthDate` unless the group says `allAdults: true`. The
+ * error names the field path and the ids, never a name, handle or date.
+ */
+function checkOperators(
+  members: readonly ProvisionedMember[],
+  allAdults: boolean,
+  p: string,
+  groupId: string,
+  now: IsoDateTime,
+): void {
+  for (const [mi, pm] of members.entries()) {
+    if (pm.operator !== true) continue;
+    const mp = `${p}.members[${String(mi)}]`;
+    const ids = `${groupId} ${pm.memberId}`;
+    if (pm.birthDate === undefined) {
+      if (allAdults) continue;
+      throw new ProvisionError(
+        `${mp}.operator (${ids}) needs an adult: add their birthDate, or set "allAdults": true on the group`,
+      );
+    }
+    const probe: Member = {
+      memberId: pm.memberId,
+      groupId,
+      displayName: pm.memberId,
+      role: 'member',
+      active: true,
+      senderId: pm.address,
+      ageBand: 'unknown',
+      joinedAt: now,
+      birthDate: pm.birthDate,
+    };
+    if (bandFromBirthDate(probe, now) !== 'adult') {
+      throw new ProvisionError(
+        `${mp}.operator (${ids}) is under 18: an operator must be an adult, so remove the flag`,
+      );
+    }
+  }
+}
+
+/**
+ * T-244 r2: who runs Trav, for the spend answer and the budget DMs
+ * (`@trav/agent` `SpendPeople`). `operators`: members flagged
+ * `"operator": true`, in file order. `leads`: members whose file role is
+ * `lead` (the first member when no role is given), in file order, the
+ * fallback when nobody is flagged.
+ */
+export function spendPeopleOf(groups: readonly ProvisionedGroup[]): {
+  readonly operators: readonly string[];
+  readonly leads: readonly string[];
+} {
+  const operators: string[] = [];
+  const leads: string[] = [];
+  for (const g of groups)
+    for (const [i, pm] of g.members.entries()) {
+      if (pm.operator === true) operators.push(pm.memberId);
+      if ((pm.role ?? (i === 0 ? 'lead' : 'member')) === 'lead') leads.push(pm.memberId);
+    }
+  return { operators, leads };
+}
+
+/**
  * Parses and validates a groups file's JSON. Pure: `now` (default the system
  * clock) is only used to refuse a birth date after today (T-283).
  */
@@ -653,6 +723,11 @@ export function parseGroupsFile(
         throw new ProvisionError(`${mp}.role must be lead or member`);
       }
       const birthDate = birthDateOf(m, mp, `${groupId} ${memberId}`, now);
+      // T-244 r2: the operator flag, a boolean (checked for an adult below, with `allAdults`).
+      const operator = m['operator'];
+      if (operator !== undefined && typeof operator !== 'boolean') {
+        throw new ProvisionError(`${mp}.operator must be true or false`);
+      }
       const preferences = optLongStr(m, 'preferences', mp);
       const aliases = parseAliases(m['aliases'], mp);
       return {
@@ -664,6 +739,7 @@ export function parseGroupsFile(
         ...(aliases.length > 0 ? { aliases } : {}),
         ...(birthDate !== undefined ? { birthDate } : {}),
         ...(preferences !== undefined ? { preferences } : {}),
+        ...(operator === true ? { operator: true } : {}),
       };
     });
     checkAliases(members, p);
@@ -715,6 +791,7 @@ export function parseGroupsFile(
     if (allAdults !== undefined && typeof allAdults !== 'boolean') {
       throw new ProvisionError(`${p}.allAdults must be true or false`);
     }
+    checkOperators(members, allAdults === true, p, groupId, now);
     const morningTime = optStr(g, 'morningTime', p);
     if (morningTime !== undefined && morningIdeas.parseMorningTime(morningTime) === undefined) {
       throw new ProvisionError(`${p}.morningTime must be "HH:MM" between 06:00 and 12:00`);

@@ -253,25 +253,68 @@ describe('T-244: hourly spend and the lead budget DM claims', () => {
     expect(() => g.canSpend()).toThrow(/spend file/);
   });
 
-  it('claimAlert: once per level and budget, kept in the file across guards (a restart, a second process)', () => {
+  it('claimAlert: once per level and budget, kept in spend-alerts.json across guards (a restart, a second process)', () => {
     const file = tmpFile();
     const a = guardOn(file, '2026-03-14T21:40:00+01:00');
     a.record('claude-sonnet-5-5', THREE);
     expect(a.budgetUsd).toBe(45);
+    expect(a.alertClaimed(80)).toBe(false);
     expect(a.claimAlert(80)).toBe(true);
+    expect(a.alertClaimed(80)).toBe(true);
     expect(a.claimAlert(80)).toBe(false);
     const b = guardOn(file, '2026-03-14T22:40:00+01:00');
     expect(b.claimAlert(80)).toBe(false);
     expect(b.claimAlert(100)).toBe(true);
-    // the next recorded call keeps the claims
+    // the claims live beside spend.json, never in it
     const r = b.record('claude-sonnet-5-5', THREE);
-    expect(r.alerts?.map((x) => x.level)).toEqual([80, 100]);
+    expect(Object.keys(r)).not.toContain('alerts');
     expect(r.estimatedUsd).toBe(6);
+    expect(readdirSync(dirname(file)).sort()).toEqual(['spend-alerts.json', 'spend.json']);
+    const side = JSON.parse(readFileSync(join(dirname(file), 'spend-alerts.json'), 'utf8')) as {
+      claims: { level: number; budgetUsd: number; totalUsd: number }[];
+    };
+    expect(side.claims.map((c) => [c.level, c.budgetUsd, c.totalUsd])).toEqual([
+      [80, 45, 3],
+      [100, 45, 3],
+    ]);
     // a raised budget is a new period
     expect(guardOn(file, '2026-03-15T09:00:00+01:00', 200).claimAlert(80)).toBe(true);
-    // a fresh file (the old one moved aside) starts over
-    const fresh = tmpFile();
-    expect(guardOn(fresh, '2026-03-15T09:00:00+01:00').claimAlert(80)).toBe(true);
-    expect(readdirSync(dirname(file))).toEqual(['spend.json']);
+    // a fresh directory starts over
+    expect(guardOn(tmpFile(), '2026-03-15T09:00:00+01:00').claimAlert(80)).toBe(true);
+  });
+
+  it('an old (pre-T-244) writer rewriting spend.json never re-arms a claim', () => {
+    const file = tmpFile();
+    const g = guardOn(file, '2026-03-14T21:40:00+01:00');
+    for (let i = 0; i < 12; i += 1) g.record('claude-sonnet-5-5', THREE); // $36: 80%
+    expect(g.claimAlert(80)).toBe(true);
+    // main-era code: its own shape, no byHour / hourlyFrom, total a little higher
+    writeFileSync(
+      file,
+      JSON.stringify({
+        calls: 13,
+        inputTokens: 13_000_000,
+        outputTokens: 0,
+        estimatedUsd: 37,
+        byModel: {},
+        updatedAt: '2026-03-14T21:00:00.000Z',
+      }),
+    );
+    const after = guardOn(file, '2026-03-14T22:00:00+01:00');
+    expect(after.alertClaimed(80)).toBe(true);
+    expect(after.claimAlert(80)).toBe(false);
+  });
+
+  it('a reset spend file (total below the claim) re-arms; a damaged claims file counts as claimed', () => {
+    const file = tmpFile();
+    const g = guardOn(file, '2026-03-14T21:40:00+01:00');
+    for (let i = 0; i < 12; i += 1) g.record('claude-sonnet-5-5', THREE);
+    expect(g.claimAlert(80)).toBe(true);
+    writeFileSync(file, JSON.stringify({ ...g.current(), estimatedUsd: 1 }));
+    expect(g.alertClaimed(80)).toBe(false);
+    expect(g.claimAlert(80)).toBe(true);
+    writeFileSync(join(dirname(file), 'spend-alerts.json'), '{oops');
+    expect(g.alertClaimed(100)).toBe(true);
+    expect(g.claimAlert(100)).toBe(false);
   });
 });

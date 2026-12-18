@@ -25,14 +25,14 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Clock, IsoDateTime } from '@trav/core';
 import { parseIso, TravError } from '@trav/core';
 import type {
   FileSpendGuard,
   ModelPricing,
+  SpendAlertClaim,
   SpendAlertLevel,
-  SpendAlertMark,
   SpendHour,
   SpendRecord,
   TokenUsage,
@@ -176,7 +176,6 @@ function parseRecord(raw: string): SpendRecord {
   const ws = parseWebSearch(o['webSearch']);
   const updatedAt = typeof o['updatedAt'] === 'string' ? o['updatedAt'] : '';
   const hours = parseHours(o['byHour'], o['hourlyFrom'], updatedAt);
-  const alerts = parseAlerts(o['alerts']);
   return {
     calls: v.calls,
     inputTokens: v.inputTokens,
@@ -186,7 +185,6 @@ function parseRecord(raw: string): SpendRecord {
     byModel,
     updatedAt,
     ...hours,
-    ...(alerts.length > 0 ? { alerts } : {}),
   };
 }
 
@@ -222,25 +220,6 @@ function parseHours(
   }
   if (fromRaw !== undefined && !isIsoInstant(fromRaw)) return bad();
   return { byHour, ...(fromRaw !== undefined ? { hourlyFrom: fromRaw } : {}) };
-}
-
-/** T-244: alert marks; anything malformed is dropped (at worst one more DM, never a lost total). */
-function parseAlerts(raw: unknown): SpendAlertMark[] {
-  if (!Array.isArray(raw)) return [];
-  const out: SpendAlertMark[] = [];
-  for (const a of raw as unknown[]) {
-    if (typeof a !== 'object' || a === null) continue;
-    const o = a as Record<string, unknown>;
-    const level = o['level'];
-    if (
-      (level !== 80 && level !== 100) ||
-      !isNonNegNumber(o['budgetUsd']) ||
-      !isIsoInstant(o['at'])
-    )
-      continue;
-    out.push({ level, budgetUsd: o['budgetUsd'], at: o['at'] });
-  }
-  return out;
 }
 
 /**
@@ -348,6 +327,8 @@ export function createFileSpendGuard(opts: {
   };
 
   const lockPath = `${filePath}.lock`;
+  /** T-244 r2: the budget DM claims, beside the spend file. */
+  const alertsPath = join(dirname(filePath), 'spend-alerts.json');
   const timeoutMs = opts.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
 
   /**
@@ -410,21 +391,76 @@ export function createFileSpendGuard(opts: {
       return read();
     },
     budgetUsd,
+    alertClaimed(level: SpendAlertLevel): boolean {
+      const total = read().estimatedUsd;
+      const claims = readClaims();
+      if (claims === 'unreadable') return true;
+      const live = claims.filter((c) => stands(c, total));
+      // a reset spend file or another budget: drop the old marks (once, under the lock)
+      if (live.length < claims.length) withLock(() => pruneLocked());
+      return live.some((c) => c.level === level);
+    },
     claimAlert(level: SpendAlertLevel): boolean {
       return withLock(() => {
-        const prev = read();
-        const done = (prev.alerts ?? []).some(
-          (a) => a.level === level && a.budgetUsd === budgetUsd,
-        );
-        if (done) return false;
-        write({
-          ...prev,
-          alerts: [...(prev.alerts ?? []), { level, budgetUsd, at: clock.now() }],
-        });
+        const total = read().estimatedUsd;
+        const claims = readClaims();
+        if (claims === 'unreadable') return false;
+        const live = claims.filter((c) => stands(c, total));
+        if (live.some((c) => c.level === level)) return false;
+        writeClaims([...live, { level, budgetUsd, totalUsd: total, at: clock.now() }]);
         return true;
       });
     },
   };
+
+  /** A claim counts for this budget while the spend file has not gone below its total. */
+  function stands(c: SpendAlertClaim, total: number): boolean {
+    return c.budgetUsd === budgetUsd && c.totalUsd <= total + 1e-9;
+  }
+
+  function pruneLocked(): void {
+    const total = read().estimatedUsd;
+    const claims = readClaims();
+    if (claims === 'unreadable') return;
+    const live = claims.filter((c) => stands(c, total));
+    if (live.length < claims.length) writeClaims(live);
+  }
+
+  /**
+   * T-244 r2: `spend-alerts.json` (old writers of `spend.json` never touch
+   * it). Missing: no claims. Damaged: 'unreadable', which counts as claimed,
+   * so a broken file can only ever silence a DM, never repeat one.
+   */
+  function readClaims(): SpendAlertClaim[] | 'unreadable' {
+    if (!existsSync(alertsPath)) return [];
+    try {
+      const v: unknown = JSON.parse(readFileSync(alertsPath, 'utf8'));
+      const list = (v as { claims?: unknown }).claims;
+      if (!Array.isArray(list)) return 'unreadable';
+      const out: SpendAlertClaim[] = [];
+      for (const c of list as unknown[]) {
+        const o = (typeof c === 'object' && c !== null ? c : {}) as Record<string, unknown>;
+        const lv = o['level'];
+        if (
+          (lv !== 80 && lv !== 100) ||
+          !isNonNegNumber(o['budgetUsd']) ||
+          !isNonNegNumber(o['totalUsd']) ||
+          !isIsoInstant(o['at'])
+        )
+          return 'unreadable';
+        out.push({ level: lv, budgetUsd: o['budgetUsd'], totalUsd: o['totalUsd'], at: o['at'] });
+      }
+      return out;
+    } catch {
+      return 'unreadable';
+    }
+  }
+
+  function writeClaims(claims: readonly SpendAlertClaim[]): void {
+    const tmp = `${alertsPath}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
+    writeFileSync(tmp, `${JSON.stringify({ claims }, null, 2)}\n`, 'utf8');
+    renameSync(tmp, alertsPath);
+  }
 
   function recordLocked(modelId: string, usage: TokenUsage, cost: number): SpendRecord {
     const prev = read();

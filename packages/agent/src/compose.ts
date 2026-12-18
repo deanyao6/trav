@@ -99,7 +99,7 @@ import {
   readModelEnv,
   type ModelClient,
 } from './model/client.js';
-import type { SpendAlertEvent, SpendReader } from './spend/index.js';
+import type { SpendAlertEvent, SpendPeople, SpendReader } from './spend/index.js';
 import { sendTurn as sendTurnViaSendPath, type SendDeps } from './outbound/send.js';
 import { RECAP_STALE_MS } from './recaps/morningAfter.js';
 import type { MorningIdeasDeps, MorningLost } from './recaps/morningIdeas.js';
@@ -236,14 +236,19 @@ export interface TravRuntimeOptions {
   /** T-253: `'off'` turns off the rule-made ride lines (default on). */
   readonly rides?: 'off';
   /**
-   * T-244: what a lead's "spend" DM reads. Default: the spend guard on
+   * T-244: what the operator's "spend" DM reads. Default: the spend guard on
    * `<stateDir>/spend.json`, the same one the live model client records
    * through. Tests pass a fake.
    */
   readonly spend?: SpendReader;
-  /** T-244: one DM to the lead at 80% and 100% of `TRAV_LIVE_BUDGET_USD`. Default off; apps/server turns it on. */
+  /**
+   * T-244: who runs Trav, from the groups file (`"operator": true` members and
+   * leads, file order). Absent (the simulator): adult leads, stores order.
+   */
+  readonly spendPeople?: SpendPeople;
+  /** T-244: one DM to the operator(s) at 80% and 100% of `TRAV_LIVE_BUDGET_USD`. Default off; apps/server turns it on. */
   readonly spendAlerts?: boolean;
-  /** T-244: budget DM events for the runtime log (ids and the level only). */
+  /** T-244: budget DM events for the runtime log (the level and a count only). */
   readonly onSpendAlert?: (e: SpendAlertEvent) => void;
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
@@ -324,7 +329,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
   const bookings: BookingsMode =
     options.bookings ?? parseBookingsEnv(rawEnv['TRAV_BOOKINGS']) ?? 'on';
   const off = bookings === 'off';
-  // T-244: one spend guard for the live client and the lead's "spend" answer (same file, same budget).
+  // T-244: one spend guard for the live client and the operator's "spend" answer (same file, same budget).
   const spendGuard = createFileSpendGuard({
     filePath: join(env.stateDir, 'spend.json'),
     budgetUsd: env.liveBudgetUsd,
@@ -496,6 +501,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     ...(options.rides !== undefined ? { rides: options.rides } : {}), // T-253
     // T-244
     spend: options.spend ?? spendGuard,
+    ...(options.spendPeople !== undefined ? { spendPeople: options.spendPeople } : {}),
     ...(options.spendAlerts === true ? { spendAlerts: true } : {}),
     ...(options.onSpendAlert !== undefined ? { onSpendAlert: options.onSpendAlert } : {}),
   };

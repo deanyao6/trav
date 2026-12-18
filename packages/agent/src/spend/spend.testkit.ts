@@ -1,6 +1,7 @@
 /**
  * T-244 test helpers: a spend record with an hourly breakdown (Barcelona
- * time, sat 14 mar 2026) and a fake `SpendReader` that keeps its claims.
+ * time, sat 14 mar 2026) and a fake `SpendReader` that keeps its claims
+ * (as the guard keeps them in `spend-alerts.json`).
  */
 import type { SpendAlertLevel, SpendRecord } from '../model/client.js';
 import type { SpendReader } from './index.js';
@@ -42,16 +43,12 @@ export function fakeReader(rec: SpendRecord = record(), budgetUsd = 45): FakeRea
       if (reader.fail) throw new Error('spend file locked');
       return reader.rec;
     },
+    alertClaimed(level) {
+      return reader.claims.includes(level);
+    },
     claimAlert(level) {
-      const done = (reader.rec.alerts ?? []).some(
-        (a) => a.level === level && a.budgetUsd === budgetUsd,
-      );
-      if (done) return false;
+      if (reader.claims.includes(level)) return false;
       reader.claims.push(level);
-      reader.rec = {
-        ...reader.rec,
-        alerts: [...(reader.rec.alerts ?? []), { level, budgetUsd, at: SPEND_NOW }],
-      };
       return true;
     },
   };

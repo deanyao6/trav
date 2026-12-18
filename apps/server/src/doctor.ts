@@ -68,7 +68,13 @@ import { anchorConfigPaths, repoEnvPath } from './env.js';
 import { resolveServerBookings } from './bookings.js';
 import type { ProvisionedGroup } from './provision.js';
 import type { FamilyModeStatus, ProvisionReport } from './provision.js';
-import { REPORTED_PHONE, addressesOf, familyModeAfterStart, readGroupsFile } from './provision.js';
+import {
+  REPORTED_PHONE,
+  addressesOf,
+  familyModeAfterStart,
+  readGroupsFile,
+  spendPeopleOf,
+} from './provision.js';
 import { serverRelayEnv } from './server.js';
 import { parseWeatherEnv, resolveServerSources, type WeatherSourceKind } from './sources.js';
 import { holidaysCheck } from './holidays.js'; // T-262
@@ -457,6 +463,47 @@ export function birthDatesCheck(
 }
 
 // ---------- end T-232 ----------
+
+// ---------- T-244 r2: the operator ----------
+
+/**
+ * Who gets Trav's running cost and the 80% / 100% budget DMs: the members
+ * the groups file flags `"operator": true` (PASS), or with nobody flagged the
+ * adult leads (WARN, naming the one the budget DM goes to). Member ids only,
+ * never a name or a handle. Undefined when the file can't be read (the
+ * groups check says why).
+ */
+export function operatorCheck(
+  config: ServerConfig,
+  now: IsoDateTime = createSystemClock().now(),
+): DoctorCheck | undefined {
+  if (config.groupsFile === undefined) return undefined;
+  let groups: ProvisionedGroup[];
+  try {
+    groups = readGroupsFile(config.groupsFile, now);
+  } catch {
+    return undefined;
+  }
+  const people = spendPeopleOf(groups);
+  if (people.operators.length > 0)
+    return pass(
+      'operator',
+      `${people.operators.join(', ')} ${people.operators.length === 1 ? 'gets' : 'get'} "spend" numbers and the budget DMs`,
+    );
+  const byId = new Map(groups.flatMap((g) => g.members.map((m) => [m.memberId, m] as const)));
+  const adult = people.leads.filter((id) => {
+    const b = byId.get(id)?.birthDate;
+    return b === undefined || yearsBetween(b, now.slice(0, 10)) >= 18;
+  });
+  return warn(
+    'operator',
+    adult.length === 0
+      ? 'no operator set and no adult lead: nobody gets the budget DMs. Add "operator": true to the adult who runs this Mac'
+      : `no operator set: budget alerts go to ${adult[0]!}, and every adult lead (${adult.join(', ')}) can DM "spend". Add "operator": true to the adult who runs this Mac`,
+  );
+}
+
+// ---------- end T-244 r2 ----------
 
 // ---------- T-277 r2/r3: family mode per group ----------
 
@@ -916,6 +963,8 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
     checks.push(groupsCheck(config, env, mode.vendor, now));
     const births = birthDatesCheck(config, now); // T-232
     if (births !== undefined) checks.push(births);
+    const operator = operatorCheck(config, now); // T-244 r2
+    if (operator !== undefined) checks.push(operator);
     const family = familyModeCheck(config, mode.check.status === 'pass', now); // T-277 r2
     if (family !== undefined) checks.push(family);
     const stored = storedHandlesCheck(config, now);
