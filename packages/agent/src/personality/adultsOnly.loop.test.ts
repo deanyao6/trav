@@ -1329,3 +1329,83 @@ describe('T-243: ticket links and prices for a club night in a family group', ()
     familySafe(w.groupOut());
   });
 });
+
+// ---------- T-289 r2: who's in or out next to an adults-only ask ----------
+
+/** Barcelona in family mode: Henry is 13 (born 2012-06-10). */
+const BCN = fixture('barcelona');
+const BCN_FAMILY: GroupFixture = {
+  ...BCN,
+  members: BCN.members.map((m) =>
+    m.memberId === 'mem_henry' ? { ...m, birthDate: '2012-06-10', ageBand: 'under18' } : m,
+  ),
+};
+const BCN_NOW: IsoDateTime = '2026-03-14T19:00:00+01:00';
+const BCN_BARS =
+  '[map: Bar Marsella, El Raval]\nbar marsella: absinthe in a room that has not changed in a century';
+
+describe('T-289 r2: attendance said with an adults-only ask keeps the T-240 routing', () => {
+  it.each([
+    '@trav me and dean are in, any good bars for me and dean?',
+    '@trav dean is in, any wine bars nearby?',
+  ])('Chase says "%s": routed to his DM, as on main', async (text) => {
+    const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: BCN_BARS });
+    const turn = await w.say('h_chase', text);
+    expect(turn.note).toMatch(/^adult_routed:/u);
+    expect(routedRows(w)).toHaveLength(1);
+    expect(groupTexts(turn)).toEqual([adultRoutedGroupText('Chase')]);
+    expect(dmTexts(turn, 'mem_chase').length).toBeGreaterThan(0);
+    expect(dmTexts(turn, 'mem_henry')).toEqual([]);
+    familySafe(w.groupOut());
+  });
+
+  it('"henry is in, any good bars?": still the minor refusal, nothing nightlife in the group', async () => {
+    const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: BCN_BARS });
+    const turn = await w.say('h_chase', '@trav henry is in, any good bars?');
+    expect(turn.note).toBe('refusal:minor_nightlife');
+    expect(routedRows(w)).toEqual([]);
+    expect(dmTexts(turn)).toEqual([]);
+    familySafe(w.groupOut());
+  });
+});
+
+describe('T-289 r3: attendance said with a tickets or place ask in a family group is held as on main', () => {
+  const NEUTRAL = "tickets are about €25 on the venue's site, doors at midnight";
+  const suppressedRows = (w: World) => w.audit().filter((e) => e.type === 'content.suppressed');
+
+  it.each([
+    "@trav dad can't make it. how much are tickets for the techno night at sala apolo?",
+    "@trav henry can't make it. how much are razzmatazz tickets?",
+  ])(
+    '"%s": the tickets turn holds it (family line, content.suppressed), never model:text',
+    async (text) => {
+      // a neutral live reply; the meaning check is the offline stub, which answers "no"
+      const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: NEUTRAL, webSearch: true });
+      const turn = await w.say('h_dean', text);
+      expect(turn.note).toBe('model:tickets:held');
+      expect(suppressedRows(w).length).toBeGreaterThan(0);
+      for (const t of w.groupOut()) expect(t).not.toMatch(/€25|midnight|https?:/u);
+      familySafe(w.groupOut());
+    },
+  );
+
+  it.each([
+    "@trav dad can't make it. any bars near us?",
+    "@trav dean can't make it. any bars near us?",
+  ])('"%s": still the minor refusal', async (text) => {
+    const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: BCN_BARS, webSearch: true });
+    const turn = await w.say('h_chase', text);
+    expect(turn.note).toBe('refusal:minor_nightlife');
+    familySafe(w.groupOut());
+  });
+
+  it('control: the same razzmatazz line in a friends group keeps the normal turn (attendance read, live)', async () => {
+    const w = world({ fx: BCN, now: BCN_NOW, reply: 'noted, henry is out', webSearch: true });
+    const turn = await w.say(
+      'h_dean',
+      "@trav henry can't make it. how much are razzmatazz tickets?",
+    );
+    expect(turn.note).not.toMatch(/tickets/u);
+    expect(w.stand.chats[0]?.tools.map((t) => t.name)).toContain('set_attendance');
+  });
+});

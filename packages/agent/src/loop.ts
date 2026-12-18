@@ -307,6 +307,7 @@ import {
   detectRollCall,
   parseTicketForMe,
   rosterMembers as presentRoster,
+  saysAttendance,
   upcomingActivities,
 } from './roster/index.js';
 import { createInterpreter } from './interpret/interpreter.js';
@@ -3272,10 +3273,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // rule on its own; the same for "trav what about belém?" as unnamed.
     // T-240: an adults-only ask passed every deny rule of the gate and is a
     // suggestion ask by its grammar (§2.7.1 B4); it never reads an earlier ask.
-    const ownKind =
-      webSearchAskKind(text, memberNames) ?? (adults !== undefined ? 'suggestion' : undefined);
+    // T-289 r2: "henry can't make it. how much are razzmatazz tickets?" also
+    // says who's in or out. Live, outside an adults-only ask, that keeps the
+    // normal turn and its write tools (`set_attendance`); no search, no
+    // retarget, no tickets lookup. The shared gate is unchanged, and offline
+    // the turn is main's (the can't-check line for the price part).
+    // r3: never in a family or ages-unconfirmed group: there the tickets turn's
+    // `restrictedEvent` hold and the place screens run exactly as on main.
+    const attendanceHere =
+      adults === undefined &&
+      !ageRestricted &&
+      model.mode === 'live' &&
+      saysAttendance(text, memberNames);
+    const ownKind = attendanceHere
+      ? undefined
+      : (webSearchAskKind(text, memberNames) ?? (adults !== undefined ? 'suggestion' : undefined));
     const retargetText =
-      ownKind === undefined
+      ownKind === undefined && !attendanceHere
         ? retargetGateText(text, previousAskOf(r, me.memberId), memberNames)
         : undefined;
     // T-276 (QA F8): the asker's answer to Trav's own question about their

@@ -159,7 +159,7 @@ const GO_AHEAD =
  * Never inside the question ("the sounds good festival", "a deal on tickets").
  */
 const TRAILING_GO_AHEAD =
-  /(?:^|[?.!,]\s*)(?:ok(?:ay)? deal|deal|ok(?:ay)?(?: then)?|sure(?: thing)?|yes(?:,? all of them)?|yep|yeah|yup|confirm(?:ed)?|sounds (?:good|great)|perfect|great)[\s!.]*$|[?.!,]\s*deal\?\s*$|👍[\s!.]*$/u;
+  /(?:^|[?.!,]\s*)(?:ok(?:ay)? deal|deal|ok(?:ay)?(?: then)?|sure(?: thing)?|yes(?:,? all of them)?|yep|yeah|yup|confirm(?:ed)?|sounds (?:good|great)|perfect|great|sorted|k|kk|go(?: on| for it)?)[\s!.]*$|[?.!,]\s*deal\?\s*$|👍[\s!.]*$/u;
 
 /** A headcount: "6 tickets", "tickets for the 5 of us", "for all of us". */
 const HEADCOUNT =
