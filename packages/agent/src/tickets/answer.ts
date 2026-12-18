@@ -262,7 +262,7 @@ const BITCOIN_TOPIC =
 
 /** T-289 r3: a money word anywhere in the path: no "bitcoin" in it is a topic. */
 const BITCOIN_NOT_TOPIC =
-  /\b(?:wallets?|donat(?:e|es|ion|ions)|deposits?|send(?:ing)?|buy(?:ing)?|tickets?|tix|checkout|pay(?:ment|ments|ing)?|address(?:es)?)\b/i;
+  /\b(?:wallets?|donat(?:e|es|ion|ions)|deposits?|send(?:ing)?|buy(?:ing)?|tickets?|tix|checkout|pay(?:ment|ments|ing)?|address(?:es)?|transfers?|cash)\b/i;
 
 /**
  * T-289 r2: a coin wallet address in a path: bech32 (`bc1…`) or a legacy

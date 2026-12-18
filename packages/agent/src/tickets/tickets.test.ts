@@ -1251,6 +1251,8 @@ describe('T-289: follow-ups from the T-243 review', () => {
     'bitcoin-conference-deposit',
     'bitcoin-museum-buy',
     'bitcoin-week-tickets',
+    'bitcoin-conference-transfer',
+    'bitcoin-summit-cash',
   ])('payment path "%s" is never linked', (path) => {
     expect(pathRefused(at(path))).toBe(true);
   });
