@@ -286,6 +286,15 @@ export function rideAskOf(text: string, memberNames: readonly string[] = []): Ri
     // a digit anywhere but the party part is a price, a time or a date
     if (/\d/u.test(body) && parts.party?.kind !== 'count') return undefined;
     if (tpl.needsTo === true && parts.to === undefined) continue;
+    // r2 #5: "what's the taxi cost" / "how much was the cab" with no leg may be
+    // the ledger ("what did the taxi cost us"): only "a taxi" or a leg is a fare ask
+    if (
+      tpl.kind === 'fare' &&
+      parts.to === undefined &&
+      parts.from === undefined &&
+      /\bthe\s+(?:taxi|taxis|cab|cabs)\b/u.test(body)
+    )
+      continue;
     return {
       kind: tpl.kind,
       ...(parts.to !== undefined ? { to: parts.to } : {}),

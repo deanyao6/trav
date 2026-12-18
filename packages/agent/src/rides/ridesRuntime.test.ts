@@ -14,6 +14,17 @@ import {
   isReaction,
 } from '@trav/core';
 import { createMemoryStores } from '@trav/core/storage';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type {
+  Message,
+  MessageCreateParamsNonStreaming,
+} from '@anthropic-ai/sdk/resources/messages/messages';
+import { BARCELONA_NOW } from '../compose.js';
+import { createFileSpendGuard, DEFAULT_MODEL_PRICING, readModelEnv } from '../model/client.js';
+import { createLiveModelClient } from '../model/live.js';
+import { WEB_SEARCH_OFF } from '../websearch/index.js';
 import { createSimulatorChannel } from '@trav/adapters';
 import { createTravRuntime } from '../compose.js';
 import type { TurnResult } from '../loop.js';
@@ -145,10 +156,10 @@ function build(o: Opts = {}) {
 }
 
 const GRACE_BAY_4 =
-  "no Uber or Lyft on Provo. it's taxis, no meters, priced per person\nairport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up count)\nas of sep 2026. confirm the total with the driver before you get in";
+  "no Uber or Lyft on Provo. it's taxis, no meters, priced per person\nairport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up pay)\nas of sep 2026, Provo fares. confirm the total with the driver before you get in";
 
-const BOOK_UBER_4 =
-  "i can't book rides, nothing's on its way. no Uber or Lyft on Provo, call a taxi\nairport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up count)\nas of sep 2026. confirm the total with the driver before you get in";
+const BOOK_UBER =
+  "i can't book rides, nothing's booked or on its way. no Uber or Lyft on Provo, call a taxi or ask your hotel";
 
 describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
   it('a fare ask: the typical fare for the 4 of them, unchanged by the family screen, no model call', async () => {
@@ -164,7 +175,10 @@ describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
   it('how do we get to X, want an uber, the stated party size', async () => {
     const h = build();
     expect((await h.say('h_mom', '@trav how do we get to grace bay')).texts).toEqual([GRACE_BAY_4]);
-    expect((await h.say('h_dean', '@trav want an uber?')).texts).toEqual([GRACE_BAY_4]);
+    // r2 #7: no place, no figure
+    expect((await h.say('h_dean', '@trav want an uber?')).texts).toEqual([
+      "no Uber or Lyft on Provo. it's taxis, no meters, priced per person. call one or ask your hotel",
+    ]);
     const five = await h.say(
       'h_dean',
       '@trav what does a cab cost to chalk sound for the 5 of us?',
@@ -202,7 +216,7 @@ describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
     });
     const { texts } = await h.say('h_dad', '@trav how much is a taxi to turtle cove');
     expect(texts[0]).toContain(
-      'airport to Turtle Cove for the 3 of you: typically $24 ($16 for two, $8 per extra rider, kids 2 and up count)',
+      'airport to Turtle Cove for the 3 of you: typically $24 ($16 for two, $8 per extra rider, kids 2 and up pay)',
     );
   });
 
@@ -213,7 +227,7 @@ describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
       for (const ask of ['@trav book an uber', '@trav get us a ride', '@trav call us a taxi']) {
         const { turn, texts } = await h.say('h_mom', ask);
         expect(turn.note).toBe('rides:ride_action');
-        expect(texts).toEqual([BOOK_UBER_4]);
+        expect(texts).toEqual([BOOK_UBER]);
         expect(turn.auditEventIds).toEqual([]);
       }
       expect(h.stores.group.bookings.listPendingProposals(G)).toEqual([]);
@@ -231,7 +245,7 @@ describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
     const { turn } = await h.say('h_dad', 'how much is a taxi to grace bay?', { lane: 'dm' });
     expect(turn.note).toBe('rides:fare');
     const dm = turn.outbound.filter((x): x is OutboundMessage => !isReaction(x));
-    expect(dm.map((x) => x.text)).toEqual([GRACE_BAY_4]);
+    expect(dm.map((x) => x.text)).toEqual([GRACE_BAY_4.replace('the 4 of you', 'the 4 going')]);
   });
 
   it('a line not for Trav stays quiet', async () => {
@@ -258,6 +272,22 @@ describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
       "@trav what's the plan tomorrow?",
       '@trav how much is a taxi to grace bay tonight',
       'taxi is here',
+      // r2 #1: a place the table does not know is the normal turn
+      '@trav how are we going to pay?',
+      '@trav how do we get to the hospital',
+      '@trav how do we get to miami',
+      '@trav how do we get to grand turk',
+      '@trav how do we get to the restaurant you suggested',
+      '@trav how do we get to the snorkel trip',
+      '@trav how will we get to know them',
+      '@trav how do we get to sleep',
+      '@trav how should we go to bed',
+      '@trav how do i get to know you',
+      '@trav how do we get to it',
+      '@trav how do i head to the gate',
+      '@trav how much is a taxi to the hospital',
+      // r2 #5: "the taxi" with no leg may be the ledger
+      "@trav what's the taxi cost",
     ]) {
       const x = await off.say('h_dad', line);
       const y = await on.say('h_dad', line);
@@ -275,7 +305,7 @@ describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
     const { turn, texts } = await h.say('h_dad', '@trav how much is a taxi to the beach?');
     expect(turn.note).toBe('rides:no_table');
     expect(texts).toEqual([
-      "i don't have taxi fares for Grand Turk, so no figure from me. the driver or your hotel can tell you the total before you get in",
+      "i don't have taxi fares for Grand Turk, so no figure from me. the taxi rank or your hotel can give you a rough total",
     ]);
   });
 });
@@ -288,7 +318,7 @@ describe('Barcelona (no fare table)', () => {
     expect(fare.note).toBe('rides:no_table');
     const sent = fare.outbound.filter((x): x is OutboundMessage => !isReaction(x));
     expect(sent.map((x) => x.text)).toEqual([
-      "i don't have taxi fares for Barcelona, so no figure from me. the driver or your hotel can tell you the total before you get in",
+      "i don't have taxi fares for Barcelona, so no figure from me. the taxi rank or your hotel can give you a rough total",
     ]);
     for (const line of [
       '@trav how do we get to razzmatazz?',
@@ -303,5 +333,110 @@ describe('Barcelona (no fare table)', () => {
       expect(t(y)).toEqual(t(x));
       expect(y.note).toBe(x.note);
     }
+  });
+});
+
+/** The real live client over a fake transport (as `websearch/turn.test.ts`); no network. */
+function live(): {
+  model: ReturnType<typeof createLiveModelClient>;
+  chats: MessageCreateParamsNonStreaming[];
+} {
+  const dir = mkdtempSync(join(tmpdir(), 'trav-rides-'));
+  const chats: MessageCreateParamsNonStreaming[] = [];
+  const reply = (content: unknown[], stop: Message['stop_reason']): Message =>
+    ({
+      id: 'msg_r',
+      type: 'message',
+      role: 'assistant',
+      model: 'claude-sonnet-5-5',
+      content,
+      stop_reason: stop,
+      stop_sequence: null,
+      usage: {
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+        server_tool_use: null,
+      },
+    }) as unknown as Message;
+  const model = createLiveModelClient({
+    env: readModelEnv({ TRAV_ANTHROPIC_API_KEY: 'sk-test-not-real', TRAV_STATE_DIR: dir }),
+    spendGuard: createFileSpendGuard({
+      filePath: join(dir, 'spend.json'),
+      budgetUsd: 45,
+      pricing: DEFAULT_MODEL_PRICING,
+      clock: createSimulatedClock(BARCELONA_NOW),
+    }),
+    transport: {
+      createMessage(params) {
+        const names = (params.tools ?? []).map((t) => ('name' in t ? t.name : ''));
+        if (names.includes('pass_to_chat'))
+          return Promise.resolve(
+            reply(
+              [
+                {
+                  type: 'tool_use',
+                  id: 'toolu_i',
+                  name: 'pass_to_chat',
+                  input: { about: 'other' },
+                },
+              ],
+              'tool_use',
+            ),
+          );
+        chats.push(structuredClone(params));
+        return Promise.resolve(
+          reply(
+            [{ type: 'text', text: 'check the fare with the driver', citations: null }],
+            'end_turn',
+          ),
+        );
+      },
+    },
+  });
+  return { model, chats };
+}
+
+describe('r2 #2: Barcelona, live: the no-figure line never replaces a search turn', () => {
+  const ASK = '@trav how much is a taxi to the beach?';
+  const sentTexts = (t: TurnResult) =>
+    t.outbound.filter((m): m is OutboundMessage => !isReaction(m)).map((m) => m.text);
+
+  it('search offered: the turn is the same as with rides off (same model request, same reply)', async () => {
+    const webOn = {
+      ...WEB_SEARCH_OFF,
+      enabled: true,
+      injectionLogPath: join(tempStateDir(), 'inj.jsonl'),
+    };
+    const lOn = live();
+    const lOff = live();
+    const on = harness({ model: lOn.model, runtime: { bookings: 'off', webSearch: webOn } });
+    const off = harness({
+      model: lOff.model,
+      runtime: { bookings: 'off', webSearch: webOn, rides: 'off' },
+    });
+    const y = await on.say('h_chase', ASK);
+    const x = await off.say('h_chase', ASK);
+    expect(y.note).not.toBe('rides:no_table');
+    expect(sentTexts(y)).toEqual(sentTexts(x));
+    expect(y.note).toBe(x.note);
+    expect(lOn.chats).toHaveLength(lOff.chats.length);
+    expect(lOn.chats.length).toBeGreaterThan(0);
+    const tools = (p: MessageCreateParamsNonStreaming) =>
+      (p.tools ?? []).map((t) => ('name' in t ? t.name : '?'));
+    expect(tools(lOn.chats[0]!)).toContain('web_search');
+    expect(tools(lOn.chats[0]!)).toEqual(tools(lOff.chats[0]!));
+  });
+
+  it('live with search off: the no-figure line, no model chat call', async () => {
+    const l = live();
+    const h = harness({ model: l.model, runtime: { bookings: 'off' } });
+    const t = await h.say('h_chase', ASK);
+    expect(t.note).toBe('rides:no_table');
+    expect(sentTexts(t)).toEqual([
+      "i don't have taxi fares for Barcelona, so no figure from me. the taxi rank or your hotel can give you a rough total",
+    ]);
+    expect(l.chats).toHaveLength(0);
   });
 });

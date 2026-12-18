@@ -40,6 +40,14 @@ export interface RideTurnInput {
   /** The people going right now (`goingNow`, group lane). */
   readonly going: readonly Pick<Member, 'birthDate'>[];
   readonly now: IsoDateTime;
+  /** Where the ask was made (a DM says "the 4 going"). Default `group`. */
+  readonly lane?: 'group' | 'dm';
+  /**
+   * r2 #2: whether this turn would offer live web search (the loop's own
+   * conditions). On a trip with no table the turn is then left alone, so a
+   * grounded search answer is never replaced by "no figure".
+   */
+  readonly searchOffered?: () => boolean;
 }
 
 export interface RideTurnText {
@@ -48,18 +56,22 @@ export interface RideTurnText {
 }
 
 /**
- * Trav's line for a ride ask, or undefined (the turn goes on as before): a
- * trip with no fare table answers only a fare ask, with no figure.
+ * Trav's line for a ride ask, or undefined (the turn goes on as before):
+ * - a trip with a table: undefined when the ask names a place the table does
+ *   not know (r2 #1);
+ * - a trip with no table: only a fare ask, with no figure, and only when the
+ *   turn would not search (r2 #2).
  */
 export function rideTurnText(ask: RideAsk, input: RideTurnInput): RideTurnText | undefined {
   const table = fareTableFor(input.trip);
-  if (table === undefined)
-    return ask.kind === 'fare'
-      ? { text: noTableReply(input.trip.city), note: 'rides:no_table' }
-      : undefined;
+  if (table === undefined) {
+    if (ask.kind !== 'fare' || input.searchOffered?.() === true) return undefined;
+    return { text: noTableReply(input.trip.city), note: 'rides:no_table' };
+  }
   const riders: RiderCount =
     ask.party?.kind === 'count'
       ? { paying: ask.party.riders, free: 0, kids: false, stated: true }
       : countRiders(input.going, localDate(input.now, input.trip.timeZone), table);
-  return { text: rideReply(ask, riders, table), note: `rides:${ask.kind}` };
+  const text = rideReply(ask, riders, table, { lane: input.lane ?? 'group' });
+  return text === undefined ? undefined : { text, note: `rides:${ask.kind}` };
 }

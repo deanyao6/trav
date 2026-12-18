@@ -35,7 +35,7 @@ const riders = (paying: number, extra: Partial<RiderCount> = {}): RiderCount => 
 const PROVO = { city: 'Providenciales', countryCode: 'TC', timeZone: 'America/Grand_Turk' };
 const NOW = '2026-12-20T15:00:00-05:00';
 const NAMES = ['Mom', 'Dad', 'Dean', 'Lily'];
-const PROPER = ['Uber', 'Lyft', 'Provo', 'Grace', 'Turtle', 'Chalk', 'Blue', 'Barcelona', 'Lisbon'];
+const PROPER = ['Mom', 'Dad', 'Dean', 'Lily', 'Providenciales', 'Barcelona'];
 
 describe('the fare table matches research/action-links.md', () => {
   const research = readFileSync(
@@ -210,6 +210,11 @@ describe('ride asks (whole-line templates)', () => {
     '@trav how much is a taxi to grace bay for me and the kids',
     '@trav did dean book the uber?',
     '@trav the uber is here',
+    // r2 #5: "the taxi" with no leg may be the ledger
+    "@trav what's the taxi cost",
+    '@trav how much was the cab',
+    '@trav how much is the taxi',
+    "@trav what's the taxi fare?",
   ];
   it.each(no)('not a ride ask: %s', (text) => {
     expect(rideAskFor(text, NAMES)).toBeUndefined();
@@ -234,35 +239,51 @@ describe('ride asks (whole-line templates)', () => {
 });
 
 describe('legs', () => {
+  const k = { kind: 'fare' as const };
   it('reads the destination and the origin against the table', () => {
-    expect(legOf({ to: 'grace bay' }, T)).toEqual({ kind: 'route', route: route('grace_bay') });
-    expect(legOf({ to: 'the grace bay resorts', from: 'the airport' }, T).kind).toBe('route');
-    expect(legOf({}, T)).toEqual({ kind: 'example', route: route('grace_bay') });
-    expect(legOf({ to: 'the airport' }, T)).toEqual({ kind: 'unknown', costsMore: false });
-    expect(legOf({ to: 'chalk sound', from: 'grace bay' }, T)).toEqual({
-      kind: 'unknown',
+    expect(legOf({ ...k, to: 'grace bay' }, T)).toEqual({
+      kind: 'route',
+      route: route('grace_bay'),
+    });
+    expect(legOf({ ...k, to: 'the grace bay resorts', from: 'the airport' }, T).kind).toBe('route');
+    expect(legOf(k, T)).toEqual({ kind: 'example', route: route('grace_bay') });
+    // r2 #7: no place and not a fare ask: no figure at all
+    expect(legOf({ kind: 'ride_info' }, T)).toEqual({ kind: 'none' });
+    expect(legOf({ kind: 'ride_action' }, T)).toEqual({ kind: 'none' });
+    // the reverse leg and the remote beaches: known places, no figure
+    expect(legOf({ ...k, to: 'the airport' }, T)).toEqual({ kind: 'no_figure', costsMore: false });
+    expect(legOf({ ...k, to: 'chalk sound', from: 'grace bay' }, T)).toEqual({
+      kind: 'no_figure',
       costsMore: false,
     });
-    expect(legOf({ to: 'long bay' }, T)).toEqual({ kind: 'unknown', costsMore: true });
-    expect(legOf({ to: 'da conch shack' }, T)).toEqual({ kind: 'unknown', costsMore: false });
+    expect(legOf({ ...k, to: 'long bay' }, T)).toEqual({ kind: 'no_figure', costsMore: true });
+    // r2 #1: a place the table does not know is not Trav's by rule
+    for (const to of ['da conch shack', 'the hospital', 'miami', 'grand turk', 'bed', 'it'])
+      expect(legOf({ ...k, to }, T)).toEqual({ kind: 'unresolved' });
+    expect(legOf({ ...k, to: 'grace bay', from: 'the hospital' }, T)).toEqual({
+      kind: 'unresolved',
+    });
   });
 });
 
 /** Every number in a line, as written. */
 const numbers = (s: string): string[] => s.match(/\$?\d[\d,.]*/gu) ?? [];
 
+const APPS = "no Uber or Lyft on Provo. it's taxis, no meters, priced per person";
+const TAIL = 'as of sep 2026, Provo fares. confirm the total with the driver before you get in';
+
 describe('lines', () => {
   const ask = (text: string) => rideAskFor(text, NAMES)!;
+  const reply = (text: string, r: RiderCount, lane: 'group' | 'dm' = 'group') =>
+    rideReply(ask(text), r, T, { lane })!;
 
   it('Grace Bay for 2, 3, 4, 5 riders', () => {
     const lines = [2, 3, 4, 5].map((n) =>
-      rideReply(ask('@trav how much is a taxi to grace bay'), riders(n), T),
+      reply('@trav how much is a taxi to grace bay', riders(n)),
     );
-    expect(lines[0]).toBe(
-      "no Uber or Lyft on Provo. it's taxis, no meters, priced per person\nairport to Grace Bay for the 2 of you: typically $28\nas of sep 2026. confirm the total with the driver before you get in",
-    );
-    expect(lines[1]).toContain(
-      'airport to Grace Bay for the 3 of you: typically $42 ($28 for two, $14 per extra rider)',
+    expect(lines[0]).toBe(`${APPS}\nairport to Grace Bay for the 2 of you: typically $28\n${TAIL}`);
+    expect(lines[1]).toBe(
+      `${APPS}\nairport to Grace Bay for the 3 of you: typically $42 ($28 for two, $14 per extra rider)\n${TAIL}`,
     );
     expect(lines[2]).toContain(
       'for the 4 of you: typically $56 ($28 for two, $14 per extra rider)',
@@ -272,7 +293,7 @@ describe('lines', () => {
     );
   });
 
-  it('a family with a 15-year-old: she pays the full fare and the line says kids count', () => {
+  it('a family with a 15-year-old: she pays the full fare and the line says so', () => {
     const fam = countRiders(
       [
         { birthDate: '1970-03-22' },
@@ -283,79 +304,122 @@ describe('lines', () => {
       '2026-12-20',
       T,
     );
-    const line = rideReply(ask('@trav how do we get to blue haven?'), fam, T);
-    expect(line).toBe(
-      "no Uber or Lyft on Provo. it's taxis, no meters, priced per person\nairport to Blue Haven for the 4 of you: typically $86 ($43 for two, $21.50 per extra rider, kids 2 and up count)\nas of sep 2026. confirm the total with the driver before you get in",
+    expect(reply('@trav how do we get to blue haven?', fam)).toBe(
+      `${APPS}\nairport to Blue Haven for the 4 of you: typically $86 ($43 for two, $21.50 per extra rider, kids 2 and up pay)\n${TAIL}`,
     );
   });
 
-  it('a baby rides free and is not counted', () => {
-    const line = rideReply(ask('@trav taxi fare to turtle cove'), riders(3, { free: 1 }), T);
-    expect(line).toContain(
-      'airport to Turtle Cove for the 3 of you: typically $24 ($16 for two, $8 per extra rider, under 2s free)',
+  it('r2 #3: a baby rides free; the headcount is everyone going, the fare is on the payers', () => {
+    expect(reply('@trav taxi fare to grace bay', riders(3, { free: 1, kids: true }))).toContain(
+      'airport to Grace Bay for the 4 of you: typically $42 ($28 for two, $14 per extra rider, kids 2 and up pay, under 2s free)',
+    );
+  });
+
+  it('r2 #6: in a DM the count is the group going', () => {
+    expect(reply('@trav how much is a taxi to grace bay', riders(4), 'dm')).toContain(
+      'airport to Grace Bay for the 4 going: typically $56',
     );
   });
 
   it('one rider: the listed two-person figure, no invented one-rider fare', () => {
-    const line = rideReply(ask('@trav how much is a taxi to grace bay for me'), riders(1), T);
-    expect(line).toContain(
-      "airport to Grace Bay is listed at $28 for two (as of sep 2026). i don't have a one-rider fare, so confirm the total with the driver before you get in",
+    expect(reply('@trav how much is a taxi to grace bay for me', riders(1))).toBe(
+      `${APPS}\nairport to Grace Bay is listed at $28 for two (Provo fares as of sep 2026). i don't have a one-rider fare, so confirm the total with the driver before you get in`,
     );
   });
 
-  it('no destination: the common leg as the example', () => {
-    expect(rideReply(ask('@trav want an uber?'), riders(4), T)).toContain(
+  it('a party past 12 paying riders: the rule, no total', () => {
+    expect(reply('@trav how much is a taxi to grace bay', riders(14))).toBe(
+      `${APPS}\nairport to Grace Bay is listed at $28 for two, $14 per extra rider (Provo fares as of sep 2026). confirm the total with the driver before you get in`,
+    );
+  });
+
+  it('a fare ask with no place: the common leg as the example', () => {
+    expect(reply('@trav how expensive are taxis here?', riders(4))).toContain(
       'airport to Grace Bay for the 4 of you: typically $56',
     );
   });
 
-  it('a leg with no figure says so and gives none', () => {
+  it('r2 #7: an app or taxi question with no place: the apps line alone, no figure', () => {
+    for (const t of [
+      '@trav want an uber?',
+      '@trav uber or taxi?',
+      '@trav should we get a taxi',
+      '@trav is there uber here?',
+    ]) {
+      const line = reply(t, riders(4));
+      expect(line).toBe(`${APPS}. call one or ask your hotel`);
+      expect(numbers(line)).toEqual([]);
+    }
+    expect(reply('@trav should we get a taxi to grace bay', riders(4))).toContain('typically $56');
+  });
+
+  it('a known leg with no figure says so and gives none', () => {
     for (const t of [
       '@trav how much is a taxi to the airport',
       '@trav how much is a taxi from grace bay to chalk sound',
-      '@trav how do we get to da conch shack',
+      '@trav how do we get to the airport',
     ]) {
-      const line = rideReply(ask(t), riders(4), T);
-      expect(line).toContain(
-        "i don't have a fare for that leg. ask the driver or your hotel for the total before you get in",
+      const line = reply(t, riders(4));
+      expect(line).toBe(
+        `${APPS}\ni don't have a fare for that leg. ask the driver or your hotel for the total before you get in`,
       );
       expect(numbers(line)).toEqual([]);
     }
-    expect(rideReply(ask('@trav how do we get to long bay'), riders(4), T)).toContain(
+    expect(reply('@trav how do we get to long bay', riders(4))).toContain(
       "i don't have a fare for that leg, and the remote beaches cost more.",
     );
   });
 
+  it('r2 #1: a place the table does not know gets no rule line', () => {
+    for (const t of [
+      '@trav how do we get to the hospital',
+      '@trav how do we get to miami',
+      '@trav how do we get to grand turk',
+      '@trav how much is a taxi to the hospital',
+      '@trav call us a taxi to the hospital',
+      '@trav how do we get to it',
+    ])
+      expect(rideReply(ask(t), riders(4), T)).toBeUndefined();
+  });
+
   it('get us a ride / book an uber: never booked, never on its way, no app link', () => {
-    const line = rideReply(ask('@trav book an uber'), riders(4, { kids: true }), T);
-    expect(line).toBe(
-      "i can't book rides, nothing's on its way. no Uber or Lyft on Provo, call a taxi\nairport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up count)\nas of sep 2026. confirm the total with the driver before you get in",
+    const plain = reply('@trav book an uber', riders(4, { kids: true }));
+    expect(plain).toBe(
+      "i can't book rides, nothing's booked or on its way. no Uber or Lyft on Provo, call a taxi or ask your hotel",
     );
-    expect(line).not.toMatch(
-      /https?:|uber\.com|lyft\.com|is on (?:its|the) way|i booked|i've booked|booked ✅/iu,
+    const leg = reply('@trav call us a taxi to grace bay', riders(4, { kids: true }));
+    expect(leg).toBe(
+      `i can't book rides. no Uber or Lyft here, call a taxi\nairport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up pay)\n${TAIL}`,
     );
+    for (const l of [plain, leg])
+      expect(l).not.toMatch(
+        /https?:|uber\.com|lyft\.com|is on (?:its|the) way|i booked|i've booked|booked ✅/iu,
+      );
   });
 
   it('how do we get around: taxis or a rental car, no figure', () => {
-    const line = rideReply(ask('@trav how do we get around?'), riders(4), T);
-    expect(line).toBe(
+    expect(reply('@trav how do we get around?', riders(4))).toBe(
       "no Uber or Lyft on Provo. it's taxis (no meters, they charge per person, call ahead) or a rental car, and you drive on the left",
     );
   });
 
-  it('a trip with no table: a fare ask gets no figure; other asks keep their turn', () => {
+  it('r2 #2: a trip with no table: a fare ask gets no figure only when the turn would not search', () => {
     const bcn = { city: 'Barcelona', countryCode: 'ES', timeZone: 'Europe/Madrid' };
-    expect(
-      rideTurnText(ask('@trav how much is a taxi to the beach?'), {
-        trip: bcn,
-        going: [],
-        now: NOW,
-      }),
-    ).toEqual({
-      text: "i don't have taxi fares for Barcelona, so no figure from me. the driver or your hotel can tell you the total before you get in",
+    const fare = ask('@trav how much is a taxi to the beach?');
+    const NO_TABLE =
+      "i don't have taxi fares for Barcelona, so no figure from me. the taxi rank or your hotel can give you a rough total";
+    expect(rideTurnText(fare, { trip: bcn, going: [], now: NOW })).toEqual({
+      text: NO_TABLE,
       note: 'rides:no_table',
     });
+    expect(
+      rideTurnText(fare, { trip: bcn, going: [], now: NOW, searchOffered: () => false })?.text,
+    ).toBe(NO_TABLE);
+    expect(
+      rideTurnText(fare, { trip: bcn, going: [], now: NOW, searchOffered: () => true }),
+    ).toBeUndefined();
     expect(numbers(noTableReply('Barcelona'))).toEqual([]);
+    expect(noTableReply('Barcelona')).not.toMatch(/meter/u);
     for (const t of [
       '@trav how do we get to the beach',
       '@trav get us a ride',
@@ -367,71 +431,80 @@ describe('lines', () => {
     expect(ridesPromptRules(null)).toEqual([]);
   });
 
+  it('r2 #4: a TC trip with no city set gets the table, and every figure says "Provo fares"', () => {
+    const unset = { city: '', countryCode: 'TC', timeZone: 'America/Grand_Turk' };
+    const t = rideTurnText(ask('@trav how much is a taxi to grace bay'), {
+      trip: unset,
+      going: [{}, {}],
+      now: NOW,
+    })?.text;
+    expect(t).toContain('as of sep 2026, Provo fares');
+  });
+
   it('the roster decides the party unless the line says it', () => {
     const going = [{ birthDate: '1970-03-22' }, { birthDate: '2011-09-08' }, {}];
-    expect(
-      rideTurnText(ask('@trav how much is a taxi to grace bay'), { trip: PROVO, going, now: NOW })
-        ?.text,
-    ).toContain(
-      'for the 3 of you: typically $42 ($28 for two, $14 per extra rider, kids 2 and up count)',
+    const at = (text: string) => rideTurnText(ask(text), { trip: PROVO, going, now: NOW })?.text;
+    expect(at('@trav how much is a taxi to grace bay')).toContain(
+      'for the 3 of you: typically $42 ($28 for two, $14 per extra rider, kids 2 and up pay)',
     );
-    expect(
-      rideTurnText(ask('@trav how much is a taxi to grace bay for 5'), {
-        trip: PROVO,
-        going,
-        now: NOW,
-      })?.text,
-    ).toContain('for the 5 of you: typically $70 ($28 for two, $14 per extra rider)\n');
-    expect(
-      rideTurnText(ask('@trav how much is a taxi to grace bay for all of us'), {
-        trip: PROVO,
-        going,
-        now: NOW,
-      })?.text,
-    ).toContain('for the 3 of you');
+    expect(at('@trav how much is a taxi to grace bay for 5')).toContain(
+      'for the 5 of you: typically $70 ($28 for two, $14 per extra rider)\n',
+    );
+    expect(at('@trav how much is a taxi to grace bay for all of us')).toContain('for the 3 of you');
   });
 
   it('every number in every line is a table figure or computed from one', () => {
     const allowed = new Set<string>(['2', '2026']);
-    for (const r of T.routes)
-      for (let n = 1; n <= 12; n++) {
-        allowed.add(`$${String(r.listedMinor / 100)}`);
-        const e = extraRiderFare(r, T).amountMinor / 100;
-        allowed.add(`$${e % 1 === 0 ? String(e) : e.toFixed(2)}`);
+    const dollars = (minor: number) => {
+      const d = minor / 100;
+      return `$${d % 1 === 0 ? String(d) : d.toFixed(2)}`;
+    };
+    for (const r of T.routes) {
+      allowed.add(dollars(r.listedMinor));
+      allowed.add(dollars(extraRiderFare(r, T).amountMinor));
+      for (let n = 1; n <= 20; n++) {
         const t = typicalFare(r, n, T);
-        if (t !== undefined) {
-          const d = t.amountMinor / 100;
-          allowed.add(`$${d % 1 === 0 ? String(d) : d.toFixed(2)}`);
-        }
-        allowed.add(String(n));
+        if (t !== undefined) allowed.add(dollars(t.amountMinor));
       }
+    }
+    for (let n = 1; n <= 20; n++) allowed.add(String(n));
     const asks = [
       '@trav how much is a taxi to grace bay',
       '@trav how much is a taxi to turtle cove',
       '@trav how much is a taxi to chalk sound',
       '@trav how much is a taxi to blue haven',
+      '@trav how expensive are taxis here',
       '@trav get us a ride',
+      '@trav call us a taxi to blue haven',
+      '@trav want an uber',
       '@trav how do we get around',
       '@trav how much is a taxi to long bay',
     ];
     for (const a of asks)
-      for (let n = 1; n <= 12; n++)
-        for (const extra of [{}, { kids: true }, { free: 1 }]) {
-          const line = rideReply(ask(a), riders(n, extra), T);
-          for (const x of numbers(line)) expect(allowed.has(x.replace(/[.,]$/u, ''))).toBe(true);
-        }
+      for (let n = 1; n <= 14; n++)
+        for (const extra of [{}, { kids: true }, { free: 1 }])
+          for (const lane of ['group', 'dm'] as const) {
+            const line = reply(a, riders(n, extra), lane);
+            for (const x of numbers(line)) expect(allowed.has(x.replace(/[.,]$/u, ''))).toBe(true);
+          }
   });
 
   it('every line passes the voice lint (strict proper nouns), the family-pot screen, and avoids family-screen words', () => {
     const lines = [
-      ...[1, 2, 3, 4, 5, 12].flatMap((n) =>
+      ...[1, 2, 3, 4, 5, 12, 14].flatMap((n) =>
         [
           '@trav how much is a taxi to blue haven',
+          '@trav how expensive are taxis here',
           '@trav book an uber',
+          '@trav want an uber',
           '@trav call us a taxi to blue haven',
           '@trav how do we get to long bay',
           '@trav how do we get around',
-        ].map((a) => rideReply(ask(a), riders(n, { kids: true, free: 1 }), T)),
+        ].flatMap((a) =>
+          (['group', 'dm'] as const).map((lane) =>
+            reply(a, riders(n, { kids: true, free: 1 }), lane),
+          ),
+        ),
       ),
       noTableReply('Barcelona'),
       noTableReply(''),

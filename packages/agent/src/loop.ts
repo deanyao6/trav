@@ -4399,13 +4399,35 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         r.members.map((m) => m.displayName),
       );
       // the people going (the group's, even in a DM: the ride is for the party)
+      const trip = r.trip;
+      const web = deps.webSearch ?? WEB_SEARCH_OFF;
       const ride =
         rideAsk === undefined
           ? undefined
           : ridesMod.rideTurnText(rideAsk, {
-              trip: r.trip,
+              trip,
               going: goingNow({ stores, ...r, me, lane: 'group' }),
               now: r.now,
+              lane: r.lane,
+              // r2 #2: mirrors `webTurn` in modelTurn (switch, live, group lane,
+              // not the reply window, the T-238 gate, the day's cap)
+              searchOffered: () =>
+                web.enabled &&
+                model.mode === 'live' &&
+                r.lane === 'group' &&
+                mention.reason !== 'reply_window' &&
+                webSearchAskKind(
+                  text,
+                  r.members.map((m) => m.displayName),
+                ) !== undefined &&
+                suggestionModelOptions({
+                  config: web,
+                  modelMode: model.mode,
+                  stores,
+                  groupId: r.group.groupId,
+                  trip,
+                  now: r.now,
+                }) !== undefined,
             });
       if (ride !== undefined) return bookingsOffTurn(r, ride.text, ride.note);
     }
