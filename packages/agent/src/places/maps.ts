@@ -511,6 +511,26 @@ export const FAMILY_SAFE_KINDS: readonly string[] = [
   'dive',
   'water sports',
   'activity',
+  // T-292 (SAFETY §2.7.1 E): the essentials a family on a trip needs a link
+  // to (T-271's nearest-place words, a grocery run, the hotel, the airport)
+  'hospital',
+  'emergency room',
+  'clinic',
+  'medical clinic',
+  'medical centre',
+  'medical center',
+  'urgent care',
+  'doctor',
+  'pharmacy',
+  'chemist',
+  'drugstore',
+  'drug store',
+  'supermarket',
+  'grocery',
+  'grocery store',
+  'police station',
+  'hotel',
+  'airport',
 ];
 
 /** Kinds that drop the whole place block in an age-restricted group (§2.7.1 E). */
@@ -729,6 +749,15 @@ export interface PlaceMessageOptions {
   readonly buildLink?: (place: string, body: string) => string | undefined;
 }
 
+/**
+ * T-292 (SAFETY §2.7.1 E): shop words the keyword tagger may not read as
+ * alcohol or 18+ ("bottle shop", "smoke shop", "vape shop", "off-licence"),
+ * in a place's name or lines. In an age-restricted group such a place gets
+ * no link, even under a family-safe kind ("Bottle Shop, …, supermarket").
+ */
+const ADULT_SHOP =
+  /\b(?:bottle|smoke|vape|tobacco|cannabis|weed|head|liquor|package) (?:shops?|stores?)\b|\boff[- ]?licen[cs]es?\b|\btobacconists?\b/i;
+
 /** Why a place gets no link (tests and the runtime note). */
 export type NoLinkReason =
   'empty' | 'personal' | 'private' | 'age_restricted' | 'kind' | 'too_long';
@@ -749,6 +778,9 @@ export function placeLink(
   if (opts.privateLeak?.(place) === true) return { reason: 'private' };
   const safeKind = opts.linkable?.(place) === true;
   if (opts.ageRestricted && readsAsNightOut(`${place}\n${body}`, { bareLateHour: !safeKind }))
+    return { reason: 'age_restricted' };
+  // T-292: a shop that sells what a child can't buy, whatever kind it was given
+  if (opts.ageRestricted && ADULT_SHOP.test(`${place}\n${body}`))
     return { reason: 'age_restricted' };
   // T-240 (§2.7.1 E): only a family-safe kind is the positive condition for a link
   if (opts.linkable !== undefined && !opts.linkable(place)) return { reason: 'kind' };
