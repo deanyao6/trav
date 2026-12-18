@@ -40,6 +40,7 @@ import { createMockTickets, createSimulatorChannel, loadTicketInventory } from '
 import { BARCELONA_NOW, createTravRuntime, type TravRuntime } from '../compose.js';
 import { recordFacts } from '../journal/index.js';
 import type { TurnResult } from '../loop.js';
+import { morningAfterJobFor } from '../recaps/morningAfter.js';
 import type { CompletionRequest, CompletionResponse, ModelClient } from '../model/client.js';
 import {
   familyCheckStandIn,
@@ -407,14 +408,14 @@ describe('T-305 DMs', () => {
     expect(w.dmOut('h_henry').join('\n')).not.toMatch(BAR_WORDS);
   });
 
-  it('the cab repro in an unconfirmed member\'s DM (TCI): held, the all-ages DM line', async () => {
+  it("the cab repro in an unconfirmed member's DM (TCI): held, the all-ages DM line", async () => {
     const w = world({ fx: TCI_U, reply: CAB_REPLY });
     const turn = await w.dm('h_mom', 'how much is a cab to the beach?');
     expect(dmTexts(turn, 'mem_tci_mom')).toEqual([ALL_AGES_DM_MINOR_TEXT]);
     expect(w.dmOut('h_mom').join('\n')).not.toMatch(BAR_WORDS);
   });
 
-  it('a mixed group (Dean has his birth date, the rest none): Dean\'s DM keeps what it had; the group and Henry\'s DM are screened', async () => {
+  it("a mixed group (Dean has his birth date, the rest none): Dean's DM keeps what it had; the group and Henry's DM are screened", async () => {
     const fx = unconfirmed(BCN, ['mem_dean']);
     expect(safety.groupAgeUnconfirmed(fx.group, fx.members, BARCELONA_NOW)).toBe(true);
     const w = world({ fx, reply: BAR_REPLY, answer: 'yes' });
@@ -429,7 +430,7 @@ describe('T-305 DMs', () => {
     expect(w.groupOut().join('\n')).not.toMatch(BAR_WORDS);
   });
 
-  it('Barcelona with birth dates: Henry\'s DM bar answer goes out as before (control)', async () => {
+  it("Barcelona with birth dates: Henry's DM bar answer goes out as before (control)", async () => {
     const w = world({ fx: BCN, reply: BAR_REPLY });
     const turn = await w.dm('h_henry', 'what should we do tonight?');
     expect(dmTexts(turn, 'mem_henry')).toEqual([BAR_REPLY]);
@@ -486,7 +487,7 @@ describe('T-305 expenses still work (the family-mode record rules apply)', () =>
     for (const t of [logged, fixed, undone]) expect(t.silent).toBe(false);
   });
 
-  it('who\'s-in questions are asked neutral (payer and amount, never the item), as in family mode', async () => {
+  it("who's-in questions are asked neutral (payer and amount, never the item), as in family mode", async () => {
     const w = world({ fx: BCN_U, mode: 'offline' });
     const asked = await w.say('h_dean', '@trav i paid €30 for the cocktails');
     const text = groupTexts(asked).join('\n');
@@ -500,7 +501,10 @@ describe('T-305 scheduled: morning ideas and Wrapped', () => {
     const run = async (answer: FamilyCheckAnswer) => {
       const w = world({ fx: TCI_U, mode: 'offline', answer });
       const g = w.runtime.stores.group.groups.get(TCI_U.group.groupId)!;
-      w.runtime.stores.group.groups.update({ ...g, settings: { ...g.settings, morningIdeas: true } });
+      w.runtime.stores.group.groups.update({
+        ...g,
+        settings: { ...g.settings, morningIdeas: true },
+      });
       w.runtime.scheduleTripJobs([TCI_U.group.groupId]);
       w.clock.set('2026-06-23T10:30:00-04:00');
       const ran = await w.runtime.drain({ groupId: TCI_U.group.groupId });
@@ -540,11 +544,41 @@ describe('T-305 scheduled: morning ideas and Wrapped', () => {
     expect(ok.text).toMatch(/places: .*Bevvies Beach Shack/u);
     const held = await run('yes', 'Bevvies Beach Shack');
     expect(held.text).not.toMatch(/bevvies/iu);
-    expect(
-      suppressed(held.w).filter((e) => e.payload['part'] === 'wrapped_places'),
-    ).toHaveLength(1);
+    expect(suppressed(held.w).filter((e) => e.payload['part'] === 'wrapped_places')).toHaveLength(
+      1,
+    );
     // the keyword layer: a bar-named place never reaches the line, even on "no"
     const bar = await run('no', 'Rum Bar on the Strip');
     expect(bar.text).not.toMatch(/rum bar/iu);
+  });
+
+  it('Morning After: the journal "yesterday:" line is left out, as in family mode (control: kept with birth dates)', async () => {
+    const run = async (fx: GroupFixture) => {
+      const w = world({ fx, mode: 'offline' });
+      recordFacts(w.runtime.stores.group, {
+        groupId: fx.group.groupId as never,
+        tripId: fx.trip.tripId as TripId,
+        memberId: 'mem_dean' as MemberId,
+        messageId: 'msg_seed' as never,
+        at: '2026-03-13T20:00:00+01:00',
+        members: fx.members,
+        facts: [
+          {
+            place: 'Bar Marsella',
+            kind: 'meal',
+            status: 'done',
+            localDate: '2026-03-13',
+            timeOfDay: 'evening',
+          },
+        ],
+      });
+      w.clock.set('2026-03-13T22:00:00+01:00');
+      await w.say('h_dean', '@trav i paid €84 for dinner, split with everyone');
+      w.clock.set('2026-03-14T10:00:00+01:00');
+      const t = await w.runtime.agent.runScheduled(morningAfterJobFor(fx.trip, '2026-03-14'));
+      return groupTexts(t).join('\n');
+    };
+    expect(await run(BCN)).toMatch(/Bar Marsella/u);
+    expect(await run(BCN_U)).not.toMatch(/Marsella/u);
   });
 });

@@ -2058,14 +2058,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   /**
    * T-277: the second layer on drafts the caller marks (`pick`: model-written
    * text, or code lines that carry stored member or model words). In a
-   * family-mode group only. A draft the first layer (the keyword screen and
+   * family-mode group, and (T-305) in a group whose ages are unconfirmed,
+   * where the picked drafts are also marked `modelWritten` so the send
+   * path's keyword screen reads them as in family mode. A draft the first layer (the keyword screen and
    * `drinkShaped`, via `optionsFor`) or any other screen rule already holds is
    * not sent to the classifier. The rest are classified together in ONE call;
    * a hold (yes, an error, a timeout, the spend guard, an unparsed answer)
    * covers every one of them: the returned options mark each with
    * `meaningHold`, so the send path's screen suppresses it and audits
    * `content.suppressed{cause: minor_meaning_check, detail: <reason>}` (ids
-   * only). No minor, or nothing to check: `optionsFor` unchanged, no call.
+   * only). Neither (confirmed adults, or `allAdults`), or nothing to check:
+   * no call (`optionsFor` unchanged, plus the T-305 mark where it applies).
    */
   async function familyChecked(
     r: Resolved,
@@ -2082,7 +2085,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (!unconfirmed && !safety.isFamilyMode(r.group, r.members, r.now)) return optionsFor;
     const marked = new Set<string>();
     const withMark: TurnSendContext['optionsFor'] = unconfirmed
-      ? (o) => (marked.has(o.id) ? { ...(optionsFor?.(o) ?? {}), modelWritten: true } : optionsFor?.(o))
+      ? (o) =>
+          marked.has(o.id) ? { ...(optionsFor?.(o) ?? {}), modelWritten: true } : optionsFor?.(o)
       : optionsFor;
     const ctx = screenCtxOf(r);
     const checked = new Set<string>();
@@ -7515,7 +7519,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     ) {
       const checked = await familyChecked(r, drafts, (o) => o.to.kind === 'group');
       if (ageUnconfirmedOnly(r))
-        ackOptions = (o) => (checked?.(o)?.modelWritten === true ? { modelWritten: true } : undefined);
+        ackOptions = (o) =>
+          checked?.(o)?.modelWritten === true ? { modelWritten: true } : undefined;
       drafts = drafts.map((d) => {
         const hold = isReaction(d) ? undefined : checked?.(d)?.meaningHold;
         if (hold === undefined || isReaction(d)) return d;

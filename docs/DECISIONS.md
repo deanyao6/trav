@@ -1261,3 +1261,19 @@ One entry per significant decision. Format: context, decision, alternatives, con
 **Consequences.** Byte-identical requests and outbound for an adults-only group (checked on Lisbon, 15 chat requests). Tests: `personality/adultsOnly.loop.test.ts` (T-294 blocks), `personality/personality.test.ts` (the B6 table).
 
 **Number.** D-087, assigned at merge.
+
+## D-0xx (T-305): A group whose ages are unconfirmed is screened like family mode for everything the model wrote (2026-12-18, builder T-305)
+
+**Context.** An integration review found that in a group with no birth dates (`groupAgeUnconfirmed`, not family mode, no `allAdults`), a live model's "grab an uber, about 15, then shots at razzmatazz … or the sunset bar" reached the group with only its link cut, and "any good bars tonight?" got a bar answer. Only the link screens treated an unconfirmed group as restricted; the keyword screen, `drinkShaped`, the T-277 meaning check and the held-reply fallback ran in family mode only. Unknown age counts as adult only after an attestation (§2.7), so this was a gap, not a choice.
+
+**Decision.**
+1. The condition, not the screens, changes. The core screen's restricted-content step (`contentScreened` in `safety/screen.ts`) runs in a group whose ages are unconfirmed on a draft that carries model-written words (`ScreenContext.modelWritten`, or a `meaningHold`) or a `ledgerRecord`, bound for the group lane or a DM to anyone who is not a confirmed adult. The agent marks `modelWritten` in `familyChecked` (the same `pick` that chooses drafts for the meaning check), so the keyword layer and the meaning check always read the same drafts. Family mode is unchanged (it screens every draft).
+2. The meaning check, the `drinkShaped`/nightlife-venue tags, `heldFallback`, the preferences ack, sendStoredWords (journal answers, the blend), morning ideas and Wrapped's places line use `isFamilyMode || groupAgeUnconfirmed`. The Morning After journal line is left out there, as in family mode. Who's-in questions ask neutral (`neutralItems`), as in family mode (the T-290 default).
+3. No new line. A nightlife or drink suggestion ask is refused before the model with `ALL_AGES_DM_MINOR_TEXT` ("i stick to all-ages ideas on this trip, happy to throw out a few"), which claims no minor; a held reply to such an ask gets the same line; any other held reply gets the options line alone. A booking or ledger ask is never refused by this path (`deniedForSearch`), so "get the 5 of us razzmatazz tickets" still reaches the booking flow (D9 decides).
+4. Not widened: a confirmed adult's own DM in a mixed group, the adults-only DM routing (family mode only), code-written lines with no model words (booking cards, catalog lists, recap records).
+
+**Rejected.** Screening every draft in an unconfirmed group (would silently hold code-written booking cards and recap records, and would change the Razzmatazz flow for a group whose lead never said "everyone's 18+"). A new "ages unconfirmed" line (an existing all-ages line fits).
+
+**Consequences.** A live unconfirmed group now makes one fast-model call per model-written draft set (about $0.0006, D-074). Confirmed-adult and family-mode groups are byte-identical (demo 58/58 with the transcript unchanged; a 450-case sweep across Barcelona, Lisbon and TCI with neutral and bar replies, group and DM, identical to the base). Tests: `personality/ageUnconfirmed.loop.test.ts`, `safety/screen.ageUnconfirmed.test.ts`, two rows in `fixtures/evals/regression-live.json` (setup `agesUnconfirmed`).
+
+**Number.** D-0xx, assigned at merge.

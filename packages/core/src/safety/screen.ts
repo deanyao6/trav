@@ -19,7 +19,10 @@
  *     card fields of suggestion-type messages, and from every field of anything
  *     addressed to a minor) in a family-mode group → whole message suppressed
  *     unless an adult explicitly asked for a named adult-only audience, the reply
- *     names it, and no minor is named as part of the plan. A code-written
+ *     names it, and no minor is named as part of the plan. T-305: in a group
+ *     whose ages are unconfirmed the same check runs on model-written drafts
+ *     (`modelWritten`) and ledger records, except a DM to a confirmed adult
+ *     (`contentScreened`). A code-written
  *     ledger line (`OutboundMessage.ledgerRecord`, T-290) is scanned with the
  *     expense words it echoes masked out, like the "logged:" card (never in a
  *     minor's DM).
@@ -1021,7 +1024,11 @@ export function ledgerRecordNeutralText(text: string, echoes: readonly string[])
 function contentScreened(draft: OutboundMessage, ctx: ScreenContext): boolean {
   if (isFamilyMode(ctx.group, ctx.members, ctx.now)) return true;
   if (!groupAgeUnconfirmed(ctx.group, ctx.members, ctx.now)) return false;
-  if (ctx.modelWritten !== true && ctx.meaningHold === undefined && draft.ledgerRecord === undefined)
+  if (
+    ctx.modelWritten !== true &&
+    ctx.meaningHold === undefined &&
+    draft.ledgerRecord === undefined
+  )
     return false;
   if (draft.to.kind === 'group') return true;
   const id = draft.to.memberId;

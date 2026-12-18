@@ -684,7 +684,7 @@ Card: none. Notes: the question is the last line or the only line. Money facts (
 
 The group line names the asker and nothing else: no venue, no link, no count, no audience, no drink or bar word. The answer itself follows the normal voice for place answers.
 
-**Example G (an adult's DM reply the all-ages screen held back, T-240):** never silence. To an adult: "that one stays all-ages on this trip. for something just for the adults, name only who's going and i'll answer here" (`ALL_AGES_DM_ADULT_TEXT`). To a minor: "i stick to all-ages ideas on this trip, happy to throw out a few" (`ALL_AGES_DM_MINOR_TEXT`), nothing about why.
+**Example G (an adult's DM reply the all-ages screen held back, T-240):** never silence. To an adult: "that one stays all-ages on this trip. for something just for the adults, name only who's going and i'll answer here" (`ALL_AGES_DM_ADULT_TEXT`). To a minor: "i stick to all-ages ideas on this trip, happy to throw out a few" (`ALL_AGES_DM_MINOR_TEXT`), nothing about why. T-305: the same line is the group's answer to a nightlife or drink ask in a chat where someone's age is unknown (no minor is known there, so nothing may say there is one; never "the kids" or a name).
 
 **Example H (a group reply the all-ages screen held back, after an ask that was not for nightlife, T-278):** the options line fits the ask, the adults line would not.
 
