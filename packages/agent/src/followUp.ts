@@ -27,7 +27,7 @@
  */
 import type { IsoDateTime, MemberId } from '@trav/core';
 import { stripInvisible } from './untrusted.js';
-import { askEvidence, deniedForSearch, namesPlace } from './websearch/index.js';
+import { askEvidence, deniedForSearch, namesPlace, webSearchAskKind } from './websearch/index.js';
 
 /** The loop's per-group record of who Trav's latest group reply was answering. */
 export interface FollowUpAnchor {
@@ -494,4 +494,72 @@ export function retargetGateText(
   const prev = withoutAddress(previousAsk);
   if (prev.length === 0) return undefined;
   return `${prev}\n${withoutAddress(text)}`;
+}
+
+// ---------- T-276: the answer to Trav's own question about a place ask ----------
+
+/**
+ * T-276: words that say where, on their own ("north", "towards the coast",
+ * "praia das maçãs", "the old town side"): the shape of an answer to "which
+ * sunset spot?" that names no place the gate's own words know.
+ */
+const AREA_WORD =
+  /\b(?:north|south|east|west|northern|southern|eastern|western|north-?east|north-?west|south-?east|south-?west|up north|down south|towards?|coast|coastal|seaside|beachside|beach|praia|playa|plage|town|centre|center|downtown|uptown|old town|side|hills?|river|riverside|waterfront|seafront|harbou?r|cliffs?|bay|village|outskirts|city|island|mountains?)\b/iu;
+
+/**
+ * T-276: true when `answer` reads as the asker's answer to Trav's own
+ * clarifying question about a place: a short line that says where (a place
+ * after a place preposition, a place by the gate's words, an area or
+ * direction word, or a word of the ask or of Trav's question), and nothing
+ * else: no reaction, no new question, no person, belonging or possessed
+ * thing, no plan for the people in the chat. Positive evidence only; when in
+ * doubt the turn stays the reply-window turn it always was.
+ * `thread`: the member's ask and Trav's question, used only to see whether
+ * the answer picks up one of their words.
+ */
+export function answersPlaceQuestion(
+  answer: string,
+  thread: string,
+  otherNames: readonly string[] = [],
+): boolean {
+  const t = clean(answer);
+  if (t.length === 0 || t.length > FOLLOW_UP_MAX_CHARS) return false;
+  const core = t
+    .replace(TRAILING_NOISE, '')
+    .replace(/[?!.,\s]+$/, '')
+    .replace(LEAD, '')
+    .trim();
+  if (core.length === 0) return false;
+  if (INTERJECTION.test(core) || EXCLAMATION.test(core) || statusOnly(core, t)) return false;
+  // a new question or request, or a line about people or their own news
+  if (FRAGMENT_OPENER.test(core) || LOOKUP_REQUEST.test(core)) return false;
+  if (TO_PEOPLE.test(core) || PEOPLE_SHAPES.test(core) || PERSON_PRONOUN.test(core)) return false;
+  if (OWN_NEWS.test(core)) return false;
+  if (isAnchored(core, thread, otherNames)) return true;
+  return AREA_WORD.test(core) && !blocked(core, otherNames) && !NOT_A_THING.test(core);
+}
+
+/**
+ * T-276 (QA F8): the text the search gate reads for the asker's answer to
+ * Trav's own clarifying question about their place or current-info ask
+ * ("where can we go for pastel de nata near the sunset place?" → "which
+ * sunset spot?" → "north - towards praia das macas."). Like a retarget
+ * (`retargetGateText`), the gate reads the ask and the answer together, so
+ * every deny rule sees both member lines; Trav's question is never part of
+ * it (it only shows whether the answer picks up one of its words). Undefined
+ * when there is no such ask, the ask was no search or place ask on its own,
+ * or the line does not read as an answer (`answersPlaceQuestion`).
+ */
+export function placeAnswerGateText(
+  answer: string,
+  originalAsk: string | undefined,
+  travQuestion: string,
+  memberNames: readonly string[] = [],
+): string | undefined {
+  if (originalAsk === undefined) return undefined;
+  const prev = withoutAddress(originalAsk);
+  if (prev.length === 0 || webSearchAskKind(prev, memberNames) === undefined) return undefined;
+  const said = withoutAddress(answer);
+  if (!answersPlaceQuestion(said, `${prev}\n${travQuestion}`, memberNames)) return undefined;
+  return `${prev}\n${said}`;
 }
