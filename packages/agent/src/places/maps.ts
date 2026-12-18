@@ -44,6 +44,8 @@ export const PLACE_TEXT_MAX = 80;
 /** A built link longer than this is not sent (it would crowd out the place's own lines). */
 export const MAPS_LINK_MAX = 160;
 export const MAPS_SEARCH_BASE = 'https://www.google.com/maps/search/';
+/** T-254: the directions link's base (`places/directions.ts` builds it). */
+export const MAPS_DIRECTIONS_BASE = 'https://www.google.com/maps/dir/';
 
 /**
  * `[map: Manteigaria, Rua do Loreto]` (or `[[map: …]]`) anywhere in a line.
@@ -675,6 +677,12 @@ export interface PlaceMessageOptions {
    * False: no link.
    */
   readonly linkable?: (place: string) => boolean;
+  /**
+   * T-254: builds the place's link in place of the search link (a directions
+   * turn, `places/directions.ts`). Called only after every check in
+   * `placeLink` passed; undefined: no link. Absent: `mapsLink`.
+   */
+  readonly buildLink?: (place: string, body: string) => string | undefined;
 }
 
 /** Why a place gets no link (tests and the runtime note). */
@@ -687,7 +695,7 @@ export function placeLink(
   body: string,
   opts: Pick<
     PlaceMessageOptions,
-    'city' | 'members' | 'ageRestricted' | 'privateLeak' | 'linkable'
+    'city' | 'members' | 'ageRestricted' | 'privateLeak' | 'linkable' | 'buildLink'
   >,
 ): { readonly link: string } | { readonly reason: NoLinkReason } {
   if (sanitizePlaceText(place).length === 0) return { reason: 'empty' };
@@ -700,7 +708,9 @@ export function placeLink(
     return { reason: 'age_restricted' };
   // T-240 (§2.7.1 E): only a family-safe kind is the positive condition for a link
   if (opts.linkable !== undefined && !opts.linkable(place)) return { reason: 'kind' };
-  const link = mapsLink(place, opts.city);
+  // T-254: a directions turn builds its own link, after every check above
+  const link =
+    opts.buildLink !== undefined ? opts.buildLink(place, body) : mapsLink(place, opts.city);
   return link === undefined ? { reason: 'too_long' } : { link };
 }
 
@@ -831,7 +841,12 @@ function wordsOf(s: string): string {
 /** `note` as the last line of an earlier place message, before its link, if it fits. */
 function appendNote(msg: string, note: string, opts: PlaceMessageOptions): string {
   const lines = msg.split('\n');
-  const link = lines.at(-1)?.startsWith(MAPS_SEARCH_BASE) === true ? lines.pop()! : undefined;
+  const tail = lines.at(-1) ?? '';
+  // T-254: a directions link is a link line too
+  const link =
+    tail.startsWith(MAPS_SEARCH_BASE) || tail.startsWith(MAPS_DIRECTIONS_BASE)
+      ? lines.pop()!
+      : undefined;
   const room = opts.maxChars - note.length - 1 - (link === undefined ? 0 : link.length + 1);
   const body = clampLines(lines.join('\n'), opts.maxLines - 1 - (link === undefined ? 0 : 1), room);
   return [body, note, link ?? ''].filter((p) => p.length > 0).join('\n');

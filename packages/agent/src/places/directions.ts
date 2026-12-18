@@ -1,2 +1,209 @@
-/** T-254: directions links (work in progress). */
-export {};
+/**
+ * T-254: directions links. A "how do we get there / how far / how long"
+ * answer ends with a Google Maps directions link to the destination, bare on
+ * its own last line, one per message (VOICE §3.8, §4.15). Pure.
+ *
+ * - The ask is read by code (`isDirectionsAsk`) on a turn that is already a
+ *   place turn (the loop's `placeTurn`: the search gate's deny rules passed,
+ *   group lane, no reply window, no booking ask). Nothing else changes.
+ * - The model marks the destination exactly as a place (T-237's
+ *   `[map: name, area]`, with a kind in an age-restricted group). It never
+ *   writes the URL, the origin or the mode.
+ * - The link goes through the place path unchanged (`placeMessages` and
+ *   `placeLink` in `maps.ts`): the member, handle, phone, email and
+ *   private-wording checks, the age-restricted night-out screen, the
+ *   family-safe kind allowlist (T-240, SAFETY §2.7.1 E) and the no-split rule
+ *   for a night-out ask or reply all run first. Only the last step differs:
+ *   `directionsLink` builds the link instead of `mapsLink`.
+ * - Destination text is sanitised by `sanitizePlaceText` (the same cut as
+ *   T-237), with the trip's city added unless it is already named.
+ * - No origin: Maps starts from the phone's current location. Nothing about
+ *   where the group is staying, or anyone's home, ever goes in the URL: a
+ *   destination that is the group's lodging (`stays`) or a stay word ("the
+ *   villa", "our hotel", "home") gets no link.
+ * - Travel mode is read from the answer's own words (`travelModeOf`): walk,
+ *   drive or taxi, bus or metro, bike. None said: no `travelmode`, and Maps
+ *   picks.
+ */
+import { MAPS_DIRECTIONS_BASE, sanitizePlaceText } from './maps.js';
+
+/** The travel modes Trav sets (Google Maps URLs: `travelmode`). */
+export type TravelMode = 'walking' | 'driving' | 'transit' | 'bicycling';
+
+/** A built directions link longer than this is not sent. */
+export const DIRECTIONS_LINK_MAX = 200;
+
+function fold(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/** "how far over budget are we", "how far along", "how long are we staying": not a trip to somewhere. */
+const NOT_A_ROUTE =
+  /\bhow far (?:over|under|behind|ahead|along|off|in|into|back|up|down|apart)\b|\bhow long (?:are|were|have|has|had|until|till|til|before|ago|since|do we have|do i have|left)\b|\bhow long (?:is|was) (?:the |our |my |your )?(?:flight|trip|stay|wait|queue|line|show|tour|movie|film|game|match|break)\b/;
+
+/**
+ * Asks for a way to get somewhere, a distance or a travel time:
+ * "how do we get to grace bay?", "how do we get there", "how far is da conch
+ * shack", "how long does it take to get to chalk sound", "how long to walk to
+ * the sagrada familia", "best way to get to the airport", "directions to
+ * the market", "can we walk to the beach from here?".
+ */
+const ROUTE_ASK = [
+  /\bhow (?:do|can|could|would|should|will|shall|to|does) (?:we|i|you|u|they|one|he|she|the kids|everyone|people)? ?(?:get|go|reach|make it|head) (?:to|there|over|back|down|up|out)\b/,
+  /\bhow far\b/,
+  /\bhow long (?:does it|will it|would it|did it|is it|it'?ll|it'?d)? ?(?:take|takes|taking)?\b.*\b(?:to (?:get|walk|drive|cycle|bike|ride|reach|go)|by (?:car|taxi|cab|bus|foot|bike|ferry|train|metro|boat)|walk|drive|cab|taxi|ride)\b/,
+  /\bhow long (?:a|of a) (?:walk|drive|ride|cab|taxi|trip)\b/,
+  /\bhow (?:many|much) (?:minutes|mins|hours|miles|km|kilometres|kilometers) (?:to|from|away)\b/,
+  /\bdirections\b/,
+  /\b(?:best|quickest|fastest|easiest|cheapest) way (?:to get |to go |of getting )?(?:to|there)\b/,
+  /\bway to get (?:to|there)\b/,
+  /\bcan (?:we|i|you|they|the kids) (?:walk|drive|cycle|bike|get) (?:to|there)\b/,
+  /\bwalking distance\b/,
+  /\bis it (?:walkable|far)\b/,
+];
+
+/** True when the message asks how to get somewhere, how far or how long the trip there is. */
+export function isDirectionsAsk(text: string): boolean {
+  const t = text
+    .normalize('NFKC')
+    .replace(/[‘’ʼ]/g, "'")
+    .toLowerCase()
+    .replace(/@trav\b/g, ' ')
+    .replace(/\s+/g, ' ');
+  if (t.length > 300) return false;
+  const kept = t.replace(NOT_A_ROUTE, ' ');
+  return ROUTE_ASK.some((re) => re.test(kept));
+}
+
+/** Words for each mode, as an answer says them. */
+const MODE_WORDS: readonly (readonly [TravelMode, RegExp])[] = [
+  [
+    'walking',
+    /\b(?:walk|walks|walking|walkable|stroll|on foot)\b|\b\d+[- ]?(?:min|mins|minute|minutes)[- ]walk\b/g,
+  ],
+  [
+    'driving',
+    /\b(?:drive|drives|driving|car|cars|taxi|taxis|cab|cabs|uber|lyft|rental|rideshare|by road)\b/g,
+  ],
+  [
+    'transit',
+    /\b(?:bus|buses|metro|subway|tube|train|trains|tram|trams|transit|ferry|ferries|light rail|underground)\b/g,
+  ],
+  ['bicycling', /\b(?:bike|bikes|biking|bicycle|bicycles|cycle|cycling|by bicycle)\b/g],
+];
+
+/** A mode word said in the negative ("too far to walk", "don't drive", "no bus"): not the way to go. */
+const NEGATED =
+  /\b(?:too (?:far|hot|long|steep) (?:to |for (?:a |an )?)?|not (?:a |really )?|no |don'?t |do not |won'?t |wouldn'?t |can'?t |cannot |never |skip the |avoid (?:the )?|instead of (?:a |the )?|rather than (?:a |the )?)(?:\w+ ){0,1}(?=(?:walk|walking|walkable|drive|driving|car|taxi|cab|uber|lyft|bus|metro|subway|train|tram|ferry|bike|biking|cycle|cycling)\b)\w+/g;
+
+/**
+ * The travel mode an answer gives, from its own words: the first mode it
+ * names, after negated mentions ("too far to walk") are set aside. Undefined
+ * when it names none.
+ */
+export function travelModeOf(answer: string): TravelMode | undefined {
+  const t = answer.normalize('NFKC').replace(/[‘’ʼ]/g, "'").toLowerCase().replace(NEGATED, ' ');
+  let best: { mode: TravelMode; at: number } | undefined;
+  for (const [mode, re] of MODE_WORDS) {
+    re.lastIndex = 0;
+    const m = re.exec(t);
+    re.lastIndex = 0;
+    if (m !== null && (best === undefined || m.index < best.at)) best = { mode, at: m.index };
+  }
+  return best?.mode;
+}
+
+/** Where someone is staying or lives, by word: never a directions destination. */
+const STAY_WORDS =
+  /\b(?:the|our|my|your|his|her|their|ur|us) (?:hotel|villa|airbnb|air bnb|house|home|flat|apartment|apt|condo|rental|resort|place|room|hostel|cabin|cottage|lodge|digs|accommodation|accomodation|stay|bnb|b&b|vrbo)\b|\bhome\b|\b(?:mum|mom|dad|grandma|grandpa|nan|gran)'?s\b/i;
+
+/**
+ * The destination is where the group is staying (one of `stays`: the trip's
+ * lodging names, venues and addresses) or reads as anyone's stay or home.
+ */
+export function isStayDestination(place: string, stays: readonly string[]): boolean {
+  if (STAY_WORDS.test(place.normalize('NFKC').replace(/[‘’ʼ]/g, "'"))) return true;
+  const p = ` ${fold(place)} `;
+  if (p.trim().length === 0) return false;
+  return stays.some((s) => {
+    const f = fold(s);
+    if (f.length < 4) return false;
+    return p.includes(` ${f} `) || ` ${f} `.includes(p);
+  });
+}
+
+/**
+ * The Google Maps directions link to a place, built by code only:
+ * `https://www.google.com/maps/dir/?api=1&destination=<place, city>` plus
+ * `&travelmode=<mode>` when a mode is given. Never an origin. Undefined when
+ * the place sanitises to nothing or the link would be too long.
+ */
+export function directionsLink(
+  place: string,
+  city?: string,
+  mode?: TravelMode,
+): string | undefined {
+  const p = sanitizePlaceText(place);
+  if (p.length === 0) return undefined;
+  const c = city === undefined ? '' : sanitizePlaceText(city);
+  const dest = c.length > 0 && !` ${fold(p)} `.includes(` ${fold(c)} `) ? `${p}, ${c}` : p;
+  const enc = encodeURIComponent(dest)
+    .replace(/%20/g, '+')
+    .replace(/%2C/gi, ',')
+    .replace(/'/g, '%27');
+  const url = `${MAPS_DIRECTIONS_BASE}?api=1&destination=${enc}${mode === undefined ? '' : `&travelmode=${mode}`}`;
+  if (url.length > DIRECTIONS_LINK_MAX) return undefined;
+  // Belt and braces: the only shape that ever goes out.
+  try {
+    const u = new URL(url);
+    const keys = [...u.searchParams.keys()];
+    const want = mode === undefined ? ['api', 'destination'] : ['api', 'destination', 'travelmode'];
+    if (
+      u.protocol !== 'https:' ||
+      u.hostname !== 'www.google.com' ||
+      u.pathname !== '/maps/dir/' ||
+      u.hash !== '' ||
+      u.username !== '' ||
+      u.password !== '' ||
+      u.port !== '' ||
+      keys.length !== want.length ||
+      keys.some((k, i) => k !== want[i]) ||
+      u.searchParams.get('api') !== '1' ||
+      (u.searchParams.get('destination') ?? '').trim().length === 0 ||
+      (mode !== undefined && u.searchParams.get('travelmode') !== mode)
+    )
+      return undefined;
+  } catch {
+    return undefined;
+  }
+  return url;
+}
+
+export interface DirectionsLinkOptions {
+  /** The trip's city, added to the destination unless it names it. */
+  readonly city?: string;
+  /** The group's lodging (names, venues, addresses): never a destination. */
+  readonly stays: readonly string[];
+  /** The whole answer: its mode is used when a place's own lines name none. */
+  readonly reply: string;
+}
+
+/**
+ * The link builder a directions turn hands to `placeMessages` (`buildLink`):
+ * the place's own lines give the mode, else the whole answer. A stay gets no
+ * link. Every other check (members, private wording, minors, kinds) has
+ * already run in `placeLink` before this is called.
+ */
+export function directionsLinkFor(
+  opts: DirectionsLinkOptions,
+): (place: string, body: string) => string | undefined {
+  return (place, body) => {
+    if (isStayDestination(place, opts.stays)) return undefined;
+    return directionsLink(place, opts.city, travelModeOf(body) ?? travelModeOf(opts.reply));
+  };
+}
