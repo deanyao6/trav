@@ -1,5 +1,5 @@
 /**
- * T-304 (D-xxx): the profile's chat lines (VOICE §4.19). The only fixed lines
+ * T-304 (D-xxx): the profile's chat lines (VOICE §4.20). The only fixed lines
  * this feature adds: the "what do you know about us?" answer and the acks to
  * a correction. Built from the view only (closed enums and roster names), so
  * no member-written text is ever repeated.
@@ -68,7 +68,9 @@ export function profileSummaryText(v: ProfileView): string {
         ? [`into ${andList(v.interests.slice(0, interests).map((i) => INTEREST_LABEL[i]))}`]
         : []),
       ...v.pace.slice(0, pace).map((p) => PACE_LABEL[p]),
-      ...(v.budget !== undefined ? [`${BUDGET_LABEL[v.budget]} budget`] : []),
+      ...(v.budget !== undefined
+        ? [v.budget === 'splurge' ? BUDGET_LABEL.splurge : `${BUDGET_LABEL[v.budget]} budget`]
+        : []),
     ];
     if (shape.length > 0) lines.push(shape.join(' · '));
     lines.push(PROFILE_FIX_HINT_TEXT);

@@ -158,6 +158,7 @@ export function groupProfileIdeasNote(v: ProfileView): string | undefined {
   if (v.interests.length > 0)
     parts.push(`into ${v.interests.map((i) => INTEREST_LABEL[i]).join(', ')}`);
   if (v.pace.length > 0) parts.push(v.pace.map((p) => PACE_LABEL[p]).join(', '));
-  if (v.budget !== undefined) parts.push(`${BUDGET_LABEL[v.budget]} budget`);
+  if (v.budget !== undefined)
+    parts.push(v.budget === 'splurge' ? BUDGET_LABEL.splurge : `${BUDGET_LABEL[v.budget]} budget`);
   return parts.length === 0 ? undefined : parts.join(' · ');
 }
