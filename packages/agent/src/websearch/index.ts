@@ -513,6 +513,15 @@ function gateFold(text: string, t: string): string {
   return ticketsInfoAsk(text) ? ticketsGateText(t) : t;
 }
 
+/**
+ * T-243 (last pass): whether the deny rules hold on a tickets ask as the gate
+ * reads it. `ticketsInfoAsk` is vetoed when they do, so "where can i confirm
+ * tickets prices for benfica?" keeps main's turn exactly.
+ */
+export function ticketsAskChangesState(text: string): boolean {
+  return changesState(text, ticketsGateText(foldAsk(text)));
+}
+
 // ---------- T-238: the length rule ----------
 
 /** A message up to this long (folded) may search on any ask. */

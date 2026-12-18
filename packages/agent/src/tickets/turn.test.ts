@@ -28,13 +28,19 @@ import { repoRoot } from '../model/paths.js';
 import { harness } from '../runtime.testkit.js';
 import { BOOKINGS_OFF_TEXT } from '../approval/text.js';
 import type { WebSearchConfig, WebSearchEvent } from '../websearch/index.js';
-import { WEB_SEARCH_OFF, WEB_SEARCH_WITHHELD_TEXT } from '../websearch/index.js';
+import {
+  WEB_SEARCH_OFF,
+  WEB_SEARCH_WITHHELD_TEXT,
+  webSearchAskKind,
+  webSearchHeldBack,
+} from '../websearch/index.js';
 import { FAMILY_CHECK_SYSTEM } from '../outbound/familyCheck.js';
 import {
   TICKETS_CANT_CHECK_TEXT,
   TICKETS_NO_LINKS_TEXT,
   TICKETS_RESALE_ONLY_TEXT,
   TICKETS_SECTION,
+  ticketsInfoAsk,
 } from './index.js';
 
 const G = BARCELONA.groupId;
@@ -883,6 +889,101 @@ describe('tickets and prices through the agent loop (T-243)', () => {
       const h = setup(l.model, config(l.dir));
       const turn = await h.say('h_dean', '@trav where can we buy tickets for the benfica game?');
       expect(groupTexts(turn), cited).toEqual([TICKETS_RESALE_ONLY_TEXT]);
+    }
+  });
+
+  it('last pass (4, 5): a gate state change or a go-ahead answers exactly as on main (recorded from main be61a7e)', async () => {
+    const MAIN: readonly (readonly [
+      string,
+      'on' | 'off',
+      string[],
+      string[],
+      string | null,
+      boolean,
+    ])[] = [
+      [
+        'where can i confirm tickets prices for benfica?',
+        'on',
+        ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+        [],
+        null,
+        false,
+      ],
+      [
+        'where can i confirm tickets prices for benfica?',
+        'off',
+        [
+          "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+        ],
+        [],
+        null,
+        false,
+      ],
+      [
+        'how much are benfica tickets? confirm pls',
+        'on',
+        ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+        [],
+        null,
+        true,
+      ],
+      [
+        'how much are benfica tickets? confirm pls',
+        'off',
+        [
+          "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+        ],
+        [],
+        null,
+        true,
+      ],
+      [
+        'how much are benfica tickets? ok then',
+        'on',
+        ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+        [],
+        'current_info',
+        false,
+      ],
+      [
+        'how much are benfica tickets? ok then',
+        'off',
+        [
+          "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+        ],
+        [],
+        'current_info',
+        false,
+      ],
+      [
+        'who sells tickets for the derby? proceed',
+        'on',
+        ["i'm not sure what you mean, say it again with the thing you want booked or logged"],
+        [],
+        'question',
+        false,
+      ],
+      [
+        'who sells tickets for the derby? proceed',
+        'off',
+        [
+          "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+        ],
+        [],
+        'question',
+        false,
+      ],
+    ];
+    for (const [ask, bookings, texts, tools, kind, heldBack] of MAIN) {
+      expect(ticketsInfoAsk(ask), ask).toBe(false);
+      expect(webSearchAskKind(ask) ?? null, ask).toBe(kind);
+      expect(webSearchHeldBack(ask), ask).toBe(heldBack);
+      const h = harness({ runtime: { bookings } });
+      const turn = await h.say('h_dean', `@trav ${ask}`);
+      expect({ texts: groupTexts(turn), tools: turn.toolCalls }, `${bookings}: ${ask}`).toEqual({
+        texts,
+        tools,
+      });
     }
   });
 

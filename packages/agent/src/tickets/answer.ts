@@ -132,12 +132,18 @@ const RESTRICTED_EVENT_CUE: readonly RegExp[] = [
 
 /** A wine or alcohol word: the context some words below need before they count (merge pass). */
 const DRINK_CONTEXT =
-  /\b(?:wines?|vinhos?|vinos?|port|beers?|cervejas?|cervezas?|ales?|lagers?|alcohol(?:ic)?|drinks?|drinking|booze|tastings?|degustacao|degustacion|sherry|whisk(?:e)?y|rum|gin|vodka|liqueurs?|licor|brew(?:ery|eries)?|cellar door|adegas?|bodegas?|ginja|ginjinha|cocktails?|spirits? tasting)\b/;
+  /\b(?:wines?|vinhos?|vinos?|port|beers?|cervejas?|cervezas?|ales?|lagers?|alcohol(?:ic)?|drinks?|drinking|booze|tastings?|degustacao|degustacion|ports|maridajes?|harmonizacao|sherry|whisk(?:e)?y|rum|gin|vodka|liqueurs?|licor|brew(?:ery|eries)?|cellar door|adegas?|bodegas?|ginja|ginjinha|cocktails?|spirits? tasting)\b/;
 /** Words that are only drink words next to a drink word ("prova de vinhos", not "provas de natação"). */
 const NEEDS_DRINK =
   /\b(?:provas?|catas?|cellars?|spirits|glasses of|taylor'?s|graham'?s|guinness|damm|sagres|moritz|presidente)\b/;
 /** Brands that are also names: they count next to a drink word or a factory, storehouse or distillery. */
-const BRAND_CONTEXT = /\b(?:factory|fabrica|storehouse|distiller(?:y|ies)|bottling|pints?)\b/;
+const BRAND_CONTEXT =
+  /\b(?:factory|fabrica|storehouse|distiller(?:y|ies)|bottling|pints?|on tap|free[- ]flowing|unlimited|glasses)\b/;
+/** A port house's lodge ("Graham's lodge tour", "Taylor's 1692 lodge"): last pass. */
+const PORT_LODGE = /\b(?:taylor'?s|graham'?s)\b[^.!?\n]{0,20}\blodges?\b/;
+/** "three glasses included", "2 glasses": a counted glasses is a drink (last pass). */
+const COUNTED_GLASSES =
+  /\b(?:\d+|two|three|four|five|six|dois|tres|dos)\s+glasses\b|\bcellar doors?\b/;
 /** "Guinness World Records" only, the exact phrase; any other "guinness" still meets the core screen. */
 const RECORD_BOOK = /\bguinness world records?\b/giu;
 const NAME_BRANDS = /\b(?:taylor'?s|graham'?s|guinness|damm|sagres|moritz|presidente)\b/;
@@ -156,6 +162,7 @@ export function restrictedEvent(texts: readonly string[], hosts: readonly string
     // merge pass: ambiguous words only with a drink word (a brand also by its factory)
     if (NEEDS_DRINK.test(f) && DRINK_CONTEXT.test(f.replace(NEEDS_DRINK, ' '))) return true;
     if (NAME_BRANDS.test(f) && BRAND_CONTEXT.test(f)) return true;
+    if (PORT_LODGE.test(f) || COUNTED_GLASSES.test(f)) return true;
   }
   return hosts.some((h) => RESTRICTED_HOST_PART.test(h));
 }
@@ -213,13 +220,23 @@ export function pathWords(url: string): string {
  * "wild card weekend", "pay day tour", "crypto conference") still link.
  */
 const PAYMENT_PATH: readonly RegExp[] = [
-  /\b(?:dm|pm|message|msg|text|whatsapp|telegram|signal|contact|call|email|ping|write to)\s+(?:me|us)\b/i,
+  // "dm me", "whatsapp us"; "text/call/email me" only as an ask ("text me maybe" is a song)
+  /\b(?:dm|pm|message|msg|whatsapp|telegram|signal|ping|write to)\s+(?:me|us)\b/i,
+  /\b(?:text|call|email)\s+(?:me|us)(?:\s+(?:at|on|for|to|now|back|first|asap|\d+)\b|\s*$)/i,
   /\b(?:message|contact|text|reach|find|add|dm|chat with|write to)\s+(?:\w+\s+){0,3}(?:on|via|at|through)\s+(?:signal|messenger|instagram|insta|snapchat|whatsapp|telegram|wechat|kik|discord)\b/i,
   /\b(?:your|ur)\s+(?:card|cvv|cvc|bank|iban|pin|password|login|account|details|payment)\b/i,
   /\bcard\s+(?:details|number|info)\b|\bcvv\b|\bcvc\b|\biban\b|\bswift code\b/i,
   /\b(?:send|transfer|wire|pay)\s+(?:\w+\s+){0,2}(?:deposit|money|payment|cash|funds|btc|bitcoin|usdt|crypto)\b/i,
   /\b(?:pay|payment|deposit|send money)\s+(?:via|with|by|through|on|to)\b/i,
-  /\b(?:venmo|paypal|revolut|bizum|mbway|mb way|zelle|cashapp|cash app|western union|moneygram|gift ?cards?)\b/i,
+  // last pass: "pay-here", "pay-now", "deposit-required", "payment-link", "pay-at-the-door"
+  /\b(?:pay|payments?|deposits?)\s+(?:here|now|link|links|required|only|first|upfront|up front|at the door)\b/i,
+  /\bbank\s+(?:details|transfers?|accounts?)\b/i,
+  /\b(?:dm|pm|text|whatsapp|instagram|insta|telegram)\s+(?:to|for)\s+(?:buy|book|tickets?|order)\b/i,
+  /\b(?:instagram|insta)\s+dms?\b|\bwhatsapp\s+(?:booking|bookings|order|orders|only)\b/i,
+  /\b(?:enter|add|update)\s+(?:your\s+|ur\s+)?card\b|\bverify\s+(?:your\s+|ur\s+)?account\b|\blog ?in\b/i,
+  /\b(?:crypto|bitcoin|btc|usdt|cash)\s+only\b/i,
+  // a payment app or gift card, unless it names a venue ("PayPal Park")
+  /\b(?:venmo|paypal|revolut|bizum|mbway|mb way|zelle|cashapp|cash app|western union|moneygram)\b(?!\s+(?:park|arena|stadium|center|centre|field|theat(?:er|re)|hall)\b)|\bgift ?cards?\b/i,
   /\breply\s+(?:yes|y|ok|with)\b|\bto confirm\b|\b(?:verify|confirm|update)\s+(?:your|ur)\b|\blog ?in to\b/i,
 ];
 

@@ -68,9 +68,13 @@ const NOT_A_PRICE_BEFORE = new RegExp(
   `(?:\\b(?:${NON_TICKET})\\b(?:[\\s,:\\-–/()]+[^\\s.;!?€$£\\d,:()]+){0,3}[\\s,:\\-–/()]*|(?:\\bplus|\\+)\\s*)$`,
   'iu',
 );
-/** Words right after an amount that make it no ticket price: "€4 service fee", "€60k", "€9 per month". */
+/**
+ * Words right after an amount that make it no ticket price: "€4 service fee",
+ * "€60k", "€9 per month", "€19 students", "€12 (youth)". A bracket that opens on
+ * another amount ("€25 (students €15)") leaves this one alone (last pass).
+ */
 const NOT_A_PRICE_AFTER =
-  /^(?:k\b|m\b|\s*(?:k|m)\b|\s*(?:\/\s*|per\s+|a\s+)(?:month|mo|year|yr|week|wk)\b|\s*(?:monthly|yearly|annually|membership|season|subscription|hospitality|vip|package|service|booking|handling|surcharge|parking|deposit|fees?)\b|\s*(?:for|per)\s+(?:kids?|child(?:ren)?|under|members?|students?|seniors?|youth|concessions?|juniors?|infants?)\b|\s*\(?\s*(?:students?|seniors?|youth|concessions?|child(?:ren)?|kids?|juniors?)\b|\s*\+\s*(?:fees?|service))/i;
+  /^(?:k\b|m\b|\s*(?:k|m)\b|\s*(?:\/\s*|per\s+|a\s+)(?:month|mo|year|yr|week|wk)\b|\s*(?:monthly|yearly|annually|membership|season|subscription|hospitality|vip|package|service|booking|handling|surcharge|parking|deposit|fees?)\b|\s*(?:for|per)\s+(?:kids?|child(?:ren)?|under|members?|students?|seniors?|youth|concessions?|juniors?|infants?)\b|\s+(?:students?|seniors?|youth|concessions?|child(?:ren)?|kids?|juniors?)\b|\s*\(\s*(?:students?|seniors?|youth|concessions?|child(?:ren)?|kids?|juniors?)\s*\)|\s*\+\s*(?:fees?|service))/i;
 /** A dollar sign with letters stuck to it is not USD (CA$, A$, AU$, NZ$, R$, MX$, HK$, S$, C$, NT$). */
 const OTHER_DOLLAR_BEFORE = /[A-Za-z]$/;
 /** "$45 CAD", "45 $ AUD": any code but USD after a dollar amount. */

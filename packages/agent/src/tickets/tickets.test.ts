@@ -1061,7 +1061,6 @@ describe('merge pass (T-243)', () => {
     'is there a deal on benfica tickets?',
     'price of tickets for the sounds good festival?',
     'how much are tickets for the deal or no deal show?',
-    'where can i confirm tickets prices for benfica?',
   ])('5: a lookup again: %s', (t) => {
     expect(ticketsInfoAsk(t)).toBe(true);
   });
@@ -1073,5 +1072,119 @@ describe('merge pass (T-243)', () => {
     expect(pricesIn('€29, €12 (youth)')).toEqual([eur(29)]);
     expect(pricesIn('€29 standard, €10 concessions')).toEqual([eur(29)]);
     expect(pricesIn('€29 adult, €9 children')).toEqual([eur(29)]);
+  });
+});
+
+describe('last pass (T-243)', () => {
+  const tm = (p: string) => `https://www.ticketmaster.com${p}`;
+
+  it.each([
+    '/e/bank-details-required-1',
+    '/e/pay-here-1',
+    '/e/pay-now-1',
+    '/e/deposit-required-1',
+    '/e/payment-link-1',
+    '/e/buy-via-bank-transfer-1',
+    '/e/whatsapp-booking-1',
+    '/e/text-to-book-1',
+    '/e/dm-to-buy-1',
+    '/e/dm-for-tickets-1',
+    '/e/instagram-dm-1',
+    '/e/enter-card-1',
+    '/e/verify-account-1',
+    '/e/login-1',
+    '/e/crypto-only-1',
+    '/e/pay-at-the-door-1',
+    '/e/venmo-1',
+    '/e/text-me-1',
+    '/e/dm-me-your-card-details-1',
+  ])('1: a payment, DM or card path never links: %s', (p) => {
+    expect(pathRefused(tm(p))).toBe(true);
+  });
+
+  it.each([
+    '/bank-of-america-stadium/event/1',
+    '/e/dm-smith-live-1',
+    '/wild-card-weekend-tickets/1',
+    '/card-game-show/1',
+    '/pay-day-tour-1',
+    '/the-verify-band/1',
+    '/transfer-window-party/1',
+    '/event/pm-scott-live',
+    '/e/crypto-conference-2027-1',
+    '/e/transfer-1',
+    '/e/wire-1',
+    '/e/paypal-park-san-jose-1',
+    '/e/text-me-maybe-tour-1',
+    '/e/call-me-by-your-name-screening-1',
+  ])('1, 7: an ordinary path links: %s', (p) => {
+    expect(pathRefused(tm(p))).toBe(false);
+  });
+
+  const fam = (title: string, kind = 'attraction') =>
+    ticketMessages(`[event: ${kind}]\n[tickets: Tiqets | €25]`, {
+      sources: {
+        citations: [
+          { url: 'https://www.tiqets.com/en/visit-p1', title, citedText: 'Tickets from €25' },
+        ],
+        results: [],
+      },
+      ageRestricted: true,
+      ask: 'tickets and prices?',
+    });
+
+  it.each([
+    "Graham's lodge tour",
+    "Graham's 1890 Lodge, 3 ports",
+    'cata y maridaje',
+    'Visita com harmonização e prova',
+    'Presidente on tap',
+    'Catamaran with free-flowing Presidente',
+    'three glasses included',
+    'Cellar door visit',
+  ])('3: "%s" holds in an age-restricted group', (title) => {
+    expect(fam(title).kind).toBe('held');
+  });
+
+  it.each([
+    ['Taylor Swift Eras tour', 'family show'],
+    ['Graham Norton show', 'family show'],
+    ['Sagres lighthouse', 'landmark'],
+    ['Moritz Kunsthalle', 'museum'],
+    ['Glasses of water', 'museum'],
+    ['Port Aventura', 'theme park'],
+    ['airport museum', 'museum'],
+    ['passport office tour', 'attraction'],
+  ])('3: "%s" still links', (title, kind) => {
+    expect(fam(title, kind).kind, title).toBe('sellers');
+  });
+
+  it.each([
+    'how much are benfica tickets? confirm pls',
+    'how much are benfica tickets? confirm please',
+    'how much are benfica tickets? sounds good to me',
+    "how much are benfica tickets? it's a deal",
+    'how much are benfica tickets? its a deal',
+    'how much are benfica tickets, deal?',
+    'who sells tickets for the derby? green light',
+    'who sells tickets for the derby? proceed',
+    'how much are benfica tickets? ok then',
+    'how much are benfica tickets? sure thing',
+    'how much are benfica tickets? yes, all of them',
+  ])('4: a go-ahead vetoes the lookup: %s', (t) => {
+    expect(ticketsInfoAsk(t)).toBe(false);
+  });
+
+  it("4, 5: a deal question stays a lookup; a state change the gate reads keeps main's turn", () => {
+    expect(ticketsInfoAsk('is there a deal on benfica tickets?')).toBe(true);
+    expect(ticketsInfoAsk('where can i confirm tickets prices for benfica?')).toBe(false);
+    expect(ticketsInfoAsk('where can we buy tickets for the benfica game?')).toBe(true);
+  });
+
+  it('6: a bracketed concession price leaves the amount before it alone', () => {
+    const eur = (n: number) => ({ amountMinor: n * 100, currency: 'EUR' });
+    expect(pricesIn('€25 (students €15)')).toEqual([eur(25)]);
+    expect(pricesIn('€29 for adults, €19 for students')).toEqual([eur(29)]);
+    expect(pricesIn('€29, €12 (youth)')).toEqual([eur(29)]);
   });
 });

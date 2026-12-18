@@ -25,6 +25,8 @@
  */
 
 import { isDirectionsAsk } from '../places/directions.js';
+// last pass: the web-search gate's own deny rules (a call at run time, never at load)
+import { ticketsAskChangesState } from '../websearch/index.js';
 
 /** The ticket noun. "seats" alone is left out (a table, a train). */
 const TICKET = /\b(?:tickets?|tix)\b/;
@@ -149,7 +151,7 @@ const BUY_ANYWHERE = new RegExp(`\\b${BUY_VERB}\\b`);
 
 /** A go-ahead: "go ahead", "do it", "lock it in", "if it's under 30". */
 const GO_AHEAD =
-  /\b(?:go ahead|go for it|do it|lock (?:it|them|those) in|pull the trigger|send it|yes please|yes pls|let'?s do it|let'?s go|count (?:me|us) in|i'?m in|we'?re in|fine by me|make it happen|handle it|if (?:it'?s|they'?re|under|less than|below|cheap)|if cheap|approved?|confirm (?:it|them|those|that|the (?:booking|order|tickets|purchase))|sign (?:us|me|them) up|put (?:us|me|them) down|we want (?:them|those|some|it)|i want (?:them|those|some|it)|take my money)\b/;
+  /\b(?:go ahead|go for it|do it|lock (?:it|them|those) in|pull the trigger|send it|yes please|yes pls|let'?s do it|let'?s go|count (?:me|us) in|i'?m in|we'?re in|fine by me|make it happen|handle it|if (?:it'?s|they'?re|under|less than|below|cheap)|if cheap|approved?|confirm (?:it|them|those|that|the (?:booking|order|tickets|purchase))|sign (?:us|me|them) up|put (?:us|me|them) down|we want (?:them|those|some|it)|i want (?:them|those|some|it)|take my money|confirm (?:pls|plz|please)|sounds (?:good|great) to me|(?:it'?s|its) a deal|green ?light|proceed)\b/;
 
 /**
  * A go-ahead said as its own last sentence after the question (merge pass):
@@ -157,7 +159,7 @@ const GO_AHEAD =
  * Never inside the question ("the sounds good festival", "a deal on tickets").
  */
 const TRAILING_GO_AHEAD =
-  /(?:^|[?.!,]\s*)(?:ok(?:ay)? deal|deal|ok(?:ay)?|sure|yes|yep|yeah|yup|confirm(?:ed)?|sounds (?:good|great)|perfect|great)[\s!.]*$|👍[\s!.]*$/u;
+  /(?:^|[?.!,]\s*)(?:ok(?:ay)? deal|deal|ok(?:ay)?(?: then)?|sure(?: thing)?|yes(?:,? all of them)?|yep|yeah|yup|confirm(?:ed)?|sounds (?:good|great)|perfect|great)[\s!.]*$|[?.!,]\s*deal\?\s*$|👍[\s!.]*$/u;
 
 /** A headcount: "6 tickets", "tickets for the 5 of us", "for all of us". */
 const HEADCOUNT =
@@ -232,10 +234,13 @@ export function ticketsInfoAsk(text: string): boolean {
   // r2: a buy verb or a go-ahead anywhere outside the where/how frames
   if (BUY_ANYWHERE.test(ticketsGateText(t)) || GO_AHEAD.test(t) || TRAILING_GO_AHEAD.test(t))
     return false;
-  if (SOLD_OR_PRICE_CUE.some((re) => re.test(t))) return true;
   const named = namesEvent(t);
-  if (named && PRICE_WORD.test(t)) return true;
-  return named && (NOUN_FRAGMENT.test(t) || NAMED_FRAGMENT.test(t));
+  const lookup =
+    SOLD_OR_PRICE_CUE.some((re) => re.test(t)) ||
+    (named && PRICE_WORD.test(t)) ||
+    (named && (NOUN_FRAGMENT.test(t) || NAMED_FRAGMENT.test(t)));
+  // last pass: a message the gate reads as a state change keeps main's turn
+  return lookup && !ticketsAskChangesState(text);
 }
 
 /**
