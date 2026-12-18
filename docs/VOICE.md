@@ -709,35 +709,51 @@ Card: none. Notes: header plus up to 3 lines, under 280 characters; each line op
 
 ### 4.15 Local essentials (T-271, D-0xx)
 
-**Trigger:** an @trav line that is only an essentials ask for the trip's country: the emergency number ("what's the emergency number?", "is it 911 here?"), tipping ("do we tip here?", "how much do we tip at restaurants?"), plugs ("do we need an adapter?", "will our chargers work here?") or the nearest pharmacy, hospital, clinic, doctor or urgent care. Only for a country in the bundled table (`packages/agent/src/essentials/data.ts`: Turks and Caicos, Portugal, Spain); any other country, or anything more in the line ("do we tip the boat captain?", "does Lily need an adapter?"), is the normal turn.
+**Trigger:** an @trav line that is only an essentials ask for the trip's country. That covers the emergency number ("what's the emergency number?", "is it 911 here?"), tipping ("do we tip here?", "how much do we tip at restaurants?"), plugs ("do we need an adapter here?", "will our chargers work here?") and the nearest pharmacy, hospital, clinic, doctor or urgent care ("where's the hospital?" too). It only applies to a country in the bundled table (`packages/agent/src/essentials/data.ts`: Turks and Caicos, Portugal, Spain). Any other country gets the normal turn. So does anything more in the line ("do we tip the boat captain?", "does Lily need an adapter?") and "is tipping included?", which is about one bill.
 
 **Examples (Turks and Caicos):**
 
 > **trav:**
 > emergency in Turks and Caicos: call 911 (999 works too) for police, ambulance or fire
-> source: the TCI police, as of dec 2026
+> from my notes (dec 2026). the TCI police site lists it
 
 > **trav:**
 > tipping in Turks and Caicos: restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual
-> source: my notes, as of dec 2026
+> from my notes (dec 2026)
 
 > **trav:**
 > plugs in Turks and Caicos: type A and B (the US kind), 120V. chargers marked 100-240V work fine
-> source: the IEC world plugs list, as of dec 2026
+> from my notes (dec 2026). the IEC world plugs page lists it
 
-> **trav:** (nearest pharmacy, no live search on this turn)
-> can't look up the nearest pharmacy from here. the hotel front desk will know
+> **trav:** (Portugal, Spain: a US plug doesn't fit)
+> plugs in Portugal: type C and F (the European two-pin kind), 230V. chargers marked 100-240V work fine with a plug adapter
+> from my notes (dec 2026). the IEC world plugs page lists it
+
+> **trav:** (nearest pharmacy, when no live search will run)
+> can't look up the nearest pharmacy from here. your host or the hotel front desk will know
 > if it's urgent, call 911 (999 works too) for police, ambulance or fire
-> source for 911: the TCI police, as of dec 2026
+> 911 from my notes (dec 2026)
 
 > **trav:** (nearest hospital, clinic, doctor, urgent care or emergency room: the number goes first)
 > if it's urgent, call 911 (999 works too) for police, ambulance or fire
-> can't look up the nearest hospital from here. the hotel front desk will know
-> source for 911: the TCI police, as of dec 2026
+> can't look up the nearest hospital from here. your host or the hotel front desk will know
+> 911 from my notes (dec 2026)
 
-**A fact the table leaves out:** `don't have the plug type for <country> in my notes. the hotel front desk will know` (likewise "the emergency number", "the tipping custom"). Never a guess.
+**The number line first:** this message goes out first, and then the turn runs exactly as it would have. It covers two cases. One is a hospital-type ask on a turn where live search will run (the search turn then answers where). The other is a line that sounds like someone needs help now ("lily got stung, where's the hospital", "someone is hurt", "call 911"):
 
-Card: none. Notes: one message, at most 3 lines, the last line always names the source and the month the fact was written. Every fact comes from the table; nothing else reaches the chat. Plain on purpose: no joke, no emoji and never a roast line on these, and the emergency number is never buried under anything else. No drinking-age, bar or nightlife fact is in the table, so the same line goes to a group with a minor, and it still passes the outbound screen. A nearest-place ask on a turn that offers live web search is the search turn (it names its source; the place path adds the maps link); these lines build no links.
+> **trav:**
+> if it's urgent, call 911 (999 works too) for police, ambulance or fire
+> 911 from my notes (dec 2026)
+
+**A fact the table leaves out:** `don't have the plug type for <country> in my notes. your host or the hotel front desk will know`. The same goes for "the emergency number" and "the tipping custom". Never a guess.
+
+**Rules:**
+- **Shape:** one message, at most 3 lines, no card.
+- **Where it came from:** the last line always says it is from Trav's notes and gives the month. Where there is one, it names the public page a member can check, as "<page> lists it". Trav never says it consulted that page.
+- **Facts:** every fact comes from the table. Nothing else reaches the chat.
+- **Plain on purpose:** no joke, no emoji and never a roast line on these. The emergency number is never buried under anything else.
+- **Minors:** the table has no drinking-age, bar or nightlife fact, so the same line goes to a group with a minor. It still passes the outbound screen.
+- **Links:** a nearest-place ask on a turn where live search will run goes to the search turn. It names its source, and the place path adds the maps link. These lines build no links.
 
 ---
 

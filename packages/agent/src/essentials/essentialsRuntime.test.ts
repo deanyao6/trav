@@ -142,6 +142,12 @@ async function build(o: Opts = {}, compose?: Compose) {
   };
 }
 
+const EMERGENCY = [
+  "@trav lily got stung, where's the hospital",
+  '@trav someone is hurt',
+  '@trav call 911',
+];
+
 const ASKS = [
   "@trav what's the emergency number?",
   '@trav do we tip here?',
@@ -169,19 +175,19 @@ describe('Turks and Caicos family chat (a 15-year-old in the group)', () => {
     ]);
     expect(got).toEqual([
       [
-        'emergency in Turks and Caicos: call 911 (999 works too) for police, ambulance or fire\nsource: the TCI police, as of dec 2026',
+        'emergency in Turks and Caicos: call 911 (999 works too) for police, ambulance or fire\nfrom my notes (dec 2026). the TCI police site lists it',
       ],
       [
-        "tipping in Turks and Caicos: restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual\nsource: my notes, as of dec 2026",
+        "tipping in Turks and Caicos: restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual\nfrom my notes (dec 2026)",
       ],
       [
-        'plugs in Turks and Caicos: type A and B (the US kind), 120V. chargers marked 100-240V work fine\nsource: the IEC world plugs list, as of dec 2026',
+        'plugs in Turks and Caicos: type A and B (the US kind), 120V. chargers marked 100-240V work fine\nfrom my notes (dec 2026). the IEC world plugs page lists it',
       ],
       [
-        "can't look up the nearest pharmacy from here. the hotel front desk will know\nif it's urgent, call 911 (999 works too) for police, ambulance or fire\nsource for 911: the TCI police, as of dec 2026",
+        "can't look up the nearest pharmacy from here. your host or the hotel front desk will know\nif it's urgent, call 911 (999 works too) for police, ambulance or fire\n911 from my notes (dec 2026)",
       ],
       [
-        "if it's urgent, call 911 (999 works too) for police, ambulance or fire\ncan't look up the nearest hospital from here. the hotel front desk will know\nsource for 911: the TCI police, as of dec 2026",
+        "if it's urgent, call 911 (999 works too) for police, ambulance or fire\ncan't look up the nearest hospital from here. your host or the hotel front desk will know\n911 from my notes (dec 2026)",
       ],
     ]);
     expect(h.spy.completions).toHaveLength(0);
@@ -209,6 +215,10 @@ describe('Turks and Caicos family chat (a 15-year-old in the group)', () => {
     expect(
       (await h.say('h_dean', '@trav do we tip here?', { forwarded: true })).turn.note,
     ).not.toMatch(/^essentials/u);
+    // r2 flaw 5: about this bill
+    expect((await h.say('h_dean', '@trav is tipping included?')).turn.note).not.toMatch(
+      /^essentials/u,
+    );
     const logged = await h.say('h_dean', '@trav i paid $84 for dinner, split with everyone');
     const card = logged.turn.outbound.find(
       (x): x is OutboundMessage => !isReaction(x) && x.card !== undefined,
@@ -227,14 +237,36 @@ describe('Turks and Caicos family chat (a 15-year-old in the group)', () => {
   });
 });
 
+describe('r2: the number line first, then the turn as it was (offline)', () => {
+  it('an emergency-shaped line in the family chat: the number line, then the normal turn', async () => {
+    const h = await build({ minor: true });
+    const plain = await build({ minor: true, countryCode: 'FR', city: 'Paris' });
+    for (const t of EMERGENCY) {
+      const { turn, texts } = await h.say('h_dad', t);
+      const base = await plain.say('h_dad', t);
+      expect(texts[0], t).toBe(
+        "if it's urgent, call 911 (999 works too) for police, ambulance or fire\n911 from my notes (dec 2026)",
+      );
+      // the rest is the turn a country with no entry gets
+      expect(texts.slice(1), t).toEqual(base.texts);
+      expect(turn.note, t).toBe(base.turn.note);
+    }
+    const bill = await h.say('h_dad', '@trav that dinner bill hurt');
+    expect(bill.texts.join('\n')).not.toMatch(/call 911/u);
+  });
+});
+
 describe('Lisbon and Barcelona', () => {
   it('Portugal: 112 and the local tipping line', async () => {
     const h = await build({ countryCode: 'PT', city: 'Lisbon' });
     expect((await h.say('h_dean', "@trav what's the emergency number in lisbon?")).texts).toEqual([
-      "emergency in Portugal: call 112 for police, ambulance or fire\nsource: the EU's 112 page, as of dec 2026",
+      "emergency in Portugal: call 112 for police, ambulance or fire\nfrom my notes (dec 2026). the EU's 112 page lists it",
     ]);
     expect((await h.say('h_dad', '@trav will our chargers work here?')).texts[0]).toMatch(
-      /^plugs in Portugal: type C and F/u,
+      /^plugs in Portugal: type C and F .* work fine with a plug adapter\n/u,
+    );
+    expect((await h.say('h_dad', '@trav do we need an adapter here?')).turn.note).toBe(
+      'essentials:plugs',
     );
   });
 
@@ -273,7 +305,7 @@ describe('feature-absent equality', () => {
   it('no entry for the country: every line is the turn it was with no table at all', async () => {
     vi.resetModules();
     const real = (await import('../compose.js')) as Compose;
-    const lines = [...ASKS, ...OTHER];
+    const lines = [...ASKS, ...EMERGENCY, ...OTHER];
     const withTable = await run({ countryCode: 'FR', city: 'Paris' }, real, lines);
     vi.resetModules();
     vi.doMock('./data.js', async (orig) => {

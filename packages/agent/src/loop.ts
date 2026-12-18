@@ -4377,8 +4377,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
     // ---- end T-234 ----
 
-    // ---- T-271: local essentials (`essentials/`), one code-written line, no model call. Never
+    // ---- T-271: local essentials (`essentials/`): a code-written line, no model call. Never
     // on a card answer, a forward or the reply window; a trip whose country has no entry is unchanged.
+    // r2: a `first` line (the plain emergency number) goes out now and the turn carries on; it is
+    // added to the turn's outbound below (5a, and 5b's `resumedSent`).
+    let essentialsSent: TurnResult['outbound'] = [];
     const cardAnswer = boundRef !== undefined || askedRef !== undefined || pendingFor(r).length > 0;
     if (
       r.trip !== null &&
@@ -4387,26 +4390,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       mention.reason !== 'reply_window' &&
       event.forwarded !== true
     ) {
-      const trip = r.trip;
-      const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
+      const memberNames = r.members.map((m) => m.displayName);
       const ess = essentialsReply(text, {
-        trip,
-        memberNames: r.members.map((m) => m.displayName),
-        searchOffered: () =>
-          webCfg.enabled &&
-          model.mode === 'live' &&
-          r.lane === 'group' &&
-          suggestionModelOptions({
-            config: webCfg,
-            modelMode: model.mode,
-            stores,
-            groupId: r.group.groupId,
-            trip,
-            now: r.now,
-          }) !== undefined,
+        trip: r.trip,
+        memberNames,
+        searchOffered: () => essentialsSearchRuns(r, me, text, memberNames),
       });
-      if (ess !== undefined) return bookingsOffTurn(r, ess.text, ess.note);
+      if (ess?.kind === 'answer') return bookingsOffTurn(r, ess.text, ess.note);
+      if (ess?.kind === 'first') essentialsSent = await send(r, [message(r, ess.text)]);
     }
+    const withEssentials = (t: TurnResult): TurnResult =>
+      essentialsSent.length === 0
+        ? t
+        : { ...t, outbound: [...essentialsSent, ...t.outbound], silent: false };
     // ---- end T-271 ----
 
     // 5a·. T-227 (D-058): bookings are off on this line. A booking ask gets
@@ -4435,7 +4431,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           ? SUGGEST_OFF_TEXT
           : undefined;
       if (line !== undefined)
-        return bookingsOffTurn(r, line, ask ? 'bookings_off:ask' : 'bookings_off:ideas');
+        return withEssentials(
+          await bookingsOffTurn(r, line, ask ? 'bookings_off:ask' : 'bookings_off:ideas'),
+        ); // T-271 r2: withEssentials
     }
 
     // 5b. a purchase whose receipt or tickets never landed: the "after the
@@ -4452,6 +4450,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         resumedAudit = auditIdsSince(r.group.groupId, before);
       }
     }
+    resumedSent = [...essentialsSent, ...resumedSent]; // T-271 r2: the number line, sent above
     const withResumed = (t: TurnResult): TurnResult =>
       resumedSent.length === 0
         ? t
@@ -4676,6 +4675,38 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     });
     return { text: line, note: `journal:${ask.kind}` };
   }
+
+  // ---- T-271 r2 (flaw 3): the web-search turn's own gate (`modelTurn`, T-233 / T-238) for one
+  // line, so a nearest-place ask is left only to a search turn that will really run.
+  function essentialsSearchRuns(
+    r: Resolved,
+    me: Member,
+    text: string,
+    memberNames: readonly string[],
+  ): boolean {
+    const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
+    if (!webCfg.enabled || model.mode !== 'live' || r.lane !== 'group' || r.trip === null)
+      return false;
+    const askKind = webSearchAskKind(text, memberNames);
+    if (askKind === undefined) return false;
+    const venue = parseBookingRequest(text, bundledVenueIndex(), me.displayName, {
+      roster: memberNames,
+    });
+    if (bookingsOn && venue !== undefined) return false;
+    const travQ =
+      askKind === 'question'
+        ? travQuestionOf(laneKey(r.group.groupId, r.lane, me.memberId))
+        : undefined;
+    const answersTrav =
+      travQ !== undefined &&
+      (isBareFragment(text) ||
+        (travQ.askedMemberId === me.memberId &&
+          parseIso(r.now) - parseIso(travQ.at) <= REPLY_WINDOW_MS));
+    if (answersTrav) return false;
+    const ctx = { config: webCfg, modelMode: model.mode, stores, groupId: r.group.groupId };
+    return suggestionModelOptions({ ...ctx, trip: r.trip, now: r.now }) !== undefined;
+  }
+  // ---- end T-271 ----
 
   /** T-227: one honest line with bookings off; nothing else happens this turn. */
   async function bookingsOffTurn(r: Resolved, line: string, note: string): Promise<TurnResult> {

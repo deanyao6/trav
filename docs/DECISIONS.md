@@ -946,23 +946,44 @@ One entry per significant decision. Format: context, decision, alternatives, con
   - DM every named adult. Unrequested messages, so only the asker is messaged.
 - **Consequences:** a new owner-visible audit type `content.adult_routed`. Checklist items F3 (rewritten), F11, F12 and F13. `explicitAdultAudience` is replaced, not patched. The rule covers every later code-built link (T-253 rides, T-254 directions).
 
-## D-0xx (T-271): Local essentials come from a bundled, sourced table and a narrow rule-answered ask; nearest-place asks use the search turn when there is one (2026-12-18, builder)
+## D-0xx (T-271): Local essentials come from a bundled table in Trav's notes and a narrow rule-answered ask; nearest-place asks use the search turn when it will run, with the emergency number first (2026-12-18, builder; review r1)
 
 - **Context:** T-271 asks for the nearest pharmacy or hospital, the emergency number, the tipping custom and the plug type for the trip's country, "via search with the source named and a maps link for a place". The Turks and Caicos family chat (with a 15-year-old) starts in a few days. A searched or model-written emergency number can be wrong, and a wrong one is worse than none. Place links are being reworked for groups with minors (T-240), and the outbound send path is being changed (T-277).
 - **Decision:**
-  1. **Country facts are a hand-written table** (`packages/agent/src/essentials/data.ts`): Turks and Caicos, Portugal and Spain, each with the emergency number, tipping custom and plug type and voltage. Each fact carries `source` (where to check it) and `asOf` (month written), and the line names both ("source: the IEC world plugs list, as of dec 2026"). A fact we are not sure of is left out, and Trav then says it doesn't have it and points to the hotel front desk. No network and no provider. The table holds nothing about drinking ages, bars or nightlife.
-  2. **A narrow rule-answered ask** (`essentials/ask.ts`, the T-260 weather pattern): whole-line templates only, with an optional "here" or "in <trip city, country or alias>". Also: the search gate's deny rules (`deniedForSearch`, T-238), no member name, no digits except 911, 112 or 999, at most 100 characters and one line. Never on a quote-reply to a card, a card question in the reply window, a pending proposal, a forward, or the unaddressed reply window. Anything else is the normal turn. No model call.
-  3. **A country with no entry changes nothing.** `essentialsReply` returns undefined before reading the line. An equality test runs the asks and other lines with the real table and with an empty one (`vi.doMock`) and compares notes and texts.
-  4. **Nearest pharmacy or hospital:** on a turn that would offer live web search (switch on, live model, group lane, under the day's cap), the ask is left to that turn. That is the backlog's "via search": the search prompt names its source, and the existing place path (`places/maps.ts`) builds any maps link. Otherwise, offline included, the line is honest: Trav can't look it up from here, the hotel front desk will know, and the emergency number with its source. For a hospital, clinic, doctor, urgent care or emergency room, the number comes first.
-  5. **Sent through the ordinary send path** (`bookingsOffTurn` → `send`, which runs the outbound screen and voice lint). The send path is not wrapped or altered. It is the same line in a family group; a test runs it with a 15-year-old in the group.
+  1. **Country facts are a hand-written table** (`packages/agent/src/essentials/data.ts`).
+     - Coverage: Turks and Caicos, Portugal and Spain, each with the emergency number, tipping custom and plug type and voltage.
+     - Each fact has `asOf` (the month it was written). Where one exists, it has `checkAt`: a public page that lists it.
+     - The line says where the fact came from and, separately, where to check it: "from my notes (dec 2026). the IEC world plugs page lists it". Trav never consulted that page, and the line never says it did (review r1 flaw 1).
+     - A fact we are not sure of is left out, and Trav says so and points to the host or the hotel front desk.
+     - No network and no provider. Nothing about drinking ages, bars or nightlife.
+  2. **A narrow rule-answered ask** (`essentials/ask.ts`, the T-260 weather pattern).
+     - Whole-line templates only, with an optional "here" or "in <trip city, country or alias>".
+     - Also required: the search gate's deny rules pass (`deniedForSearch`, T-238); no member name; no digits except 911, 112 or 999; at most 100 characters and one line.
+     - "where's the doctor?" without "nearest" or "closest" is left alone: it may be a person they are waiting for.
+     - "is tipping included / mandatory / required?" is about one bill, so it gets the normal turn.
+     - Never on a quote-reply to a card, a card question in the reply window, a pending proposal, a forward, or the unaddressed reply window. No model call.
+  3. **A country with no entry changes nothing.** `essentialsReply` returns undefined before reading the line. An equality test runs the asks, the emergency lines and other lines with the real table and with an empty one (`vi.doMock`), and compares notes and texts.
+  4. **Nearest pharmacy or hospital.**
+     - When the search turn will really run, the ask is left to it. `essentialsSearchRuns` in `loop.ts`, marked T-271, repeats `modelTurn`'s gate: switch on, live model, group lane, `webSearchAskKind`, not a booking reader, not an answer to Trav's question in the reply window, under the day's cap (r1 flaw 3). The search prompt names its source, and the existing place path (`places/maps.ts`) builds any maps link. That is the backlog's "via search".
+     - For a hospital, clinic, doctor, urgent care or emergency room on such a turn, the plain number line goes out first, then the search turn runs (r1 flaw 2).
+     - Otherwise, offline included, the line is honest: Trav can't look it up from here, the host or front desk will know, and the emergency number. For a hospital-type place, the number comes first.
+  5. **Someone may need help now** (`essentials/emergency.ts`, r1 flaw 4).
+     - On an addressed line with whole-word, person-shaped signals ("got stung", "is hurt", "hurt himself", "can't breathe", "allergic reaction", "ambulance", "call 911") in a country with an emergency entry, the number line goes out first. The turn then runs exactly as before; it never takes the turn.
+     - Skipped: lines with an amount (an expense), a laugh (lol, haha, 😂, 💀), or "feelings / ego / pride / wallet". So "that dinner bill hurt" and "that price stung" do nothing.
+  6. **Sent through the ordinary send path.** `bookingsOffTurn` → `send` for an answer, `send` for a number line. The outbound screen and voice lint run, and the send path is not wrapped or altered.
+     - A number line is added to the turn's outbound: on 5a (one marked `withEssentials` wrap) and through 5b's `resumedSent` (one marked line) for everything after.
+     - It is the same line in a family group. A test runs it with a 15-year-old in the group.
+  7. **Accepted (review r1 flaw 8):** like the T-234 and T-227 blocks before it, an essentials answer returns before step 5b (`resumeIncomplete`). A purchase whose receipt never landed is repaired on the next turn that reaches 5b, not on an essentials answer. Restructuring the step order for this was not worth the risk to shared code.
 - **Alternatives considered:**
   - Search for every essentials fact. The emergency number would then depend on a page and the model, and offline would have nothing.
-  - Give the model the table through the prompt. That needs a hook in `prompts/index.ts` and `context/groupContext.ts`, and the model could still word the number around a joke.
+  - Give the model the table through the prompt. That needs hooks in `prompts/index.ts` and `context/groupContext.ts`, and the number could still be worded around a joke.
   - Code-built maps links for "pharmacy, <city>". These would bypass T-240's kind gate, so they are deferred.
+  - Extract one shared search-gate predicate from `modelTurn`. That is a larger edit inside a function other tasks are changing; the conditions are repeated in a marked helper instead.
 - **Consequences:**
   - New formats are in VOICE §4.15.
-  - One clearly marked block in `loop.ts` (T-271), placed after the T-234 journal block.
+  - Three marked places in `loop.ts`: the T-271 block after the T-234 journal block, the `essentialsSearchRuns` helper next to `bookingsOffTurn`, and one-line hooks at 5a and 5b.
+  - If `modelTurn`'s search gate changes, `essentialsSearchRuns` must change with it. Tests cover "the closest pharmacy" and an answer to Trav's own question.
   - Follow-ups:
     - more countries (each fact checked);
-    - giving the search turn the table's emergency number on a hospital ask;
-    - a maps link on the offline nearest-place line once T-240's place-kind gate lands, through `places/`.
+    - a maps link on the offline nearest-place line once T-240's place-kind gate lands, through `places/`;
+    - at most one number line per lane every few minutes if families send several emergency lines in a row.

@@ -2,10 +2,12 @@
  * T-271: local essentials, hand-written and bundled (no network, no provider).
  *
  * Only facts we are sure of go in. A fact we are not sure of is left out:
- * Trav then says it doesn't have it and points to the hotel front desk. A
- * wrong emergency number is worse than none, so every fact carries where it
- * can be checked (`source`, said in the chat line) and when it was written
- * (`asOf`, "YYYY-MM").
+ * Trav then says it doesn't have it and points to the host or the hotel
+ * front desk. A wrong emergency number is worse than none. Every fact is
+ * from Trav's own notes, said as such with the month it was written
+ * (`asOf`, "YYYY-MM"), and, where there is one, the public page a member
+ * can check it on (`checkAt`). Trav never consulted that page at run time,
+ * and the line never says it did (T-271 r2).
  *
  * Nothing about drinking, drinking ages, bars or nightlife belongs here:
  * these lines go to groups with minors unchanged.
@@ -15,8 +17,8 @@
  */
 
 export interface SourcedFact {
-  /** Where the fact can be checked, said in the line ("the IEC world plugs list"). */
-  readonly source: string;
+  /** A public page that lists the fact, for a member to check ("the IEC world plugs page"). */
+  readonly checkAt?: string;
   /** When the fact was written down, "YYYY-MM". */
   readonly asOf: string;
 }
@@ -56,9 +58,8 @@ export interface CountryEssentials {
   readonly plugs?: PlugFact;
 }
 
-const IEC = 'the IEC world plugs list';
+const IEC = 'the IEC world plugs page';
 const EU_112 = "the EU's 112 page";
-const NOTES = 'my notes';
 const WRITTEN = '2026-12';
 
 export const ESSENTIALS: readonly CountryEssentials[] = [
@@ -70,16 +71,15 @@ export const ESSENTIALS: readonly CountryEssentials[] = [
       number: '911',
       alsoWorks: '999',
       covers: 'police, ambulance or fire',
-      source: 'the TCI police',
+      checkAt: 'the TCI police site',
       asOf: WRITTEN,
     },
     tipping: {
       custom:
         "restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual",
-      source: NOTES,
       asOf: WRITTEN,
     },
-    plugs: { types: ['A', 'B'], looks: 'the US kind', volts: 120, source: IEC, asOf: WRITTEN },
+    plugs: { types: ['A', 'B'], looks: 'the US kind', volts: 120, checkAt: IEC, asOf: WRITTEN },
   },
   {
     countryCode: 'PT',
@@ -88,20 +88,19 @@ export const ESSENTIALS: readonly CountryEssentials[] = [
     emergency: {
       number: '112',
       covers: 'police, ambulance or fire',
-      source: EU_112,
+      checkAt: EU_112,
       asOf: WRITTEN,
     },
     tipping: {
       custom:
         'not expected. 5 to 10% at a sit-down meal is a nice extra, and leaving the change is fine for coffee or a taxi',
-      source: NOTES,
       asOf: WRITTEN,
     },
     plugs: {
       types: ['C', 'F'],
       looks: 'the European two-pin kind',
       volts: 230,
-      source: IEC,
+      checkAt: IEC,
       asOf: WRITTEN,
     },
   },
@@ -112,20 +111,19 @@ export const ESSENTIALS: readonly CountryEssentials[] = [
     emergency: {
       number: '112',
       covers: 'police, ambulance or fire',
-      source: EU_112,
+      checkAt: EU_112,
       asOf: WRITTEN,
     },
     tipping: {
       custom:
         'not expected. leaving the change, or 5 to 10% at a sit-down meal for good service, is plenty',
-      source: NOTES,
       asOf: WRITTEN,
     },
     plugs: {
       types: ['C', 'F'],
       looks: 'the European two-pin kind',
       volts: 230,
-      source: IEC,
+      checkAt: IEC,
       asOf: WRITTEN,
     },
   },

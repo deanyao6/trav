@@ -93,7 +93,7 @@ const TEMPLATES: readonly Template[] = [
   },
   { re: '(?:do|will)\\s+they\\s+expect\\s+(?:a\\s+)?tips?', topic: 'tipping' },
   {
-    re: '(?:is|are)\\s+(?:tipping|tips)\\s+(?:expected|normal|a\\s+thing|customary|usual|required|mandatory|included)',
+    re: '(?:is|are)\\s+(?:tipping|tips)\\s+(?:expected|normal|a\\s+thing|customary|usual)',
     topic: 'tipping',
   },
   {
@@ -134,7 +134,7 @@ const TEMPLATES: readonly Template[] = [
 
   // nearest pharmacy or hospital
   {
-    re: `(?:where's|wheres|where\\s+is)\\s+the\\s+(?:nearest|closest)\\s+${PLACE}`,
+    re: `(?:where's|wheres|where\\s+is)\\s+the\\s+(?:(?:nearest|closest)\\s+)?${PLACE}${NEAR}`,
     topic: 'nearest',
   },
   { re: `(?:the\\s+)?(?:nearest|closest)\\s+${PLACE}`, topic: 'nearest' },
@@ -206,7 +206,15 @@ export function essentialsAskOf(
     if (tpl.topic !== 'nearest') return { topic: tpl.topic };
     const said = (m.groups?.['place'] ?? '').replace(/\s+/gu, ' ');
     const place = PLACE_WORDS.find(([w]) => w === said)?.[1];
-    return place === undefined ? undefined : { topic: 'nearest', place };
+    if (place === undefined) return undefined;
+    // r2: "where's the doctor?" may be a person they are waiting for; only "nearest / closest doctor"
+    if (
+      place === 'doctor' &&
+      /\bthe\s+doctor\b/u.test(body) &&
+      !/\b(?:nearest|closest)\b/u.test(body)
+    )
+      return undefined;
+    return { topic: 'nearest', place };
   }
   return undefined;
 }
