@@ -1,0 +1,278 @@
+/**
+ * T-290 (QA checkpoint Q1): the sibling of `fixedLines.minors.test.ts` for the
+ * ledger lines. Those lines echo an expense's own words, so the sample
+ * arguments there can't call them (they are pinned in its `NOT_CALLED`). Here
+ * each exported ledger line builder is called with a DRINK-NAMED expense in a
+ * family-mode group (the TCI fixture, Lily 14) and the message is put through
+ * the production send path (`sendOutbound`: the unchanged screen, the voice
+ * lint, the lane). Nothing may be dropped: a ledger change is never silent.
+ *
+ *  - Builders that return the whole message (the T-165 notices, "what did you
+ *    just do?", the "logged:" card) are sent exactly as built.
+ *  - Builders that return text are wrapped the way their one call site wraps
+ *    them (`ledgerRecord.echoes` = the expense's description: chatExpense
+ *    `question`, the loop's `recordMessage`, receipt `text`), and the same
+ *    text WITHOUT the mark is shown to be held, so the mark is what carries it.
+ *
+ * `LEDGER_BUILDERS` pins the list: a new exported ledger line builder that is
+ * pinned in `fixedLines.minors.test.ts` NOT_CALLED must be added here too.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type {
+  AuditEvent,
+  Expense,
+  Group,
+  IsoDateTime,
+  Member,
+  MemberId,
+  OutboundMessage,
+  Trip,
+} from '@trav/core';
+import { createDeterministicIdGenerator, createSimulatedClock, safety } from '@trav/core';
+import { createMemoryStores } from '@trav/core/storage';
+import { createSimulatorChannel } from '@trav/adapters';
+import { sendOutbound } from '../outbound/send.js';
+import type { SendDeps } from '../outbound/send.js';
+import { alreadyLoggedNeutralText, alreadyLoggedText } from '../ingest/chatExpense.js';
+import { postedAskText, postedUpdatedText } from '../ingest/card.js';
+import { refundTooBigText } from '../ingest/correction.js';
+import { noRateQuestion } from '../ingest/expenseText.js';
+import {
+  expenseCorrectionText,
+  expenseNoticeText,
+  renderExpenseCorrection,
+  renderExpenseNotice,
+} from '../render/expenseNotice.js';
+import { renderLastAction } from '../render/lastAction.js';
+import { renderExpenseLogged } from '../render/expenseConfirm.js';
+import { renderExpenseLoggedText } from '../tools/ledger.js';
+import type { RenderContext } from '../render/common.js';
+
+interface GroupFixture {
+  readonly group: Group;
+  readonly members: Member[];
+  readonly trip: Trip;
+}
+const TCI = JSON.parse(
+  readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      '..',
+      '..',
+      '..',
+      'fixtures',
+      'groups',
+      'turks-and-caicos.json',
+    ),
+    'utf8',
+  ),
+) as GroupFixture;
+const NOW: IsoDateTime = '2026-06-22T19:00:00-04:00';
+const LILY = 'mem_tci_lily' as MemberId;
+const PAYER = TCI.members.find((m) => m.memberId !== LILY && m.role === 'lead') ?? TCI.members[0]!;
+
+/** Drink-named expense descriptions, as members type them. */
+const DRINKS = ['2 cocktails', 'rum punch', 'beers', 'bottle of wine', 'margaritas at sunset'];
+
+/** The exported ledger line builders this test calls (see the header). */
+const LEDGER_BUILDERS = [
+  'alreadyLoggedNeutralText',
+  'alreadyLoggedText',
+  'expenseCorrectionText',
+  'expenseNoticeText',
+  'noRateQuestion',
+  'refundTooBigText',
+  'renderExpenseCorrection',
+  'renderExpenseLogged',
+  'renderExpenseLoggedText',
+  'renderExpenseNotice',
+  'renderLastAction',
+];
+
+function expense(description: string, i = 0): Expense {
+  return {
+    expenseId: `exp_${String(i)}`,
+    groupId: TCI.group.groupId,
+    tripId: TCI.trip.tripId,
+    description,
+    category: 'drinks',
+    amount: { amountMinor: 2400, currency: TCI.trip.currency },
+    paidBy: [
+      { memberId: PAYER.memberId, amount: { amountMinor: 2400, currency: TCI.trip.currency } },
+    ],
+    split: {
+      method: 'equal',
+      participants: TCI.members.filter((m) => m.memberId !== LILY).map((m) => m.memberId),
+    },
+    source: 'chat',
+    sourceRef: { kind: 'message', id: `in_${String(i)}` },
+    occurredAt: NOW,
+    createdAt: NOW,
+    createdBy: PAYER.memberId,
+    status: 'logged',
+  };
+}
+
+function world() {
+  const clock = createSimulatedClock(NOW);
+  const ids = createDeterministicIdGenerator('ll');
+  const stores = createMemoryStores({ clock, ids });
+  const channel = createSimulatorChannel({
+    clock,
+    conversations: [
+      {
+        conversationId: TCI.group.conversationId,
+        participants: TCI.members.map((m) => ({
+          handle: m.senderId,
+          displayName: m.displayName,
+          memberId: m.memberId,
+        })),
+      },
+    ],
+  });
+  const deps: SendDeps = {
+    channel,
+    group: TCI.group,
+    members: TCI.members,
+    trip: TCI.trip,
+    consent: () => undefined,
+    audit: stores.group.audit,
+    clock,
+    handleFor: (id) => TCI.members.find((m) => m.memberId === id)?.senderId,
+    voice: 'strict',
+  };
+  const rctx: RenderContext = {
+    groupId: TCI.group.groupId,
+    members: TCI.members,
+    timeZone: TCI.trip.timeZone,
+    now: NOW,
+    ids,
+  };
+  return { deps, rctx };
+}
+
+/** Sends through the production path; the delivered text, or null when dropped. */
+async function delivered(message: OutboundMessage): Promise<string | null> {
+  const { deps } = world();
+  const out = await sendOutbound(message, deps);
+  return out.sent === null ? null : (out.outbound as OutboundMessage).text;
+}
+
+function textMessage(text: string, echoes?: readonly string[]): OutboundMessage {
+  return {
+    id: 'msg_line',
+    groupId: TCI.group.groupId,
+    to: { kind: 'group' },
+    text,
+    ...(echoes !== undefined ? { ledgerRecord: { echoes } } : {}),
+  };
+}
+
+function lastActionEvents(e: Expense): AuditEvent[] {
+  return [
+    {
+      id: 'ev_1',
+      seq: 1,
+      ts: NOW,
+      groupId: TCI.group.groupId,
+      tripId: TCI.trip.tripId,
+      type: 'ledger.entry_created',
+      actor: { kind: 'member', id: PAYER.memberId },
+      visibility: 'group',
+      payload: { expenseId: e.expenseId },
+    } as unknown as AuditEvent,
+  ];
+}
+
+describe('T-290: every ledger line builder, with a drink-named expense, is sent in a family group', () => {
+  it('the fixture group is in family mode', () => {
+    expect(safety.isFamilyMode(TCI.group, TCI.members, NOW)).toBe(true);
+  });
+
+  it('the list is the ledger subset of the builders the minors sweep cannot call', () => {
+    const notCalled = readFileSync(join(import.meta.dirname, 'fixedLines.minors.test.ts'), 'utf8');
+    // the minors sweep's builder convention (names ending in Text/Line/Lines)
+    const builder = /(?:_TEXT|Text|_LINE|Line|_LINES|Lines)$/u;
+    for (const name of LEDGER_BUILDERS.filter((n) => builder.test(n)))
+      expect(notCalled, name).toContain(`'${name}'`);
+  });
+
+  for (const d of DRINKS) {
+    it(`"${d}": whole messages go out as built`, async () => {
+      const e = expense(d);
+      const { rctx } = world();
+      const messages: [string, OutboundMessage][] = [
+        ['renderExpenseNotice', renderExpenseNotice({ expenses: [e] }, rctx)],
+        [
+          'renderExpenseNotice(familyTab)',
+          renderExpenseNotice({ expenses: [e], familyTab: true }, rctx),
+        ],
+        ['renderExpenseCorrection', renderExpenseCorrection([e], rctx)],
+        [
+          'renderLastAction',
+          renderLastAction({ events: lastActionEvents(e), lookups: { expense: () => e } }, rctx),
+        ],
+        ['renderExpenseLogged', renderExpenseLogged({ expense: e, familyPot: {} }, rctx)],
+      ];
+      for (const [name, m] of messages) {
+        expect(m.text, name).toMatch(new RegExp(d.split(' ').at(-1)!, 'i'));
+        expect(await delivered(m), name).toBe(m.text);
+      }
+    });
+
+    it(`"${d}": text builders go out with their call site's mark, and are held without it`, async () => {
+      const e = expense(d);
+      const { rctx } = world();
+      const label = d.toLowerCase();
+      const lines: [string, string, readonly string[]][] = [
+        ['alreadyLoggedText', alreadyLoggedText(e), [e.description]],
+        ['postedUpdatedText', postedUpdatedText(d, e.amount, e.amount), [d]],
+        ['postedAskText', postedAskText(d, e.amount, e.amount), [d]],
+        ['refundTooBigText', refundTooBigText(label, e.amount), [label]],
+        ['noRateQuestion', noRateQuestion(label, '€30', 'USD'), [label]],
+        ['expenseNoticeText', expenseNoticeText({ expenses: [e] }, rctx), [e.description]],
+        ['expenseCorrectionText', expenseCorrectionText([e], rctx), [e.description]],
+        [
+          'renderExpenseLoggedText',
+          renderExpenseLoggedText(e, [], TCI.members, [], {}),
+          [e.description],
+        ],
+      ];
+      for (const [name, text, echoes] of lines) {
+        expect(await delivered(textMessage(text, echoes)), name).toBe(text);
+        // without the mark the drink word is held: the mark is what carries it
+        expect(await delivered(textMessage(text)), `${name} (unmarked)`).toBeNull();
+      }
+    });
+  }
+
+  it('r2 #4: the neutral forms callers supply name no expense and pass the full screen', async () => {
+    for (const d of DRINKS) {
+      const e = expense(d);
+      for (const text of [
+        alreadyLoggedNeutralText(e),
+        postedUpdatedText('', e.amount, e.amount),
+        postedAskText('', e.amount, e.amount),
+        refundTooBigText('that one', e.amount),
+      ]) {
+        expect(text, d).not.toMatch(new RegExp(d.split(' ').at(-1)!, 'i'));
+        expect(await delivered(textMessage(text)), `${d}: ${text}`).toBe(text);
+      }
+    }
+  });
+
+  it("to Lily's own DM a record is never sent with the drink word: its neutral form goes", async () => {
+    const e = expense('2 cocktails');
+    const m: OutboundMessage = {
+      ...textMessage(alreadyLoggedText(e), [e.description]),
+      to: { kind: 'member', memberId: LILY },
+    };
+    const got = await delivered(m);
+    expect(got).not.toBeNull();
+    expect(got).not.toMatch(/cocktail/i);
+    expect(safety.isRestrictedText(got!)).toBe(false);
+  });
+});

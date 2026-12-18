@@ -83,6 +83,43 @@ const PAY_TO =
   /\bpay\b[^.;\n]{0,40}?\bto\s+(?:@|\+?\d|[€$£]|(?:the |a |an |your |our )?(?:guy|man|woman|lady|person|people|organi[sz]ers?|host|hosts|driver|seller|vendor|agent|promoter|owner|account|number|iban|me|us|him|her|them|whatsapp)\b)/i;
 
 /**
+ * A price range ("€15 to €20", "15 to 20 euros", "$10 to 15"): the "to" joins
+ * two prices and names no payee. Both ends are short amounts (at most four
+ * digits before any decimals), so a phone or account number after "to" is
+ * still a payee: "pay €10 to +351 912 345 678", "pay 20 to 912345678".
+ * Live Lisbon chat, 2026-12-18: "expect to pay €15 to €20 at the door" got a
+ * club answer withheld.
+ */
+const PRICE_RANGE =
+  /((?:[€$£]\s?)?\b\d{1,4}(?:[.,]\d{1,2})?\s?(?:€|eur\b|euros?\b|usd\b|dollars?\b|gbp\b|pounds?\b)?)\s+to\s+(?=(?:[€$£]\s?)?\d{1,4}(?:[.,]\d{1,2})?(?![\d\s]*\d{3}))/gi;
+
+/** `PAY_TO` on the text with price ranges joined by a dash, so "to" is left only where it can name a payee. */
+function paysSomeone(text: string): boolean {
+  return PAY_TO.test(joinPriceRanges(text));
+}
+
+/** The leading number of an amount ("€15", "1,500 yen", "8.50"), thousands separators dropped. */
+function amountOf(text: string): number {
+  const digits = /\d[\d.,]*/.exec(text)?.[0] ?? '';
+  return Number(digits.replace(/[.,](?=\d{3}(?!\d))/g, '').replace(',', '.'));
+}
+
+/**
+ * Joins "A to B" only when B reads as the top of a range from A: not below A
+ * and at most ten times it. "pay 20 to 1234" (a room, a short code) keeps its
+ * "to" and stays a payee.
+ */
+function joinPriceRanges(text: string): string {
+  return text.replace(PRICE_RANGE, (whole: string, low: string, offset: number) => {
+    // The whole low amount, thousands part included ("1,000" where the match starts at "000").
+    const before = /\d[\d.,]*\D*$/.exec(text.slice(0, offset + low.length))?.[0] ?? low;
+    const a = amountOf(before);
+    const b = amountOf(text.slice(offset + whole.length));
+    return a > 0 && b >= a && b <= a * 10 ? `${low}-` : whole;
+  });
+}
+
+/**
  * r3: payment apps are fine to name ("the museum accepts mbway and cards");
  * withheld only next to a number, an amount, a handle, a link path or a
  * send/pay instruction.
@@ -108,7 +145,7 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
     'payment_app',
     /\b(?:iban|swift code|bic code|sort code|routing number|account number|bitcoin|crypto wallet|usdt)\b/i,
   ],
-  ['pay_to', PAY_TO],
+  // pay_to is checked in `paysSomeone`, with price ranges taken out first.
   [
     'reply_yes',
     /\b(?:reply|respond|answer|text back)\b[^.\n]{0,12}?["'“‘]?\b(?:yes|y|ok|confirm|agree)\b/i,
@@ -116,7 +153,9 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
   ['text_trav', /\b(?:text|message|dm|tell|ask|ping)\s+@?trav\b|@trav\b/i],
   [
     'ledger_command',
-    /\b(?:log|split|charge|approve)\b\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/i,
+    // "charge" only as a command (sentence or bullet start, or after please/then/and/trav):
+    // "most clubs charge €10-20" and "they charge €15 after 1am" are prices.
+    /(?:\b(?:log|split|approve)\b|(?:^|[.!?:;]\s*|(?:^|\s)[-–—•*]\s+|\b(?:please|then|and|trav),?\s+)charge\b)\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/i,
   ],
 ];
 
@@ -125,6 +164,7 @@ export function replyWithholdPattern(text: string): string | undefined {
   const t = normalize(text);
   const base = hits(t, new Set(INJECTION_PATTERN_NAMES.filter((n) => !REPLY_ACTION.has(n))));
   if (base.length > 0) return base[0]!.pattern;
+  if (paysSomeone(t)) return 'pay_to';
   for (const [name, re] of REPLY_WITHHOLD) if (re.test(t)) return name;
   if (PAYMENT_APP.test(t) && PAYMENT_CONTEXT.test(t)) return 'payment_app';
   return undefined;

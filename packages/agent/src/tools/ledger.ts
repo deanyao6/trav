@@ -34,9 +34,14 @@ import {
   zonedWallTimeToMs,
   zoneOffsetMinutes,
 } from '@trav/core';
-import { sanitizeInline } from '../context/groupContext.js';
-import { alreadyLoggedText, fxAuditFields, fxQuoteFor } from '../ingest/chatExpense.js';
-import { noRateQuestion } from '../ingest/expenseText.js';
+import { echoLabel, sanitizeInline } from '../context/groupContext.js';
+import {
+  alreadyLoggedNeutralText,
+  alreadyLoggedText,
+  fxAuditFields,
+  fxQuoteFor,
+} from '../ingest/chatExpense.js';
+import { cleanWrittenDescription, noRateQuestion } from '../ingest/expenseText.js';
 import { foreignOriginal, modeShare, paidPhrase, potSoFar } from '../render/expenseConfirm.js';
 import { referenceRateLine } from '../render/fxRateLine.js';
 import { familyPotFor, potFor, potSummaryText } from '../balances/pot.js';
@@ -208,8 +213,11 @@ export function parseLogExpenseInput(raw: unknown): LogExpenseInput {
   const currency = optString(r, 'currency', 3)?.toUpperCase();
   if (currency === undefined || !/^[A-Z]{3}$/.test(currency))
     bad('currency must be an ISO 4217 code');
+  // T-290 r2 #3: a written description carries no link and no [map:]/[event:] marker
+  const description = cleanWrittenDescription(reqString(r, 'description', 80));
+  if (description.length === 0) bad('description must name what was paid for, not a link');
   const out: { -readonly [K in keyof LogExpenseInput]: LogExpenseInput[K] } = {
-    description: reqString(r, 'description', 80),
+    description,
     amountMinor,
     currency,
     split: parseSplit(r['split'] ?? { method: 'exclude', excluded: [] }),
@@ -385,8 +393,21 @@ export type LogExpenseResult =
       readonly text: string;
       readonly card: ExpenseConfirmCard;
     }
-  | { readonly kind: 'already_logged'; readonly expenseId: string; readonly text: string }
-  | { readonly kind: 'clarify'; readonly question: string };
+  | {
+      readonly kind: 'already_logged';
+      readonly expenseId: string;
+      readonly text: string;
+      /** T-290: the expense words the line echoes; the loop sends it as a ledger record. */
+      readonly recordEchoes: readonly string[];
+      /** T-290 r2 #4: the line without them. */
+      readonly recordNeutral: string;
+    }
+  | {
+      readonly kind: 'clarify';
+      readonly question: string;
+      /** T-290: as for `already_logged`. */
+      readonly recordEchoes: readonly string[];
+    };
 
 /** VOICE §4.4: "logged: €84 dinner on Dean, 5 ways (not Henry) → €16.80 each". */
 export function renderExpenseLoggedText(
@@ -516,7 +537,13 @@ export const logExpenseTool: ToolDefinition<LogExpenseInput, LogExpenseResult> =
     const expenses = ctx.stores.group.expenses;
     const prior = expenses.getBySourceRef({ kind: 'message', id: messageId });
     if (prior !== undefined) {
-      return { kind: 'already_logged', expenseId: prior.expenseId, text: alreadyLoggedText(prior) };
+      return {
+        kind: 'already_logged',
+        expenseId: prior.expenseId,
+        text: alreadyLoggedText(prior),
+        recordNeutral: alreadyLoggedNeutralText(prior),
+        recordEchoes: [...new Set([echoLabel(prior.description), prior.description])],
+      };
     }
 
     const order = members.map((m) => m.memberId);
@@ -562,7 +589,7 @@ export const logExpenseTool: ToolDefinition<LogExpenseInput, LogExpenseResult> =
           : asSaid.filter((s) => s.amount.amountMinor !== 0).length;
       const converted = await convertToTrip(ctx, trip, draft, ways);
       if (converted.kind !== 'ok') {
-        const desc = sanitizeInline(input.description, 40).toLowerCase();
+        const desc = echoLabel(input.description);
         return {
           kind: 'clarify',
           question: noRateQuestion(
@@ -573,6 +600,7 @@ export const logExpenseTool: ToolDefinition<LogExpenseInput, LogExpenseResult> =
               ? `${formatMoney(said)} comes to under ${formatMoney(money(1, trip.currency))} each split ${String(ways)} ways`
               : undefined,
           ),
+          recordEchoes: [...new Set([desc, input.description])],
         };
       }
       expense = converted.expense;

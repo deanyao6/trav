@@ -99,6 +99,8 @@ const NO_MINOR_ONLY = new Set([
 const NOT_CALLED = [
   'addedText',
   'adultsOnlyAnswerLine',
+  // T-290 r2: a ledger record's neutral form (swept in ledgerLines.minors.test.ts)
+  'alreadyLoggedNeutralText',
   'alreadyLoggedText',
   'classifyApprovalText',
   'closestSlotText',

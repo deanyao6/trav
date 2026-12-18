@@ -165,6 +165,7 @@ import { parseProposeInput } from './tools/proposeBooking.js';
 import type { BookingExecutor, ProviderRegistry } from './booking/executor.js';
 import {
   buildGroupContext,
+  echoLabel,
   renderGroupPrompt,
   sanitizeInline,
   withExtra,
@@ -1102,6 +1103,12 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function resultText(v: unknown): string | undefined {
   return isRecord(v) && typeof v['text'] === 'string' ? v['text'] : undefined;
+}
+
+/** T-290: `recordEchoes` of a ledger tool result (code-written; see `tools/ledger.ts`). */
+function recordEchoesOf(v: Record<string, unknown>): string[] | undefined {
+  const e = v['recordEchoes'];
+  return Array.isArray(e) && e.every((x) => typeof x === 'string') ? e : undefined;
 }
 
 function resultCard(v: unknown): RichCard | undefined {
@@ -2181,6 +2188,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       text,
       ...extra,
     };
+  }
+
+  /**
+   * T-290: a code-written ledger line that echoes expense words ("fixed: …",
+   * "put back: …", "undone: …"): screened like the "logged:" card, never silent
+   * (`OutboundMessage.ledgerRecord`). Never for model-written text.
+   */
+  function recordMessage(
+    r: Resolved,
+    text: string,
+    echoes: readonly string[] | undefined,
+    id?: MessageId,
+    neutral?: string,
+  ): OutboundMessage {
+    return message(
+      r,
+      text,
+      echoes !== undefined && echoes.length > 0
+        ? { ledgerRecord: { echoes, ...(neutral !== undefined ? { neutral } : {}) } }
+        : {},
+      id,
+    );
   }
 
   // ---------- approval-shaped events ----------
@@ -4138,7 +4167,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
     if (kind === 'clarify') {
       const q = typeof value['question'] === 'string' ? value['question'] : "who's in?";
-      return message(r, q);
+      // T-290: the log_expense tool's question names the expense (a ledger record)
+      return recordMessage(r, q, recordEchoesOf(value));
+    }
+    if (kind === 'already_logged') {
+      const text = resultText(value);
+      const neutral =
+        isRecord(value) && typeof value['recordNeutral'] === 'string'
+          ? value['recordNeutral']
+          : undefined;
+      return text === undefined
+        ? undefined
+        : recordMessage(r, text, recordEchoesOf(value), undefined, neutral);
     }
     if (kind === 'logged') {
       const text = resultText(value) ?? 'logged';
@@ -5204,7 +5244,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           note: res?.note ?? out.note,
         };
       }
-      const sent = await send(r, [message(r, out.text, {}, replyId)]);
+      const sent = await send(r, [recordMessage(r, out.text, out.echoes, replyId, out.neutral)]);
       return {
         outbound: sent,
         toolCalls: [],
@@ -6290,7 +6330,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       fix,
     );
     const text = out.kind === 'say' ? out.text : '';
-    const sent = await send(r, [message(r, text)]);
+    const sent = await send(r, [
+      recordMessage(r, text, out.kind === 'say' ? out.echoes : undefined),
+    ]);
     return {
       outbound: sent,
       toolCalls: [],
@@ -6367,7 +6409,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // VOICE §3.4: a converted expense shows what was paid, then the trip amount (T-084 review).
     const item = (e: Expense): string => {
       const original = foreignOriginal(e);
-      const what = sanitizeInline(e.description, 40).toLowerCase();
+      const what = echoLabel(e.description);
       return original === undefined
         ? `${formatMoney(e.amount)} ${what}`
         : `${formatMoney(original)} ${what} (≈${formatMoney(e.amount)})`;
@@ -6377,7 +6419,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       ? `${live.map(item).join(' and ')} on ${payerOf(expense)}`
       : live.map((e) => `${item(e)} on ${payerOf(e)}`).join(' and ');
     const sent = await send(r, [
-      message(r, `undone: ${what}, ${live.length > 1 ? "they're" : "it's"} off the tab`),
+      recordMessage(r, `undone: ${what}, ${live.length > 1 ? "they're" : "it's"} off the tab`, [
+        ...new Set(live.flatMap((e) => [echoLabel(e.description), e.description])),
+      ]),
     ]);
     return {
       outbound: sent,

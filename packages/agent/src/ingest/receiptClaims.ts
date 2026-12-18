@@ -34,6 +34,11 @@ export interface ClaimContext {
   readonly lines: readonly LineItem[];
   /** Who's at the table right now (for "everyone", "the 3 of us"). */
   readonly table: readonly MemberId[];
+  /**
+   * T-290 r2 #1: a family-mode group. A question about who had what goes to
+   * everyone, the minor included, so it never names a line or the member's words.
+   */
+  readonly neutralItems?: boolean;
 }
 
 export type PeopleRef =
@@ -227,9 +232,19 @@ function itemOps(itemPhrase: string, people: PeopleResult, ctx: ClaimContext): C
   if (REST_WORDS.test(phrase)) return { kind: 'ops', ops: [{ op: 'rest', people: people.ref }] };
   const m = matchLines(phrase, ctx.lines);
   if (m.kind === 'none')
-    return { kind: 'question', question: whichLineQuestion(phrase, ctx.lines) };
+    return {
+      kind: 'question',
+      question:
+        ctx.neutralItems === true ? WHICH_LINE_NEUTRAL_TEXT : whichLineQuestion(phrase, ctx.lines),
+    };
   if (m.kind === 'ambiguous')
-    return { kind: 'question', question: ambiguousQuestion(phrase, m.lineIds, ctx.lines) };
+    return {
+      kind: 'question',
+      question:
+        ctx.neutralItems === true
+          ? AMBIGUOUS_LINE_NEUTRAL_TEXT
+          : ambiguousQuestion(phrase, m.lineIds, ctx.lines),
+    };
   return { kind: 'ops', ops: [{ op: 'claim', lineIds: m.lineIds, people: people.ref }] };
 }
 
@@ -428,6 +443,13 @@ function whoQuestion(what: string): string {
 function labelsOf(ids: readonly string[], lines: readonly LineItem[]): string[] {
   return ids.map((id) => lines.find((l) => l.lineId === id)?.label ?? id);
 }
+
+/** T-290 r2 #1: "which line is …? i've got …" in a family-mode group, naming nothing. */
+export const WHICH_LINE_NEUTRAL_TEXT =
+  "couldn't match that to a line on the receipt. who had what, the way it's printed there?";
+/** T-290 r2 #1: "… could be X or Y. which one?" in a family-mode group, naming nothing. */
+export const AMBIGUOUS_LINE_NEUTRAL_TEXT =
+  "that could be more than one line on the receipt. which one, the way it's printed there?";
 
 function whichLineQuestion(phrase: string, lines: readonly LineItem[]): string {
   const items = lines.filter((l) => l.kind === 'item').map((l) => l.label);

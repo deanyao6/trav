@@ -55,7 +55,7 @@ import {
 } from '@trav/core';
 import { LIVE_FX_SOURCES } from '@trav/adapters';
 import { familyPotFor } from '../balances/pot.js';
-import { sanitizeInline } from '../context/groupContext.js';
+import { echoLabel, sanitizeInline } from '../context/groupContext.js';
 import { potSoFar } from '../render/expenseConfirm.js';
 import { commandText } from '../settings/parse.js';
 import { normalizeDecimal } from './expenseText.js';
@@ -337,16 +337,16 @@ function newestFirst(list: readonly Expense[]): Expense[] {
 }
 
 function label(e: Expense): string {
-  return sanitizeInline(e.description, 40).toLowerCase();
+  return echoLabel(e.description);
 }
 
 function payerName(members: readonly Member[], id: MemberId | undefined): string {
   return sanitizeInline(members.find((m) => m.memberId === id)?.displayName ?? 'someone', 40);
 }
 
-/** "taxi €40 on Dean, 6pm": enough to tell two of the same apart. */
-function describe(e: Expense, members: readonly Member[], tz: string): string {
-  return `${label(e)} ${formatMoney(e.amount)} on ${payerName(members, e.paidBy[0]?.memberId)}, ${formatClockTime(e.occurredAt, tz)}`;
+/** "€40 on Dean, 6pm": with the name in front, enough to tell two of the same apart. */
+function neutralDescribe(e: Expense, members: readonly Member[], tz: string): string {
+  return `${formatMoney(e.amount)} on ${payerName(members, e.paidBy[0]?.memberId)}, ${formatClockTime(e.occurredAt, tz)}`;
 }
 
 /** The trip day of an instant: a day runs 06:00 → 06:00 local (D-060 r3). */
@@ -433,7 +433,18 @@ export interface AnswerVia {
 }
 
 export type CorrectionOutcome =
-  | { readonly kind: 'say'; readonly text: string; readonly note: string }
+  | {
+      readonly kind: 'say';
+      readonly text: string;
+      readonly note: string;
+      /**
+       * T-290: the expense words the line echoes (a code-written ledger record,
+       * screened like the "logged:" line; `OutboundMessage.ledgerRecord`).
+       */
+      readonly echoes?: readonly string[];
+      /** T-290 r2 #4: the line without the expense's name, if the screen holds it. */
+      readonly neutral?: string;
+    }
   /** "new": log the original message as a new expense (the loop's expense flow). */
   | {
       readonly kind: 'log_new';
@@ -444,6 +455,21 @@ export type CorrectionOutcome =
     };
 
 const say = (text: string, note: string): CorrectionOutcome => ({ kind: 'say', text, note });
+
+/** T-290: a line that names `about`'s expenses: a ledger record (see `CorrectionOutcome`). */
+const sayRecord = (
+  text: string,
+  note: string,
+  about: readonly Expense[],
+  neutral?: string,
+): CorrectionOutcome => ({
+  kind: 'say',
+  text,
+  note,
+  // what the line shows, and the whole description (#3: the risk check reads all of it)
+  echoes: [...new Set(about.flatMap((e) => [label(e), e.description]))],
+  ...(neutral !== undefined ? { neutral } : {}),
+});
 
 export const CORRECTION_STILL_TWO_TEXT = "still can't tell which, so i left them as they are";
 export const CORRECTION_NOTHING_ADDED_TEXT = 'ok, nothing added';
@@ -496,13 +522,20 @@ export interface CorrectionFlow {
 }
 
 /** "taxi €40 on Dean, 6pm", with the weekday when the list spans trip days. */
-function describeAll(list: readonly Expense[], members: readonly Member[], tz: string): string[] {
+function describeAll(
+  list: readonly Expense[],
+  members: readonly Member[],
+  tz: string,
+  /** T-290 r2 #4: without the expense names ("€40 on Dean, 6pm"). */
+  neutral = false,
+): string[] {
   const days = new Set(list.map((e) => tripDay(e.occurredAt, tz)));
-  return list.map((e) =>
-    days.size > 1
-      ? `${label(e)} ${formatMoney(e.amount)} on ${payerName(members, e.paidBy[0]?.memberId)}, ${formatDate(e.occurredAt, tz).split(' ')[0]!} ${formatClockTime(e.occurredAt, tz)}`
-      : describe(e, members, tz),
-  );
+  return list.map((e) => {
+    const name = neutral ? '' : `${label(e)} `;
+    return days.size > 1
+      ? `${name}${formatMoney(e.amount)} on ${payerName(members, e.paidBy[0]?.memberId)}, ${formatDate(e.occurredAt, tz).split(' ')[0]!} ${formatClockTime(e.occurredAt, tz)}`
+      : `${name}${neutralDescribe(e, members, tz)}`;
+  });
 }
 
 function sameText(a: string): string {
@@ -551,12 +584,15 @@ export function createCorrectionFlow(): CorrectionFlow {
       ...(extra.again === true ? { again: true } : {}),
     });
     const items = describeAll(shown, ctx.members, ctx.trip.timeZone);
+    const bare = describeAll(shown, ctx.members, ctx.trip.timeZone, true);
     if (shown.length === 1 && extra.orNew === undefined) {
       // One near match (a word inside a longer name): confirm it, never act on a guess.
       const verb = intent.kind === 'delete' ? 'take off' : 'change';
-      return say(
+      return sayRecord(
         `you mean the ${items[0]!}? "yes" and i'll ${verb} that one`,
         'correction:confirm_one',
+        shown,
+        `you mean the ${bare[0]!}? "yes" and i'll ${verb} that one`,
       );
     }
     const what = label(shown[0]!);
@@ -567,11 +603,15 @@ export function createCorrectionFlow(): CorrectionFlow {
         : same
           ? `which ${what}?`
           : 'which one?';
-    return say(
+    const listed = (xs: readonly string[], h: string): string =>
       shown.length <= 3
-        ? `${head} ${items.join(' · ')}`
-        : `${head}\n${items.map((s, i) => `${String(i + 1)}. ${s}`).join('\n')}`,
+        ? `${h} ${xs.join(' · ')}`
+        : `${h}\n${xs.map((s, i) => `${String(i + 1)}. ${s}`).join('\n')}`;
+    return sayRecord(
+      listed(items, head),
       extra.orNew !== undefined ? 'correction:pick_or_new' : 'correction:which_list',
+      shown,
+      listed(bare, extra.orNew !== undefined ? head : 'which one?'),
     );
   }
 
@@ -772,9 +812,11 @@ export function createCorrectionFlow(): CorrectionFlow {
             orNew,
             ...asked(input),
           });
-          return say(
+          return sayRecord(
             `already have a ${formatMoney(e.amount)} ${label(e)} on ${payerName(input.members, e.paidBy[0]?.memberId)} from ${formatClockTime(e.occurredAt, trip.timeZone)}. another one?`,
             'correction:another',
+            [e],
+            `already have that one, ${formatMoney(e.amount)} on ${payerName(input.members, e.paidBy[0]?.memberId)} from ${formatClockTime(e.occurredAt, trip.timeZone)}. another one?`,
           );
         }
         pending.set(key(trip.groupId, me.memberId), {
@@ -784,9 +826,11 @@ export function createCorrectionFlow(): CorrectionFlow {
           orNew,
           ...asked(input),
         });
-        return say(
+        return sayRecord(
           `change the ${formatMoney(e.amount)} ${label(e)} to ${formatMoney(to)}, or a new one?`,
           'correction:change_or_new',
+          [e],
+          `change that ${formatMoney(e.amount)} to ${formatMoney(to)}, or a new one?`,
         );
       }
 
@@ -951,11 +995,12 @@ function applyTo(
       },
     });
     const pot = familyPotFor(stores, trip, now);
-    return say(
+    return sayRecord(
       cause === 'refunded'
         ? `refund: ${label(target)}${which} ${formatMoney(target.amount)} back in full, it's off the tab${potSoFar(pot)}`
         : `undone: ${formatMoney(target.amount)} ${label(target)} on ${payerName(members, target.paidBy[0]?.memberId)}${twin ? `, ${formatClockTime(target.occurredAt, trip.timeZone)}` : ''}, it's off the tab${potSoFar(pot)}`,
       `correction:${cause}`,
+      [target],
     );
   };
 
@@ -976,13 +1021,23 @@ function applyTo(
   if (intent.kind === 'refund') {
     const left = target.amount.amountMinor - given.amountMinor;
     if (left < 0)
-      return say(refundTooBigText(label(target), target.amount), 'correction:refund_big');
+      return sayRecord(
+        refundTooBigText(label(target), target.amount),
+        'correction:refund_big',
+        [target],
+        refundTooBigText('that one', target.amount),
+      );
     if (left === 0) return remove('refunded');
     after = money(left, trip.currency);
   } else {
     after = given;
     if (after.amountMinor === target.amount.amountMinor)
-      return say(`${label(target)} is already ${formatMoney(after)}`, 'correction:same');
+      return sayRecord(
+        `${label(target)} is already ${formatMoney(after)}`,
+        'correction:same',
+        [target],
+        `that one's already ${formatMoney(after)}`,
+      );
   }
   // A split that carries amounts (exact shares, line items) no longer sums at
   // the new total: on one pot the split is only a record, so it becomes an
@@ -1030,9 +1085,10 @@ function applyTo(
     },
   });
   const head = intent.kind === 'refund' ? 'refund' : 'fixed';
-  return say(
+  return sayRecord(
     `${head}: ${label(target)}${which} ${formatMoney(target.amount)} → ${formatMoney(after)}${soFar(stores, trip, now)}`,
     `correction:${intent.kind}`,
+    [target],
   );
 }
 
@@ -1137,10 +1193,11 @@ export function revertCorrection(
     },
   });
   const pot = soFar(stores, trip, now);
-  return say(
+  return sayRecord(
     wasDelete
       ? `put back: ${formatMoney(back.amount)} ${label(back)} on ${payerName(members, back.paidBy[0]?.memberId)}${pot}`
       : `put back: ${label(back)} ${formatMoney(back.amount)}${pot}`,
     'correction:undo',
+    [back],
   );
 }

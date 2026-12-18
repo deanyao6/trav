@@ -250,6 +250,47 @@ function plainMessage(message: OutboundMessage): OutboundMessage {
   return rest;
 }
 
+/** The minors screen's causes: only these give a held ledger record its neutral form. */
+const MINORS_CAUSES: ReadonlySet<string> = new Set([
+  'minor_nightlife',
+  'minor_alcohol',
+  'age_restricted',
+  'adult_audience_not_named',
+]);
+
+/**
+ * T-290: the neutral form of a code-written ledger line the minors screen held:
+ * the caller's `neutral`, or the text with the echoed expense words taken out.
+ * Plain text, same id and lane, no card or mark, so it is screened in full.
+ * Undefined when the draft is not a ledger record, was held for anything else
+ * (a lane or privacy stop), or has no neutral form that differs from it.
+ */
+function neutralRecord(
+  draft: Outbound,
+  suppressions: readonly safety.Suppression[],
+): OutboundMessage | undefined {
+  if (suppressions.length === 0 || !suppressions.every((s) => MINORS_CAUSES.has(s.cause)))
+    return undefined;
+  return neutralOf(draft);
+}
+
+/** The neutral form of a ledger record (see `neutralRecord`); undefined if none differs. */
+function neutralOf(draft: Outbound): OutboundMessage | undefined {
+  if (isReaction(draft) || draft.ledgerRecord === undefined) return undefined;
+  const mark = draft.ledgerRecord;
+  const text = mark.neutral ?? safety.ledgerRecordNeutralText(draft.text, mark.echoes);
+  if (text.trim().length === 0 || text === draft.text) return undefined;
+  const { ledgerRecord: _mark, card: _card, ...rest } = draft;
+  return { ...rest, text };
+}
+
+/** The mark is for the screen only; the channel never sees it. */
+function stripRecordMark<T extends Outbound>(o: T): T {
+  if (isReaction(o) || o.ledgerRecord === undefined) return o;
+  const { ledgerRecord: _mark, ...rest } = o;
+  return rest as T;
+}
+
 function outcome(outbound: Outbound, fields: Partial<Omit<SendOutcome, 'outbound'>>): SendOutcome {
   return {
     outbound,
@@ -314,6 +355,18 @@ export async function sendOutbound(
   }
   const now = deps.clock.now();
 
+  // 0. T-290 r2 #3: in a family-mode group a ledger line whose expense words read
+  // as a plan with the minor in it ("tequila shots for kit") goes out neutral.
+  if (
+    !isReaction(outbound) &&
+    outbound.ledgerRecord !== undefined &&
+    safety.isFamilyMode(deps.group, deps.members, now) &&
+    outbound.ledgerRecord.echoes.some((e) => safety.ledgerEchoRisky(e, deps.members, now))
+  ) {
+    const neutral = neutralOf(outbound);
+    if (neutral !== undefined) return sendOutbound(neutral, deps, options);
+  }
+
   // 1. screen
   const screen = safety.screenOutbound(outbound, {
     group: deps.group,
@@ -335,9 +388,16 @@ export async function sendOutbound(
     deps.audit.append(auditInput(deps, outbound, s.event, { ...s.payload }));
   }
   if (screen.outbound === null) {
+    const neutral = neutralRecord(outbound, screen.suppressed);
+    if (neutral !== undefined) {
+      // T-290: a ledger change is never silent. The held record goes out as its
+      // neutral form (amounts, no description), same id, screened again in full.
+      const again = await sendOutbound(neutral, deps, options);
+      return { ...again, suppressions: [...screen.suppressed, ...again.suppressions] };
+    }
     return outcome(outbound, { suppressed: true, suppressions: screen.suppressed });
   }
-  const screened = screen.outbound;
+  const screened = stripRecordMark(screen.outbound);
   if (isReaction(screened)) return sendReaction(screened, deps, screen.suppressed);
 
   // 1a. T-226 r3: on one family pot, a plain-text sentence about who owes

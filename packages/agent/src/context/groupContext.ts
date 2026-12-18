@@ -261,6 +261,28 @@ export function sanitizeInline(text: string, max = 300): string {
   return cut.replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+/**
+ * T-290 r2 #3: an expense description as a plain chat line echoes it
+ * ("fixed: …", "undone: …", a question): `sanitizeInline`, lowercased, cut at a
+ * word boundary to `max` characters with "…" (never mid-word). Cards keep
+ * their own rendering.
+ */
+export function echoLabel(text: string, max = 40): string {
+  return echoCut(text.toLowerCase(), max);
+}
+
+/** `echoLabel` keeping the member's own capitals (T-165 notices, "what did you just do?"). */
+export function echoCut(text: string, max = 40): string {
+  const flat = stripInvisible(text).replace(/\s+/g, ' ').trim();
+  let cut = flat;
+  if (flat.length > max) {
+    const head = flat.slice(0, max + 1);
+    const space = head.lastIndexOf(' ');
+    cut = `${(space > 0 ? head.slice(0, space) : flat.slice(0, max)).replace(/[\s,.;:!?-]+$/u, '')}…`;
+  }
+  return cut.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 /** Ids, currency codes, statuses, kinds: short, but still not trusted to be tag-free. */
 function sid(value: string): string {
   return sanitizeInline(value, 80);

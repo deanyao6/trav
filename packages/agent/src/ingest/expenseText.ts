@@ -109,6 +109,7 @@ import type {
   SplitSpec,
 } from '@trav/core';
 import { convertMoney, convertSplit, formatMoney, ledger, money, parseDecimal } from '@trav/core';
+import { echoLabel } from '../context/groupContext.js';
 import { isVerbUse } from '../roster/nameVerbs.js';
 import { stripInvisible } from '../untrusted.js';
 import { liveConversionRoundsToZero } from './fxZero.js'; // T-261 r2
@@ -147,6 +148,13 @@ export interface ExpenseTextContext {
    * no I/O). A currency with no entry is asked about ("what was it in euros?").
    */
   readonly fx?: ReadonlyMap<CurrencyCode, FxQuote>;
+  /**
+   * T-290 r2 #1: a family-mode group (SAFETY §2.7.1 F). A question about who
+   * is in on an expense goes to everyone, the minor included, so it never
+   * names the item: "who's in on the $30 Pat just paid, everyone or just
+   * some of you?". Records (logged, fixed, "what was the rum in dollars?") keep it.
+   */
+  readonly neutralItems?: boolean;
 }
 
 export type ParticipantSpec =
@@ -2242,11 +2250,30 @@ export function askedFacts(missing: readonly (readonly MissingFact[])[]): Missin
 const MEALS = /^(?:dinner|lunch|breakfast|brunch|drinks|groceries|coffee|food)$/;
 
 function theThing(d: ExpenseDraft): string {
-  return MEALS.test(d.description) || d.description === 'expense'
-    ? d.description === 'expense'
+  const what = echoLabel(d.description);
+  return MEALS.test(what) || what === 'expense'
+    ? what === 'expense'
       ? 'it'
-      : d.description
-    : `the ${d.description}`;
+      : what
+    : `the ${what}`;
+}
+
+/**
+ * T-290 r2 #1: the expense a participants question is about, without its
+ * name: "the $30 Pat just paid", "the $30 and the $12 Pat just paid", "what
+ * Pat just paid" (no amount yet).
+ */
+function neutralThing(drafts: readonly ExpenseDraft[], ctx: ExpenseTextContext): string {
+  const payers = [
+    ...new Set(drafts.map((d) => (d.payer.kind === 'member' ? nameOf(ctx, d.payer.memberId) : ''))),
+  ];
+  const who = payers.length === 1 && payers[0] !== '' ? `${payers[0]!} just paid` : 'just now';
+  const amounts = drafts.map((d) => {
+    const amt = shown(d, ctx);
+    return amt === undefined ? undefined : `the ${amt}${d.perPerson ? ' each' : ''}`;
+  });
+  if (amounts.some((a) => a === undefined)) return who === 'just now' ? 'that one' : `what ${who}`;
+  return `${amounts.join(' and ')} ${who}`;
 }
 
 function shown(
@@ -2273,7 +2300,7 @@ function labelOf(d: ExpenseDraft, ctx: ExpenseTextContext): string {
   if (amt === undefined) return theThing(d);
   return d.description === 'expense'
     ? `the ${amt}`
-    : `the ${amt}${d.perPerson ? ' each' : ''} ${d.description.replace(/^\d+\s+/, '')}`;
+    : `the ${amt}${d.perPerson ? ' each' : ''} ${echoLabel(d.description).replace(/^\d+\s+/, '')}`;
 }
 
 const CURRENCY_NAMES: Readonly<Record<string, string>> = {
@@ -2306,6 +2333,26 @@ export function noRateQuestion(
   return `what ${verb} ${thing} in ${word}? ${why}`;
 }
 
+const DESCRIPTION_URL =
+  /\bhttps?:\/\/\S+|\bwww\.\S+|\b[a-z0-9-]+\.(?:com|net|org|io|co|tc|uk|info|biz|club|bar)(?:\/\S*)?(?=$|[\s,.;:!?)])/giu;
+const DESCRIPTION_MARKER = /\[\s*(?:map|event)\s*:[^\]]*\]?/giu;
+
+/**
+ * T-290 r2 #3: what a description may hold when it is WRITTEN to the tab (the
+ * chat reader and the `log_expense` tool): no link and no `[map: …]` /
+ * `[event: …]` marker (those are the place and event formats code turns into
+ * links). They are taken out; what is left is trimmed. Empty means nothing
+ * nameable was left (the caller refuses or says "expense").
+ */
+export function cleanWrittenDescription(description: string): string {
+  const cut = description.replace(DESCRIPTION_MARKER, ' ').replace(DESCRIPTION_URL, ' ');
+  if (cut === description) return description;
+  return cut
+    .replace(/\s+/gu, ' ')
+    .replace(/^[\s,.;:!?-]+|[\s,;:-]+$/gu, '')
+    .trim();
+}
+
 /** Words ending in "s" that are singular ("bus", "gas", "pass", "class"). */
 const SINGULAR_S = new Set(['gas', 'bus', 'this', 'chaos', 'news', 'series', 'atlas', 'canvas']);
 
@@ -2329,6 +2376,9 @@ function questionFor(
   );
   const d = drafts[idx]!;
   const parts: string[] = [];
+  // T-290 r2 #1: in a family-mode group a question that asks who's in never names the item
+  const neutral = ctx.neutralItems === true && all.has('participants');
+  const thing = (x: ExpenseDraft): string => (neutral ? 'it' : theThing(x));
   if (all.has('payer')) {
     // asked alone (see `askedFacts`); anything else missing is the next question
     if (d.payer.kind === 'unknown' && d.payer.name.length === 0) {
@@ -2351,21 +2401,23 @@ function questionFor(
   }
   if (all.has('trip_currency') && d.amount !== undefined && ctx.tripCurrency !== null) {
     const said = shown(d, ctx) ?? d.amount.decimal;
-    parts.push(noRateQuestion(d.description, said, ctx.tripCurrency));
+    parts.push(noRateQuestion(neutral ? '' : echoLabel(d.description), said, ctx.tripCurrency));
     // That line is a question followed by the reason; keep it the only part when alone.
     if (!all.has('amount') && !all.has('participants')) return parts[0]!;
   }
   if (all.has('amount')) {
-    const label =
-      drafts.length > 1
-        ? theThing(drafts[missing.findIndex((m) => m.includes('amount'))]!)
-        : theThing(d);
-    parts.push(`how much was ${label}`);
+    const ad = drafts.length > 1 ? drafts[missing.findIndex((m) => m.includes('amount'))]! : d;
+    if (neutral && ad.payer.kind === 'member')
+      parts.push(`how much did ${nameOf(ctx, ad.payer.memberId)} pay`);
+    else parts.push(`how much was ${thing(ad)}`);
   }
   if (all.has('participants')) {
     const pd = drafts[missing.findIndex((m) => m.includes('participants'))]!;
-    const label =
-      drafts.length > 1
+    const label = neutral
+      ? parts.length > 0
+        ? 'it'
+        : neutralThing(drafts.length > 1 ? drafts : [pd], ctx)
+      : drafts.length > 1
         ? drafts.map((x) => labelOf(x, ctx)).join(' and ')
         : parts.length > 0
           ? 'it'
@@ -2379,7 +2431,7 @@ function questionFor(
   if (parts.length === 0) return 'what should i put on the tab?';
   if (all.has('trip_currency') && parts.length > 1) {
     // the currency line carries its own reason; drop it into a lighter form
-    parts[0] = `what was ${d.description === 'expense' ? 'it' : `the ${d.description}`} in ${CURRENCY_NAMES[ctx.tripCurrency ?? ''] ?? ctx.tripCurrency ?? 'the trip currency'}`;
+    parts[0] = `what was ${neutral ? neutralThing([d], ctx) : d.description === 'expense' ? 'it' : `the ${echoLabel(d.description)}`} in ${CURRENCY_NAMES[ctx.tripCurrency ?? ''] ?? ctx.tripCurrency ?? 'the trip currency'}`;
   }
   const q =
     parts.length === 1
