@@ -20,7 +20,7 @@ import { BARCELONA_NOW } from '@trav/agent';
 import { createShiftedClock, createSystemClock } from './clock.js';
 import { demoSqlitePath, describeServerConfig, resolveServerConfig } from './config.js';
 import { anchorConfigPaths, loadServerEnv, repoEnvPath } from './env.js';
-import { createLogger, errorKind } from './log.js';
+import { createLogger, errorKind, startFailureWhy } from './log.js';
 import { readGroupsFile } from './provision.js';
 import { createTravServer, serverRelayEnv } from './server.js';
 
@@ -35,7 +35,9 @@ async function main(): Promise<void> {
   const config = demo ? { ...base, sqlitePath: demoSqlitePath(REPO_ROOT) } : base;
   const clock = demo ? createShiftedClock(BARCELONA_NOW) : createSystemClock();
   const log = createLogger({ clock });
-  const groups = config.groupsFile !== undefined ? readGroupsFile(config.groupsFile) : [];
+  // T-283: an invalid file (a birth date that is not a real day, or after today) stops the start.
+  const groups =
+    config.groupsFile !== undefined ? readGroupsFile(config.groupsFile, clock.now()) : [];
   const server = createTravServer({ config, env, clock, log, groups });
   const bound = await server.listen();
   log.info('server.started', {
@@ -73,7 +75,7 @@ async function main(): Promise<void> {
 main().catch((e: unknown) => {
   // The error's class only: messages can carry a path or a value.
   const code = (e as NodeJS.ErrnoException | undefined)?.code;
-  const why = e instanceof Error && /^TRAV_|^--demo|^groups|^the /.test(e.message) ? e.message : '';
+  const why = startFailureWhy(e);
   console.error(
     JSON.stringify({
       level: 'error',

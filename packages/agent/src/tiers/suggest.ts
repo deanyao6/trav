@@ -338,7 +338,8 @@ export function cautiousFor(
   input: Pick<SuggestTurnInput, 'group' | 'members' | 'me' | 'lane' | 'now'>,
   people: readonly Member[],
 ): boolean {
-  if (people.some((m) => safety.isMinor(m, input.now) || safety.isAgeUnknown(m))) return true;
+  if (people.some((m) => safety.isMinor(m, input.now) || safety.isAgeUnknown(m, input.now)))
+    return true;
   if (safety.isMinor(input.me, input.now)) return true;
   return safety.isFamilyMode(input.group, input.members, input.now);
 }

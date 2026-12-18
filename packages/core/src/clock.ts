@@ -402,7 +402,13 @@ export type ScheduledJobKind =
    * gets their one setup DM this long after the join (a member's "welcome
    * Sam" in between pre-fills it). Payload `{ memberId }`. Never twice.
    */
-  | 'onboarding_hello';
+  | 'onboarding_hello'
+  /**
+   * T-283: the family-mode notice a server start owes a group, deferred out
+   * of quiet hours (21:00 to the group's morning time). Payload `{}`; one per
+   * group; `announceFamilyMode` keeps it to once.
+   */
+  | 'family_notice';
 
 export interface ScheduledJob {
   readonly jobId: JobId;

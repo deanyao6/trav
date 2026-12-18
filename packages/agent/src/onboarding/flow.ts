@@ -443,7 +443,7 @@ export function memberRejoined(
     payload: { memberId: member.memberId, rejoined: true },
   });
   const latest = stores.group.groups.get(group.groupId) ?? group;
-  if (latest.settings.allAdultsConfirmed && safety.isAgeUnknown(back)) {
+  if (latest.settings.allAdultsConfirmed && safety.isAgeUnknown(back, now)) {
     stores.group.groups.update({
       ...latest,
       settings: { ...latest.settings, allAdultsConfirmed: false },

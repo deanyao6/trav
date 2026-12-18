@@ -61,19 +61,64 @@ function parseNow(now: IsoDateTime): YMD {
 }
 
 /**
+ * T-283: a birth date older than this many years is not believed (a typo like
+ * "1800-01-01" or "0000-00-00"); it reads as no birth date at all.
+ */
+export const MAX_PLAUSIBLE_AGE = 120;
+
+/** Whole years from `born` to `today` (negative when `born` is later). */
+function wholeYears(born: YMD, today: YMD): number {
+  const beforeBirthday = today.m < born.m || (today.m === born.m && today.d < born.d);
+  return today.y - born.y - (beforeBirthday ? 1 : 0);
+}
+
+/** Why a birth date can't be read (T-283): never a real date, after today, or implausibly old. */
+export type BirthDateIssue = 'not_a_date' | 'in_the_future' | 'too_old';
+
+/**
+ * Is `birthDate` a readable birth date on the calendar date of `now`? It must
+ * be exactly `YYYY-MM-DD`, a real calendar day (it formats back to the same
+ * string: no "2012-20-01", no "2012-02-30"), not after today, and at most
+ * `MAX_PLAUSIBLE_AGE` years ago. Undefined when it is readable. The groups
+ * file is refused on any issue; everywhere else an unreadable date is an
+ * unknown age, never an adult.
+ */
+export function birthDateIssue(birthDate: string, now: IsoDateTime): BirthDateIssue | undefined {
+  const today = parseNow(now);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) return 'not_a_date';
+  const born = parseYmd(birthDate);
+  if (born === undefined) return 'not_a_date';
+  const age = wholeYears(born, today);
+  if (age < 0) return 'in_the_future';
+  if (age > MAX_PLAUSIBLE_AGE) return 'too_old';
+  return undefined;
+}
+
+/**
  * Whole years between birthDate and the calendar date of `now` (the date part
  * of the ISO string, i.e. the local date it was written in). Someone turns 18
  * ON their 18th birthday; a Feb 29 birthday turns over on Mar 1 in common years.
- * Returns undefined for a missing, malformed or future birthDate.
+ * Returns undefined for a missing, malformed, future or implausibly old
+ * (over `MAX_PLAUSIBLE_AGE`, T-283) birthDate.
  */
 export function ageOn(member: Member, now: IsoDateTime): number | undefined {
   const today = parseNow(now);
   if (member.birthDate === undefined) return undefined;
   const born = parseYmd(member.birthDate);
   if (born === undefined) return undefined;
-  const beforeBirthday = today.m < born.m || (today.m === born.m && today.d < born.d);
-  const age = today.y - born.y - (beforeBirthday ? 1 : 0);
-  return age < 0 ? undefined : age;
+  const age = wholeYears(born, today);
+  return age < 0 || age > MAX_PLAUSIBLE_AGE ? undefined : age;
+}
+
+/**
+ * T-283: the member has a `birthDate` that `ageOn` can't read (not a real
+ * date, in the future, implausibly old). Such a date is never evidence of
+ * anything: it is an unknown age, and it also cancels an `ageBand: 'adult'`
+ * written next to it (before T-283 provisioning wrote 'adult' for exactly
+ * these dates). It never cancels 'under18'.
+ */
+export function hasUnreadableBirthDate(member: Member, now: IsoDateTime): boolean {
+  return member.birthDate !== undefined && ageOn(member, now) === undefined;
 }
 
 /** birthDate set and age < 18, or ageBand === 'under18'. Unknown age ⇒ false (but roast stays blocked). */
@@ -83,19 +128,30 @@ export function isMinor(member: Member, now: IsoDateTime): boolean {
   return member.ageBand === 'under18';
 }
 
-/** Known to be 18+: a valid birthDate says so, or ageBand 'adult' with no contradicting signal. */
+/**
+ * Known to be 18+: a valid birthDate says so, or ageBand 'adult' with no
+ * contradicting signal. T-283: a birthDate `ageOn` can't read contradicts it
+ * (when unsure about an age: never adult).
+ */
 export function isConfirmedAdult(member: Member, now: IsoDateTime): boolean {
   if (isMinor(member, now)) return false;
   const age = ageOn(member, now);
   if (age !== undefined) return age >= ADULT_AGE;
+  if (member.birthDate !== undefined) return false;
   return member.ageBand === 'adult';
 }
 
-/** Age is not known from either signal (no valid birthDate and ageBand 'unknown'). */
-export function isAgeUnknown(member: Member): boolean {
-  if (member.ageBand !== 'unknown') return false;
-  if (member.birthDate === undefined) return true;
-  return parseYmd(member.birthDate) === undefined;
+/**
+ * Age is not known from either signal: no readable birthDate, and ageBand
+ * 'unknown' (or T-283: 'adult' next to a birthDate `ageOn` can't read). An
+ * 'under18' band is always known. Takes `now` because a future or too-old
+ * date is unreadable only relative to today.
+ */
+export function isAgeUnknown(member: Member, now: IsoDateTime): boolean {
+  if (member.ageBand === 'under18') return false;
+  if (ageOn(member, now) !== undefined) return false;
+  if (member.ageBand === 'adult') return member.birthDate !== undefined;
+  return true;
 }
 
 function activeMembers(members: readonly Member[]): readonly Member[] {
@@ -112,10 +168,14 @@ export function groupHasMinor(members: readonly Member[], now: IsoDateTime): boo
  * is in the chat with an age nobody has stated, and a lead's attestation only
  * covers the roster it was given for (§2.7), so they count whatever it says.
  */
-export function groupAgeUnconfirmed(group: Group, members: readonly Member[]): boolean {
+export function groupAgeUnconfirmed(
+  group: Group,
+  members: readonly Member[],
+  now: IsoDateTime,
+): boolean {
   if (members.some((m) => isOnboardingPending(m))) return true;
   if (group.settings.allAdultsConfirmed) return false;
-  return activeMembers(members).some((m) => isAgeUnknown(m));
+  return activeMembers(members).some((m) => isAgeUnknown(m, now));
 }
 
 /**

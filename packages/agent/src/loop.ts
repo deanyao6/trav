@@ -299,6 +299,7 @@ import {
   type SettingsOutcome,
   type SettingsTurnContext,
 } from './settings/flow.js';
+import { FAMILY_NOTICE_JOB } from './settings/familyNotice.js';
 import {
   ALL_AGES_DM_ADULT_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
@@ -2860,7 +2861,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const ageRestricted =
       !routed &&
       (safety.isFamilyMode(r.group, r.members, r.now) ||
-        safety.groupAgeUnconfirmed(r.group, r.members));
+        safety.groupAgeUnconfirmed(r.group, r.members, r.now));
     const key = laneKey(r.group.groupId, r.lane, me.memberId);
     const template = r.lane === 'dm' ? prompts.dm : prompts.group;
 
@@ -7616,7 +7617,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       safety.isFamilyMode(group, members, now) ||
       going.some(
         (m) =>
-          safety.isMinor(m, now) || (safety.isAgeUnknown(m) && !group.settings.allAdultsConfirmed),
+          safety.isMinor(m, now) ||
+          (safety.isAgeUnknown(m, now) && !group.settings.allAdultsConfirmed),
       );
     const names = new Map(members.map((m) => [m.memberId, m.displayName] as const));
     const said = (recent.get(laneKey(group.groupId, 'group', null)) ?? []).filter(
@@ -7874,11 +7876,39 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     return turnOf(r, sent, 'scheduled:onboarding_hello', before);
   }
 
+  /**
+   * T-283: the family-mode notice a server start deferred out of quiet hours
+   * (`familyNotice.ts`). `announceFamilyMode` is audited and idempotent, so it
+   * still goes out at most once, and not at all if family mode ended since.
+   */
+  async function runFamilyNoticeJob(job: ScheduledJob): Promise<TurnResult> {
+    const group = stores.group.groups.get(job.groupId);
+    if (group === undefined) return silent('scheduled:family_notice:gone');
+    const now = clock.now();
+    const before = snapshotAudit(group.groupId);
+    const sent = await announceFamilyMode(
+      { stores, clock, ids, sendTurn: deps.sendTurn },
+      group.groupId,
+    );
+    clearFollowUpAnchors(sent);
+    const r: Resolved = {
+      group,
+      members: stores.group.members.listByGroup(group.groupId),
+      trip: stores.group.trips.current(group.groupId, now) ?? null,
+      identity: { kind: 'guest', senderId: 'scheduler' },
+      me: null,
+      lane: 'group',
+      now,
+    };
+    return turnOf(r, [...sent], 'scheduled:family_notice', before);
+  }
+
   async function runScheduledJob(job: ScheduledJob): Promise<TurnResult> {
     if (job.kind === 'wrapped') return runWrappedJob(job);
     if (job.kind === 'morning_after') return runMorningAfterJob(job);
     if (job.kind === 'card_import') return runCardImportJob(job);
     if (job.kind === ONBOARDING_HELLO_JOB) return runJoinHelloJob(job);
+    if (job.kind === FAMILY_NOTICE_JOB) return runFamilyNoticeJob(job);
     if (job.kind === 'expense_notice') {
       // T-165 r2: a held ledger notice's window ended; it goes out when this operation ends.
       notices.release(job);
