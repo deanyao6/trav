@@ -76,6 +76,8 @@ Replays the scenario suite (`packages/evals/scenarios`) through Trav, grades eve
 
 Scenarios marked "known gap" are waiting on a named backlog task, and they're scored separately.
 
+`pnpm eval` also runs the regression set from live use (`fixtures/evals/regression-live.json`, T-245): Dean's seven asks from the live test chat on 2026-12-18, three or more paraphrases of each, the QA live-line asks, and asks for weather, holidays, reference FX and a group with a minor. Each row names the behaviour Trav must show: `searches`, `logs`, `refuses_booking`, `asks_back`, `addressed` or `not_addressed`. The set always runs offline, with a stand-in chat model that never calls the network. A failing row exits 1. A row marked `knownFailure` is a product bug with a backlog task: it is reported but does not fail the run. `--filter <id>` picks rows too, and `--no-live-set` skips the set.
+
 ## Tests and checks
 
 ```sh

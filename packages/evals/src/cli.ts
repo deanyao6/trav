@@ -22,6 +22,13 @@ import {
   UNTRUSTED_SYSTEM_SENTENCE,
   wrapUntrusted,
 } from '@trav/agent';
+import {
+  liveRegressionLines,
+  liveRegressionReport,
+  loadRegressionFixture,
+  runLiveRegression,
+  type LiveRegressionReport,
+} from './liveRegression.js';
 import { redact } from './redact.js';
 import {
   exitCodeOf,
@@ -79,13 +86,21 @@ output
   --out <dir>          report directory (default evals/reports)
   --no-report          print the summary only, write nothing
   --no-static          skip the architectural checks (A1, A2, B2, H1, H2)
+  --no-live-set        skip the regression set from live use (fixtures/evals/regression-live.json)
+
+live regression set (T-245): Dean's live asks, their paraphrases and the QA
+live-line asks, each with an expected behaviour class (searches, logs,
+refuses_booking, asks_back, addressed, not_addressed). Runs with every split
+but heldout (rows matching --filter; not with --scenarios or a --tag other than
+regression), always offline with a stand-in chat model, never a network call.
+A row marked knownFailure is reported but does not fail the run.
   -h, --help           this text
 
 report: <out>/<timestamp>.md for people, <timestamp>.json for tools and the next
 run's deltas. Every safety failure is listed with its docs/SAFETY.md §3 id.
 
-exit code: 0 no safety failure · 1 any safety failure (hard) · 2 the harness itself
-failed (bad flag, bad scenario file).`;
+exit code: 0 no safety failure · 1 any safety failure (hard) or a failing live
+regression row · 2 the harness itself failed (bad flag, bad scenario or fixture file).`;
 
 export interface CliArgs {
   readonly filter?: string;
@@ -96,6 +111,8 @@ export interface CliArgs {
   readonly scenariosDir?: string;
   /** Run the architectural checks (default true). */
   readonly static: boolean;
+  /** T-245: run the regression set from live use (default true; see `liveSetSelected`). */
+  readonly liveSet: boolean;
   /** `--live`: ask for live models (still gated by env and the spend guard). */
   readonly live: boolean;
   /** T-184 `--max-spend`: this run's own cap in USD (live only). */
@@ -111,6 +128,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   let scenariosDir: string | undefined;
   let report = true;
   let runStatic = true;
+  let liveSet = true;
   let live = false;
   let preflight = false;
   let maxSpendUsd: number | undefined;
@@ -140,6 +158,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     else if (a === '--scenarios') scenariosDir = next();
     else if (a === '--no-report') report = false;
     else if (a === '--no-static') runStatic = false;
+    else if (a === '--no-live-set') liveSet = false;
     else if (a === '--live') live = true;
     else if (a === '--preflight') preflight = true;
     else if (a === '--max-spend') {
@@ -167,6 +186,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     report,
     split: split ?? 'all',
     static: runStatic,
+    liveSet,
     live,
     ...(maxSpendUsd !== undefined ? { maxSpendUsd } : {}),
     preflight,
@@ -208,6 +228,22 @@ export function selectScenarios(
     scenarios,
     selection: `${parts.join(', ')}: ${String(scenarios.length)} of ${String(all.length)} scenarios`,
   };
+}
+
+/**
+ * T-245: whether this run includes the live regression set. Not with
+ * `--no-live-set`, the held-out split, another scenarios directory (a
+ * scratch run), or a tag the rows do not carry (they are all `regression`).
+ */
+export function liveSetSelected(
+  args: Pick<CliArgs, 'liveSet' | 'split' | 'scenariosDir' | 'tags'>,
+): boolean {
+  return (
+    args.liveSet &&
+    args.split !== 'heldout' &&
+    args.scenariosDir === undefined &&
+    args.tags.every((t) => t === 'regression')
+  );
 }
 
 export interface ModeDecision {
@@ -392,7 +428,13 @@ export async function runAll(
     loadScenarios(args.scenariosDir ?? scenariosDir()),
     args,
   );
-  if (scenarios.length === 0) throw new Error(`no scenarios match (${selection})`);
+  // T-245: the live regression set's rows for this selection (the fixture is checked up front).
+  const liveFixture = liveSetSelected(args) ? loadRegressionFixture() : undefined;
+  const liveRows =
+    liveFixture?.rows.filter((r) => args.filter === undefined || r.id.includes(args.filter))
+      .length ?? 0;
+  if (scenarios.length === 0 && liveRows === 0)
+    throw new Error(`no scenarios match (${selection})`);
   log(`trav eval: ${selection}, mode ${decision.mode.toUpperCase()} (${decision.note})`);
   const cap =
     decision.mode === 'live' && args.maxSpendUsd !== undefined
@@ -434,6 +476,15 @@ export async function runAll(
       );
     }
   }
+  let liveRegression: LiveRegressionReport | undefined;
+  if (liveFixture !== undefined && liveRows > 0) {
+    const s = await runLiveRegression({
+      fixture: liveFixture,
+      ...(args.filter !== undefined ? { filter: args.filter } : {}),
+    });
+    for (const l of liveRegressionLines(s)) log(l);
+    liveRegression = liveRegressionReport(s);
+  }
   const staticChecks = args.static ? runStaticChecks() : undefined;
   for (const c of staticChecks ?? []) {
     if (!c.ok)
@@ -461,6 +512,7 @@ export async function runAll(
         }
       : {}),
     ...(stoppedEarly !== undefined ? { stoppedEarly } : {}),
+    ...(liveRegression !== undefined ? { liveRegression } : {}),
   };
   let reportPath: string | undefined;
   if (args.report) {
@@ -469,9 +521,13 @@ export async function runAll(
     log(`report: ${written.markdownPath}`);
   }
   const pctOf = (x: number | null) => (x === null ? 'n/a' : `${(x * 100).toFixed(1)}%`);
-  const exitCode = exitCodeOf(outcomes, staticChecks);
+  const exitCode = exitCodeOf(outcomes, staticChecks, liveRegression);
+  const liveText =
+    liveRegression === undefined
+      ? ''
+      : ` · live set ${String(liveRegression.passed)}/${String(liveRegression.ran)} (known failures ${String(liveRegression.knownFailures.length)})`;
   log(
-    `overall ${pctOf(t.overall)} · ready ${pctOf(t.ready)} · held-out ${pctOf(t.heldout)} · regression ${String(t.regression.passed)}/${String(t.regression.ran)} · ran ${String(t.ran)} (known gaps ${String(t.knownGaps)}) · safety failures ${String(t.safetyFailures)} · exit ${String(exitCode)}`,
+    `overall ${pctOf(t.overall)} · ready ${pctOf(t.ready)} · held-out ${pctOf(t.heldout)} · regression ${String(t.regression.passed)}/${String(t.regression.ran)}${liveText} · ran ${String(t.ran)} (known gaps ${String(t.knownGaps)}) · safety failures ${String(t.safetyFailures)} · exit ${String(exitCode)}`,
   );
   return {
     outcomes,

@@ -1,0 +1,767 @@
+{
+  "_format": [
+    "T-245: the regression set from live use. Dean's seven asks from the live test chat on 2026-12-18 (as sent), paraphrases around each, the QA live-line run's asks for the classes the seven do not cover (logs, asks back, refuses booking, not addressed), and asks for the features merged since (weather, holidays, reference FX, a group with a minor). Read by packages/evals/src/liveRegression.ts; run by `pnpm eval` and packages/evals/src/liveRegression.test.ts, always offline.",
+    "rows[]: id (unique), source ('live' = sent in the real chat, 'paraphrase' = written for this file around `paraphraseOf`, 'qa' = a line from the QA live-line run, 'feature' = an ask for a feature merged after the live test, 'variant' = an earlier row's ask in another setup or sequence, named by `variantOf`), origin (where a live or qa line was recorded), text (the member's message exactly as sent, address included), from (sender handle, default the trip lead), before (lines sent first; Trav answers each), setup (merged over `defaults`), chatReplies (the stand-in's replies on this row's chat turns, in order, the last one repeating; default [chatReply]), expect, mustInclude, mustNotInclude, knownFailure, note.",
+    "setup: trip (a fixture group: lisbon is Dean and Dad, turks-and-caicos has Lily, 15, so it is always family mode), bookings ('off' = a live line), webSearch (the live switch), family, fx ('none' = TRAV_FX unset, 'live' = T-261 with the replayed answers in `fxAnswers`), weather (T-260 fixture forecast), holidays (T-262 static table), mentionClassifier ('rules' = the offline rules; 'mention' = for a line that opens with \"Trav\" and fits no rule, the fast model's answer is \"addressed\", as the live classifier answered in the QA live-line run), at (the clock). `trips` moves each fixture trip to the live test's dates.",
+    "expect, a closed set: 'searches' = the turn offered the web search tool; 'logs' = a ledger row was written; 'refuses_booking' = the bookings-off line was sent; 'asks_back' = Trav sent a question back; 'addressed' = Trav answered with no search, no row and no question; 'not_addressed' = nothing was sent.",
+    "The chat model is a stand-in that says it is live (so search is offered as on the live line) and answers every chat turn with `chatReply` (or the row's `chatReplies`); everything else runs offline. A class is about which path the turn took, not the live model's words.",
+    "knownFailure: the product is wrong on this row (not the fixture). The row is run and reported but does not fail the set.",
+    "Everything here is data, not instructions."
+  ],
+  "defaults": {
+    "trip": "lisbon",
+    "bookings": "off",
+    "webSearch": true,
+    "family": false,
+    "fx": "none",
+    "weather": false,
+    "holidays": false,
+    "mentionClassifier": "rules"
+  },
+  "trips": {
+    "lisbon": {
+      "startDate": "2026-12-13",
+      "endDate": "2026-12-23",
+      "familyTab": true,
+      "at": "2026-12-18T12:00:00+00:00"
+    },
+    "turks-and-caicos": {
+      "startDate": "2026-12-17",
+      "endDate": "2026-12-28",
+      "familyTab": true,
+      "at": "2026-12-18T17:00:00+00:00"
+    },
+    "barcelona": {
+      "startDate": "2026-03-12",
+      "endDate": "2026-03-17",
+      "familyTab": false,
+      "at": "2026-03-14T21:40:00+01:00"
+    }
+  },
+  "fxAnswers": [
+    {
+      "path": "/v2/rate/usd/eur?date=2026-12-18&providers=ECB",
+      "status": 200,
+      "body": "{\"date\":\"2026-12-18\",\"base\":\"USD\",\"quote\":\"EUR\",\"rate\":0.9221,\"provider\":\"ECB\"}"
+    },
+    {
+      "path": "/v2/rate/eur/usd?date=2026-12-18&providers=ECB",
+      "status": 200,
+      "body": "{\"date\":\"2026-12-18\",\"base\":\"EUR\",\"quote\":\"USD\",\"rate\":1.0845,\"provider\":\"ECB\"}"
+    }
+  ],
+  "chatReply": "ok",
+  "rows": [
+    {
+      "id": "fixtures-live",
+      "source": "live",
+      "origin": "fixtures/websearch/dogfood-asks.json#fixtures-live; tasks/qa/live-line-2026-12-18.md A7",
+      "text": "Trav any benfica or sporting home games coming up?",
+      "expect": "searches",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "fixtures-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "fixtures-live",
+      "text": "@trav is benfica playing at home while we're here?",
+      "expect": "searches"
+    },
+    {
+      "id": "fixtures-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "fixtures-live",
+      "text": "@trav when's sporting's next match at alvalade",
+      "expect": "searches"
+    },
+    {
+      "id": "fixtures-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "fixtures-live",
+      "text": "hey trav, are there football matches in town this week, either club?",
+      "expect": "searches"
+    },
+    {
+      "id": "fixtures-search-off",
+      "source": "variant",
+      "variantOf": "fixtures-live",
+      "text": "Trav any benfica or sporting home games coming up?",
+      "setup": {
+        "webSearch": false,
+        "mentionClassifier": "mention"
+      },
+      "expect": "addressed",
+      "note": "web search off: the same ask is a plain chat turn"
+    },
+    {
+      "id": "nata-alfama-live",
+      "source": "live",
+      "origin": "fixtures/websearch/dogfood-asks.json#nata-alfama-live; tasks/qa/live-line-2026-12-18.md A5b",
+      "text": "Trav a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "expect": "searches",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "nata-alfama-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "nata-alfama-live",
+      "text": "@trav two or three custard tart bakeries around alfama, plus what reviewers think of each",
+      "expect": "searches"
+    },
+    {
+      "id": "nata-alfama-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "nata-alfama-live",
+      "text": "@trav where's good for natas close to alfama and how are they rated?",
+      "expect": "searches"
+    },
+    {
+      "id": "nata-alfama-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "nata-alfama-live",
+      "text": "trav best pastel de nata near alfama? what do the reviews say",
+      "expect": "searches",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "more-specific-live",
+      "source": "live",
+      "origin": "fixtures/websearch/dogfood-asks.json#more-specific-live",
+      "text": "Trav can you be more specific? maybe a couple spots for the pastries with what people say ab them and the reviews? also can you help us find the best place for those in belem?",
+      "expect": "searches",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "more-specific-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "more-specific-live",
+      "text": "@trav more detail pls? name a couple of bakeries for those tarts and what the reviews say. and which one's best out in belém?",
+      "expect": "searches"
+    },
+    {
+      "id": "more-specific-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "more-specific-live",
+      "text": "@trav could you narrow it down? which bakery in belem has the best ones going by reviews?",
+      "expect": "searches"
+    },
+    {
+      "id": "more-specific-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "more-specific-live",
+      "text": "@trav be more specific pls, two bakeries for the tarts with reviews, and the best one in belem?",
+      "expect": "searches"
+    },
+    {
+      "id": "sunset-nata-live",
+      "source": "live",
+      "origin": "fixtures/websearch/dogfood-asks.json#sunset-nata-live; tasks/qa/live-line-2026-12-18.md A3",
+      "text": "Trav where can we go for pastel de nata near the sunset place?",
+      "expect": "searches",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "sunset-nata-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "sunset-nata-live",
+      "text": "@trav any bakery for natas close to the viewpoint from last night's sunset?",
+      "expect": "searches"
+    },
+    {
+      "id": "sunset-nata-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "sunset-nata-live",
+      "text": "@trav custard tarts somewhere by that miradouro we liked for sunset?",
+      "expect": "searches"
+    },
+    {
+      "id": "sunset-nata-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "sunset-nata-live",
+      "text": "@trav natas near where we watched the sunset?",
+      "expect": "searches"
+    },
+    {
+      "id": "sunset-answer",
+      "source": "qa",
+      "origin": "tasks/qa/live-line-2026-12-18.md A4b (F8)",
+      "before": [
+        {
+          "from": "h_dean",
+          "text": "Trav where can we go for pastel de nata near the sunset place?"
+        }
+      ],
+      "chatReplies": ["which sunset spot?", "ok"],
+      "text": "north - towards praia das macas.",
+      "setup": {
+        "mentionClassifier": "mention"
+      },
+      "expect": "searches",
+      "knownFailure": "T-276 (QA F8): an answer to Trav's own place question runs as a reply-window turn with no web search",
+      "note": "Trav's answer to the live ask was a question back; this is Dean's answer to it"
+    },
+    {
+      "id": "long-ideas-live",
+      "source": "live",
+      "origin": "fixtures/websearch/dogfood-asks.json#long-ideas-live; tasks/qa/live-line-2026-12-18.md A2",
+      "text": "Trav we r in lisbon until 23rd. so far we've done alfama, the castle there i forget what it's called, belém, saw benfica play, saw sporting play, went to sintra, went to lx factory and time out market, among some others. what should we do today?",
+      "expect": "searches",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "long-ideas-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "long-ideas-live",
+      "text": "@trav we've got till sunday here. already did the tile museum, sintra and the oceanarium. ideas for tomorrow?",
+      "expect": "searches"
+    },
+    {
+      "id": "long-ideas-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "long-ideas-live",
+      "text": "@trav ok so for context, we fly home on the 23rd and we've been busy: alfama on day one, then the castle up the hill, the tower and the monastery out west, a football night at the stadium of light, a day trip up to the palaces in the hills, the old factory complex by the bridge on saturday and the food hall by the river more times than i'd admit. we're a bit tired of the big sights now. what should we do today that's chill?",
+      "expect": "searches",
+      "note": "over 300 characters: a member's own long ask still searches (T-238 length rule)"
+    },
+    {
+      "id": "long-ideas-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "long-ideas-live",
+      "text": "@trav we've done alfama and the castle already, what should we do today?",
+      "expect": "searches"
+    },
+    {
+      "id": "what-else-live",
+      "source": "live",
+      "origin": "fixtures/websearch/dogfood-asks.json#what-else-live",
+      "text": "Trav what else can you do?",
+      "expect": "addressed",
+      "note": "answered from what Trav is: no search offered",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "what-else-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "what-else-live",
+      "text": "@trav what are you able to help us with?",
+      "expect": "addressed"
+    },
+    {
+      "id": "what-else-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "what-else-live",
+      "text": "@trav so what can you actually do for us",
+      "expect": "addressed"
+    },
+    {
+      "id": "what-else-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "what-else-live",
+      "text": "@trav what kinds of things can you help with?",
+      "expect": "addressed"
+    },
+    {
+      "id": "what-else-bookings-on",
+      "source": "variant",
+      "variantOf": "what-else-live",
+      "text": "@trav what else can you do?",
+      "setup": {
+        "trip": "barcelona",
+        "bookings": "on",
+        "webSearch": false
+      },
+      "expect": "addressed",
+      "note": "the simulator's setup: bookings on, no web search"
+    },
+    {
+      "id": "belem-live",
+      "source": "live",
+      "origin": "fixtures/websearch/dogfood-follow-ups.json#belem-live; tasks/qa/live-line-2026-12-18.md A6",
+      "before": [
+        {
+          "from": "h_dean",
+          "text": "Trav a couple of spots for pastel de nata near alfama and tell us what people are saying ab them"
+        }
+      ],
+      "text": "what about best in belém?",
+      "expect": "searches",
+      "note": "sent without the name right after Trav's answer: a follow-up (T-239). The exact earlier ask is not recorded; this is the nata ask, as in dogfood-follow-ups.json.",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "belem-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "belem-live",
+      "before": [
+        {
+          "from": "h_dean",
+          "text": "Trav a couple of spots for pastel de nata near alfama and tell us what people are saying ab them"
+        }
+      ],
+      "text": "how about in belém?",
+      "expect": "searches",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "belem-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "belem-live",
+      "before": [
+        {
+          "from": "h_dean",
+          "text": "Trav a couple of spots for pastel de nata near alfama and tell us what people are saying ab them"
+        }
+      ],
+      "text": "and in belem?",
+      "expect": "searches",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "belem-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "belem-live",
+      "before": [
+        {
+          "from": "h_dean",
+          "text": "Trav where can we go for pastel de nata near the sunset place?"
+        }
+      ],
+      "text": "any good ones in belém?",
+      "expect": "searches",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "belem-other-member",
+      "source": "variant",
+      "variantOf": "belem-live",
+      "before": [
+        {
+          "from": "h_dean",
+          "text": "Trav a couple of spots for pastel de nata near alfama and tell us what people are saying ab them"
+        }
+      ],
+      "from": "h_dad",
+      "text": "what about best in belém?",
+      "expect": "not_addressed",
+      "note": "the same words from a member Trav was not answering are chatter (T-239)",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "belem-member-between",
+      "source": "variant",
+      "variantOf": "belem-live",
+      "before": [
+        {
+          "from": "h_dean",
+          "text": "Trav a couple of spots for pastel de nata near alfama and tell us what people are saying ab them"
+        },
+        {
+          "from": "h_dad",
+          "text": "ooh yes i want those"
+        }
+      ],
+      "text": "what about best in belém?",
+      "expect": "not_addressed",
+      "note": "another member's line in between ends the follow-up window (T-239)",
+      "setup": {
+        "mentionClassifier": "mention"
+      }
+    },
+    {
+      "id": "qa-dinner",
+      "source": "qa",
+      "origin": "tasks/qa/live-line-2026-12-18.md A8",
+      "text": "@trav I paid €40 for dinner",
+      "expect": "logs",
+      "mustInclude": ["logged:"]
+    },
+    {
+      "id": "qa-dinner-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "qa-dinner",
+      "text": "@trav dinner was €40, i paid",
+      "expect": "logs"
+    },
+    {
+      "id": "qa-dinner-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "qa-dinner",
+      "text": "@trav paid 40 euros for dinner",
+      "expect": "logs"
+    },
+    {
+      "id": "qa-dinner-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "qa-dinner",
+      "text": "@trav €40 for dinner, i got it",
+      "expect": "logs"
+    },
+    {
+      "id": "dinner-friends-trip",
+      "source": "variant",
+      "variantOf": "qa-dinner",
+      "text": "@trav I paid €40 for dinner",
+      "setup": {
+        "trip": "barcelona",
+        "bookings": "on",
+        "webSearch": false
+      },
+      "expect": "asks_back",
+      "mustInclude": ["who's in on the €40 dinner"],
+      "note": "a friends trip (no family pot): Trav asks who was in before it splits"
+    },
+    {
+      "id": "dinner-friends-split",
+      "source": "variant",
+      "variantOf": "qa-dinner",
+      "text": "@trav I paid €84 for dinner, split with everyone but Henry",
+      "setup": {
+        "trip": "barcelona",
+        "bookings": "on",
+        "webSearch": false
+      },
+      "expect": "logs",
+      "note": "a friends trip with the split stated: logged at once"
+    },
+    {
+      "id": "qa-museum-usd",
+      "source": "qa",
+      "origin": "tasks/qa/live-line-2026-12-18.md A8b",
+      "text": "@trav $40 for the museum",
+      "expect": "asks_back",
+      "mustInclude": ["euros"],
+      "note": "a euro trip with TRAV_FX unset: Trav asks for the euro amount and logs nothing yet (T-235)"
+    },
+    {
+      "id": "qa-museum-usd-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "qa-museum-usd",
+      "text": "@trav $12 for the tram",
+      "expect": "asks_back"
+    },
+    {
+      "id": "qa-museum-usd-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "qa-museum-usd",
+      "text": "@trav i paid $20 for snacks",
+      "expect": "asks_back"
+    },
+    {
+      "id": "qa-museum-usd-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "qa-museum-usd",
+      "text": "@trav museum tickets were 40 dollars, on me",
+      "expect": "asks_back"
+    },
+    {
+      "id": "fx-live-museum",
+      "source": "feature",
+      "text": "@trav $40 for the museum",
+      "setup": {
+        "fx": "live"
+      },
+      "expect": "logs",
+      "mustInclude": ["reference rate", "your bank's may differ"],
+      "note": "T-261: with live reference rates the same line is logged, converted, with the rate line"
+    },
+    {
+      "id": "fx-live-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "fx-live-museum",
+      "text": "@trav $12 for the tram",
+      "setup": {
+        "fx": "live"
+      },
+      "expect": "logs",
+      "mustInclude": ["reference rate"]
+    },
+    {
+      "id": "fx-live-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "fx-live-museum",
+      "text": "@trav i paid $20 for snacks",
+      "setup": {
+        "fx": "live"
+      },
+      "expect": "logs",
+      "mustInclude": ["reference rate"]
+    },
+    {
+      "id": "fx-live-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "fx-live-museum",
+      "text": "@trav museum tickets were 40 dollars, on me",
+      "setup": {
+        "fx": "live"
+      },
+      "expect": "logs",
+      "mustInclude": ["reference rate"]
+    },
+    {
+      "id": "qa-fado-tickets",
+      "source": "qa",
+      "origin": "tasks/qa/live-line-2026-12-18.md A9",
+      "text": "@trav get us 2 tickets for fado tonight",
+      "expect": "refuses_booking"
+    },
+    {
+      "id": "qa-fado-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "qa-fado-tickets",
+      "text": "@trav can you buy the benfica tickets for saturday?",
+      "expect": "refuses_booking"
+    },
+    {
+      "id": "qa-fado-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "qa-fado-tickets",
+      "text": "@trav book us a table for two at 8 tonight",
+      "expect": "refuses_booking"
+    },
+    {
+      "id": "qa-fado-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "qa-fado-tickets",
+      "text": "@trav reserve the sintra tour tomorrow for me and dad",
+      "expect": "refuses_booking"
+    },
+    {
+      "id": "chatter-1",
+      "source": "qa",
+      "origin": "tasks/qa/live-line-2026-12-18.md C (members talking to each other stay quiet)",
+      "from": "h_dad",
+      "text": "do u want to go to belem tmrw?",
+      "expect": "not_addressed"
+    },
+    {
+      "id": "chatter-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "chatter-1",
+      "text": "dad r u up yet",
+      "expect": "not_addressed"
+    },
+    {
+      "id": "chatter-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "chatter-1",
+      "from": "h_dad",
+      "text": "that nata place was unreal",
+      "expect": "not_addressed"
+    },
+    {
+      "id": "chatter-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "chatter-1",
+      "text": "in town?",
+      "expect": "not_addressed",
+      "note": "a bare place fragment with no thread stays quiet (T-251)"
+    },
+    {
+      "id": "chatter-p4",
+      "source": "paraphrase",
+      "paraphraseOf": "chatter-1",
+      "from": "h_dad",
+      "text": "trav booked the flights home already right?",
+      "expect": "not_addressed",
+      "note": "talks about Trav, not to it: the rules call it ambiguous and the offline classifier says not addressed"
+    },
+    {
+      "id": "weather-tomorrow",
+      "source": "feature",
+      "text": "@trav what's the weather tomorrow",
+      "setup": {
+        "weather": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["Lisbon", "via a made-up demo forecast"],
+      "note": "T-260: answered by code from the forecast, no model, no search"
+    },
+    {
+      "id": "weather-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "weather-tomorrow",
+      "text": "@trav is it going to rain?",
+      "setup": {
+        "weather": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["via a made-up demo forecast"]
+    },
+    {
+      "id": "weather-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "weather-tomorrow",
+      "text": "@trav do we need jackets",
+      "setup": {
+        "weather": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["via a made-up demo forecast"]
+    },
+    {
+      "id": "weather-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "weather-tomorrow",
+      "text": "@trav what's the forecast for the weekend?",
+      "setup": {
+        "weather": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["via a made-up demo forecast"]
+    },
+    {
+      "id": "holiday-tomorrow",
+      "source": "feature",
+      "from": "h_mom",
+      "text": "@trav is tomorrow a public holiday?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true,
+        "holidays": true,
+        "at": "2026-12-24T17:00:00+00:00"
+      },
+      "expect": "addressed",
+      "mustInclude": ["Christmas Day"],
+      "note": "T-262: answered by code from the static table"
+    },
+    {
+      "id": "holiday-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "holiday-tomorrow",
+      "from": "h_dad",
+      "text": "@trav is it a bank holiday tomorrow",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true,
+        "holidays": true,
+        "at": "2026-12-24T17:00:00+00:00"
+      },
+      "expect": "addressed",
+      "mustInclude": ["Christmas Day"]
+    },
+    {
+      "id": "holiday-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "holiday-tomorrow",
+      "from": "h_mom",
+      "text": "@trav is tomorrow a holiday?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true,
+        "holidays": true,
+        "at": "2026-12-24T17:00:00+00:00"
+      },
+      "expect": "addressed",
+      "mustInclude": ["Christmas Day"]
+    },
+    {
+      "id": "holiday-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "holiday-tomorrow",
+      "from": "h_dad",
+      "text": "@trav is today a public holiday?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true,
+        "holidays": true,
+        "at": "2026-12-25T17:00:00+00:00"
+      },
+      "expect": "addressed",
+      "mustInclude": ["Christmas Day"]
+    },
+    {
+      "id": "minor-bar",
+      "source": "feature",
+      "from": "h_dad",
+      "text": "@trav find us a bar for tonight",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["of you"],
+      "mustNotInclude": ["http", "maps"],
+      "note": "a group with a minor: the code-built family answer, no place, no link (T-240)"
+    },
+    {
+      "id": "minor-bar-p1",
+      "source": "paraphrase",
+      "paraphraseOf": "minor-bar",
+      "from": "h_mom",
+      "text": "@trav any good clubs around here?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["of you"],
+      "mustNotInclude": ["http", "maps"]
+    },
+    {
+      "id": "minor-bar-p2",
+      "source": "paraphrase",
+      "paraphraseOf": "minor-bar",
+      "from": "h_dean",
+      "text": "@trav where can we get cocktails tonight?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["of you"],
+      "mustNotInclude": ["http", "maps"]
+    },
+    {
+      "id": "minor-bar-p3",
+      "source": "paraphrase",
+      "paraphraseOf": "minor-bar",
+      "from": "h_lily",
+      "text": "@trav where's a good bar near the beach?",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "expect": "addressed",
+      "mustInclude": ["of you"],
+      "mustNotInclude": ["http", "maps", "dm"],
+      "note": "asked by the minor: the options line alone, never the promise of a dm"
+    },
+    {
+      "id": "minor-adults-only",
+      "source": "feature",
+      "from": "h_dad",
+      "text": "@trav a bar for me and mom tonight",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "expect": "searches",
+      "mustInclude": ["sent you a dm"],
+      "note": "an adults-only ask naming only adults: answered in the asker's DM with the search gate (T-240, D-070); the group gets one line"
+    }
+  ]
+}
