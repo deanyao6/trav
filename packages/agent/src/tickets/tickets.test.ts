@@ -914,3 +914,164 @@ describe('round 3 S2: more restricted cues in a group with a minor (T-243)', () 
     expect(a.kind, title).toBe('sellers');
   });
 });
+
+describe('merge pass (T-243)', () => {
+  const tiq = 'https://www.tiqets.com/en/visit-p1';
+  const fam = (title: string, kind = 'attraction', url = tiq) =>
+    ticketMessages(`[event: ${kind}]\n[tickets: Tiqets | €25]`, {
+      sources: { citations: [{ url, title, citedText: 'Tickets from €25' }], results: [] },
+      ageRestricted: true,
+      ask: 'tickets and prices?',
+    });
+
+  it.each([
+    'Full moon party on the beach',
+    'pool party',
+    'foam party',
+    'beach party',
+    'sail with grown-ups only',
+    'sail with grown ups only',
+    'couples only sunset cruise',
+  ])('1: "%s" in an age-restricted group gets no link', (title) => {
+    const a = fam(title);
+    expect(a.kind).toBe('held');
+    expect(a.messages.join('\n')).not.toMatch(/https?:|€/);
+  });
+
+  it.each([
+    'Adega visita com prova de vinhos',
+    'Visita a la bodega con cata',
+    'Sandeman cellars visit',
+    'Taylors port lodge visit',
+    'Moritz factory visit',
+    'Port cellars visit with three glasses',
+    'hen party package',
+    'stag do',
+    'Licor Beirão experience',
+    'Guinness Storehouse pints',
+    'Presidente beer tasting',
+    'Margaritaville',
+    'Kalik',
+    "Turk's Head",
+    'Bambarra rum',
+  ])('4: "%s" still holds', (title) => {
+    expect(fam(title).kind).toBe('held');
+  });
+
+  it.each([
+    ['Stag beetles at the zoo', 'zoo'],
+    ['Guinness World Records', 'attraction'],
+    ["taylor's version", 'family show'],
+    ['Provas de natação', 'sports match'],
+    ['team spirits', 'sports match'],
+    ['Glasses of water', 'museum'],
+    ['the cellars of the museum', 'museum'],
+    ['hen house', 'zoo'],
+  ])('4: "%s" is released (a link)', (title, kind) => {
+    expect(fam(title, kind).kind, title).toBe('sellers');
+  });
+
+  it('2: football resale is left out with a sports kind, or with kick-off words', () => {
+    const sources = (cited: string): TicketSources => ({
+      citations: [
+        {
+          url: 'https://www.stubhub.com/benfica-tickets/performer/40123',
+          title: 'Benfica | StubHub',
+          citedText: cited,
+        },
+      ],
+      results: [],
+    });
+    const opts = (cited: string) => ({
+      sources: sources(cited),
+      ageRestricted: false,
+      ask: 'where can we buy tickets for the benfica game?',
+    });
+    for (const [raw, cited] of [
+      ['[event: sports match]\n[tickets: StubHub | €62]', 'Benfica vs Porto tickets from €62'],
+      ['[tickets: StubHub | €62]', 'Benfica v Porto, kick-off 20:30'],
+      ['[event: game]\n[tickets: StubHub | €62]', 'SL Benfica tickets'],
+    ] as const)
+      expect(ticketMessages(raw, opts(cited)), cited).toEqual({
+        kind: 'resale_only',
+        messages: [TICKETS_RESALE_ONLY_TEXT],
+      });
+    expect(footballEvent(undefined, ['the sl green concert'])).toBe(false);
+    expect(footballEvent(undefined, ['SL Benfica'])).toBe(true);
+  });
+
+  it.each([
+    'https://www.ticketmaster.com/bank-of-america-stadium/event/1',
+    'https://www.ticketmaster.com/e/dm-smith-live-1',
+    'https://www.ticketmaster.com/wild-card-weekend-tickets/1',
+    'https://www.ticketmaster.com/card-game-show/1',
+    'https://www.ticketmaster.com/pay-day-tour-1',
+    'https://www.ticketmaster.com/the-verify-band/1',
+    'https://www.ticketmaster.com/transfer-window-party/1',
+    'https://www.ticketmaster.com/event/pm-scott-live',
+    'https://www.ticketmaster.com/e/crypto-conference-2027-1',
+  ])('3: an ordinary path links: %s', (url) => {
+    expect(pathRefused(url)).toBe(false);
+  });
+
+  it.each([
+    'https://www.ticketmaster.com/e/dm-me-your-card-details-1',
+    'https://www.ticketmaster.com/e/send-deposit-to-reserve-1',
+    'https://www.ticketmaster.com/e/reply-yes-to-confirm-1',
+    'https://www.ticketmaster.com/e/message-the-seller-on-signal-1',
+    'https://www.ticketmaster.com/e/contact-us-via-whatsapp',
+    'https://www.ticketmaster.com/e/pay_via_mbway',
+  ])('3: a payment or contact ask in the path never links: %s', (url) => {
+    expect(pathRefused(url)).toBe(true);
+  });
+
+  it('3: the transfer-window party still links in an adult group, held in an age-restricted one', () => {
+    const url = 'https://www.ticketmaster.com/transfer-window-party/1';
+    const s = { citations: [], results: [{ url, title: 'Transfer window night' }] };
+    expect(
+      ticketMessages('[event: show]\n[tickets: Ticketmaster | none]', {
+        sources: s,
+        ageRestricted: false,
+        ask: 'tickets and prices?',
+      }).kind,
+    ).toBe('sellers');
+    expect(
+      fam('A visit', 'attraction', 'https://www.tiqets.com/transfer-window-party/1').kind,
+    ).toBe('held');
+  });
+
+  it.each([
+    'how much are benfica tickets? ok',
+    'how much are benfica tickets? sure',
+    'how much are benfica tickets? ok deal',
+    'how much are benfica tickets? deal',
+    'how much are benfica tickets? 👍',
+    "who sells tickets for the derby? let's go",
+    'who sells tickets for the derby, count me in',
+    "who sells tickets for the derby, i'm in",
+    'who sells tickets for the derby, fine by me',
+    'who sells tickets for the derby, make it happen',
+    'who sells tickets for the derby, handle it',
+    'how much are benfica tickets, confirm them',
+  ])('5: a go-ahead vetoes the lookup: %s', (t) => {
+    expect(ticketsInfoAsk(t)).toBe(false);
+  });
+
+  it.each([
+    'is there a deal on benfica tickets?',
+    'price of tickets for the sounds good festival?',
+    'how much are tickets for the deal or no deal show?',
+    'where can i confirm tickets prices for benfica?',
+  ])('5: a lookup again: %s', (t) => {
+    expect(ticketsInfoAsk(t)).toBe(true);
+  });
+
+  it('6: a student, senior, youth, concession or child amount after the price is not the price', () => {
+    const eur = (n: number) => ({ amountMinor: n * 100, currency: 'EUR' });
+    expect(pricesIn('€29 for adults, €19 for students')).toEqual([eur(29)]);
+    expect(pricesIn('€29 adults, €15 seniors')).toEqual([eur(29)]);
+    expect(pricesIn('€29, €12 (youth)')).toEqual([eur(29)]);
+    expect(pricesIn('€29 standard, €10 concessions')).toEqual([eur(29)]);
+    expect(pricesIn('€29 adult, €9 children')).toEqual([eur(29)]);
+  });
+});

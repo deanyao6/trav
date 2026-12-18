@@ -847,6 +847,45 @@ describe('tickets and prices through the agent loop (T-243)', () => {
     }
   });
 
+  it('merge pass (1): family mode, a party or grown-ups-only page: no link, no price', async () => {
+    for (const title of [
+      'Full moon party on the beach | Tiqets',
+      'Pool party | Tiqets',
+      'Foam party | Tiqets',
+      'Beach party | Tiqets',
+      'Sail with grown-ups only | Tiqets',
+    ]) {
+      const l = live(() =>
+        searchReply([[TIQETS, title]], '[event: attraction]\n[tickets: Tiqets | €25]', [
+          [TIQETS, title, 'Tickets from €25'],
+        ]),
+      );
+      const h = setup(l.model, config(l.dir));
+      familyMode(h);
+      const turn = await h.say('h_dean', '@trav tickets and prices for the beach thing?');
+      const all = groupTexts(turn).join('\n');
+      expect(all, title).not.toMatch(/https?:|€|tiqets/i);
+      expect(all.length, title).toBeGreaterThan(0);
+    }
+  });
+
+  it('merge pass (2): a sports-match kind or a kick-off time: football resale gets no link', async () => {
+    const stub = 'https://www.stubhub.com/benfica-tickets/performer/40123';
+    for (const [kind, cited] of [
+      ['[event: sports match]\n', 'Benfica vs Porto tickets from €62'],
+      ['', 'Benfica v Porto, kick-off 20:30'],
+    ] as const) {
+      const l = live(() =>
+        searchReply([[stub, 'Benfica | StubHub']], `${kind}[tickets: StubHub | €62]`, [
+          [stub, 'Benfica | StubHub', cited],
+        ]),
+      );
+      const h = setup(l.model, config(l.dir));
+      const turn = await h.say('h_dean', '@trav where can we buy tickets for the benfica game?');
+      expect(groupTexts(turn), cited).toEqual([TICKETS_RESALE_ONLY_TEXT]);
+    }
+  });
+
   it('no tickets ask: the request has no tickets section (every other turn is as before)', async () => {
     const l = live(() => text('the picasso museum is closed mondays'));
     const h = setup(l.model, config(l.dir));

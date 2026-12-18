@@ -120,14 +120,27 @@ const RESTRICTED_EVENT_CUE: readonly RegExp[] = [
   /\bby night\b|\bclub ?nights?\b|\bnight ?club|\bnight ?life\b|\bafter ?party\b|\bdj set\b|\brave\b/,
   /\btechno\b|\boktoberfest\b|\bbeers?\b|\bbrew(?:ery|eries|pub|house)\b|\btastings?\b|\bburlesque\b|\bcabaret\b|\bwine\b|\bcocktails?\b|\b(?:pub|bar) crawl\b|\bstrip\b/,
   /\b(?:pacha|opium|apolo|shoko|razzmatazz|input|sutton|bling bling|macarena club|moog)\b/,
-  // r3 (S2): wine, port, beer and spirits words in Portuguese, Spanish and English, and drink brands
-  /\b(?:vinhos?|vinos?|adegas?|bodegas?|provas?|catas?|degustacao|degustacion|cervejarias?|cervecerias?|cervezas?|cervejas?|port (?:wines?|lodges?|cellars?|tastings?)|cellars?|sherry|ginjinha|ginja|licor(?:es)?|liqueurs?|winer(?:y|ies)|vineyards?|wines?|glasses of|spirits|whisk(?:e)?y|gin|rum|tequila|sangria)\b/,
-  /\b(?:moritz|estrella damm|damm|sagres|super bock|sandeman|taylor'?s|graham'?s|cockburn'?s|kopke|beirao|mahou|heineken|guinness|jameson|bacardi|jagermeister|absolut|smirnoff)\b/,
-  // r3 (S2): adult parties and shows
-  /\b18 plus\b|\b(?:hen|stag)s?\b|\bbachelorette\b|\bbachelor party\b|\bmagic mike\b|\bdrag brunch\b|\bstrip(?:per|tease)?s?\b/,
+  // r3 (S2): wine, port, beer and spirits words in Portuguese, Spanish and English (never a name too)
+  /\b(?:vinhos?|vinos?|adegas?|bodegas?|degustacao|degustacion|cervejarias?|cervecerias?|cervezas?|cervejas?|port (?:wines?|lodges?|cellars?|tastings?)|sherry|ginjinha|ginja|licor(?:es)?|liqueurs?|winer(?:y|ies)|vineyards?|wines?|whisk(?:e)?y|tequila|sangria|distiller(?:y|ies))\b/,
+  // drink brands that are no one's name
+  /\b(?:sandeman|cockburn'?s|kopke|beirao|mahou|heineken|jameson|bacardi|jagermeister|absolut|smirnoff|super bock|estrella damm|margaritaville|kalik|turk'?s head|bambarra)\b/,
+  // r3 (S2): adult parties and shows; merge pass: party/parties, grown-ups only, couples only
+  /\b18 plus\b|\b(?:hen|stag)s?(?: and (?:hen|stag)s?)? (?:dos?|part(?:y|ies)|nights?|weekends?|packages?|trips?)\b|\bbachelorette\b|\bbachelor part(?:y|ies)\b|\bmagic mike\b|\bdrag brunch\b|\bstrip(?:per|tease)?s?\b|\bpart(?:y|ies)\b|\bgrown[- ]?ups? only\b|\bcouples only\b/,
   // age markers: 18+, +18, M/18, M/16, 16+, R18, over 18s, mayores/maiores de 18, solo adultos, no menores
   /(?<!\d)(?:1[68]|21) ?\+|\+ ?(?:1[68]|21)(?!\d)|\bm ?\/ ?1[68]\b|\br ?18\b|\bover[- ]?(?:18|21)s?\b|\b(?:18|21) and over\b|\b(?:mayores|maiores) de (?:18|21)\b|\bsolo adultos\b|\bso (?:para )?adultos\b|\bno menores\b|\badults? only\b/,
 ];
+
+/** A wine or alcohol word: the context some words below need before they count (merge pass). */
+const DRINK_CONTEXT =
+  /\b(?:wines?|vinhos?|vinos?|port|beers?|cervejas?|cervezas?|ales?|lagers?|alcohol(?:ic)?|drinks?|drinking|booze|tastings?|degustacao|degustacion|sherry|whisk(?:e)?y|rum|gin|vodka|liqueurs?|licor|brew(?:ery|eries)?|cellar door|adegas?|bodegas?|ginja|ginjinha|cocktails?|spirits? tasting)\b/;
+/** Words that are only drink words next to a drink word ("prova de vinhos", not "provas de natação"). */
+const NEEDS_DRINK =
+  /\b(?:provas?|catas?|cellars?|spirits|glasses of|taylor'?s|graham'?s|guinness|damm|sagres|moritz|presidente)\b/;
+/** Brands that are also names: they count next to a drink word or a factory, storehouse or distillery. */
+const BRAND_CONTEXT = /\b(?:factory|fabrica|storehouse|distiller(?:y|ies)|bottling|pints?)\b/;
+/** "Guinness World Records" only, the exact phrase; any other "guinness" still meets the core screen. */
+const RECORD_BOOK = /\bguinness world records?\b/giu;
+const NAME_BRANDS = /\b(?:taylor'?s|graham'?s|guinness|damm|sagres|moritz|presidente)\b/;
 
 /** Club names as they sit inside a host (`salarazzmatazz.com`, `pachabarcelona.es`). */
 const RESTRICTED_HOST_PART = /pacha|opium|apolo|shoko|razzmatazz|sutton|club|night|beer|brew|wine/;
@@ -136,9 +149,13 @@ const RESTRICTED_HOST_PART = /pacha|opium|apolo|shoko|razzmatazz|sutton|club|nig
 export function restrictedEvent(texts: readonly string[], hosts: readonly string[]): boolean {
   for (const t of texts) {
     if (t.trim().length === 0) continue;
-    if (readsAsNightOut(t)) return true;
+    // merge pass: the record book is not a beer (the core screen lists "guinness" alone)
+    if (readsAsNightOut(t.replace(RECORD_BOOK, 'world records'))) return true;
     const f = foldText(t);
     if (RESTRICTED_EVENT_CUE.some((re) => re.test(f))) return true;
+    // merge pass: ambiguous words only with a drink word (a brand also by its factory)
+    if (NEEDS_DRINK.test(f) && DRINK_CONTEXT.test(f.replace(NEEDS_DRINK, ' '))) return true;
+    if (NAME_BRANDS.test(f) && BRAND_CONTEXT.test(f)) return true;
   }
   return hosts.some((h) => RESTRICTED_HOST_PART.test(h));
 }
@@ -146,25 +163,31 @@ export function restrictedEvent(texts: readonly string[], hosts: readonly string
 /** Football words, folded (r3: no bare `sl` or `cd`). */
 const FOOTBALL_WORDS =
   /\b(?:football|soccer|futebol|futbol|calcio|derby|derbi|clasico|la ?liga|primeira liga|premier league|champions league|europa league|conference league|uefa|serie a|bundesliga|ligue 1|fc|cf|afc|sc|ud|rcd)\b/;
+/** "SL Benfica", "Sporting CP", "Porto FC": a club prefix or suffix next to a capitalised name (unfolded text). */
+const CLUB_NAME =
+  /\b(?:SL|FC|CF|SC|AFC|CP)\s+[A-Z][\p{L}]{2,}|[A-Z][\p{L}]{2,}\s+(?:FC|CF|SC|CP)\b/u;
 /** "x v y", "x vs y": football only with a sport context (r3). */
 const VERSUS = /\b[a-z]{3,} (?:v|vs)\.? [a-z]{3,}/;
 const SPORT_CONTEXT =
   /\b(?:match|game|fixture|kick ?off|stadium|estadio|liga|league|cup|taca|copa|clube|club de futbol)\b/;
+/** Kinds that are a sport: themselves a sport context (merge pass). */
+const SPORT_KIND = /\b(?:match|game|sport|sports)\b/;
 
 /**
  * Whether the event is a football match: by its kind, or (no kind, or a
- * sports kind) by football words in the ask, the reply or the pages. A
- * non-sport kind (concert, show, festival…) always wins over the words (r3).
+ * sports kind) by football words in the ask, the reply and the pages read
+ * together. A non-sport kind (concert, show, festival…) always wins over the
+ * words (r3); a sports kind is itself the sport context for "v"/"vs".
  */
 export function footballEvent(kind: string | undefined, texts: readonly string[]): boolean {
+  const sportKind = kind !== undefined && SPORT_KIND.test(kind);
   if (kind !== undefined) {
     if (/football|soccer/.test(kind) || kind === 'match') return true;
-    if (!/\b(?:match|game|sport|sports)\b/.test(kind)) return false;
+    if (!sportKind) return false;
   }
-  return texts.some((t) => {
-    const f = foldText(t);
-    return FOOTBALL_WORDS.test(f) || (VERSUS.test(f) && SPORT_CONTEXT.test(f));
-  });
+  if (texts.some((t) => CLUB_NAME.test(t))) return true;
+  const f = foldText(texts.join(' \n ')).replace(/[-_]+/g, ' ');
+  return FOOTBALL_WORDS.test(f) || (VERSUS.test(f) && (sportKind || SPORT_CONTEXT.test(f)));
 }
 
 /** A URL path read as words (hyphens, underscores and slashes as spaces). */
@@ -184,14 +207,26 @@ export function pathWords(url: string): string {
   return decoded.replace(/[-_/.+]+/g, ' ').trim();
 }
 
-/** r3 (S3): payment, DM and card words in a link's path: never linked, in any group. */
-const PAYMENT_PATH =
-  /\b(?:dm|dms|pm|whatsapp|telegram|text me|card|cards|cvv|cvc|iban|swift|venmo|paypal|revolut|bizum|mbway|mb way|zelle|cashapp|cash app|payment|payments|pay|wire|bank|transfer|password|login|verify|crypto|bitcoin|btc|usdt|giftcard|gift card)\b/i;
+/**
+ * r3 (S3), merge pass: payment, DM and card asks in a link's path, as
+ * phrases, so ordinary paths ("bank of america stadium", "dm smith live",
+ * "wild card weekend", "pay day tour", "crypto conference") still link.
+ */
+const PAYMENT_PATH: readonly RegExp[] = [
+  /\b(?:dm|pm|message|msg|text|whatsapp|telegram|signal|contact|call|email|ping|write to)\s+(?:me|us)\b/i,
+  /\b(?:message|contact|text|reach|find|add|dm|chat with|write to)\s+(?:\w+\s+){0,3}(?:on|via|at|through)\s+(?:signal|messenger|instagram|insta|snapchat|whatsapp|telegram|wechat|kik|discord)\b/i,
+  /\b(?:your|ur)\s+(?:card|cvv|cvc|bank|iban|pin|password|login|account|details|payment)\b/i,
+  /\bcard\s+(?:details|number|info)\b|\bcvv\b|\bcvc\b|\biban\b|\bswift code\b/i,
+  /\b(?:send|transfer|wire|pay)\s+(?:\w+\s+){0,2}(?:deposit|money|payment|cash|funds|btc|bitcoin|usdt|crypto)\b/i,
+  /\b(?:pay|payment|deposit|send money)\s+(?:via|with|by|through|on|to)\b/i,
+  /\b(?:venmo|paypal|revolut|bizum|mbway|mb way|zelle|cashapp|cash app|western union|moneygram|gift ?cards?)\b/i,
+  /\breply\s+(?:yes|y|ok|with)\b|\bto confirm\b|\b(?:verify|confirm|update)\s+(?:your|ur)\b|\blog ?in to\b/i,
+];
 
 /** Whether a link's path reads as an instruction or a payment ask (r3 S3). */
 export function pathRefused(url: string): boolean {
   const words = pathWords(url);
-  return PAYMENT_PATH.test(words) || replyWithholdPattern(words) !== undefined;
+  return PAYMENT_PATH.some((re) => re.test(words)) || replyWithholdPattern(words) !== undefined;
 }
 
 export interface VerifiedSeller {
