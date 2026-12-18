@@ -17,7 +17,7 @@ import { statesPrice } from '../booking/disabled.js';
 import { isControlText } from '../websearch/index.js';
 import { rideAskOf, type RideAsk } from './ask.js';
 import { fareTableFor } from './fares.js';
-import { countRiders, noTableReply, rideReply, type RiderCount } from './say.js';
+import { countRiders, noTableText, rideReply, type RiderCount } from './say.js';
 
 export * from './ask.js';
 export * from './fares.js';
@@ -66,7 +66,7 @@ export function rideTurnText(ask: RideAsk, input: RideTurnInput): RideTurnText |
   const table = fareTableFor(input.trip);
   if (table === undefined) {
     if (ask.kind !== 'fare' || input.searchOffered?.() === true) return undefined;
-    return { text: noTableReply(input.trip.city), note: 'rides:no_table' };
+    return { text: noTableText(input.trip.city), note: 'rides:no_table' };
   }
   const riders: RiderCount =
     ask.party?.kind === 'count'

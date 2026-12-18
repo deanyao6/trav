@@ -46,7 +46,11 @@ export type ClaimOp =
   | { readonly op: 'exclude'; readonly memberIds: readonly MemberId[] }
   | { readonly op: 'include'; readonly memberIds: readonly MemberId[] }
   | { readonly op: 'claim'; readonly lineIds: readonly string[]; readonly people: PeopleRef }
-  | { readonly op: 'only'; readonly memberIds: readonly MemberId[]; readonly lineIds: readonly string[] }
+  | {
+      readonly op: 'only';
+      readonly memberIds: readonly MemberId[];
+      readonly lineIds: readonly string[];
+    }
   | { readonly op: 'no_drinks'; readonly memberIds: readonly MemberId[] }
   | { readonly op: 'rest'; readonly people: PeopleRef }
   | { readonly op: 'even' };
@@ -90,11 +94,13 @@ const NUMBER_WORDS: Readonly<Record<string, number>> = {
 };
 
 const ME = /^(?:i|me|myself|mine|my|my own)$/;
-const TABLE = /^(?:everyone|everybody|all of us|all|the table|the whole table|the group|us all|we all|the lot of us|all of them|everyone there)$/;
+const TABLE =
+  /^(?:everyone|everybody|all of us|all|the table|the whole table|the group|us all|we all|the lot of us|all of them|everyone there)$/;
 const COUNT = /^(?:the |all )?(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten) of us$/;
 const PRONOUN = /^(?:he|she|they|him|her|them)$/;
 
-type PeopleResult = { readonly ok: true; readonly ref: PeopleRef } | { readonly ok: false; readonly what: string };
+type PeopleResult =
+  { readonly ok: true; readonly ref: PeopleRef } | { readonly ok: false; readonly what: string };
 
 function firstName(name: string): string {
   return normalizeWords(name).split(' ')[0] ?? '';
@@ -173,7 +179,11 @@ function prepare(text: string): string {
 }
 
 type Clause =
-  | { readonly kind: 'ops'; readonly ops: readonly ClaimOp[]; readonly subject?: readonly MemberId[] }
+  | {
+      readonly kind: 'ops';
+      readonly ops: readonly ClaimOp[];
+      readonly subject?: readonly MemberId[];
+    }
   | { readonly kind: 'question'; readonly question: string }
   | { readonly kind: 'noise' }
   | { readonly kind: 'unknown' };
@@ -205,22 +215,21 @@ const REST = [
   /^split the rest (?:between|with|among) (.+)$/,
 ];
 const SPLIT_ITEM = /^split (?:the )?(.+?) (?:between|with|among) (.+)$/;
-const SUBJECT_SPLIT = /^(.+?) (?:split|shared|share|splitting|sharing|went halves on|went halfs on) (.+?)(?: between (?:us|them|the two of us))?$/;
+const SUBJECT_SPLIT =
+  /^(.+?) (?:split|shared|share|splitting|sharing|went halves on|went halfs on) (.+?)(?: between (?:us|them|the two of us))?$/;
 const HAD = /^(.+?) (?:had|got|ordered|ate|drank|took|grabbed) (.+)$/;
 const WAS = /^(.+?) (?:was for|were for|is for|are for|was|were|is|are|for|on) (.+)$/;
 const REST_WORDS = /^(?:everything|everything else|it all|all of it|the rest|rest|the lot)$/;
 
-function itemOps(
-  itemPhrase: string,
-  people: PeopleResult,
-  ctx: ClaimContext,
-): Clause {
+function itemOps(itemPhrase: string, people: PeopleResult, ctx: ClaimContext): Clause {
   if (!people.ok) return { kind: 'question', question: whoQuestion(people.what) };
   const phrase = itemPhrase.trim();
   if (REST_WORDS.test(phrase)) return { kind: 'ops', ops: [{ op: 'rest', people: people.ref }] };
   const m = matchLines(phrase, ctx.lines);
-  if (m.kind === 'none') return { kind: 'question', question: whichLineQuestion(phrase, ctx.lines) };
-  if (m.kind === 'ambiguous') return { kind: 'question', question: ambiguousQuestion(phrase, m.lineIds, ctx.lines) };
+  if (m.kind === 'none')
+    return { kind: 'question', question: whichLineQuestion(phrase, ctx.lines) };
+  if (m.kind === 'ambiguous')
+    return { kind: 'question', question: ambiguousQuestion(phrase, m.lineIds, ctx.lines) };
   return { kind: 'ops', ops: [{ op: 'claim', lineIds: m.lineIds, people: people.ref }] };
 }
 
@@ -269,7 +278,8 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
     const m = INCLUDE.exec(c);
     if (m !== null) {
       const who = ids(people(m[1]!));
-      if (who !== undefined) return { kind: 'ops', ops: [{ op: 'include', memberIds: who }], subject: who };
+      if (who !== undefined)
+        return { kind: 'ops', ops: [{ op: 'include', memberIds: who }], subject: who };
     }
   }
   {
@@ -281,7 +291,12 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
       const lm = matchLines(m[2]!, ctx.lines);
       // "Crowley only had water" with no water on the receipt: Crowley had nothing on it.
       const lineIds = lm.kind === 'lines' ? lm.lineIds : [];
-      if (lm.kind === 'ambiguous') return { kind: 'ops', ops: [{ op: 'only', memberIds: who, lineIds: lm.lineIds }], subject: who };
+      if (lm.kind === 'ambiguous')
+        return {
+          kind: 'ops',
+          ops: [{ op: 'only', memberIds: who, lineIds: lm.lineIds }],
+          subject: who,
+        };
       return { kind: 'ops', ops: [{ op: 'only', memberIds: who, lineIds }], subject: who };
     }
   }
@@ -302,7 +317,9 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
     if (m !== null) {
       const p = people(m[1]!);
       const out = itemOps(m[2]!, p, ctx);
-      return out.kind === 'ops' ? { ...out, ...(subjectOf(p) !== undefined ? { subject: subjectOf(p)! } : {}) } : out;
+      return out.kind === 'ops'
+        ? { ...out, ...(subjectOf(p) !== undefined ? { subject: subjectOf(p)! } : {}) }
+        : out;
     }
   }
   {
@@ -310,7 +327,9 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
     if (m !== null) {
       const p = people(m[1]!);
       const out = itemOps(m[2]!, p, ctx);
-      return out.kind === 'ops' ? { ...out, ...(subjectOf(p) !== undefined ? { subject: subjectOf(p)! } : {}) } : out;
+      return out.kind === 'ops'
+        ? { ...out, ...(subjectOf(p) !== undefined ? { subject: subjectOf(p)! } : {}) }
+        : out;
     }
   }
   {
@@ -319,7 +338,9 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
       const subject = m[1]!.trim();
       const rest = m[2]!.trim();
       // "the wine was mine", "the cava was the 3 of us", "the burrata was arjun's", "the wine was shared"
-      const p = /^(?:shared|for (?:the )?table)$/.test(rest) ? ({ ok: true, ref: { kind: 'table' } } as const) : people(rest);
+      const p = /^(?:shared|for (?:the )?table)$/.test(rest)
+        ? ({ ok: true, ref: { kind: 'table' } } as const)
+        : people(rest);
       return itemOps(subject, p, ctx);
     }
   }
@@ -334,11 +355,7 @@ function namesSomething(c: string, ctx: ClaimContext): boolean {
   return matchLines(c, ctx.lines).kind !== 'none' && words.length > 1;
 }
 
-function parseOne(
-  c: string,
-  ctx: ClaimContext,
-  last: readonly MemberId[] | undefined,
-): Clause {
+function parseOne(c: string, ctx: ClaimContext, last: readonly MemberId[] | undefined): Clause {
   const direct = parseClause(c, ctx, last);
   if (direct.kind === 'ops') return direct;
   // "dean and i split the paella and arjun had the burrata": try each " and " split
@@ -369,7 +386,10 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
   const clauses = prepared
     .split(/\s*(?:[,;.!?\n]+|\bthen\b)\s*/)
     .map((c) => {
-      let x = c.trim().replace(/["']+$/, '').replace(/^["']+/, '');
+      let x = c
+        .trim()
+        .replace(/["']+$/, '')
+        .replace(/^["']+/, '');
       while (FILLER.test(x)) x = x.replace(FILLER, '');
       return x.trim();
     })
@@ -394,7 +414,7 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
 // ---------- questions (VOICE §4.11: one question, the last line) ----------
 
 export const GENERIC_QUESTION =
-  'didn\'t catch that one. who had what? like "arjun had the burrata, the wine was mine"';
+  'didn\'t catch that one. who had what? like "arjun had the burrata, the fries were mine"';
 
 function quoted(s: string): string {
   const t = s.replace(/["\n]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -416,7 +436,11 @@ function whichLineQuestion(phrase: string, lines: readonly LineItem[]): string {
   return `which line is "${quoted(phrase)}"? i've got ${shown}${more}`;
 }
 
-function ambiguousQuestion(phrase: string, ids: readonly string[], lines: readonly LineItem[]): string {
+function ambiguousQuestion(
+  phrase: string,
+  ids: readonly string[],
+  lines: readonly LineItem[],
+): string {
   const ls = labelsOf(ids, lines).slice(0, 3);
   return `"${quoted(phrase)}" could be ${ls.join(' or ')}. which one?`;
 }
@@ -593,7 +617,13 @@ export function buildSplit(
     if (line.kind !== 'item') return { ...line, claimedBy: [] };
     const explicit = state.claims[line.lineId];
     if (explicit !== undefined && explicit.length > 0) {
-      return { ...line, claimedBy: inOrder(explicit.filter((m) => participants.includes(m)), order) };
+      return {
+        ...line,
+        claimedBy: inOrder(
+          explicit.filter((m) => participants.includes(m)),
+          order,
+        ),
+      };
     }
     const base = state.rest !== undefined && state.rest.length > 0 ? state.rest : participants;
     let who = base.filter((m) => participants.includes(m) && may(m, line));

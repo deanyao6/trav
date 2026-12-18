@@ -62,6 +62,9 @@ import { GROUP, textMessage } from '../render/common.js';
 import { lintKindFor } from '../render/lint.js';
 import { stripInvisible, UNTRUSTED_SYSTEM_SENTENCE, wrapUntrusted } from '../untrusted.js';
 import { morningAfterJobFor, morningAfterJobsFor } from './morningAfter.js';
+import type { DayWeather } from '@trav/adapters';
+import { ideasWeatherLines } from '../weather/say.js';
+import { rainyDayFilter } from '../weather/ideas.js';
 
 // ---------- settings ----------
 
@@ -349,6 +352,10 @@ export interface MorningIdeasInput {
   readonly privateLeak?: (text: string) => boolean;
   /** r2 #2: the ideas sent on the last `RECENT_IDEA_DAYS` mornings (never repeated). */
   readonly recentIdeas?: readonly string[];
+  /** T-260: today's forecast (numbers only), when weather is on. A rainy day leans indoors. */
+  readonly weather?: DayWeather;
+  /** T-260: the trip's country (°C or °F, beach or not) for the weather lines. */
+  readonly countryCode?: string;
 }
 
 export type IdeaSlot =
@@ -583,7 +590,13 @@ export function rejectIdea(idea: Idea, input: MorningIdeasInput): IdeaRejection 
   if (repeatsEarlier(what, input.recentIdeas ?? [], input.city)) return 'repeat';
   if (
     input.familySafe &&
-    (ADULT.test(what) || isNightlifeItem(what.toLowerCase()) || safety.isRestrictedText(what))
+    (ADULT.test(what) ||
+      isNightlifeItem(what.toLowerCase()) ||
+      safety.isRestrictedText(what) ||
+      // T-240 r2 #2: a drink offered by shape ("a cold one", "the real ones")
+      safety.drinkShaped(line, {
+        names: input.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]),
+      }))
   )
     return 'family_safe';
   if (input.privateLeak?.(what) === true) return 'private';
@@ -734,6 +747,8 @@ export function offlineIdeas(input: MorningIdeasInput): Idea[] {
       : [...input.blend.likes];
   const used = new Set<string>();
   const out: Idea[] = [];
+  // T-260: a rainy day leans indoors (no change without a rainy forecast).
+  const rainy = rainyDayFilter(input.weather);
   slots.forEach((slot, i) => {
     const when =
       i === 0 && freeFrom !== undefined && freeFrom > SLOT_START.morning
@@ -753,7 +768,7 @@ export function offlineIdeas(input: MorningIdeasInput): Idea[] {
         .filter((g) => !withheld || !dislikeHits(g, input.blend.likes))
         .map((g) => ({ when, what: g })),
     ];
-    for (const c of candidates) {
+    for (const c of rainy === undefined ? candidates : rainy(candidates, slot, when)) {
       if (out.some((o) => o.what === c.what)) continue;
       if (rejectIdea(c, input) !== undefined) continue;
       if ('like' in c && typeof c.like === 'string') used.add(c.like);
@@ -850,6 +865,13 @@ export function ideasPrompt(input: MorningIdeasInput): string {
     if (b.budget !== undefined) lines.push(`budget feel: ${b.budget}`);
   }
   if (freeFrom !== undefined) lines.push(`someone is busy until ${sayMinutes(freeFrom)} today`);
+  // T-260: code-made from the forecast's numbers (absent when weather is off).
+  lines.push(
+    ...ideasWeatherLines(input.weather, {
+      city: input.city,
+      countryCode: input.countryCode ?? '',
+    }),
+  );
   for (const p of input.bookedToday)
     lines.push(
       `booked today: ${sanitizeInline(p.label, 60)} at ${formatClockTime(p.startsAt, tz)}`,
@@ -1067,14 +1089,44 @@ function fits(text: string, kind: safety.MessageKind): boolean {
 export function appendIdeas(
   message: OutboundMessage,
   ideas: readonly Idea[],
+  extraLine?: string, // T-262: a holiday line, kept over a third idea
 ): OutboundMessage | undefined {
   const kind = lintKindFor(message);
+  // T-262: with a holiday line, try it first (a third idea gives way to it)
+  const lined = withExtraLine([message.text.trimEnd()], ideas, renderIdeasSection, extraLine, kind);
+  if (lined !== undefined)
+    return message.card === undefined
+      ? { ...message, text: lined }
+      : ({
+          ...message,
+          text: lined,
+          card: { ...message.card, fallbackText: lined },
+        } as OutboundMessage);
   for (let n = Math.min(ideas.length, IDEAS_MAX); n >= IDEAS_MIN; n--) {
     const text = [message.text.trimEnd(), ...renderIdeasSection(ideas.slice(0, n))].join('\n');
     if (!fits(text, kind)) continue;
     return message.card === undefined
       ? { ...message, text }
       : ({ ...message, text, card: { ...message.card, fallbackText: text } } as OutboundMessage);
+  }
+  return undefined;
+}
+
+/**
+ * T-262: `head`, then `n` ideas (3, else 2), then `extra` as the last line,
+ * when that fits the kind's limits; undefined otherwise (or with no `extra`).
+ */
+function withExtraLine(
+  head: readonly string[],
+  ideas: readonly Idea[],
+  render: (ideas: readonly Idea[]) => readonly string[],
+  extra: string | undefined,
+  kind: safety.MessageKind,
+): string | undefined {
+  if (extra === undefined) return undefined;
+  for (let n = Math.min(ideas.length, IDEAS_MAX); n >= IDEAS_MIN; n--) {
+    const text = [...head, ...render(ideas.slice(0, n)), extra].join('\n');
+    if (fits(text, kind)) return text;
   }
   return undefined;
 }
@@ -1093,8 +1145,13 @@ export function ideasOnlyMessage(
   dayNumber: number,
   city: string,
   first: boolean,
+  extraLine?: string, // T-262: a holiday line, kept over a third idea
 ): OutboundMessage | undefined {
   const header = ideasOnlyHeader(dayNumber, sanitizeInline(city, 40), first);
+  // T-262: with a holiday line, try it first (a third idea gives way to it)
+  const lined = withExtraLine([header], ideas, (l) => l.map(ideaLine), extraLine, 'reply');
+  if (lined !== undefined)
+    return { ...textMessage(ctx, GROUP, lined.split('\n')), proactive: true };
   for (let n = Math.min(ideas.length, IDEAS_MAX); n >= IDEAS_MIN; n--) {
     const lines = [header, ...ideas.slice(0, n).map(ideaLine)];
     if (!fits(lines.join('\n'), 'reply')) continue;

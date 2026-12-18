@@ -1,5 +1,5 @@
 /**
- * Read-only context providers: FX rates, weather, places, calendar files.
+ * Read-only context providers: FX rates, places, calendar files (weather: `weather.ts`).
  * Real candidates (see research/connectors.md): Frankfurter (ECB rates, no key),
  * Open-Meteo (free tier is non-commercial only), Google Places API (New) /
  * OpenStreetMap, ICS import/export. v0 uses fixture-backed mocks.
@@ -35,27 +35,7 @@ export interface FxRatesAdapter {
   getRate(base: CurrencyCode, quote: CurrencyCode, on?: IsoDate): Promise<Result<FxRate>>;
 }
 
-// ---------- Weather ----------
-
-export interface DailyForecast {
-  readonly date: IsoDate;
-  readonly tempMinC: number;
-  readonly tempMaxC: number;
-  readonly precipitationProbability: number;
-  /** Short normalized condition, e.g. "sunny", "rain", "cloudy". */
-  readonly condition: string;
-}
-
-export interface WeatherAdapter {
-  readonly info: AdapterInfo;
-
-  /** Daily forecast for a location over a date range (forecast horizon is provider-limited). */
-  getDailyForecast(
-    at: GeoPoint,
-    from: IsoDate,
-    to: IsoDate,
-  ): Promise<Result<readonly DailyForecast[]>>;
-}
+// Weather: `./weather.ts` (T-260).
 
 // ---------- Places ----------
 

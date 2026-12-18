@@ -46,6 +46,7 @@ import type {
   FxRatesAdapter,
   VenuesAdapter,
   TransactionsAdapter,
+  WeatherAdapter,
 } from '@trav/adapters';
 import {
   createMockBookingPayments,
@@ -99,6 +100,8 @@ import { wrappedJobFor } from './recaps/wrapped.js';
 import { createV0ToolRegistry } from './tools/index.js';
 import type { ToolRegistry } from './tools/registry.js';
 import { readWebSearchConfig, WEB_SEARCH_OFF } from './websearch/index.js';
+import type { WeatherEvent } from './weather/source.js';
+import type { HolidayEvent, HolidaysConfig } from './holidays/index.js'; // T-262
 import type { WebSearchConfig, WebSearchEvent } from './websearch/index.js';
 import type { JournalErrorEvent } from './journal/service.js';
 
@@ -203,6 +206,23 @@ export interface TravRuntimeOptions {
    * boot). Ids, date and a reason code only; the server logs it at error level.
    */
   readonly onMorningLost?: (e: MorningLost) => void;
+  /**
+   * T-260: the weather provider. Absent (the default everywhere: simulator,
+   * demo, evals, tests) ⇒ weather off and every turn exactly as before.
+   * apps/server wires it from `TRAV_WEATHER` (fixture off a live line, the
+   * Open-Meteo adapter only with `live`).
+   */
+  readonly weather?: WeatherAdapter;
+  /**
+   * T-262: public holidays (a `HolidaysAdapter`, and whether the static table
+   * answers while a fetch has failed). Absent (the default everywhere) ⇒ off
+   * and every message exactly as before. apps/server wires it from `TRAV_HOLIDAYS`.
+   */
+  readonly holidays?: HolidaysConfig;
+  /** T-262: holiday fetch events (counts and codes) for the runtime log. */
+  readonly onHolidayEvent?: (e: HolidayEvent) => void;
+  /** T-260: weather fetch events (counts and codes) for the runtime log. */
+  readonly onWeatherEvent?: (e: WeatherEvent) => void;
   /** T-253: `'off'` turns off the rule-made ride lines (default on). */
   readonly rides?: 'off';
   /** Called after every turn the channel subscription or `drain()` triggers. */
@@ -230,8 +250,12 @@ export interface TravRuntime {
   readonly bookings: BookingsMode;
   /** T-235: whether any mock card, email or album source is wired. */
   readonly imports: 'on' | 'off';
-  /** T-235: where reference FX rates come from (`fixture`: the mock table; `none`: Trav asks). */
-  readonly fx: 'fixture' | 'none';
+  /**
+   * T-235: where reference FX rates come from (`fixture`: the mock table;
+   * `none`: Trav asks). T-261: `live` when the adapter passed in is a live one
+   * (`info.mode === 'live'`: ECB reference rates, `TRAV_FX=live`).
+   */
+  readonly fx: 'fixture' | 'none' | 'live';
   /** The linked-card provider scheduled imports sync from (undefined when turned off). */
   readonly transactions?: TransactionsAdapter;
   /** Turns produced by the channel subscription and `drain()`, in order. */
@@ -430,6 +454,12 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     // T-232: SEAM(T-234) journal for the morning ideas.
     ...(options.morningIdeas !== undefined ? { morningIdeas: options.morningIdeas } : {}),
     ...(options.onMorningLost !== undefined ? { onMorningLost: options.onMorningLost } : {}),
+    // T-260: weather, only when given.
+    ...(options.weather !== undefined ? { weather: options.weather } : {}),
+    // T-262: holidays, only when given.
+    ...(options.holidays !== undefined ? { holidays: options.holidays } : {}),
+    ...(options.onHolidayEvent !== undefined ? { onHolidayEvent: options.onHolidayEvent } : {}),
+    ...(options.onWeatherEvent !== undefined ? { onWeatherEvent: options.onWeatherEvent } : {}),
     ...(options.rides !== undefined ? { rides: options.rides } : {}), // T-253
   };
   const agent = createTravAgent(deps);
@@ -461,7 +491,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     proposals,
     bookings,
     imports: importsOff ? 'off' : 'on',
-    fx: fx === undefined ? 'none' : 'fixture',
+    fx: fx === undefined ? 'none' : fx.info.mode === 'live' ? 'live' : 'fixture',
     ...(transactions !== undefined ? { transactions } : {}),
     turns,
     async drain(drainOptions) {

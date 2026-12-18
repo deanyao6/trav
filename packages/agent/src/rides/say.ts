@@ -202,7 +202,7 @@ export function rideReply(
  * (backlog T-253). `city` is the trip's own city (config, not chat text).
  * r2 #2: no word on meters (many places have them).
  */
-export function noTableReply(city: string): string {
+export function noTableText(city: string): string {
   const where = city.trim().length > 0 ? city.trim() : 'here';
   return `i don't have taxi fares for ${where}, so no figure from me. the taxi rank or your hotel can give you a rough total`;
 }

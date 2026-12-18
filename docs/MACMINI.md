@@ -97,8 +97,11 @@ Set these and leave everything else as it is:
 | `TRAV_RELAY_CONTACT_NAME` | Only if you saved the contact under a name other than "Trav" |
 | `TRAV_SERVER_GROUPS` | `deploy/groups.lisbon.json` (relative paths are read from the repo root) |
 | `TRAV_BOOKINGS` | `off` (or empty, which means off on a live line). Trav plans and keeps the tab but never buys anything (T-227). `on` is refused: the server won't start |
-| `TRAV_FX` | **empty**. A live line has no exchange rates: Trav asks for the amount in euros (T-235). `fixture` is refused: the server won't start |
+| `TRAV_FX` | `live` to convert other currencies at the day's reference rate (T-261): "$40 for the museum" is logged as $40 with the euro amount, the rate and its date, fetched from api.frankfurter.dev (no key, free, at most one request per currency and day, cached in the database). A rate outside a sane range for the currency, or one that can't be fetched, means Trav asks for the amount in euros, as with **empty** (no rates at all, T-235). **Before you set `live`**, run `curl -s 'https://api.frankfurter.dev/v2/rate/eur/usd?date=2026-12-16&providers=ECB'` once and check it per docs/QUESTIONS.md (T-261): the date must be 2026-12-16 and the rate between 0.94 and 1.45. `fixture` is refused: the server won't start |
+| `TRAV_FX_URL` | **empty** (the default `https://api.frankfurter.dev/v2`). Only if Frankfurter moves its path; https only, anything else and the server won't start |
 | `TRAV_WEB_SEARCH` | `on` if you want ideas and "is it open" answers checked on the web (T-233). About 1 cent per search on top of tokens, at most 3 per answer and 40 per chat per day; it all counts toward `TRAV_LIVE_BUDGET_USD`. Leave empty for answers from the model's own knowledge |
+| `TRAV_WEATHER` | `live` if you want weather answers ("@trav is it going to rain?") and a weather line in the morning message, from Open-Meteo (T-260). No key, no cost; only the trip's city or coordinates are sent, once per chat per day. **Open-Meteo's free tier is for non-commercial use only: resolve a paid plan before Trav has paying users.** Leave empty for no weather (the default on a live line). `fixture` is refused: the server won't start. `pnpm server:doctor` shows it on the live sources line |
+| `TRAV_HOLIDAYS` | `static` if you want a public-holiday heads-up in the morning message ("heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. stock up or book today") and "@trav is tomorrow a public holiday?" answered (T-262). `static` is a built-in list of fixed-date national holidays (Turks and Caicos, Portugal, Spain; 2026 and 2027), no network. `live` asks the free Nager.Date API (country code and year only, once per country per year) and falls back to the list; **its endpoint is unverified: run the curl command in docs/QUESTIONS.md (T-262) before using `live`.** Leave empty for none (the default). `pnpm server:doctor` shows it on the `holidays` line |
 
 **Values with a `#`:** in `.env`, an unquoted `#` starts a comment, so `TRAV_RELAY_API_KEY=abc#def` loads as `abc` and nothing tells you. Put any value that has a `#` (or a space) in double quotes: `TRAV_RELAY_API_KEY="abc#def"`. Simplest: make the BlueBubbles password from letters and digits only. A comment after a space (`TRAV_BOOKINGS=off # no buying`) is fine: it loads as `off`. `pnpm server:doctor` names any variable whose value has a `#` glued to it (never the value): a FAIL for a key, secret, password or token, a WARN otherwise.
 
@@ -193,7 +196,7 @@ It exits non-zero while anything is flagged.
 pnpm server:doctor
 ```
 
-Every line is PASS, WARN, FAIL or SKIP with a short note. Names only, never values. It checks Node, `.env` (and any value cut short by an unquoted `#`), each relay variable, the relay mode the server would pick and why, the webhook secret, **bookings** (asked of the server's own switch for a live line: it must say off), the database path (it creates nothing), the groups file (it names the field that's wrong), a member stored under a handle the file no longer lists (`stored handles`, once the database exists), a read-only ping to BlueBubbles, the model key, the model ids (a WARN for one it doesn't know), the offline flag, this machine's spend against the budget, the live sources (`fx none`, no card, email or album imports), and that port 5181 is free. It sends no message. Fix every FAIL, and read the WARNs. It exits non-zero while anything fails.
+Every line is PASS, WARN, FAIL or SKIP with a short note. Names only, never values. It checks Node, `.env` (and any value cut short by an unquoted `#`), each relay variable, the relay mode the server would pick and why, the webhook secret, **bookings** (asked of the server's own switch for a live line: it must say off), the database path (it creates nothing), the groups file (it names the field that's wrong), a member stored under a handle the file no longer lists (`stored handles`, once the database exists), a read-only ping to BlueBubbles, the model key, the model ids (a WARN for one it doesn't know), the offline flag, this machine's spend against the budget, the live sources (`fx none` or `fx live`, no card, email or album imports, and a `TRAV_FX_URL` that isn't https), and that port 5181 is free. It sends no message. Fix every FAIL, and read the WARNs. It exits non-zero while anything fails.
 
 ## 10. First start, by hand
 
@@ -322,3 +325,35 @@ These are the BlueBubbles-specific checks for receipt photos. Do them once, afte
    - The check line has no `media:`, or says `(note: 1 attachment(s) not kept)`, or a line says FAILED: the server sent the photo in a shape the parser doesn't read yet. Pass the check's output on.
 
    Share only what `pnpm relay:check-capture` prints. Never copy files out of `.trav/relay-capture/` into the repo; delete the folder when you're done.
+
+## 18. Two groups on one server (T-240)
+
+One server, one Trav line, one groups file: the second chat is a second entry in the same `groups` list. Each chat keeps its own tab, members, memory and settings. Nothing from one chat reaches the other.
+
+**What goes in the groups file.** Open the file `TRAV_SERVER_GROUPS` points at (step 5) and add a second object to `groups`. `deploy/groups.tci.example.json` is a filled-in example of a family trip with someone under 18 (all names, numbers, emails and the chat id there are made up):
+
+- `groupId`: new and unique, like `grp_tci`. Never reuse or rename one that has already run: it is how Trav finds that chat's tab.
+- `chatId`: the second chat's GUID from `pnpm server:doctor --chats` (add Trav's Apple ID to that chat and send one message first, step 7). Each chat id can be in the file once.
+- `currency` (`USD`) and the trip's `timeZone` (`America/Grand_Turk`) and `city`: that trip's own, not the first one's. `"splitStyle": "family"` keeps a family's spending as one pot.
+- `members`: everyone in that chat, each with **every** address they might send from (step 8), a `role` (at least one `lead`) and a `birthDate`. Someone in both chats is listed in both, with a different `memberId` in each (ids are unique across the file). When they DM Trav about something open in both chats, Trav asks which trip it's for.
+- `aliases` (optional, per member): the words the chat uses for that person besides their name, like `["dad"]` or `["mom"]` (mom, mum and mam count as one). Trav recognises an adult in an adults-only ask **only** by their `name` or a listed alias, so "me and dad" works only if someone lists `"dad"`. Each alias is one lowercase word, at most 5 per person, never on two people and never another member's name; words like "kids", "us" or "me" are refused. A file without `aliases` still loads. Changing them takes a restart.
+- **Anyone under 18 needs their `birthDate`.** That is what makes the chat all-ages: no bars, wine or nightlife suggested to the group or in their DM, roast mode off, and they never approve or pay. An adult who asks for something just for adults they name ("@trav somewhere for me and dad to get a drink after the kids are in bed") gets the answer by DM, and the group sees only "sent you a dm, <name>" ("dad" counts only if it is in that adult's `aliases`; anything Trav can't match to a listed adult gets the all-ages answer instead). Without a birth date their age is unknown, which also keeps the chat all-ages, but Trav then can't tell the adults apart for that DM answer.
+
+Then restart (step 13): the server reads the file at start and sets up a new group then. The first chat is untouched.
+
+**How `pnpm server:doctor` shows each group.** The `groups file` line lists every group with its id, member count, currency and time zone, and how many members are under 18 today, for example:
+
+```
+PASS  groups file   2 group(s), 6 member(s): grp_lisbon 2 member(s), EUR, Europe/Lisbon; grp_tci 4 member(s), USD, America/Grand_Turk, 1 under 18 (all-ages chat)
+PASS  birth dates   every member has a birthDate
+```
+
+Ids and counts only, never a name, an address or a birth date. A `birth dates` WARN names the member by position (`groups[1].members[3]`). `pnpm server:doctor --chats` then checks both chats against the file, one issue per line, each starting with the chat's `groupId`.
+
+**Before the first message in the second chat:**
+
+1. `pnpm server:doctor` is all PASS, with both groups on the `groups file` line and `1 under 18 (all-ages chat)` (or however many) on the family one. If a child shows no "under 18", check their `birthDate`.
+2. `pnpm server:doctor --chats` says "every provisioned chat matches": everyone in the second chat is listed under one of their addresses.
+3. `birth dates` is PASS. A WARN means someone's age is unknown in one of the chats.
+4. The second trip's `startDate` and `endDate` are right. The morning message and the recaps follow that trip's own time zone.
+5. Send "@trav hi" in the second chat, then check the first chat still answers as before.

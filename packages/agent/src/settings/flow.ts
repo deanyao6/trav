@@ -79,6 +79,11 @@ export interface SettingsTurnContext {
   readonly now: IsoDateTime;
   /** The inbound message (tapbacks target it; audit rows cite it). */
   readonly messageId: MessageId;
+  /**
+   * T-240 (D-070): the loop recognised an adults-only ask on the raw message
+   * (`adultsOnlyAsk`); the family refusal does not run, the loop routes it.
+   */
+  readonly adultsOnly?: boolean;
 }
 
 export interface SettingsOutcome {
@@ -1082,6 +1087,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       me: ctx.me,
       text,
       now: ctx.now,
+      ...(ctx.adultsOnly === true ? { adultsOnly: true } : {}),
     });
     if (nightlife === undefined) return undefined;
     const msg = line(ctx, nightlife.text);

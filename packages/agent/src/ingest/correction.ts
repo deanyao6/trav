@@ -42,6 +42,7 @@ import type {
   Trip,
 } from '@trav/core';
 import {
+  convertSplit,
   formatClockTime,
   formatDate,
   formatMoney,
@@ -52,6 +53,7 @@ import {
   parseIso,
   safety,
 } from '@trav/core';
+import { LIVE_FX_SOURCES } from '@trav/adapters';
 import { familyPotFor } from '../balances/pot.js';
 import { sanitizeInline } from '../context/groupContext.js';
 import { potSoFar } from '../render/expenseConfirm.js';
@@ -138,11 +140,18 @@ function subjectOf(raw: string | undefined): string | undefined {
   return s;
 }
 
+/**
+ * T-261: "…, my bank charged that" / "that's what my card charged" after an
+ * amount marks it as a correction of a converted expense (the bank's number
+ * wins over the reference rate).
+ */
+const BANK = String.raw`(?:(?:that'?s|thats)\s+what\s+)?(?:my|the|our)\s+(?:bank|card)\s+(?:charged|took|said)(?:\s+(?:me|us))?(?:\s+(?:that|this|it))?`;
+
 /** Correction words at either end: "actually", "sorry", "oops", "i mean", "my bad", "correction". */
 const MARK = String.raw`(?:actually|sorry|oops|whoops|i mean|my bad|correction|wait|no)`;
 const LEAD = new RegExp(String.raw`^(?:${MARK}\b[,:.!]*\s*)+`);
 const TRAIL = new RegExp(
-  String.raw`(?:[,.]?\s*\b(?:actually|sorry|oops|whoops|i mean|my bad)\b[.!]*)+$`,
+  String.raw`(?:[,.]?\s*\b(?:actually|sorry|oops|whoops|i mean|my bad|${BANK})\b[.!]*)+$`,
 );
 
 /** Strip correction words from both ends; `marked` if there were any. */
@@ -656,6 +665,8 @@ export function createCorrectionFlow(): CorrectionFlow {
           done();
           const target = logged.find((e) => e.expenseId === p.expenseId);
           if (target === undefined) return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:gone');
+          if (!mayCorrect(ctx, target)) return undefined; // T-261 r3
+
           return run(ctx, amountIntent(p.intent), target);
         }
         if (NEW.test(t)) {
@@ -670,7 +681,7 @@ export function createCorrectionFlow(): CorrectionFlow {
       }
       const candidates = p.expenseIds
         .map((id) => logged.find((e) => e.expenseId === id))
-        .filter((e): e is Expense => e !== undefined);
+        .filter((e): e is Expense => e !== undefined && mayCorrect(ctx, e));
       const choose = (e: Expense): CorrectionOutcome => {
         done();
         return run(ctx, p.intent, e);
@@ -723,10 +734,16 @@ export function createCorrectionFlow(): CorrectionFlow {
 
     apply(input) {
       const { stores, trip, me, now, intent } = input;
-      if (!ledger.isFamilyPot(trip)) return undefined;
+      // T-261: on a friends trip only an amount fix of an expense converted at
+      // a reference rate comes here; anything else keeps the friends flows.
+      const fxOnly = !ledger.isFamilyPot(trip);
+      if (fxOnly && intent.kind !== 'amount' && intent.kind !== 'maybe') return undefined;
       if (safety.isMinor(me, now)) return undefined;
       if (intent.kind === 'unclear') return say(CORRECTION_WHICH_TEXT, 'correction:unclear');
-      const logged = loggedOf(stores, trip);
+      // T-261 r3: on a friends trip only the asker's own converted expenses
+      // (they logged or paid it, as for undo) are candidates.
+      const logged = loggedOf(stores, trip).filter((e) => mayCorrect(input, e));
+      if (fxOnly && logged.length === 0) return undefined;
 
       if (intent.kind === 'maybe') {
         // Only when that thing was logged this trip day: else a new expense, as before.
@@ -777,11 +794,15 @@ export function createCorrectionFlow(): CorrectionFlow {
       if (input.repliedExpenseId !== undefined && input.repliedExpenseId !== '') {
         const e = logged.find((x) => x.expenseId === input.repliedExpenseId);
         if (e !== undefined) return run(input, intent, e);
+        if (fxOnly) return undefined; // T-261: a reply to an ordinary expense isn't ours
       }
       const subject = 'subject' in intent ? intent.subject : undefined;
       // Nothing named and no logged line replied to: ask, never guess (r4 #7).
-      if (subject === undefined) return say(CORRECTION_WHICH_TEXT, 'correction:which');
+      if (subject === undefined)
+        return fxOnly ? undefined : say(CORRECTION_WHICH_TEXT, 'correction:which');
       const picked = pickBySubject(logged, subject);
+      // T-261: naming no converted expense on a friends trip is not a correction here.
+      if (fxOnly && picked.kind === 'none') return undefined;
       if (intent.kind === 'delete') {
         // A delete naming no expense is someone else's command (r4 #5).
         if (picked.kind === 'none') return undefined;
@@ -808,6 +829,60 @@ function amountIntent(
 }
 
 // ---------- applying it ----------
+
+/**
+ * T-261: converted at a live reference rate (another currency, rate on
+ * record from the live adapter). Fixture-rate conversions keep the friends
+ * flows exactly as before.
+ */
+/**
+ * Who may change or undo an expense on a friends trip: whoever logged it or
+ * paid it (T-010 r1 #12). The loop's undo uses the same predicate.
+ */
+export function mayChangeExpense(e: Expense, memberId: MemberId): boolean {
+  return e.createdBy === memberId || e.paidBy.some((p) => p.memberId === memberId);
+}
+
+/**
+ * T-261 r3: what this correction reader may touch. A family pot: any logged
+ * expense, as before. A friends trip: only an expense converted at a live
+ * rate that the asker logged or paid.
+ */
+function mayCorrect(ctx: Pick<CorrectionContext, 'trip' | 'me'>, e: Expense): boolean {
+  if (ledger.isFamilyPot(ctx.trip)) return true;
+  return isLiveConverted(e) && mayChangeExpense(e, ctx.me.memberId);
+}
+
+/**
+ * T-261 r3: whether `memberId` may put back the correction `event`. A family
+ * pot: yes, as before. A friends trip: only on an expense they logged or paid.
+ */
+export function mayRevertCorrection(
+  stores: Stores,
+  trip: Trip,
+  memberId: MemberId,
+  event: AuditEvent,
+): boolean {
+  if (ledger.isFamilyPot(trip)) return true;
+  const id = event.payload['expenseId'];
+  const e = typeof id === 'string' ? stores.group.expenses.get(id) : undefined;
+  return e !== undefined && mayChangeExpense(e, memberId);
+}
+
+export function isLiveConverted(e: Expense): boolean {
+  return (
+    e.status === 'logged' &&
+    e.original !== undefined &&
+    e.original.amount.currency !== e.amount.currency &&
+    e.original.source !== undefined &&
+    LIVE_FX_SOURCES.includes(e.original.source)
+  );
+}
+
+/** " · €312 so far" on a family pot; nothing on a friends trip (T-261). */
+function soFar(stores: Stores, trip: Trip, now: IsoDateTime): string {
+  return ledger.isFamilyPot(trip) ? potSoFar(familyPotFor(stores, trip, now)) : '';
+}
 
 interface Restore {
   readonly status: Expense['status'];
@@ -912,12 +987,22 @@ function applyTo(
   // A split that carries amounts (exact shares, line items) no longer sums at
   // the new total: on one pot the split is only a record, so it becomes an
   // equal split among the same people (lossless for "who paid"; undo restores it).
-  const split: Expense['split'] =
-    target.split.method === 'exact'
-      ? { method: 'equal', participants: target.split.amounts.map((a) => a.memberId) }
-      : target.split.method === 'itemized'
-        ? { method: 'equal', participants: target.split.participants }
-        : target.split;
+  // T-261: on a friends trip the split is who owes what, so amounts are
+  // scaled to the new total instead (`convertSplit`, sums exactly).
+  let split: Expense['split'];
+  if (!ledger.isFamilyPot(trip)) {
+    try {
+      split = convertSplit(target.split, after);
+    } catch {
+      return say(CORRECTION_SPLIT_TEXT, 'correction:split');
+    }
+  } else
+    split =
+      target.split.method === 'exact'
+        ? { method: 'equal', participants: target.split.amounts.map((a) => a.memberId) }
+        : target.split.method === 'itemized'
+          ? { method: 'equal', participants: target.split.participants }
+          : target.split;
   const { original: _original, ...rest } = target;
   const updated: Expense = {
     ...rest,
@@ -944,10 +1029,9 @@ function applyTo(
       restore: restoreOf(target),
     },
   });
-  const pot = familyPotFor(stores, trip, now);
   const head = intent.kind === 'refund' ? 'refund' : 'fixed';
   return say(
-    `${head}: ${label(target)}${which} ${formatMoney(target.amount)} → ${formatMoney(after)}${potSoFar(pot)}`,
+    `${head}: ${label(target)}${which} ${formatMoney(target.amount)} → ${formatMoney(after)}${soFar(stores, trip, now)}`,
     `correction:${intent.kind}`,
   );
 }
@@ -988,6 +1072,12 @@ export function latestCorrection(stores: Stores, groupId: string): AuditEvent | 
 
 export const NOTHING_MORE_TO_UNDO_TEXT =
   'nothing more to undo. reply undo on a logged line to take that one off';
+
+/** T-261 r3: the group's latest ledger change, when it put a correction back. */
+export function latestRevert(stores: Stores, groupId: string): AuditEvent | undefined {
+  const last = stores.group.audit.listByGroup(groupId, { types: [...LEDGER_CHANGES] }).at(-1);
+  return last !== undefined && typeof last.payload['revertOf'] === 'string' ? last : undefined;
+}
 
 /** The group's latest ledger change put a correction back (r5 #5). */
 export function latestIsRevert(stores: Stores, groupId: string): boolean {
@@ -1046,11 +1136,11 @@ export function revertCorrection(
       messageId: ctx.messageId,
     },
   });
-  const pot = familyPotFor(stores, trip, now);
+  const pot = soFar(stores, trip, now);
   return say(
     wasDelete
-      ? `put back: ${formatMoney(back.amount)} ${label(back)} on ${payerName(members, back.paidBy[0]?.memberId)}${potSoFar(pot)}`
-      : `put back: ${label(back)} ${formatMoney(back.amount)}${potSoFar(pot)}`,
+      ? `put back: ${formatMoney(back.amount)} ${label(back)} on ${payerName(members, back.paidBy[0]?.memberId)}${pot}`
+      : `put back: ${label(back)} ${formatMoney(back.amount)}${pot}`,
     'correction:undo',
   );
 }

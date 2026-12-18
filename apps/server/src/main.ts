@@ -49,6 +49,10 @@ async function main(): Promise<void> {
     // T-235: no fixture FX and no mock import source on a live line.
     fx: server.sources.fx,
     imports: server.sources.imports,
+    // T-260: none, fixture or live (Open-Meteo).
+    weather: server.sources.weather,
+    // T-262: none, static or live (Nager.Date).
+    holidays: server.holidays,
     // Which relay variables are set (names only).
     detail: describeRelayConfig(server.relayConfig, serverRelayEnv(env, demo)).replaceAll(
       ' · ',

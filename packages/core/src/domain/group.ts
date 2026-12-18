@@ -55,6 +55,13 @@ export interface Member {
    * reason for family mode (the notice goes out without names).
    */
   readonly ageSelfAttested?: true;
+  /**
+   * T-240 r2 (SAFETY §2.7.1 B5): the words the group uses for this member
+   * besides their name ("dad", "mum"), from the groups file only. Lowercase
+   * single words, unique within the group. An adults-only ask recognises a
+   * confirmed adult by name or by one of these; a minor's are read as hers.
+   */
+  readonly nameAliases?: readonly string[];
 }
 
 /** T-170: a newcomer still answering Trav's setup DM (never active, never on a split). */

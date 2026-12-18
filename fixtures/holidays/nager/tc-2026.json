@@ -1,0 +1,57 @@
+[
+  {
+    "date": "2026-01-01",
+    "localName": "New Year's Day",
+    "name": "New Year's Day",
+    "countryCode": "TC",
+    "fixed": true,
+    "global": true,
+    "counties": null,
+    "launchYear": null,
+    "types": ["Public"]
+  },
+  {
+    "date": "2026-12-25",
+    "localName": "Christmas Day",
+    "name": "Christmas Day",
+    "countryCode": "TC",
+    "fixed": true,
+    "global": true,
+    "counties": null,
+    "launchYear": null,
+    "types": ["Public"]
+  },
+  {
+    "date": "2026-12-26",
+    "localName": "Boxing Day",
+    "name": "Boxing Day",
+    "countryCode": "TC",
+    "fixed": true,
+    "global": true,
+    "counties": null,
+    "launchYear": null,
+    "types": ["Public"]
+  },
+  {
+    "date": "2026-12-24",
+    "localName": "Island Day",
+    "name": "Island Day",
+    "countryCode": "TC",
+    "fixed": true,
+    "global": false,
+    "counties": ["TC-PR"],
+    "launchYear": null,
+    "types": ["Public"]
+  },
+  {
+    "date": "2026-12-31",
+    "localName": "Bank Closing Day",
+    "name": "Bank Closing Day",
+    "countryCode": "TC",
+    "fixed": true,
+    "global": true,
+    "counties": null,
+    "launchYear": null,
+    "types": ["Bank"]
+  }
+]

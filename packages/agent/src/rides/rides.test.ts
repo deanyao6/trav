@@ -11,7 +11,7 @@ import {
   extraRiderFare,
   fareTableFor,
   legOf,
-  noTableReply,
+  noTableText,
   rideAskFor,
   rideAskOf,
   rideReply,
@@ -418,8 +418,8 @@ describe('lines', () => {
     expect(
       rideTurnText(fare, { trip: bcn, going: [], now: NOW, searchOffered: () => true }),
     ).toBeUndefined();
-    expect(numbers(noTableReply('Barcelona'))).toEqual([]);
-    expect(noTableReply('Barcelona')).not.toMatch(/meter/u);
+    expect(numbers(noTableText('Barcelona'))).toEqual([]);
+    expect(noTableText('Barcelona')).not.toMatch(/meter/u);
     for (const t of [
       '@trav how do we get to the beach',
       '@trav get us a ride',
@@ -506,8 +506,8 @@ describe('lines', () => {
           ),
         ),
       ),
-      noTableReply('Barcelona'),
-      noTableReply(''),
+      noTableText('Barcelona'),
+      noTableText(''),
     ];
     for (const l of lines) {
       expect(safety.lintVoice(l, { kind: 'reply', properNouns: PROPER }).violations).toEqual([]);

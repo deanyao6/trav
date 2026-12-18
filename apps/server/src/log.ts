@@ -34,6 +34,8 @@ export const LOG_FIELDS: ReadonlySet<string> = new Set([
   'fx',
   'groupId',
   'groups',
+  // T-262: the startup line's TRAV_HOLIDAYS (none, static or live).
+  'holidays',
   'host',
   'ignored',
   'imports',
@@ -53,6 +55,8 @@ export const LOG_FIELDS: ReadonlySet<string> = new Set([
   'tickMs',
   'type',
   'vendor',
+  // T-260: the startup line's TRAV_WEATHER (live, fixture or none).
+  'weather',
 ]);
 
 export const REDACTED = '[redacted]';

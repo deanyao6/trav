@@ -380,13 +380,31 @@ describe('placeMessages (T-237)', () => {
     expect(askIsNightOut('@trav where should we eat tonight')).toBe(false);
   });
 
+  it('T-240 (§2.7.1 G): the ask check is narrowed like the reply check', () => {
+    for (const ask of [
+      'Trav a late lunch spot?',
+      '@trav any good late breakfast spots?',
+      '@trav the dancing fountains tonight, worth it?',
+      '@trav a juice bar near the beach tonight',
+      '@trav a snack bar tonight',
+      '@trav is there a kids club open tonight',
+      '@trav midnight snack ideas',
+    ])
+      expect(askIsNightOut(ask), ask).toBe(false);
+    for (const ask of [
+      '@trav any good bars tonight',
+      '@trav a juice bar and then drinks tonight',
+      '@trav clubs near us',
+      '@trav dancing tonight?',
+    ])
+      expect(askIsNightOut(ask), ask).toBe(true);
+  });
+
   it('r2 flaw 6: late hours, djs and known nightlife venues read as a night out', () => {
     for (const t of [
       'razzmatazz: five rooms, open till 6am',
       'open until 02:00 on weekends',
-      'goes late on saturdays',
       'dj on fridays',
-      'best after dark',
       'Razzmatazz, Poblenou',
       'Sala Apolo is great',
     ])
@@ -395,6 +413,9 @@ describe('placeMessages (T-237)', () => {
       'the custard is the star',
       'opens at 8am, closes at 7pm',
       'Sagrada Família, Eixample',
+      // T-240 (§2.7.1 G): weak words alone are never a night out
+      'goes late on saturdays',
+      'best after dark',
     ])
       expect(readsAsNightOut(t)).toBe(false);
     expect(

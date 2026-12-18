@@ -38,6 +38,7 @@ import { sanitizeInline } from '../context/groupContext.js';
 import { alreadyLoggedText, fxAuditFields, fxQuoteFor } from '../ingest/chatExpense.js';
 import { noRateQuestion } from '../ingest/expenseText.js';
 import { foreignOriginal, modeShare, paidPhrase, potSoFar } from '../render/expenseConfirm.js';
+import { referenceRateLine } from '../render/fxRateLine.js';
 import { familyPotFor, potFor, potSummaryText } from '../balances/pot.js';
 import type { TripLedgerView, TripMoney } from '../context/tripMoney.js';
 import { tripMoney } from '../context/tripMoney.js';
@@ -400,7 +401,10 @@ export function renderExpenseLoggedText(
   // VOICE §3.4: another currency shows what was paid, then the trip amount (T-156).
   const { said, approx } = paidPhrase(expense);
   const head = `logged: ${said} ${sanitizeInline(expense.description, 40).toLowerCase()}${approx} on ${nameOf(members, payer.memberId)}`;
-  if (familyPot !== undefined) return `${head}${potSoFar(familyPot)}\n👎 to undo`;
+  // T-261: a live ECB conversion adds the rate line (fixture rates render as before).
+  const rateLine = referenceRateLine(expense, { familyPot: familyPot !== undefined });
+  const rate = rateLine === undefined ? '' : `\n${rateLine}`;
+  if (familyPot !== undefined) return `${head}${potSoFar(familyPot)}${rate}\n👎 to undo`;
   const nonZero = shares.filter((s) => s.amount.amountMinor !== 0);
   // An equal-style split where rounding left someone at zero (€0.02 three
   // ways) is not "2 ways": list the shares instead (T-156 r2).
@@ -427,7 +431,7 @@ export function renderExpenseLoggedText(
   } else {
     line1 = `${head} · ${formatShares(nonZero.map((s) => ({ name: nameOf(members, s.memberId), amount: s.amount })))}`;
   }
-  return `${line1}\n👎 to undo or tell me what to change`;
+  return `${line1}${rate}\n👎 to undo or tell me what to change`;
 }
 
 export const logExpenseTool: ToolDefinition<LogExpenseInput, LogExpenseResult> = {
