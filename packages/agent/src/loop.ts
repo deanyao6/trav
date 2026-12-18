@@ -2355,6 +2355,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     me: Member,
   ): Promise<TurnResult | undefined> {
     if (weatherSource === undefined || r.lane !== 'group' || r.trip === null) return undefined;
+    // r2 #4: only around the trip's own dates; r2 #5: trip days start at 06:00
+    if (!weatherMod.weatherWindowOpen(r.trip, r.now)) return undefined;
     if (reason === 'reply_window' || event.forwarded === true) return undefined;
     const trip = r.trip;
     const read = weatherMod.weatherAskFor(text, {
@@ -2380,11 +2382,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
     const days = await weatherSource.forecast(r.group.groupId, trip, r.now);
     if (days === undefined) return undefined;
-    const reply = weatherMod.weatherReply(read.ask, days, localDate(r.now, trip.timeZone), {
-      city: trip.city,
-      countryCode: trip.countryCode,
-      sourceLabel: weatherSource.sourceLabel,
-    });
+    // r2 #5: "tonight" in the small hours is ambiguous: the normal turn
+    const night = read.ask.day.kind === 'offset' && read.ask.day.night === true;
+    if (night && weatherMod.inSmallHours(r.now, trip.timeZone)) return undefined;
+    const reply = weatherMod.weatherReply(
+      read.ask,
+      days,
+      weatherMod.tripDayOf(r.now, trip.timeZone),
+      {
+        city: trip.city,
+        countryCode: trip.countryCode,
+        sourceLabel: weatherSource.sourceLabel,
+      },
+    );
     if (reply === undefined) return undefined;
     const sent = await send(r, [message(r, reply)]);
     return {
@@ -2432,11 +2442,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     roastLines: readonly string[],
   ): OutboundMessage {
     if (r.trip === null) return msg;
-    const clause = weatherMod.morningWeatherClause(day, {
-      city: r.trip.city,
-      countryCode: r.trip.countryCode,
-    });
-    const next = clause === undefined ? undefined : weatherMod.withWeatherClause(msg, clause);
+    const clause = weatherMod.morningClauseWithSource(
+      day,
+      { city: r.trip.city, countryCode: r.trip.countryCode },
+      weatherSource?.sourceLabel ?? '',
+    );
+    const next =
+      clause === undefined
+        ? undefined
+        : weatherMod.withWeatherClause(msg, clause, { rainy: weatherMod.isRainyDay(day) });
     if (next === undefined) return msg;
     const ctx = {
       group: r.group,

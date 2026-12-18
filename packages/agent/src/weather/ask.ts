@@ -1,30 +1,33 @@
 /**
  * T-260: is this addressed message a weather ask Trav can answer from the
- * forecast, and for which day? Rules only (never the model), deny first.
+ * forecast, and for which day? Rules only (never the model).
  *
- * A weather ask names a weather word in a question ("what's the weather
- * tomorrow", "is it going to rain?", "how cold is it tonight?"), or asks what
- * to bring or wear for it ("do we need jackets", "should we bring
- * umbrellas?"). It is never one of these, which go on to the turn they would
- * have had anyway:
- * - money or numbers (an amount, a time, a date), or a write verb (book, buy,
- *   log, split, add, cancel, move …),
- * - the past ("was it", "yesterday"),
- * - another place than the trip's city ("in sintra", "there", "where dad is"),
- * - a day the forecast can't name ("next month", "in two weeks"),
- * - whether something is safe, or a swim, snorkel, dive or boat trip: the
- *   marine forecast is "not suitable for coastal navigation", so Trav only
- *   ever says how the sea looks per the forecast when asked about the sea.
- * The loop still applies the search gate's card, Trav-question and reply-
- * window guards on top (`loop.ts`, T-260 hook), so this only says what the
- * words ask for.
+ * r2: narrow by construction. The whole line (after the address, before a
+ * closing "?") must be one of a few weather templates, optionally followed
+ * by a day ("tomorrow", "on saturday", "this weekend") and "in <the trip's
+ * city>" / "here" / "outside" in either order. Anything else at all (a comma
+ * clause, "henry's out tonight", "if it rains", "or is it going to rain", an
+ * event, a flight, a person, a pool, "enough", "too windy for …", another
+ * place, "next saturday", "saturday or sunday") is not a weather ask, and the
+ * member gets the turn they would have had with weather off. A missed
+ * weather ask costs nothing; a wrongly taken one drops what they asked for.
+ *
+ * Sea state is a hint ("not suitable for coastal navigation"): the sea
+ * templates ask only how the sea looks, never whether to go in, and a line
+ * naming anyone or any activity never matches.
  */
 
 export type WeatherFocus = 'general' | 'rain' | 'temperature' | 'wind' | 'sun' | 'sunset' | 'sea';
 
-/** A day relative to today: 0 today, 1 tomorrow, …; a weekend is two days. */
+/** A day relative to the trip day: 0 today, 1 tomorrow, …; a weekend is two days. */
 export type WeatherDaySpec =
-  | { readonly kind: 'offset'; readonly days: number; readonly label: string }
+  | {
+      readonly kind: 'offset';
+      readonly days: number;
+      readonly label: string;
+      /** "tonight", "tomorrow night": the evening, not the daytime high. */
+      readonly night?: boolean;
+    }
   | { readonly kind: 'weekday'; readonly weekday: number; readonly label: string }
   | { readonly kind: 'weekend' };
 
@@ -35,78 +38,108 @@ export interface WeatherAsk {
   readonly gear: boolean;
 }
 
-const MAX_CHARS = 160;
+const MAX_CHARS = 120;
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-const WEEKDAY_SHORT: Readonly<Record<string, number>> = {
-  mon: 1,
-  tue: 2,
-  tues: 2,
-  wed: 3,
-  thu: 4,
-  thur: 4,
-  thurs: 4,
-  fri: 5,
-  sat: 6,
-};
 
-const DENY =
-  /\d|[€$£¥]|\b(?:paid|pay|owe|owes|split|splitting|cost|costs|price|euros?|dollars?|bucks|book|booking|buy|order|log|add|cancel|move|moving|reschedule|change|delete|remove|undo|remind|send|was|were|yesterday|last night|earlier|there|where|month|months|year|years|weeks|week|fortnight)\b/u;
+const WEEKDAY = '(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)';
+const PART = '(?:morning|afternoon|evening|night)';
+/** One day phrase (no "next …", no two days joined by "or"). */
+const DAY =
+  `(?:(?:for|on)\\s+)?(?:today|tonight|tomorrow(?:\\s+${PART})?|tmrw|tmr|` +
+  `this\\s+(?:morning|afternoon|evening|weekend)|(?:the|this)\\s+weekend|over\\s+the\\s+weekend|` +
+  `later(?:\\s+today)?|right\\s+now|now|(?:the\\s+)?day\\s+after\\s+tomorrow|` +
+  `(?:the\\s+)?${WEEKDAY}(?:\\s+${PART})?)`;
 
-/** "tell henry it's going to rain" is a message for someone, not an ask ("tell me" is). */
-const TELL_SOMEONE = /\b(?:tell|ask|warn|let)\s+(?!me\b|us\b)/u;
+const AUX_BE =
+  '(?:is\\s+it|will\\s+it\\s+be|is\\s+it\\s+going\\s+to\\s+be|is\\s+it\\s+gonna\\s+be|it\\s+gonna\\s+be|gonna\\s+be|going\\s+to\\s+be)';
+const INTENS = '(?:(?:very|really|super|pretty|that|so)\\s+)?';
+const WHATS = "(?:what's|whats|what\\s+is|how's|hows|how\\s+is)";
 
-const QUESTION_OPENER =
-  /^(?:what(?:'s|s| is| will| does)?|how(?:'s|s| is| will| does)?|is|will|does|do|should|are|any|gonna|going to|chance|need|can|could|would)\b/u;
+const GEAR_RAIN = '(?:umbrellas?|raincoats?|rain\\s+jackets?|ponchos?)';
+const GEAR_TEMP = '(?:jackets?|coats?|jumpers?|sweaters?|hoodies?|layers|a\\s+layer|shorts)';
+const GEAR_SUN = '(?:sunscreen|sunblock|sun\\s+cream)';
 
-/** Safety calls and water activities are never answered from the forecast. */
-const NOT_A_SAFETY_CALL =
-  /\b(?:safe|safely|dangerous|danger|risky|ok to|okay to|swim|swimming|snorkel|snorkell?ing|dive|diving|boat|boating|sail|sailing|kayak|kayaking|paddle|paddleboard|surfing|fishing|ferry|cruise)\b/u;
-const SEA = /\b(?:sea|ocean|waves?|swell|surf|water)\b/u;
-const SEA_STATE =
-  /\b(?:calm|choppy|rough|flat|big|high|wavy|warm|cold|temperature|temp|like|looking)\b/u;
-const SUNSET = /\b(?:sunset|sunrise|sundown|dark|daylight)\b/u;
+interface Template {
+  readonly re: string;
+  readonly focus: WeatherFocus | 'gear';
+}
 
-const WEATHER_WORD = /\b(?:weather|forecast)\b/u;
-const RAIN =
-  /\b(?:rain|rains|raining|rainy|pour|pouring|storm|storms|stormy|showers?|drizzle|drizzly|thunder|thunderstorms?|snow|snowing|wet)\b/u;
-const TEMP =
-  /\b(?:hot|cold|warm|chilly|cool|freezing|temperature|temp|degrees|heat|humid|muggy)\b/u;
-const WIND = /\b(?:windy|wind|breezy|gusty)\b/u;
-const SUN = /\b(?:sunny|uv|sunscreen|sunblock|sunburn|sun cream)\b/u;
-/**
- * Temperature and wind words count only in a weather shape: "is it / will it
- * be / gonna be <word>", "how <word>", "<word> out(side)", or a temperature
- * word ("the hot chocolate place, is it open?" is not about the weather).
- */
-const TEMP_OR_WIND_SHAPE =
-  /\b(?:is it|will it(?: be)?|it's|its|it is|it'll be|it will be|gonna be|going to be|supposed to be|be)\s+(?:(?:very|really|super|too|pretty|a bit|that|so)\s+)?(?:hot|cold|warm|chilly|cool|freezing|humid|muggy|windy|breezy|gusty)\b|\bhow\s+(?:hot|cold|warm|chilly|windy)\b|\b(?:hot|cold|warm|chilly|windy|freezing)\s+(?:out|outside)\b|\b(?:temperature|temp|degrees)\b/u;
+/** Each is the whole line before the day / place suffix. */
+const TEMPLATES: readonly Template[] = [
+  {
+    re: `${WHATS}\\s+the\\s+(?:weather|forecast)(?:\\s+(?:like|looking(?:\\s+like)?|going\\s+to\\s+be(?:\\s+like)?|gonna\\s+be(?:\\s+like)?))?`,
+    focus: 'general',
+  },
+  { re: '(?:the\\s+)?(?:weather|forecast)', focus: 'general' },
+  {
+    re: `${WHATS}\\s+the\\s+(?:temperature|temp)(?:\\s+(?:like|looking))?`,
+    focus: 'temperature',
+  },
+  {
+    re: "(?:is\\s+it|will\\s+it|is\\s+it\\s+going\\s+to|is\\s+it\\s+gonna|it\\s+gonna|gonna|going\\s+to|does\\s+it\\s+look\\s+like\\s+it(?:'ll|\\s+will))\\s+(?:rain|be\\s+raining|be\\s+rainy|be\\s+wet|pour)",
+    focus: 'rain',
+  },
+  { re: 'is\\s+it\\s+(?:raining|pouring)', focus: 'rain' },
+  {
+    re: '(?:any|is\\s+there\\s+any|will\\s+there\\s+be\\s+any|any\\s+chance\\s+of|chance\\s+of)\\s+rain',
+    focus: 'rain',
+  },
+  {
+    re: `${AUX_BE}\\s+${INTENS}(?:hot|cold|warm|chilly|cool|freezing)(?:\\s+(?:out|outside))?`,
+    focus: 'temperature',
+  },
+  {
+    re: '(?:how\\s+(?:hot|cold|warm|chilly)\\s+(?:is\\s+it|will\\s+it\\s+be|is\\s+it\\s+going\\s+to\\s+be))(?:\\s+(?:out|outside))?',
+    focus: 'temperature',
+  },
+  { re: `${AUX_BE}\\s+${INTENS}(?:windy|breezy)`, focus: 'wind' },
+  { re: 'how\\s+windy\\s+(?:is\\s+it|will\\s+it\\s+be)', focus: 'wind' },
+  { re: `${AUX_BE}\\s+sunny`, focus: 'sun' },
+  { re: `${WHATS}\\s+the\\s+uv(?:\\s+(?:index|like|looking))?`, focus: 'sun' },
+  { re: 'how\\s+(?:strong|high|bad)\\s+is\\s+the\\s+(?:uv|sun)', focus: 'sun' },
+  {
+    re: "(?:when's|whens|when\\s+is|what\\s+time(?:'s|\\s+is)?)\\s+(?:the\\s+)?(?:sunset|sunrise)",
+    focus: 'sunset',
+  },
+  {
+    re: `(?:do|will|should)\\s+(?:we|i)\\s+need(?:\\s+to\\s+(?:bring|pack|take|wear))?\\s+(?:a\\s+|an\\s+|our\\s+)?(?:${GEAR_RAIN}|${GEAR_TEMP}|${GEAR_SUN})`,
+    focus: 'gear',
+  },
+  {
+    re: `(?:should|do)\\s+(?:we|i)\\s+(?:bring|pack|take|wear)\\s+(?:a\\s+|an\\s+|our\\s+)?(?:${GEAR_RAIN}|${GEAR_TEMP}|${GEAR_SUN})`,
+    focus: 'gear',
+  },
+  {
+    re: '(?:is|will)\\s+the\\s+(?:sea|ocean)\\s+(?:be\\s+)?(?:calm|choppy|rough|flat|wavy)',
+    focus: 'sea',
+  },
+  {
+    re: `${WHATS}\\s+the\\s+(?:sea|ocean|waves|swell)(?:\\s+(?:like|looking(?:\\s+like)?))?`,
+    focus: 'sea',
+  },
+  { re: `${WHATS}\\s+the\\s+(?:sea|ocean)\\s+(?:temperature|temp)`, focus: 'sea' },
+  { re: 'how\\s+(?:warm|cold)\\s+is\\s+the\\s+(?:sea|ocean)', focus: 'sea' },
+  { re: 'how\\s+big\\s+are\\s+the\\s+waves', focus: 'sea' },
+];
 
-const GEAR_VERB = /\b(?:need|bring|take|pack|wear|grab)\b/u;
-const GEAR_RAIN = /\b(?:umbrellas?|rain ?jackets?|raincoats?|ponchos?)\b/u;
-const GEAR_TEMP =
-  /\b(?:jackets?|coats?|jumpers?|sweaters?|hoodies?|layers|scarf|scarves|shorts)\b/u;
-const GEAR_SUN = /\b(?:sunscreen|sunblock|sun cream|hats?|sunglasses)\b/u;
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
 
-/** Words after in/at/near that are still "here" (the trip city or a time of day). */
-const HERE_WORDS = new Set([
-  'the',
-  'beach',
-  'pool',
-  'town',
-  'city',
-  'centre',
-  'center',
-  'morning',
-  'afternoon',
-  'evening',
-  'night',
-  'day',
-  'weekend',
-  'all',
-]);
+function wherePart(city: string): string {
+  const c = city.trim().toLowerCase();
+  const inCity = c.length > 0 ? `in\\s+${escapeRe(c).replace(/\s+/gu, '\\s+')}|` : '';
+  return `(?:${inCity}here|out|outside)`;
+}
 
-function normalize(text: string): string {
+/** The day / place suffix: either, both (in either order), or neither. */
+function suffix(city: string): string {
+  const w = wherePart(city);
+  return `(?:\\s+(?:(?<day1>${DAY})(?:\\s+${w})?|${w}(?:\\s+(?<day2>${DAY}))?))?`;
+}
+
+export function normalizeAsk(text: string): string {
   return text
     .replace(/[‘’ʼ]/gu, "'")
     .toLowerCase()
@@ -115,121 +148,91 @@ function normalize(text: string): string {
     .trim();
 }
 
-/** The day this line names, if any (the last one named wins). */
-export function weatherDayOf(line: string): WeatherDaySpec | undefined {
-  const t = normalize(line);
-  const found: { at: number; spec: WeatherDaySpec }[] = [];
-  const add = (re: RegExp, spec: (m: RegExpExecArray) => WeatherDaySpec | undefined): void => {
-    for (const m of t.matchAll(new RegExp(re.source, 'gu'))) {
-      const s = spec(m as RegExpExecArray);
-      if (s !== undefined) found.push({ at: m.index, spec: s });
-    }
-  };
-  add(/\b(?:the )?day after (?:tomorrow|tmrw|tmr)\b/u, () => ({
-    kind: 'offset',
-    days: 2,
-    label: 'the day after tomorrow',
-  }));
-  add(/\b(?:tomorrow|tmrw|tmr|tomoz)\b/u, (m) =>
-    /day after $/u.test(t.slice(0, m.index))
-      ? undefined
-      : { kind: 'offset', days: 1, label: 'tomorrow' },
-  );
-  add(/\b(?:today|tonight|this (?:morning|afternoon|evening)|right now|now|later)\b/u, (m) => ({
-    kind: 'offset',
-    days: 0,
-    label: m[0] === 'tonight' ? 'tonight' : 'today',
-  }));
-  add(/\b(?:this |the )?weekend\b/u, () => ({ kind: 'weekend' }));
-  add(
-    /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|mon|tues?|wed|thu(?:rs?)?|fri|sat)\b/u,
-    (m) => {
-      const w = m[1]!;
-      const idx = WEEKDAYS.indexOf(w);
-      const weekday = idx >= 0 ? idx : WEEKDAY_SHORT[w];
-      if (weekday === undefined) return undefined;
-      return { kind: 'weekday', weekday, label: WEEKDAYS[weekday]! };
-    },
-  );
-  found.sort((a, b) => a.at - b.at);
-  return found.at(-1)?.spec;
-}
+const GEAR_FOCUS: readonly [RegExp, WeatherFocus][] = [
+  [new RegExp(GEAR_RAIN, 'u'), 'rain'],
+  [new RegExp(GEAR_SUN, 'u'), 'sun'],
+  [new RegExp(GEAR_TEMP, 'u'), 'temperature'],
+];
 
-function otherPlace(t: string, city: string): boolean {
-  const cityWords = new Set(
-    city
-      .toLowerCase()
-      .split(/[^\p{L}]+/u)
-      .filter((w) => w.length > 0),
-  );
-  for (const m of t.matchAll(/\b(?:in|at|near|around|over in|up in|down in)\s+([\p{L}'-]+)/gu)) {
-    const w = m[1]!;
-    if (HERE_WORDS.has(w) || cityWords.has(w)) continue;
-    if (weatherDayOf(w) !== undefined) continue;
-    return true;
+/** The day a matched day phrase names. */
+export function daySpecOf(phrase: string): WeatherDaySpec | undefined {
+  const p = phrase
+    .replace(/^(?:for|on)\s+/u, '')
+    .replace(/^the\s+/u, '')
+    .trim();
+  if (/^(?:today|later(?: today)?|right now|now|this (?:morning|afternoon|evening))$/u.test(p))
+    return { kind: 'offset', days: 0, label: 'today' };
+  if (p === 'tonight') return { kind: 'offset', days: 0, label: 'tonight', night: true };
+  if (/^day after tomorrow$/u.test(p))
+    return { kind: 'offset', days: 2, label: 'the day after tomorrow' };
+  const tmr = /^(?:tomorrow|tmrw|tmr)(?: (morning|afternoon|evening|night))?$/u.exec(p);
+  if (tmr !== null)
+    return tmr[1] === 'night' || tmr[1] === 'evening'
+      ? { kind: 'offset', days: 1, label: 'tomorrow night', night: true }
+      : { kind: 'offset', days: 1, label: 'tomorrow' };
+  if (/^(?:(?:this|over the) )?weekend$/u.test(p)) return { kind: 'weekend' };
+  const wd = new RegExp(`^(${WEEKDAY})(?: ${PART})?$`, 'u').exec(p);
+  if (wd !== null) {
+    const weekday = WEEKDAYS.indexOf(wd[1]!);
+    return { kind: 'weekday', weekday, label: WEEKDAYS[weekday]! };
   }
-  return false;
-}
-
-function focusOf(t: string): WeatherFocus {
-  if (RAIN.test(t) || GEAR_RAIN.test(t)) return 'rain';
-  if (SUN.test(t) || GEAR_SUN.test(t)) return 'sun';
-  if (WIND.test(t)) return 'wind';
-  if (TEMP.test(t) || GEAR_TEMP.test(t)) return 'temperature';
-  return 'general';
+  return undefined;
 }
 
 const TODAY: WeatherDaySpec = { kind: 'offset', days: 0, label: 'today' };
 
 /**
  * The weather ask in one member line, or undefined. `city` is the trip's
- * city: "in Lisbon" is still here, "in Sintra" is not.
+ * city ("in Lisbon" is still here). `memberNames`: a line naming anyone in
+ * the group is never a weather ask.
  */
-export function weatherAskOf(text: string, city = ''): WeatherAsk | undefined {
-  const t = normalize(text);
+export function weatherAskOf(
+  text: string,
+  city = '',
+  memberNames: readonly string[] = [],
+): WeatherAsk | undefined {
+  const t = normalizeAsk(text);
   if (t.length === 0 || t.length > MAX_CHARS || t.includes('\n')) return undefined;
-  // One ask: a second sentence ("is it going to rain? move dinner inside") is the normal turn's.
-  if (/[.!?;]\s*\S/u.test(t)) return undefined;
-  if (DENY.test(t) || TELL_SOMEONE.test(t) || NOT_A_SAFETY_CALL.test(t) || otherPlace(t, city))
-    return undefined;
-  const question = t.endsWith('?') || QUESTION_OPENER.test(t);
-  if (!question) return undefined;
-  const day = weatherDayOf(t) ?? TODAY;
-  if (SEA.test(t)) return SEA_STATE.test(t) ? { day, focus: 'sea', gear: false } : undefined;
-  if (SUNSET.test(t) && /\b(?:when|what time|how late|is)\b/u.test(t))
-    return { day, focus: 'sunset', gear: false };
-  if (WEATHER_WORD.test(t)) return { day, focus: focusOf(t), gear: false };
-  const gear = GEAR_VERB.test(t) && (GEAR_RAIN.test(t) || GEAR_TEMP.test(t) || GEAR_SUN.test(t));
-  if (gear) return { day, focus: focusOf(t), gear: true };
-  if (RAIN.test(t) || SUN.test(t) || TEMP_OR_WIND_SHAPE.test(t))
-    return { day, focus: focusOf(t), gear: false };
+  const body = t.replace(/\s*\?+$/u, '').trim();
+  if (/[^\p{L}\s']/u.test(body)) return undefined; // a comma, a digit, an amount, an emoji …
+  const words = new Set(body.split(/\s+/u));
+  for (const n of memberNames)
+    for (const w of n.toLowerCase().split(/[^\p{L}']+/u))
+      if (w.length > 1 && words.has(w)) return undefined;
+  const sfx = suffix(city);
+  for (const tpl of TEMPLATES) {
+    const m = new RegExp(`^(?:${tpl.re})${sfx}$`, 'u').exec(body);
+    if (m === null) continue;
+    const phrase = m.groups?.['day1'] ?? m.groups?.['day2'];
+    const day = phrase === undefined ? TODAY : daySpecOf(phrase);
+    if (day === undefined) return undefined;
+    if (tpl.focus === 'gear') {
+      const focus = GEAR_FOCUS.find(([re]) => re.test(body))?.[1] ?? 'temperature';
+      return { day, focus, gear: true };
+    }
+    return { day, focus: tpl.focus, gear: false };
+  }
   return undefined;
 }
 
 const RETARGET_OPENER =
-  /^(?:(?:and|or|so)\s+)?(?:(?:what|how)\s+about|and\s+(?:for|on)?|or|same\s+(?:but\s+)?(?:for|on))\s*/u;
+  /^(?:(?:and|or|so)\s+)?(?:(?:what|how)\s+about|and\s+(?:for|on)?|same\s+(?:but\s+)?(?:for|on))\s*/u;
 
 /**
  * T-239 follow-up: "what about saturday?" / "and tomorrow?" right after a
- * weather answer re-aims it to another day. Only a day: anything else in the
- * line ("what about belém?", "and for dinner?") is not a weather re-aim.
+ * weather answer re-aims it to another day. Only a day phrase: anything else
+ * in the line ("what about belém?", "and next saturday?") is not a weather re-aim.
  */
 export function weatherRetargetOf(
   text: string,
   previous: WeatherAsk | undefined,
 ): WeatherAsk | undefined {
   if (previous === undefined) return undefined;
-  const t = normalize(text).replace(/[?!.\s]+$/u, '');
+  const t = normalizeAsk(text).replace(/[?!.\s]+$/u, '');
   const m = RETARGET_OPENER.exec(t);
   if (m === null || m[0].length === 0) return undefined;
   const rest = t.slice(m[0].length).trim();
-  const day = weatherDayOf(rest);
-  if (day === undefined) return undefined;
-  const leftover = rest
-    .replace(
-      /\b(?:the |this )?(?:day after (?:tomorrow|tmrw|tmr)|tomorrow|tmrw|tmr|tomoz|today|tonight|weekend|sunday|monday|tuesday|wednesday|thursday|friday|saturday|mon|tues?|wed|thu(?:rs?)?|fri|sat|morning|afternoon|evening|night|next|on)\b/gu,
-      '',
-    )
-    .trim();
-  return leftover.length === 0 ? { ...previous, day } : undefined;
+  if (!new RegExp(`^${DAY}$`, 'u').test(rest)) return undefined;
+  const day = daySpecOf(rest);
+  return day === undefined ? undefined : { ...previous, day };
 }

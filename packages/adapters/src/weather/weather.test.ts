@@ -7,6 +7,7 @@ import {
   OPEN_METEO_FORECAST_URL,
   OPEN_METEO_GEOCODING_URL,
   OPEN_METEO_MARINE_URL,
+  readCapped,
 } from './openMeteo.js';
 import type { WeatherFetch } from './openMeteo.js';
 import { parseOpenMeteoForecast, parseOpenMeteoGeocoding, parseOpenMeteoMarine } from './parse.js';
@@ -138,12 +139,37 @@ interface Call {
   readonly url: string;
 }
 
+/** A body stream in chunks; counts the chunks pulled and whether it was cancelled. */
+function streamOf(
+  text: string,
+  chunk = 16 * 1024,
+  seen: { pulled: number; cancelled: boolean } = { pulled: 0, cancelled: false },
+): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(text);
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (at >= bytes.byteLength) {
+        c.close();
+        return;
+      }
+      seen.pulled += 1;
+      c.enqueue(bytes.slice(at, at + chunk));
+      at += chunk;
+    },
+    cancel() {
+      seen.cancelled = true;
+    },
+  });
+}
+
 function recordedFetch(
   responses: Readonly<Record<string, { status?: number; body?: string; throws?: boolean }>>,
   calls: Call[],
 ): WeatherFetch {
-  return (url) => {
+  return (url, init) => {
     calls.push({ url });
+    expect(init.redirect).toBe('error');
     const host = url.startsWith(OPEN_METEO_GEOCODING_URL) ? 'geocode' : 'forecast';
     const r = responses[host];
     if (r === undefined || r.throws === true) return Promise.reject(new Error('offline'));
@@ -151,7 +177,7 @@ function recordedFetch(
     return Promise.resolve({
       ok: status >= 200 && status < 300,
       status,
-      text: () => Promise.resolve(r.body ?? ''),
+      body: streamOf(r.body ?? ''),
     });
   };
 }
@@ -215,7 +241,7 @@ describe('createOpenMeteoWeather (recorded responses, no network)', () => {
         return Promise.resolve({
           ok: true,
           status: 200,
-          text: () => Promise.resolve(body('marine-providenciales')),
+          body: streamOf(body('marine-providenciales')),
         });
       }
       return recordedFetch({ forecast: { body: body('forecast-lisbon') } }, calls)(url, init);
@@ -272,6 +298,43 @@ describe('createOpenMeteoWeather (recorded responses, no network)', () => {
     });
     const r = await none.getDailyForecast({ city: 'Atlantis', countryCode: 'XX' }, 3);
     expect(r.ok === false && r.error.code).toBe('not_found');
+  });
+
+  it('r2 #9: the body is read through a byte cap, and a huge one is abandoned early', async () => {
+    const seen = { pulled: 0, cancelled: false };
+    const big = 'x'.repeat(10 * 1024 * 1024);
+    const w = createOpenMeteoWeather({
+      fetch: () => Promise.resolve({ ok: true, status: 200, body: streamOf(big, 64 * 1024, seen) }),
+    });
+    const r = await w.getDailyForecast({ city: 'Lisbon', countryCode: 'PT' }, 3);
+    expect(r.ok).toBe(false);
+    expect(seen.cancelled).toBe(true);
+    // 256 KB cap in 64 KB chunks: stopped at the 5th chunk, never all 160
+    expect(seen.pulled).toBeLessThanOrEqual(6);
+    expect(await readCapped(null, 10)).toBeUndefined();
+    expect(await readCapped(streamOf('héllo', 2), 100)).toBe('héllo');
+    expect(await readCapped(streamOf('hello', 2), 4)).toBeUndefined();
+    // a body that is not UTF-8 is unreadable, not garbage
+    const bad = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([0xff, 0xfe, 0xfd]));
+        c.close();
+      },
+    });
+    expect(await readCapped(bad, 100)).toBeUndefined();
+  });
+
+  it('r2 #9: a redirect is never followed (redirect: error; fetch rejects)', async () => {
+    let redirect: string | undefined;
+    const w = createOpenMeteoWeather({
+      fetch: (_url, init) => {
+        redirect = init.redirect;
+        return Promise.reject(new TypeError('fetch failed: redirect mode is set to error'));
+      },
+    });
+    const r = await w.getDailyForecast({ city: 'Lisbon', countryCode: 'PT' }, 3);
+    expect(redirect).toBe('error');
+    expect(r.ok === false && r.error.code).toBe('provider_unavailable');
   });
 
   it('a bad zone name is never sent (auto instead)', async () => {

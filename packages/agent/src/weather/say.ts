@@ -8,7 +8,7 @@
  * coastal navigation". Trav says the sea looks calm or choppy per the
  * forecast and never whether it is safe to swim, snorkel or take a boat out.
  */
-import { addDays } from '@trav/core';
+import { addDays, safety } from '@trav/core';
 import type { IsoDate } from '@trav/core';
 import type { DayWeather } from '@trav/adapters';
 import type { WeatherAsk, WeatherDaySpec } from './ask.js';
@@ -115,13 +115,15 @@ const LONG = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 
 /** The dates an ask names, from `today` (a weekday is its next one, today included). */
 export function datesFor(day: WeatherDaySpec, today: IsoDate): { date: IsoDate; label: string }[] {
   const labelOf = (date: IsoDate, fallback: string): string =>
-    date === today
-      ? fallback === 'tonight'
-        ? 'tonight'
-        : 'today'
-      : date === addDays(today, 1)
-        ? 'tomorrow'
-        : fallback;
+    fallback === 'tonight' || fallback === 'tomorrow night'
+      ? fallback
+      : date === today
+        ? fallback === 'tonight'
+          ? 'tonight'
+          : 'today'
+        : date === addDays(today, 1)
+          ? 'tomorrow'
+          : fallback;
   if (day.kind === 'offset') {
     const date = addDays(today, day.days);
     return [{ date, label: labelOf(date, day.label) }];
@@ -163,29 +165,68 @@ function seaState(wave: number): string {
   return 'rough';
 }
 
+/** r2 #10: never "0.0 m". */
+function waves(m: number, cc: string): string {
+  return m < 0.05 ? 'barely any waves' : `waves up to ${sayWave(m, cc)}`;
+}
+
+/** r2 #10: under 20% stays dry; 20–39% probably; 40–59% maybe; 60%+ bring one. */
+function rainVerdict(p: number): string {
+  if (p >= 60) return 'bring an umbrella';
+  if (p >= 40) return 'maybe pack an umbrella';
+  if (p >= 20) return 'probably dry';
+  return 'should stay dry';
+}
+
+/** r2 #10: a cold night wins over a hot day ("high 30, low 8" still needs a jacket). */
+function jacketVerdict(hi: number, lo: number, night: boolean): string {
+  if (night) return lo < 12 ? 'bring a jacket' : lo < 16 ? 'a light layer' : 'no jacket needed';
+  if (lo < 12) return hi >= 24 ? 'bring a jacket for the evening' : 'bring a jacket';
+  if (hi < 17) return 'bring a jacket';
+  if (hi >= 28) return 'a hot one, no jacket needed';
+  return lo < 16 ? 'a light layer for the evening' : 'no jacket needed';
+}
+
+const pct = (p: number): string => `${String(Math.round(p))}%`;
+
+/** The line for one day. Every line names the city (r2 #3). */
 function oneDay(
   ask: WeatherAsk,
   d: DayWeather,
   label: string,
+  night: boolean,
   ctx: WeatherSayContext,
 ): string | undefined {
   const cc = ctx.countryCode;
+  const city = ctx.city;
   const general = (): string | undefined => {
+    if (night) {
+      // r2 #5: the evening, never the daytime high
+      const parts = [
+        d.lowC === undefined ? undefined : `down to ${sayTemp(d.lowC, cc)}`,
+        d.rainChancePct === undefined
+          ? undefined
+          : `${pct(d.rainChancePct)} chance of rain that day`,
+      ].filter((p): p is string => p !== undefined);
+      return parts.length === 0 ? undefined : `${label} in ${city}: ${parts.join(', ')}`;
+    }
     const s = summary(d, cc, true);
     if (s === undefined) return undefined;
     const windy = d.windMaxKmh !== undefined && d.windMaxKmh >= 30;
-    return `${label} in ${ctx.city}: ${s}${windy ? `, windy (up to ${sayWind(d.windMaxKmh!, cc)})` : ''}`;
+    return `${label} in ${city}: ${s}${windy ? `, windy (up to ${sayWind(d.windMaxKmh!, cc)})` : ''}`;
   };
   switch (ask.focus) {
     case 'rain': {
       const p = d.rainChancePct;
       if (p === undefined) return general();
       const mm = d.precipitationMm !== undefined && d.precipitationMm >= 1;
-      const verdict =
-        p >= 60 ? 'bring an umbrella' : p >= 30 ? 'maybe pack an umbrella' : 'should stay dry';
-      return `${String(Math.round(p))}% chance of rain ${label}${mm ? ` (about ${String(Math.round(d.precipitationMm!))}mm)` : ''}, ${verdict}`;
+      return `${pct(p)} chance of rain in ${city} ${label}${mm ? ` (about ${String(Math.round(d.precipitationMm!))}mm)` : ''}, ${rainVerdict(p)}`;
     }
     case 'temperature': {
+      if (night) {
+        if (d.lowC === undefined) return undefined;
+        return `${city} ${label}: down to ${sayTemp(d.lowC, cc)}, so ${jacketVerdict(d.lowC, d.lowC, true)}`;
+      }
       if (d.highC === undefined && d.lowC === undefined) return general();
       const temps = summary(
         {
@@ -198,50 +239,46 @@ function oneDay(
       )!;
       const hi = d.highC ?? d.lowC!;
       const lo = d.lowC ?? d.highC!;
-      const verdict =
-        hi >= 28
-          ? 'a hot one, no jacket needed'
-          : lo < 12 || hi < 17
-            ? 'bring a jacket'
-            : lo < 16
-              ? 'a light layer for the evening'
-              : 'no jacket needed';
-      return `${label}: ${temps}, so ${verdict}`;
+      return `${city} ${label}: ${temps}, so ${jacketVerdict(hi, lo, false)}`;
     }
     case 'wind': {
       if (d.windMaxKmh === undefined) return general();
       const w = d.windMaxKmh;
       const feel = w < 20 ? 'pretty calm' : w < 35 ? 'breezy' : 'windy';
-      return `wind up to ${sayWind(w, cc)} ${label}, ${feel}`;
+      return `wind up to ${sayWind(w, cc)} in ${city} ${label}, ${feel}`;
     }
     case 'sun': {
       if (d.uvIndexMax === undefined) return general();
       const uv = Math.round(d.uvIndexMax);
       const verdict =
         uv >= 6 ? 'sunscreen for sure' : uv >= 3 ? "sunscreen if you're out long" : 'low';
-      return `UV up to ${String(uv)} ${label}, ${verdict}`;
+      return `UV up to ${String(uv)} in ${city} ${label}, ${verdict}`;
     }
     case 'sunset': {
       const parts = [
         d.sunrise === undefined ? undefined : `sunrise ${sayClock(d.sunrise)}`,
         d.sunset === undefined ? undefined : `sunset ${sayClock(d.sunset)}`,
       ].filter((p): p is string => p !== undefined);
-      return parts.length === 0 ? undefined : `${label} in ${ctx.city}: ${parts.join(', ')}`;
+      return parts.length === 0 ? undefined : `${label} in ${city}: ${parts.join(', ')}`;
     }
     case 'sea': {
       if (d.waveHeightMaxM === undefined) return undefined;
       const water = d.seaTempC === undefined ? '' : `, water around ${sayTemp(d.seaTempC, cc)}`;
-      return `sea looks ${seaState(d.waveHeightMaxM)} ${label} per the forecast, waves up to ${sayWave(d.waveHeightMaxM, cc)}${water}`;
+      return `sea at ${city} looks ${seaState(d.waveHeightMaxM)} ${label} per the forecast, ${waves(d.waveHeightMaxM, cc)}${water}`;
     }
     case 'general':
       return general();
   }
 }
 
+/** Wind and sea lines carry the caveat: a forecast, never a go / no-go call (r2 #2). */
+const CAVEAT_FOCUS: ReadonlySet<WeatherAsk['focus']> = new Set(['sea', 'wind']);
+
 /**
  * The reply to a weather ask: one line of weather and one naming the source,
- * or undefined when the forecast doesn't have what was asked (the turn then
- * goes on as it would have without weather).
+ * or undefined when the forecast doesn't have what was asked, or the reply
+ * would not fit a reply's limits (the turn then goes on as it would have
+ * without weather). `today` is the trip day (06:00 boundary).
  */
 export function weatherReply(
   ask: WeatherAsk,
@@ -252,26 +289,37 @@ export function weatherReply(
   const byDate = new Map(days.map((d) => [d.date, d] as const));
   const wanted = datesFor(ask.day, today);
   const found = wanted.filter((w) => byDate.has(w.date));
-  if (found.length === 0 || (wanted.length === 1 && found.length !== 1)) return undefined;
+  if (found.length === 0 || found.length !== wanted.length) return undefined;
+  const night = ask.day.kind === 'offset' && ask.day.night === true;
   let line: string | undefined;
   if (found.length === 1) {
-    line = oneDay(ask, byDate.get(found[0]!.date)!, found[0]!.label, ctx);
-  } else {
+    line = oneDay(ask, byDate.get(found[0]!.date)!, found[0]!.label, night, ctx);
+  } else if (ask.focus === 'sea') {
     const each = found.map((f) => {
       const d = byDate.get(f.date)!;
-      const s =
-        ask.focus === 'sea' ? oneDay(ask, d, f.label, ctx) : summary(d, ctx.countryCode, false);
-      return s === undefined ? undefined : ask.focus === 'sea' ? s : `${f.label}: ${s}`;
+      return d.waveHeightMaxM === undefined
+        ? undefined
+        : `${f.label} ${seaState(d.waveHeightMaxM)}, ${waves(d.waveHeightMaxM, ctx.countryCode)}`;
     });
     if (each.some((s) => s === undefined)) return undefined;
-    line = each.join(' · ');
+    line = `sea at ${ctx.city} this weekend per the forecast: ${each.join(' · ')}`;
+  } else {
+    const each = found.map((f) => {
+      const s = summary(byDate.get(f.date)!, ctx.countryCode, false);
+      return s === undefined ? undefined : `${f.label} ${s}`;
+    });
+    if (each.some((s) => s === undefined)) return undefined;
+    line = `${ctx.city} this weekend: ${each.join(' · ')}`;
   }
   if (line === undefined) return undefined;
-  const source =
-    ask.focus === 'sea'
-      ? `via ${ctx.sourceLabel}. a forecast, not a safety call`
-      : `via ${ctx.sourceLabel}`;
-  return `${line}\n${source}`;
+  const source = CAVEAT_FOCUS.has(ask.focus)
+    ? `via ${ctx.sourceLabel}. a forecast, not a safety call`
+    : `via ${ctx.sourceLabel}`;
+  const reply = `${line}\n${source}`;
+  const lim = safety.KIND_LIMITS.reply;
+  return [...reply].length <= lim.maxChars && reply.split('\n').length <= lim.maxLines
+    ? reply
+    : undefined;
 }
 
 /**
@@ -292,6 +340,20 @@ export function morningWeatherClause(
   if (d.windMaxKmh !== undefined && d.windMaxKmh >= 25)
     return `${base}, wind ${sayWind(d.windMaxKmh, ctx.countryCode)}`;
   return base;
+}
+
+/**
+ * r2 #7: the clause as the group sees it, with its source: "(via Open-Meteo)"
+ * for live data (CC BY attribution), "(via a made-up demo forecast)" for the
+ * fixture. The caller drops the clause rather than break the message limits.
+ */
+export function morningClauseWithSource(
+  d: DayWeather | undefined,
+  ctx: { readonly city: string; readonly countryCode: string },
+  sourceLabel: string,
+): string | undefined {
+  const c = morningWeatherClause(d, ctx);
+  return c === undefined ? undefined : `${c} (via ${sourceLabel})`;
 }
 
 /** A rainy day (the ideas lean indoors). */

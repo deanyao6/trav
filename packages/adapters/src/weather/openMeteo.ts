@@ -18,7 +18,8 @@
  * Only the place leaves the machine: the city and country code (geocoding)
  * or coordinates rounded to 2 decimals, and the trip's time zone name.
  * Never a member, a message or a trip name. Node's built-in `fetch` with a
- * timeout; a body over `MAX_BODY_BYTES` is refused. Never throws: every
+ * timeout and `redirect: 'error'`; the body is read as a stream and dropped
+ * the moment it passes `MAX_BODY_BYTES`. Never throws: every
  * failure is an error result. Off unless `TRAV_WEATHER=live` (apps/server);
  * tests pass a recorded-response `fetch` and never reach the network.
  *
@@ -74,12 +75,60 @@ export const KNOWN_PLACES: Readonly<Record<string, GeoPoint>> = {
 /** Just what the adapter needs from `fetch` (tests pass a recorded-response fake). */
 export type WeatherFetch = (
   url: string,
-  init: { readonly signal: AbortSignal; readonly headers: Record<string, string> },
+  init: {
+    readonly signal: AbortSignal;
+    readonly headers: Record<string, string>;
+    /** r2 #9: a redirect is an error, never followed to another host. */
+    readonly redirect: 'error';
+  },
 ) => Promise<{
   readonly ok: boolean;
   readonly status: number;
-  text(): Promise<string>;
+  /** Read through a byte cap (`readCapped`), never whole. */
+  readonly body: ReadableStream<Uint8Array> | null;
 }>;
+
+/**
+ * r2 #9: the body as text, read chunk by chunk and abandoned (the stream
+ * cancelled) as soon as it passes `cap` bytes. Undefined when too big or
+ * unreadable.
+ */
+export async function readCapped(
+  body: ReadableStream<Uint8Array> | null,
+  cap: number,
+): Promise<string | undefined> {
+  if (body === null) return undefined;
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > cap) {
+        await reader.cancel().catch(() => undefined);
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return undefined;
+  } finally {
+    reader.releaseLock();
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(all);
+  } catch {
+    return undefined;
+  }
+}
 
 export interface OpenMeteoOptions {
   /** Default: Node's global `fetch`. */
@@ -115,19 +164,15 @@ export function createOpenMeteoWeather(options: OpenMeteoOptions = {}): WeatherA
       res = await doFetch(url, {
         signal: AbortSignal.timeout(timeoutMs),
         headers: { accept: 'application/json' },
+        redirect: 'error',
       });
     } catch {
       return failure('provider_unavailable', 'weather request failed');
     }
     if (!res.ok) return failure('provider_unavailable', `weather status ${String(res.status)}`);
-    let text: string;
-    try {
-      text = await res.text();
-    } catch {
-      return failure('provider_unavailable', 'weather body unreadable');
-    }
-    if (text.length > MAX_BODY_BYTES)
-      return failure('provider_unavailable', 'weather body too big');
+    const text = await readCapped(res.body, MAX_BODY_BYTES);
+    if (text === undefined)
+      return failure('provider_unavailable', 'weather body too big or unreadable');
     try {
       return { ok: true, body: JSON.parse(text) as unknown };
     } catch {

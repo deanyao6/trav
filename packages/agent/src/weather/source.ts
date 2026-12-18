@@ -1,6 +1,6 @@
 /**
- * T-260: the forecast a group's turns read, at most one fetch per group per
- * trip-local day.
+ * T-260: the forecast a group's turns read, at most one successful fetch per
+ * group per trip-local day (r2: a transient failure is retried after an hour).
  *
  * The day's forecast (or the fact that the fetch failed) is kept in the
  * group's runtime state (`weather_day`, SQLite on the server), keyed by the
@@ -9,11 +9,13 @@
  * geocoding lookup found are kept per city (`weather_geo`), so a city is
  * geocoded once.
  *
- * A failed fetch, an empty forecast, a thrown adapter: no weather (undefined)
- * for the rest of that day, never an error anywhere. The request carries the
+ * A failed fetch, an empty forecast, a thrown adapter: no weather (undefined),
+ * never an error anywhere. A transient failure (provider down, rate limit,
+ * timeout, a throw) is retried after `FAILED_RETRY_MS` (one hour); a city
+ * the provider doesn't know or an empty forecast waits for the next day. The request carries the
  * trip's city, country code, time zone and the coordinates only.
  */
-import { localDate } from '@trav/core';
+import { formatIso, localDate, parseIso } from '@trav/core';
 import type { GroupId, IsoDate, IsoDateTime, Stores, Trip } from '@trav/core';
 import type { DayWeather, GeoPoint, WeatherAdapter } from '@trav/adapters';
 import { isBeachTrip } from './say.js';
@@ -22,6 +24,8 @@ export const WEATHER_DAY_NAMESPACE = 'weather_day';
 export const WEATHER_GEO_NAMESPACE = 'weather_geo';
 /** Days asked for: a week covers "saturday" and "the weekend" from any day. */
 export const FORECAST_DAYS = 7;
+/** r2 #8: a transient failure (provider down, timeout) is retried after this long. */
+export const FAILED_RETRY_MS = 60 * 60 * 1000;
 
 export interface WeatherEvent {
   readonly type: 'weather.fetched' | 'weather.failed';
@@ -92,9 +96,18 @@ export function createWeatherSource(deps: {
     groupId: GroupId,
     day: IsoDate,
     city: string,
+    now: IsoDateTime,
   ): readonly DayWeather[] | undefined | 'miss' {
     const v = runtime.get(WEATHER_DAY_NAMESPACE, groupId, day)?.value;
     if (!isRecord(v) || v['city'] !== city) return 'miss';
+    // r2 #8: a provider that was down is asked again after an hour, not tomorrow
+    const retryAt = v['retryAt'];
+    if (
+      v['status'] === 'failed' &&
+      typeof retryAt === 'string' &&
+      parseIso(now) >= parseIso(retryAt)
+    )
+      return 'miss';
     if (v['status'] !== 'ok' || !Array.isArray(v['days'])) return undefined;
     const days = v['days'].map(dayFrom).filter((d): d is DayWeather => d !== undefined);
     return days.length === 0 ? undefined : days;
@@ -129,6 +142,7 @@ export function createWeatherSource(deps: {
     groupId: GroupId,
     trip: Trip,
     day: IsoDate,
+    now: IsoDateTime,
   ): Promise<readonly DayWeather[] | undefined> {
     const geo = storedGeo(groupId, trip);
     let days: readonly DayWeather[] = [];
@@ -163,7 +177,14 @@ export function createWeatherSource(deps: {
       reason = 'threw';
     }
     if (reason !== undefined) {
-      store(groupId, trip, day, { status: 'failed' });
+      // r2 #8: the provider down, a timeout or a throw: retry after an hour.
+      // A city it doesn't know, or no days: no weather for the rest of the day.
+      const transient =
+        reason === 'provider_unavailable' || reason === 'rate_limited' || reason === 'threw';
+      store(groupId, trip, day, {
+        status: 'failed',
+        ...(transient ? { retryAt: formatIso(parseIso(now) + FAILED_RETRY_MS, 0) } : {}),
+      });
       deps.onEvent?.({ type: 'weather.failed', groupId, reason });
       return undefined;
     }
@@ -178,12 +199,13 @@ export function createWeatherSource(deps: {
     async forecast(groupId, trip, now) {
       try {
         const day = localDate(now, trip.timeZone);
-        const hit = cached(groupId, day, geoKey(trip));
+        const hit = cached(groupId, day, geoKey(trip), now);
         if (hit !== 'miss') return hit;
-        const key = `${groupId}|${day}`;
+        // r2 #8: the city is in the key (a trip whose city changed never shares a fetch)
+        const key = `${groupId}|${day}|${geoKey(trip)}`;
         let p = inFlight.get(key);
         if (p === undefined) {
-          p = fetchDay(groupId, trip, day).finally(() => inFlight.delete(key));
+          p = fetchDay(groupId, trip, day, now).finally(() => inFlight.delete(key));
           inFlight.set(key, p);
         }
         return await p;

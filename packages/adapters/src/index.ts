@@ -58,6 +58,7 @@ export {
   OPEN_METEO_FORECAST_URL,
   OPEN_METEO_GEOCODING_URL,
   OPEN_METEO_MARINE_URL,
+  readCapped,
 } from './weather/openMeteo.js';
 export type { OpenMeteoOptions, WeatherFetch } from './weather/openMeteo.js';
 export { createMockWeather, loadMockWeatherTable, parseMockWeatherTable } from './weather/mock.js';

@@ -11,6 +11,11 @@ import {
   ideasWeatherLines,
   isBeachTrip,
   morningWeatherClause,
+  morningClauseWithSource,
+  inSmallHours,
+  tripDayOf,
+  weatherWindowOpen,
+  FAILED_RETRY_MS,
   SEA_HINT_RULE,
   weatherAskFor,
   weatherAskOf,
@@ -34,24 +39,29 @@ describe('weatherAskOf', () => {
     ['@trav do we need jackets tonight?', 'temperature', 'tonight'],
     ['@trav should we bring umbrellas tomorrow?', 'rain', 'tomorrow'],
     ['@trav how cold is it tonight?', 'temperature', 'tonight'],
-    ['@trav is it going to be windy at the beach tomorrow?', 'wind', 'tomorrow'],
+    ['@trav is it going to be windy tomorrow?', 'wind', 'tomorrow'],
     ["@trav what's the uv like today?", 'sun', 'today'],
     ["@trav what's the forecast for the weekend?", 'general', 'weekend'],
     ['@trav weather in Lisbon tomorrow?', 'general', 'tomorrow'],
+    ['@trav weather tomorrow in lisbon', 'general', 'tomorrow'],
     ["@trav when's sunset tonight?", 'sunset', 'tonight'],
     ['@trav is the sea calm tomorrow?', 'sea', 'tomorrow'],
-    ["@trav how's the water temperature?", 'sea', 'today'],
+    ["@trav what's the sea temperature?", 'sea', 'today'],
+    ['@trav is it raining in lisbon', 'rain', 'today'],
+    ['@trav will it be cold tomorrow night?', 'temperature', 'tomorrow night'],
   ];
   for (const [text, focus, day] of yes)
     it(`reads "${text}"`, () => {
-      const a = weatherAskOf(text, 'Lisbon');
+      const a = weatherAskOf(text, 'Lisbon', NAMES);
       expect(a?.focus).toBe(focus);
       const label =
         a?.day.kind === 'weekend' ? 'weekend' : a?.day.kind === undefined ? undefined : a.day.label;
       expect(label).toBe(day);
     });
 
+  /** r1 passing cases and every r2 review line: never a weather ask. */
   const no = [
+    // r1
     '@trav i paid €20 for umbrellas, is it going to rain?',
     '@trav is it going to rain at 3pm?',
     '@trav what was the weather like yesterday?',
@@ -61,16 +71,76 @@ describe('weatherAskOf', () => {
     '@trav book us a table inside in case it rains',
     '@trav is it going to rain? move dinner inside',
     '@trav is it safe to snorkel tomorrow?',
+    '@trav is it safe to swim tomorrow',
     '@trav is the sea ok to swim in?',
+    '@trav is the sea ok for the kids',
     '@trav can we take the boat out tomorrow, is the sea calm?',
+    '@trav can we take the boat out',
+    '@trav will the ferry run in this wind',
     '@trav what are we doing tomorrow?',
     '@trav the hot chocolate place, is it open?',
     "@trav what's the weather next week?",
     'it is going to rain',
     '@trav jackets',
+    // r2 #1: a second ask, an act, a condition, an event
+    "@trav do we need jackets, henry's out tonight",
+    "@trav do we need jackets henry isn't coming",
+    "@trav do we need jackets, we're out tonight",
+    '@trav do we need umbrellas, also turn on roast mode',
+    '@trav is it going to rain, im vegetarian btw',
+    '@trav find us something to do if it rains tomorrow?',
+    '@trav what should we do if it rains tomorrow?',
+    "@trav pick a rooftop if it's sunny tonight?",
+    '@trav is the tour on if it rains',
+    '@trav is the match cancelled if it rains',
+    '@trav will the storm delay our flight',
+    '@trav is the flight delayed by the storm',
+    '@trav should we eat outside tonight or is it going to rain',
+    '@trav should we take a taxi or is it going to rain',
+    // r2 #2: go / no-go on the water, people, activities
+    '@trav is the sea calm enough for the kids tomorrow?',
+    '@trav sea calm enough for lily tomorrow?',
+    '@trav is the sea calm enough to go in tomorrow?',
+    '@trav will the sea be flat for the kids tomorrow',
+    '@trav calm sea tomorrow for the kids?',
+    '@trav big waves tomorrow, can we surf?',
+    '@trav is it too windy for the catamaran tomorrow?',
+    "@trav how's the surf tomorrow?",
+    '@trav is it windy enough to kite tomorrow?',
+    '@trav is the sea calm for the excursion tomorrow?',
+    // r2 #3: other places
+    '@trav is it raining in the algarve',
+    "@trav what's the weather like in the gothic quarter",
+    '@trav weather for sintra tomorrow?',
+    '@trav is it going to rain on the douro tomorrow',
+    '@trav is it raining back home',
+    "@trav what's the weather like for the porto trip",
+    '@trav is it going to be windy at the beach tomorrow?',
+    // r2 #5: no day we can name
+    '@trav is it going to rain when we land',
+    "@trav what's the weather for our flight home",
+    "@trav what's the weather for the wedding",
+    "@trav will it rain on henry's birthday",
+    "@trav what's the forecast for mom's arrival",
+    '@trav will it rain next saturday',
+    "@trav what's the weather the next few days",
+    '@trav will it rain saturday or sunday',
+    // r2 #6
+    '@trav is the water warm at the hotel pool',
+    '@trav is the hot tub warm',
+    "@trav how's the water temperature?",
   ];
   for (const text of no)
-    it(`leaves "${text}" alone`, () => expect(weatherAskOf(text, 'Lisbon')).toBeUndefined());
+    it(`leaves "${text}" alone`, () => {
+      expect(weatherAskOf(text, 'Lisbon', [...NAMES, 'Lily'])).toBeUndefined();
+      expect(
+        weatherAskFor(text, { city: 'Lisbon', memberNames: [...NAMES, 'Lily'] }),
+      ).toBeUndefined();
+    });
+
+  it('a member name in an otherwise weather-shaped line is never a weather ask', () => {
+    expect(weatherAskOf('@trav weather tomorrow henry', 'Lisbon', NAMES)).toBeUndefined();
+  });
 });
 
 describe('weatherAskFor (through the search gate)', () => {
@@ -140,18 +210,18 @@ const WEEK = [
 const ask = (t: string): WeatherAsk => weatherAskOf(t, 'Lisbon')!;
 
 describe('weatherReply', () => {
-  it('one weather line and one naming the source, lowercase, no emoji', () => {
+  it('one weather line naming the city and one naming the source, lowercase, no emoji', () => {
     expect(weatherReply(ask("@trav what's the weather tomorrow"), WEEK, TODAY, LIS)).toBe(
       'tomorrow in Lisbon: high 13°C, low 8°C, 80% chance of rain, windy (up to 33 km/h)\nvia Open-Meteo',
     );
     expect(weatherReply(ask('@trav is it going to rain?'), WEEK, TODAY, LIS)).toBe(
-      '10% chance of rain today, should stay dry\nvia Open-Meteo',
+      '10% chance of rain in Lisbon today, should stay dry\nvia Open-Meteo',
     );
     expect(weatherReply(ask('@trav will it rain tomorrow?'), WEEK, TODAY, LIS)).toBe(
-      '80% chance of rain tomorrow (about 6mm), bring an umbrella\nvia Open-Meteo',
+      '80% chance of rain in Lisbon tomorrow (about 6mm), bring an umbrella\nvia Open-Meteo',
     );
     expect(weatherReply(ask('@trav do we need jackets'), WEEK, TODAY, LIS)).toBe(
-      'today: high 15°C, low 9°C, so bring a jacket\nvia Open-Meteo',
+      'Lisbon today: high 15°C, low 9°C, so bring a jacket\nvia Open-Meteo',
     );
     expect(weatherReply(ask("@trav when's sunset?"), WEEK, TODAY, LIS)).toBe(
       'today in Lisbon: sunrise 7:43am, sunset 5:13pm\nvia Open-Meteo',
@@ -160,8 +230,78 @@ describe('weatherReply', () => {
     expect(
       weatherReply(ask("@trav what's the forecast for the weekend?"), WEEK, '2026-12-18', LIS),
     ).toBe(
-      'sat: high 17°C, 20% chance of rain · sun: high 18°C, 65% chance of rain\nvia Open-Meteo',
+      'Lisbon this weekend: sat high 17°C, 20% chance of rain · sun high 18°C, 65% chance of rain\nvia Open-Meteo',
     );
+    // r2 #2: wind lines carry the caveat too
+    expect(weatherReply(ask('@trav is it going to be windy tomorrow?'), WEEK, TODAY, LIS)).toBe(
+      'wind up to 33 km/h in Lisbon tomorrow, breezy\nvia Open-Meteo. a forecast, not a safety call',
+    );
+    expect(weatherReply(ask("@trav what's the uv like today?"), WEEK, TODAY, LIS)).toBe(
+      'UV up to 2 in Lisbon today, low\nvia Open-Meteo',
+    );
+  });
+
+  it('r2 #3: every focus names the city', () => {
+    for (const q of [
+      "@trav what's the weather tomorrow",
+      '@trav is it going to rain?',
+      '@trav do we need jackets',
+      '@trav is it going to be windy tomorrow?',
+      "@trav what's the uv like today?",
+      "@trav when's sunset?",
+      "@trav what's the forecast for the weekend?",
+    ])
+      expect(weatherReply(ask(q), WEEK, '2026-12-13', LIS)?.split('\n')[0]).toContain('Lisbon');
+  });
+
+  it('r2 #5: tonight is the evening, never the daytime high', () => {
+    expect(weatherReply(ask("@trav what's the weather tonight"), WEEK, TODAY, LIS)).toBe(
+      'tonight in Lisbon: down to 9°C, 10% chance of rain that day\nvia Open-Meteo',
+    );
+    expect(weatherReply(ask('@trav do we need jackets tonight?'), WEEK, TODAY, LIS)).toBe(
+      'Lisbon tonight: down to 9°C, so bring a jacket\nvia Open-Meteo',
+    );
+    expect(weatherReply(ask('@trav will it be cold tomorrow night?'), WEEK, TODAY, LIS)).toBe(
+      'Lisbon tomorrow night: down to 8°C, so bring a jacket\nvia Open-Meteo',
+    );
+  });
+
+  it('r2 #10: wording edges', () => {
+    const rain = (p: number): string | undefined =>
+      weatherReply(ask('@trav is it going to rain?'), [D(TODAY, { rainChancePct: p })], TODAY, LIS);
+    expect(rain(19)).toContain('should stay dry');
+    expect(rain(20)).toContain('probably dry');
+    expect(rain(39)).toContain('probably dry');
+    expect(rain(40)).toContain('maybe pack an umbrella');
+    expect(rain(60)).toContain('bring an umbrella');
+    const hotDayColdNight = weatherReply(
+      ask('@trav do we need jackets'),
+      [D(TODAY, { highC: 30, lowC: 8 })],
+      TODAY,
+      LIS,
+    );
+    expect(hotDayColdNight).toBe(
+      'Lisbon today: high 30°C, low 8°C, so bring a jacket for the evening\nvia Open-Meteo',
+    );
+    expect(hotDayColdNight).not.toContain('no jacket');
+    expect(
+      weatherReply(
+        ask('@trav do we need jackets'),
+        [D(TODAY, { highC: 31, lowC: 22 })],
+        TODAY,
+        LIS,
+      ),
+    ).toContain('a hot one, no jacket needed');
+    const flat = weatherReply(
+      ask('@trav is the sea calm tomorrow?'),
+      [D('2026-12-14', { waveHeightMaxM: 0.02 })],
+      TODAY,
+      { city: 'Lisbon', countryCode: 'PT', sourceLabel: 'Open-Meteo' },
+    );
+    expect(flat).toBe(
+      'sea at Lisbon looks calm tomorrow per the forecast, barely any waves\nvia Open-Meteo. a forecast, not a safety call',
+    );
+    expect(flat).not.toContain('0.0');
   });
 
   it('°F on a Fahrenheit trip', () => {
@@ -184,6 +324,15 @@ describe('weatherReply', () => {
     expect(weatherReply(ask('@trav is it going to rain on tuesday?'), WEEK, TODAY, LIS)).toBe(
       'tuesday in Lisbon: high 16°C\nvia Open-Meteo',
     );
+    // only part of the weekend in the forecast: nothing
+    expect(
+      weatherReply(
+        ask("@trav what's the forecast for the weekend?"),
+        [WEEK[3]!],
+        '2026-12-18',
+        LIS,
+      ),
+    ).toBeUndefined();
   });
 
   it('sea: a hint per the forecast, never a safety call', () => {
@@ -194,7 +343,7 @@ describe('weatherReply', () => {
       { city: 'Providenciales', countryCode: 'TC', sourceLabel: 'Open-Meteo' },
     );
     expect(r).toBe(
-      'sea looks calm tomorrow per the forecast, waves up to 1 ft, water around 79°F\nvia Open-Meteo. a forecast, not a safety call',
+      'sea at Providenciales looks calm tomorrow per the forecast, waves up to 1 ft, water around 79°F\nvia Open-Meteo. a forecast, not a safety call',
     );
     expect(r).not.toMatch(/\bsafe to\b|go ahead|fine to|ok to|okay to|you can|don't swim|avoid/iu);
     expect(weatherReply(ask('@trav is the sea calm tomorrow?'), WEEK, TODAY, LIS)).toBeUndefined();
@@ -243,6 +392,28 @@ describe('the morning clause', () => {
       text,
       ...(card ? { card: { type: 'recap', fallbackText: text, photos: [] } } : {}),
     }) as unknown as OutboundMessage;
+
+  it('r2 #7: the clause names its source; a rainy day loses the ☀️; too long means no clause', () => {
+    expect(
+      morningClauseWithSource(D(TODAY, { highC: 16, rainChancePct: 80 }), LIS, 'Open-Meteo'),
+    ).toBe('high 16°C, 80% chance of rain (via Open-Meteo)');
+    expect(morningClauseWithSource(D(TODAY, { highC: 16 }), LIS, 'a made-up demo forecast')).toBe(
+      'high 16°C (via a made-up demo forecast)',
+    );
+    const ideas = msg('morning, day 2 ☀️ ideas for today:\nmorning · a\nlunch · b\nevening · c');
+    expect(
+      withWeatherClause(ideas, 'high 16°C, 80% chance of rain (via Open-Meteo)', {
+        rainy: true,
+      })?.text.split('\n')[0],
+    ).toBe('morning, day 2 · high 16°C, 80% chance of rain (via Open-Meteo). ideas for today:');
+    expect(
+      withWeatherClause(ideas, 'high 16°C, 10% chance of rain (via Open-Meteo)', {
+        rainy: false,
+      })?.text.split('\n')[0],
+    ).toBe('morning, day 2 ☀️ high 16°C, 10% chance of rain (via Open-Meteo). ideas for today:');
+    const long = msg(`morning, day 2 ☀️ ideas for today:\n${'x'.repeat(230)}`);
+    expect(withWeatherClause(long, 'high 16°C (via Open-Meteo)')).toBeUndefined();
+  });
 
   it('rides on the first line after the ☀️, never adds a line', () => {
     const ideas = msg('morning, day 2 ☀️ ideas for today:\nmorning · a\nlunch · b\nevening · c');
@@ -318,6 +489,27 @@ describe('morning ideas and the weather', () => {
     expect(wet.length).toBeGreaterThanOrEqual(2);
     expect(wet.some((i) => outdoor.test(i.what))).toBe(false);
     expect(offlineIdeas(ideasInput())).toEqual(dry);
+  });
+});
+
+describe('trip days and the trip window (r2 #4, #5)', () => {
+  const trip = { startDate: '2026-12-13', endDate: '2026-12-17', timeZone: 'Europe/Lisbon' };
+  it('a trip day starts at 06:00 local', () => {
+    expect(tripDayOf('2026-12-14T05:59:00+00:00', 'Europe/Lisbon')).toBe('2026-12-13');
+    expect(tripDayOf('2026-12-14T06:00:00+00:00', 'Europe/Lisbon')).toBe('2026-12-14');
+    expect(inSmallHours('2026-12-14T01:00:00+00:00', 'Europe/Lisbon')).toBe(true);
+    expect(inSmallHours('2026-12-14T12:00:00+00:00', 'Europe/Lisbon')).toBe(false);
+  });
+  it('open from two days before the start through the end date', () => {
+    const at = (d: string): boolean => weatherWindowOpen(trip, `${d}T12:00:00+00:00`);
+    expect(at('2026-12-06')).toBe(false); // start − 7
+    expect(at('2026-12-10')).toBe(false); // start − 3
+    expect(at('2026-12-11')).toBe(true); // start − 2
+    expect(at('2026-12-15')).toBe(true); // mid-trip
+    expect(at('2026-12-17')).toBe(true); // end
+    expect(at('2026-12-18')).toBe(false); // end + 1
+    // 01:00 the morning after the last day is still the last trip day
+    expect(weatherWindowOpen(trip, '2026-12-18T01:00:00+00:00')).toBe(true);
   });
 });
 
@@ -433,6 +625,56 @@ describe('createWeatherSource', () => {
       getDailyForecast: () => Promise.reject(new Error('boom')),
     });
     expect(await throwing.source.forecast('grp_l', TRIP, throwing.clock.now())).toBeUndefined();
+  });
+
+  it('r2 #8: a transient failure is retried after an hour, not the next day', async () => {
+    let n = 0;
+    const flaky: WeatherAdapter = {
+      info: { provider: 'x', mode: 'live' },
+      sourceLabel: 'x',
+      getDailyForecast: () => {
+        n += 1;
+        return Promise.resolve(
+          n === 1
+            ? {
+                ok: false,
+                error: { code: 'provider_unavailable', message: 'timeout', retryable: true },
+              }
+            : { ok: true, value: { days: [D('2026-12-13', { highC: 15 })] } },
+        );
+      },
+    };
+    const s = setup(flaky);
+    expect(await s.source.forecast('grp_l', TRIP, s.clock.now())).toBeUndefined();
+    s.clock.set('2026-12-13T08:59:00+00:00');
+    expect(await s.source.forecast('grp_l', TRIP, s.clock.now())).toBeUndefined();
+    expect(n).toBe(1);
+    s.clock.set('2026-12-13T09:01:00+00:00'); // 61 minutes later
+    expect((await s.source.forecast('grp_l', TRIP, s.clock.now()))?.[0]?.highC).toBe(15);
+    expect(n).toBe(2);
+    expect(FAILED_RETRY_MS).toBe(3_600_000);
+    // a city the provider doesn't know waits for the next day
+    const unknown = setup({
+      ...flaky,
+      getDailyForecast: () =>
+        Promise.resolve({
+          ok: false,
+          error: { code: 'not_found', message: 'x', retryable: false },
+        }),
+    });
+    await unknown.source.forecast('grp_l', TRIP, unknown.clock.now());
+    unknown.clock.set('2026-12-13T20:00:00+00:00');
+    await unknown.source.forecast('grp_l', TRIP, unknown.clock.now());
+    expect(unknown.calls).toHaveLength(1);
+  });
+
+  it('r2 #8: the in-flight fetch is per city', async () => {
+    const s = setup();
+    await Promise.all([
+      s.source.forecast('grp_l', TRIP, s.clock.now()),
+      s.source.forecast('grp_l', { ...TRIP, city: 'Barcelona', countryCode: 'ES' }, s.clock.now()),
+    ]);
+    expect(s.calls).toHaveLength(2);
   });
 
   it('geocoded coordinates are kept and sent next time instead of the name lookup', async () => {

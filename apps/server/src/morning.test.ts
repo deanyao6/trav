@@ -139,7 +139,7 @@ describe('T-232: the morning message on the server clock', () => {
     expect(mornings(w)).toHaveLength(1);
   });
 
-  it('T-260: off a live line the fixture weather is the default: one clause, one fetch, kept over a restart', async () => {
+  it('T-260: off a live line the fixture weather is the default: one clause, marked as made up', async () => {
     const w = world('2026-12-13T09:00:00+00:00');
     const a = boot(w, 'a', [LISBON], { TRAV_WEATHER: '' });
     expect(a.sources.weather).toBe('fixture');
@@ -147,7 +147,7 @@ describe('T-232: the morning message on the server clock', () => {
     await a.tick();
     await a.paced.tick();
     expect(mornings(w)[0]!.split('\n')[0]).toBe(
-      'morning, day 1 in Lisbon ☀️ high 21°C, 10% chance of rain. ideas for today:',
+      'morning, day 1 in Lisbon ☀️ high 21°C, 10% chance of rain (via a made-up demo forecast). ideas for today:',
     );
     await stop(a);
   });

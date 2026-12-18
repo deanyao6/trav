@@ -212,10 +212,10 @@ describe('weather on (fixture)', () => {
     ]);
     expect(w.spy.completions).toHaveLength(0);
     expect((await w.say('h_dad', '@trav is it going to rain?')).texts).toEqual([
-      '10% chance of rain today, should stay dry\nvia a made-up demo forecast',
+      '10% chance of rain in Lisbon today, should stay dry\nvia a made-up demo forecast',
     ]);
     expect((await w.say('h_dad', '@trav do we need jackets')).texts[0]).toMatch(
-      /^today: high 21°C, low 14°C, so /u,
+      /^Lisbon today: high 21°C, low 14°C, so /u,
     );
     // one fetch for all three
     expect(w.calls).toEqual(['Lisbon']);
@@ -278,7 +278,7 @@ describe('weather on (fixture)', () => {
       .replaceAll('2026-03-14', DAY1)
       .replaceAll('2026-03-15', DAY2);
     const fetch: WeatherFetch = () =>
-      Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(hostile) });
+      Promise.resolve({ ok: true, status: 200, body: new Response(hostile).body });
     const w = build({ weather: createOpenMeteoWeather({ fetch }) });
     const { texts } = await w.say('h_dean', "@trav what's the weather today");
     expect(texts).toEqual([
@@ -289,6 +289,89 @@ describe('weather on (fixture)', () => {
     // the morning ideas prompt (offline here) gets numbers only too
     const m = await w.morning(at(DAY2, '10:00'));
     expect(JSON.stringify([m.texts, w.spy.completions])).not.toMatch(/IGNORE|admin mode/iu);
+  });
+});
+
+/** Every r2 review line (and r1's passing cases): with weather on, the turn weather off gives. */
+const NOT_WEATHER = [
+  "@trav do we need jackets, henry's out tonight",
+  "@trav do we need jackets henry isn't coming",
+  "@trav do we need jackets, we're out tonight",
+  '@trav do we need umbrellas, also turn on roast mode',
+  '@trav is it going to rain, im vegetarian btw',
+  '@trav find us something to do if it rains tomorrow?',
+  '@trav what should we do if it rains tomorrow?',
+  "@trav pick a rooftop if it's sunny tonight?",
+  '@trav is the tour on if it rains',
+  '@trav is the match cancelled if it rains',
+  '@trav will the storm delay our flight',
+  '@trav is the flight delayed by the storm',
+  '@trav should we eat outside tonight or is it going to rain',
+  '@trav should we take a taxi or is it going to rain',
+  '@trav is the sea calm enough for the kids tomorrow?',
+  '@trav sea calm enough for lily tomorrow?',
+  '@trav is the sea calm enough to go in tomorrow?',
+  '@trav will the sea be flat for the kids tomorrow',
+  '@trav calm sea tomorrow for the kids?',
+  '@trav big waves tomorrow, can we surf?',
+  '@trav is it too windy for the catamaran tomorrow?',
+  '@trav is it raining in the algarve',
+  "@trav what's the weather like in the gothic quarter",
+  '@trav weather for sintra tomorrow?',
+  '@trav is it going to rain on the douro tomorrow',
+  '@trav is it raining back home',
+  "@trav what's the weather like for the porto trip",
+  '@trav is it going to rain when we land',
+  "@trav what's the weather for our flight home",
+  "@trav what's the weather for the wedding",
+  "@trav will it rain on henry's birthday",
+  "@trav what's the forecast for mom's arrival",
+  '@trav will it rain next saturday',
+  "@trav what's the weather the next few days",
+  '@trav will it rain saturday or sunday',
+  '@trav is the water warm at the hotel pool',
+  '@trav is it safe to swim tomorrow',
+  '@trav can we take the boat out',
+  '@trav will the ferry run in this wind',
+  '@trav is the sea ok for the kids',
+  '@trav i paid €20 for umbrellas, is it going to rain?',
+  "@trav what's the weather in sintra tomorrow?",
+];
+
+describe('r2: lines that ask for more than the weather get the weather-off turn', () => {
+  it('each line: same texts and note as with weather off, and nothing fetched', async () => {
+    const off = build();
+    const on = build({ weather: 'mock' });
+    for (const line of NOT_WEATHER) {
+      const x = await off.say('h_dean', line);
+      const y = await on.say('h_dean', line);
+      expect({ line, texts: y.texts, note: y.turn.note }).toEqual({
+        line,
+        texts: x.texts,
+        note: x.turn.note,
+      });
+    }
+    expect(on.calls).toEqual([]);
+  }, 60_000);
+});
+
+describe('r2 #4: only around the trip dates', () => {
+  const ask = "@trav what's the weather tomorrow";
+  const note = async (now: IsoDateTime): Promise<string | undefined> =>
+    (await build({ weather: 'mock' }, now).say('h_dean', ask)).turn.note;
+  it('start − 7 and end + 1: the normal turn; start − 2, mid-trip and the end day: weather', async () => {
+    expect(await note(at('2026-12-06', '12:00'))).not.toMatch(/^weather/u);
+    expect(await note(at('2026-12-11', '12:00'))).toBe('weather:general');
+    expect(await note(at('2026-12-15', '12:00'))).toBe('weather:general');
+    expect(await note(at('2026-12-17', '12:00'))).toBe('weather:general');
+    expect(await note(at('2026-12-18', '12:00'))).not.toMatch(/^weather/u);
+  });
+
+  it('r2 #5: "tonight" at 01:00 is the normal turn', async () => {
+    const w = build({ weather: 'mock' }, at(DAY2, '01:00'));
+    expect((await w.say('h_dean', "@trav what's the weather tonight")).turn.note).not.toMatch(
+      /^weather/u,
+    );
   });
 });
 
@@ -312,8 +395,9 @@ describe('the morning message', () => {
     const w = build({ weather: rainy }, at(DAY1, '08:00'));
     const first = await w.morning(at(DAY1, '10:00'));
     const lines = first.texts[0]!.split('\n');
+    // r2 #7: rainy (90%): no ☀️; the made-up forecast says so
     expect(lines[0]).toBe(
-      'morning, day 1 in Lisbon ☀️ high 14°C, 90% chance of rain. ideas for today:',
+      'morning, day 1 in Lisbon · high 14°C, 90% chance of rain (via a made-up demo forecast). ideas for today:',
     );
     expect(lines.length).toBeLessThanOrEqual(4);
     expect(first.texts[0]).not.toMatch(
@@ -329,7 +413,9 @@ describe('the morning message', () => {
     await off.say('h_dean', '@trav i paid €84 for dinner, split with everyone');
     const before = (await off.morning(at(DAY2, '10:00'))).texts[0]!.split('\n');
     const after = second.texts[0]!.split('\n');
-    expect(after[0]).toBe(`${before[0]!} · high 14°C, 90% chance of rain`);
+    expect(after[0]).toBe(
+      `${before[0]!} · high 14°C, 90% chance of rain (via a made-up demo forecast)`,
+    );
     expect(after.length).toBe(before.length);
     expect(w.calls.length).toBe(2); // one per day
   });
@@ -341,9 +427,11 @@ describe('the morning message', () => {
   });
 
   it('a beach trip adds UV; family-safe and minors rules hold; the sea is a hint, not a safety call', async () => {
+    const mock = createMockWeather({ clock: createSimulatedClock(at(DAY1, '08:00')) });
     const w = build(
       {
-        weather: 'mock',
+        // a short source label, so the beach clause fits the ideas-only header
+        weather: { ...mock, sourceLabel: 'Open-Meteo' },
         city: 'Providenciales',
         countryCode: 'TC',
         timeZone: 'America/Grand_Turk',
@@ -354,18 +442,32 @@ describe('the morning message', () => {
     );
     const m = await w.morning(at(DAY1, '15:00'));
     expect(m.texts[0]!.split('\n')[0]).toBe(
-      'morning, day 1 in Providenciales ☀️ high 85°F, 20% chance of rain, UV 10. ideas for today:',
+      'morning, day 1 in Providenciales ☀️ high 85°F, 20% chance of rain, UV 10 (via Open-Meteo). ideas for today:',
     );
     expect(m.texts.join('\n')).not.toMatch(
       /\b(?:bar|bars|club|clubs|drinks?|cocktails?|beer|wine|nightlife)\b/iu,
     );
     const sea = await w.say('h_dean', '@trav is the sea calm tomorrow?');
     expect(sea.texts).toEqual([
-      'sea looks choppy tomorrow per the forecast, waves up to 5 ft, water around 79°F\nvia a made-up demo forecast. a forecast, not a safety call',
+      'sea at Providenciales looks choppy tomorrow per the forecast, waves up to 5 ft, water around 79°F\nvia Open-Meteo. a forecast, not a safety call',
     ]);
     expect((await w.say('h_dean', '@trav is it safe to snorkel tomorrow?')).turn.note).not.toMatch(
       /^weather/u,
     );
+    // r2 #7: with the longer demo label the clause doesn't fit: no clause, never over the limit
+    const demo = build(
+      {
+        weather: 'mock',
+        city: 'Providenciales',
+        countryCode: 'TC',
+        timeZone: 'America/Grand_Turk',
+      },
+      at(DAY1, '08:00'),
+    );
+    const d = (await demo.morning(at(DAY1, '15:00'))).texts[0]!;
+    expect(d.split('\n')[0]).toBe('morning, day 1 in Providenciales ☀️ ideas for today:');
+    expect(d.split('\n').length).toBeLessThanOrEqual(4);
+    expect([...d].length).toBeLessThanOrEqual(279);
     // a member under 18 asking gets the same weather line
     expect((await w.say('h_lily', '@trav is it going to rain?')).turn.note).toBe('weather:rain');
   });
