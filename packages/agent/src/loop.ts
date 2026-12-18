@@ -3901,10 +3901,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * check reads it beside the draft, inside the same untrusted block.
      */
     const placeNotes = new Map<string, string>();
+    /**
+     * T-305 (safety review #2): code lines that carry the model's input back
+     * (the `remember` echo, "noted: you love …", and a tool's text standing in
+     * for an empty reply). In a group whose ages are unconfirmed they are read
+     * by the keyword screen as model-written, as family mode reads every line.
+     */
+    const toolEchoIds = new Set<string>();
     let note = 'model:text';
     if (terminal !== undefined) {
       note = `tool:${terminal.name}:${String((terminal.value as Record<string, unknown>)['kind'])}`;
-      drafts.push(...(await renderTerminal(r, terminal.value, me, event.messageId, before)));
+      const rendered = await renderTerminal(r, terminal.value, me, event.messageId, before);
+      if (terminal.name === 'remember') for (const d of rendered) toolEchoIds.add(d.id); // T-305
+      drafts.push(...rendered);
     } else if (ticketAnswer !== undefined) {
       // T-243: each message on its own through the whole send path
       note = ticketsNoSearch ? 'tickets:no_search' : `model:tickets:${ticketAnswer.kind}`;
@@ -4032,6 +4041,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // T-213: the model wrote this one; the group send guard holds it to the strict check.
         if (note === 'model:text' && draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (note === 'model:text') modelDraftIds.add(draft.id);
+        if (note === 'tool:text') toolEchoIds.add(draft.id); // T-305 (safety review #2)
         // SC-20: the places the reply marked (names and kinds), for the meaning check
         if (note === 'model:text') {
           const named = rawReply.split('\n').flatMap((l) => markerPlaces(l).map((p) => p.trim()));
@@ -4072,8 +4082,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       m.displayName.split(/\s+/u)[0] ?? '',
       ...(m.nameAliases ?? []),
     ]);
+    const echoScreened = ageUnconfirmedOnly(r); // T-305 (safety review #2)
     const turnSendOptions = (o: Outbound): OutboundSendOptions | undefined => {
-      const base = adultOptions?.(o);
+      const own = adultOptions?.(o);
+      const base: OutboundSendOptions | undefined =
+        echoScreened && !isReaction(o) && toolEchoIds.has(o.id)
+          ? { ...(own ?? {}), modelWritten: true }
+          : own;
       if (!shapeScreened || isReaction(o) || !modelDraftIds.has(o.id)) return base; // T-305
       if (safety.drinkShaped(o.text, { names: shapeNames }))
         return { ...(base ?? {}), contentTags: ['alcohol'] };

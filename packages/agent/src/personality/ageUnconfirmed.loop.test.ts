@@ -101,7 +101,11 @@ const NEUTRAL = 'about 15 min by taxi from the hotel.';
 /** Words of the two bar replies that must never reach a screened lane. */
 const BAR_WORDS = /razzmatazz|shots|sunset bar|cocktails|nightcap|jamboree|uber\.com/iu;
 
-type Reply = string | ((req: CompletionRequest) => string);
+type Reply =
+  | string
+  | ((req: CompletionRequest) => string)
+  /** One tool call on the first chat request, then `then` (the model's closing text). */
+  | { readonly tool: { readonly name: string; readonly input: unknown }; readonly then: string };
 
 function chatModel(
   reply: Reply,
@@ -124,6 +128,16 @@ function chatModel(
       if (req.jsonSchema !== undefined || !/^(?:group|dm)_chat/u.test(req.systemPromptId))
         return inner.complete(req);
       chats.push(req);
+      if (typeof reply === 'object') {
+        const first = chats.length === 1;
+        return {
+          usage: { inputTokens: 0, outputTokens: 0 },
+          source: 'live',
+          scriptKey: 'x',
+          text: first ? '' : reply.then,
+          toolCalls: first ? [{ id: 't1', name: reply.tool.name, input: reply.tool.input }] : [],
+        };
+      }
       return {
         usage: { inputTokens: 0, outputTokens: 0 },
         source: 'live',
@@ -680,5 +694,54 @@ describe('T-305 scheduled: morning ideas and Wrapped', () => {
     };
     expect(await run(BCN)).toMatch(/Bar Marsella/u);
     expect(await run(BCN_U)).not.toMatch(/Marsella/u);
+  });
+});
+
+describe('T-305 safety review #2: the remember echo carries model input, so it is screened', () => {
+  const ASK = 'remember i love tequila shots and techno clubs';
+  const REMEMBER: Reply = {
+    tool: {
+      name: 'remember',
+      input: { text: 'i love tequila shots and techno clubs', scope: 'me', category: 'preference' },
+    },
+    then: '',
+  };
+  const ECHO = /tequila|shots|techno|clubs/iu;
+
+  it("Barcelona with no birth dates: Henry's DM echo is held (audited), the all-ages DM line instead", async () => {
+    const w = world({ fx: BCN_U, reply: REMEMBER });
+    const turn = await w.dm('h_henry', ASK);
+    expect(turn.note).toBe('tool:remember:remembered');
+    expect(dmTexts(turn, 'mem_henry')).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    expect(w.dmOut('h_henry').join('\n')).not.toMatch(ECHO);
+    expect(causes(w)).toContain('minor_nightlife');
+    for (const e of suppressed(w)) expect(JSON.stringify(e.payload)).not.toMatch(ECHO);
+    expectNoMinorClaim(w.dmOut('h_henry'));
+  });
+
+  it('control: family mode holds the same echo (as before)', async () => {
+    const w = world({ fx: TCI, reply: REMEMBER });
+    const turn = await w.dm('h_mom', ASK);
+    expect(dmTexts(turn, 'mem_tci_mom').join('\n')).not.toMatch(ECHO);
+    expect(suppressed(w).length).toBeGreaterThan(0);
+  });
+
+  it('controls: confirmed adults (birth dates, or the allAdults flag) get the echo as before', async () => {
+    const dated = world({ fx: BCN, reply: REMEMBER });
+    const t1 = await dated.dm('h_henry', ASK);
+    expect(dmTexts(t1, 'mem_henry')).toEqual([
+      "noted: you love tequila shots and techno clubs. just between us, the group won't see it",
+    ]);
+    const flagged = world({
+      fx: {
+        ...BCN_U,
+        group: { ...BCN_U.group, settings: { ...BCN_U.group.settings, allAdultsConfirmed: true } },
+      },
+      reply: REMEMBER,
+    });
+    const t2 = await flagged.dm('h_henry', ASK);
+    expect(dmTexts(t2, 'mem_henry')).toEqual(dmTexts(t1, 'mem_henry'));
+    expect(suppressed(dated)).toEqual([]);
+    expect(suppressed(flagged)).toEqual([]);
   });
 });
