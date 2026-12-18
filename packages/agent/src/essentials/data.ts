@@ -1,0 +1,141 @@
+/**
+ * T-271: local essentials, hand-written and bundled (no network, no provider).
+ *
+ * Only facts we are sure of go in. A fact we are not sure of is left out:
+ * Trav then says it doesn't have it and points to the hotel front desk. A
+ * wrong emergency number is worse than none, so every fact carries where it
+ * can be checked (`source`, said in the chat line) and when it was written
+ * (`asOf`, "YYYY-MM").
+ *
+ * Nothing about drinking, drinking ages, bars or nightlife belongs here:
+ * these lines go to groups with minors unchanged.
+ *
+ * A country with no entry gets no essentials answer at all (the turn it
+ * always had). Add a country only with every fact checked.
+ */
+
+export interface SourcedFact {
+  /** Where the fact can be checked, said in the line ("the IEC world plugs list"). */
+  readonly source: string;
+  /** When the fact was written down, "YYYY-MM". */
+  readonly asOf: string;
+}
+
+export interface EmergencyFact extends SourcedFact {
+  /** The number to call, digits only. */
+  readonly number: string;
+  /** Another number that reaches the same service, digits only. */
+  readonly alsoWorks?: string;
+  /** What the number reaches, said after it ("police, ambulance or fire"). */
+  readonly covers: string;
+}
+
+export interface TippingFact extends SourcedFact {
+  /** The custom in one or two lowercase clauses, voice-ready. No drinks, no venues for adults only. */
+  readonly custom: string;
+}
+
+export interface PlugFact extends SourcedFact {
+  /** Plug letters as the IEC lists them. */
+  readonly types: readonly string[];
+  /** A plain description ("the US kind"). */
+  readonly looks: string;
+  /** Nominal mains voltage. */
+  readonly volts: number;
+}
+
+export interface CountryEssentials {
+  /** ISO 3166-1 alpha-2, upper case. */
+  readonly countryCode: string;
+  /** How the country is said in a line ("Turks and Caicos"). */
+  readonly name: string;
+  /** Lowercase names a member may use for it ("tci", "provo"), besides the trip's city and `name`. */
+  readonly aliases: readonly string[];
+  readonly emergency?: EmergencyFact;
+  readonly tipping?: TippingFact;
+  readonly plugs?: PlugFact;
+}
+
+const IEC = 'the IEC world plugs list';
+const EU_112 = "the EU's 112 page";
+const NOTES = 'my notes';
+const WRITTEN = '2026-12';
+
+export const ESSENTIALS: readonly CountryEssentials[] = [
+  {
+    countryCode: 'TC',
+    name: 'Turks and Caicos',
+    aliases: ['turks and caicos', 'the turks and caicos', 'tci', 'provo', 'providenciales'],
+    emergency: {
+      number: '911',
+      alsoWorks: '999',
+      covers: 'police, ambulance or fire',
+      source: 'the TCI police',
+      asOf: WRITTEN,
+    },
+    tipping: {
+      custom:
+        "restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual",
+      source: NOTES,
+      asOf: WRITTEN,
+    },
+    plugs: { types: ['A', 'B'], looks: 'the US kind', volts: 120, source: IEC, asOf: WRITTEN },
+  },
+  {
+    countryCode: 'PT',
+    name: 'Portugal',
+    aliases: ['portugal'],
+    emergency: {
+      number: '112',
+      covers: 'police, ambulance or fire',
+      source: EU_112,
+      asOf: WRITTEN,
+    },
+    tipping: {
+      custom:
+        'not expected. 5 to 10% at a sit-down meal is a nice extra, and leaving the change is fine for coffee or a taxi',
+      source: NOTES,
+      asOf: WRITTEN,
+    },
+    plugs: {
+      types: ['C', 'F'],
+      looks: 'the European two-pin kind',
+      volts: 230,
+      source: IEC,
+      asOf: WRITTEN,
+    },
+  },
+  {
+    countryCode: 'ES',
+    name: 'Spain',
+    aliases: ['spain'],
+    emergency: {
+      number: '112',
+      covers: 'police, ambulance or fire',
+      source: EU_112,
+      asOf: WRITTEN,
+    },
+    tipping: {
+      custom:
+        'not expected. leaving the change, or 5 to 10% at a sit-down meal for good service, is plenty',
+      source: NOTES,
+      asOf: WRITTEN,
+    },
+    plugs: {
+      types: ['C', 'F'],
+      looks: 'the European two-pin kind',
+      volts: 230,
+      source: IEC,
+      asOf: WRITTEN,
+    },
+  },
+];
+
+/** The entry for a trip's country, or undefined (no essentials answers there). */
+export function essentialsFor(
+  countryCode: string,
+  table: readonly CountryEssentials[] = ESSENTIALS,
+): CountryEssentials | undefined {
+  const cc = countryCode.trim().toUpperCase();
+  return table.find((c) => c.countryCode === cc);
+}

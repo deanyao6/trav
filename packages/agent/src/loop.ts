@@ -399,6 +399,8 @@ import {
   readsAsAsk,
 } from './websearch/index.js';
 import type { CompletionRequest, CompletionResponse, WebSearchReport } from './model/client.js';
+// T-271: local essentials (emergency number, tipping, plugs, nearest pharmacy or hospital).
+import { essentialsReply } from './essentials/index.js';
 import {
   NEEDS_NORMAL_TURN_TOOL,
   partialWebSearchesOf,
@@ -4374,6 +4376,38 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
     }
     // ---- end T-234 ----
+
+    // ---- T-271: local essentials (`essentials/`), one code-written line, no model call. Never
+    // on a card answer, a forward or the reply window; a trip whose country has no entry is unchanged.
+    const cardAnswer = boundRef !== undefined || askedRef !== undefined || pendingFor(r).length > 0;
+    if (
+      r.trip !== null &&
+      canRequest(r.identity) &&
+      !cardAnswer &&
+      mention.reason !== 'reply_window' &&
+      event.forwarded !== true
+    ) {
+      const trip = r.trip;
+      const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
+      const ess = essentialsReply(text, {
+        trip,
+        memberNames: r.members.map((m) => m.displayName),
+        searchOffered: () =>
+          webCfg.enabled &&
+          model.mode === 'live' &&
+          r.lane === 'group' &&
+          suggestionModelOptions({
+            config: webCfg,
+            modelMode: model.mode,
+            stores,
+            groupId: r.group.groupId,
+            trip,
+            now: r.now,
+          }) !== undefined,
+      });
+      if (ess !== undefined) return bookingsOffTurn(r, ess.text, ess.note);
+    }
+    // ---- end T-271 ----
 
     // 5a·. T-227 (D-058): bookings are off on this line. A booking ask gets
     // one honest line: no proposal, no search, no model turn that could

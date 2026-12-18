@@ -945,3 +945,24 @@ One entry per significant decision. Format: context, decision, alternatives, con
   - Keep the whole-group block. Contradicts the owner.
   - DM every named adult. Unrequested messages, so only the asker is messaged.
 - **Consequences:** a new owner-visible audit type `content.adult_routed`. Checklist items F3 (rewritten), F11, F12 and F13. `explicitAdultAudience` is replaced, not patched. The rule covers every later code-built link (T-253 rides, T-254 directions).
+
+## D-0xx (T-271): Local essentials come from a bundled, sourced table and a narrow rule-answered ask; nearest-place asks use the search turn when there is one (2026-12-18, builder)
+
+- **Context:** T-271 asks for the nearest pharmacy or hospital, the emergency number, the tipping custom and the plug type for the trip's country, "via search with the source named and a maps link for a place". The Turks and Caicos family chat (with a 15-year-old) starts in a few days. A searched or model-written emergency number can be wrong, and a wrong one is worse than none. Place links are being reworked for groups with minors (T-240), and the outbound send path is being changed (T-277).
+- **Decision:**
+  1. **Country facts are a hand-written table** (`packages/agent/src/essentials/data.ts`): Turks and Caicos, Portugal and Spain, each with the emergency number, tipping custom and plug type and voltage. Each fact carries `source` (where to check it) and `asOf` (month written), and the line names both ("source: the IEC world plugs list, as of dec 2026"). A fact we are not sure of is left out, and Trav then says it doesn't have it and points to the hotel front desk. No network and no provider. The table holds nothing about drinking ages, bars or nightlife.
+  2. **A narrow rule-answered ask** (`essentials/ask.ts`, the T-260 weather pattern): whole-line templates only, with an optional "here" or "in <trip city, country or alias>". Also: the search gate's deny rules (`deniedForSearch`, T-238), no member name, no digits except 911, 112 or 999, at most 100 characters and one line. Never on a quote-reply to a card, a card question in the reply window, a pending proposal, a forward, or the unaddressed reply window. Anything else is the normal turn. No model call.
+  3. **A country with no entry changes nothing.** `essentialsReply` returns undefined before reading the line. An equality test runs the asks and other lines with the real table and with an empty one (`vi.doMock`) and compares notes and texts.
+  4. **Nearest pharmacy or hospital:** on a turn that would offer live web search (switch on, live model, group lane, under the day's cap), the ask is left to that turn. That is the backlog's "via search": the search prompt names its source, and the existing place path (`places/maps.ts`) builds any maps link. Otherwise, offline included, the line is honest: Trav can't look it up from here, the hotel front desk will know, and the emergency number with its source. For a hospital, clinic, doctor, urgent care or emergency room, the number comes first.
+  5. **Sent through the ordinary send path** (`bookingsOffTurn` → `send`, which runs the outbound screen and voice lint). The send path is not wrapped or altered. It is the same line in a family group; a test runs it with a 15-year-old in the group.
+- **Alternatives considered:**
+  - Search for every essentials fact. The emergency number would then depend on a page and the model, and offline would have nothing.
+  - Give the model the table through the prompt. That needs a hook in `prompts/index.ts` and `context/groupContext.ts`, and the model could still word the number around a joke.
+  - Code-built maps links for "pharmacy, <city>". These would bypass T-240's kind gate, so they are deferred.
+- **Consequences:**
+  - New formats are in VOICE §4.15.
+  - One clearly marked block in `loop.ts` (T-271), placed after the T-234 journal block.
+  - Follow-ups:
+    - more countries (each fact checked);
+    - giving the search turn the table's emergency number on a hospital ask;
+    - a maps link on the offline nearest-place line once T-240's place-kind gate lands, through `places/`.
