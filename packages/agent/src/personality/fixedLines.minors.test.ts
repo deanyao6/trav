@@ -262,22 +262,21 @@ const T240_LINES: [string, string][] = [
 /**
  * T-243: the tickets lines with their real inputs (the sweep also calls
  * `ticketSellerLine` with the sample arguments). Seller labels are the
- * allowlist's own names plus the official-site label; prices come from
+ * allowlist's own names, with and without "(resale)"; prices come from
  * `formatMoney`.
  */
 const T243_LINES: [string, string][] = [
   ['TICKETS_CANT_CHECK_TEXT', ticketsText.TICKETS_CANT_CHECK_TEXT],
   ['TICKETS_NOT_FOUND_TEXT', ticketsText.TICKETS_NOT_FOUND_TEXT],
   ['TICKETS_NO_LINKS_TEXT', ticketsText.TICKETS_NO_LINKS_TEXT],
-  ...[ticketsText.OFFICIAL_SITE_LABEL, ...ticketsText.TICKET_SELLERS.map((s) => s.name)].flatMap(
-    (label): [string, string][] => [
-      [`ticketSellerLine(${label})`, ticketsText.ticketSellerLine(label)],
-      [
-        `ticketSellerLine(${label}, $25)`,
-        ticketsText.ticketSellerLine(label, { amountMinor: 2500, currency: 'USD' }),
-      ],
+  ['TICKETS_RESALE_ONLY_TEXT', ticketsText.TICKETS_RESALE_ONLY_TEXT],
+  ...ticketsText.TICKET_SELLERS.flatMap((s): [string, string][] => [
+    [`ticketSellerLine(${s.name})`, ticketsText.ticketSellerLine(s.name, undefined, s.resale)],
+    [
+      `ticketSellerLine(${s.name}, $25)`,
+      ticketsText.ticketSellerLine(s.name, { amountMinor: 2500, currency: 'USD' }, s.resale),
     ],
-  ),
+  ]),
 ];
 
 describe('T-240: every fixed Trav line in the agent package passes the minors screen in a family group', () => {

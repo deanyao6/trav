@@ -3,10 +3,11 @@
  *
  * A link goes out only when (1) this turn's web search itself returned the
  * URL (a citation or a result; never a URL the model wrote), (2) its host is
- * a known ticket seller on `TICKET_SELLERS` or passes the official-site
- * pattern (`officialHostFor`), and (3) it survives `safeTicketUrl`: https
- * only, no credentials, no port, no IP or punycode host, plain path
- * characters, length cap, and with the query string, fragment and path
+ * a seller on `TICKET_SELLERS` (r2: nothing else, ever; no "official site"
+ * guess from a domain name), and (3) it survives `safeTicketUrl`: https only,
+ * no credentials, no port, no IP or punycode host, plain path characters, no
+ * encoded slash or colon, no redirect-style segment, a real page (never a
+ * bare homepage), a length cap, and with the query string, fragment and path
  * parameters removed (so tracking and affiliate parameters never go out).
  * Trav never adds an affiliate code.
  */
@@ -18,12 +19,22 @@ export interface TicketSeller {
   readonly hosts: readonly string[];
   /** Folded names the model may use for it (letters and digits only). */
   readonly aliases: readonly string[];
+  /**
+   * A resale marketplace (fans reselling, prices set by the seller, not the
+   * organiser): labelled "(resale)" in chat, listed after primary sellers,
+   * and left out entirely for football matches (many clubs cancel resold
+   * tickets).
+   */
+  readonly resale: boolean;
 }
 
 /**
  * Well-known primary sellers and resale marketplaces (T-243). Viagogo is left
  * out on purpose (repeated consumer-protection findings in the UK and EU);
- * shorteners and link hubs can never be here.
+ * shorteners and link hubs can never be here. Resale (r2): StubHub, Vivid
+ * Seats, TicketSwap, and SeatGeek (a marketplace for most events; a link
+ * cannot tell its primary listings apart, so it is always labelled resale).
+ * Ticketmaster's own resale pages share its hosts; it is listed as primary.
  */
 export const TICKET_SELLERS: readonly TicketSeller[] = [
   {
@@ -42,33 +53,37 @@ export const TICKET_SELLERS: readonly TicketSeller[] = [
       'ticketmaster.com.au',
     ],
     aliases: ['ticketmaster'],
+    resale: false,
   },
-  {
-    name: 'SeatGeek',
-    hosts: ['seatgeek.com'],
-    aliases: ['seatgeek'],
-  },
-  {
-    name: 'StubHub',
-    hosts: ['stubhub.com', 'stubhub.co.uk', 'stubhub.ie', 'stubhub.ca'],
-    aliases: ['stubhub'],
-  },
-  { name: 'AXS', hosts: ['axs.com'], aliases: ['axs'] },
+  { name: 'AXS', hosts: ['axs.com'], aliases: ['axs'], resale: false },
   {
     name: 'Eventbrite',
     hosts: ['eventbrite.com', 'eventbrite.co.uk', 'eventbrite.es', 'eventbrite.pt'],
     aliases: ['eventbrite'],
+    resale: false,
   },
-  { name: 'DICE', hosts: ['dice.fm'], aliases: ['dice', 'dicefm'] },
-  { name: 'See Tickets', hosts: ['seetickets.com'], aliases: ['seetickets'] },
-  { name: 'Live Nation', hosts: ['livenation.com'], aliases: ['livenation'] },
-  { name: 'Vivid Seats', hosts: ['vividseats.com'], aliases: ['vividseats'] },
-  { name: 'TicketSwap', hosts: ['ticketswap.com'], aliases: ['ticketswap'] },
-  { name: 'Ticketline', hosts: ['ticketline.sapo.pt'], aliases: ['ticketline'] },
-  { name: 'BOL', hosts: ['bol.pt'], aliases: ['bol', 'bolpt'] },
-  { name: 'Entradas.com', hosts: ['entradas.com'], aliases: ['entradas', 'entradascom'] },
-  { name: 'Fever', hosts: ['feverup.com'], aliases: ['fever', 'feverup'] },
-  { name: 'Tiqets', hosts: ['tiqets.com'], aliases: ['tiqets'] },
+  { name: 'DICE', hosts: ['dice.fm'], aliases: ['dice', 'dicefm'], resale: false },
+  { name: 'See Tickets', hosts: ['seetickets.com'], aliases: ['seetickets'], resale: false },
+  { name: 'Live Nation', hosts: ['livenation.com'], aliases: ['livenation'], resale: false },
+  { name: 'Ticketline', hosts: ['ticketline.sapo.pt'], aliases: ['ticketline'], resale: false },
+  { name: 'BOL', hosts: ['bol.pt'], aliases: ['bol', 'bolpt'], resale: false },
+  {
+    name: 'Entradas.com',
+    hosts: ['entradas.com'],
+    aliases: ['entradas', 'entradascom'],
+    resale: false,
+  },
+  { name: 'Fever', hosts: ['feverup.com'], aliases: ['fever', 'feverup'], resale: false },
+  { name: 'Tiqets', hosts: ['tiqets.com'], aliases: ['tiqets'], resale: false },
+  { name: 'SeatGeek', hosts: ['seatgeek.com'], aliases: ['seatgeek'], resale: true },
+  {
+    name: 'StubHub',
+    hosts: ['stubhub.com', 'stubhub.co.uk', 'stubhub.ie', 'stubhub.ca'],
+    aliases: ['stubhub'],
+    resale: true,
+  },
+  { name: 'Vivid Seats', hosts: ['vividseats.com'], aliases: ['vividseats'], resale: true },
+  { name: 'TicketSwap', hosts: ['ticketswap.com'], aliases: ['ticketswap'], resale: true },
 ];
 
 /** The longest link Trav sends (characters). */
@@ -77,8 +92,6 @@ export const TICKET_LINK_MAX = 150;
 /** Hosts that hide where a link goes, or are link hubs: never a ticket link. */
 const NEVER_HOSTS: readonly string[] = [
   'bit.ly',
-  'bitly.com',
-  'tinyurl.com',
   't.co',
   'goo.gl',
   'ow.ly',
@@ -94,23 +107,58 @@ const NEVER_HOSTS: readonly string[] = [
   's.id',
   'linktr.ee',
   'qrco.de',
-  'viagogo.com',
-  'google.com',
-  'bing.com',
-  'facebook.com',
-  'instagram.com',
   'x.com',
-  'twitter.com',
-  'tiktok.com',
-  'reddit.com',
   'wa.me',
-  'whatsapp.com',
-  'telegram.me',
   't.me',
 ];
 
-/** Second-level labels of a public suffix with two parts (`co.uk`, `com.au`, `sapo.pt` is not one). */
+/**
+ * Names that are never a ticket link on any domain ending (r2): `viagogo.pt`
+ * and `google.co.uk` as much as `viagogo.com`. Matched on the registrable
+ * label (the part before the public suffix).
+ */
+const NEVER_LABELS: ReadonlySet<string> = new Set([
+  'viagogo',
+  'google',
+  'bing',
+  'yahoo',
+  'duckduckgo',
+  'facebook',
+  'instagram',
+  'twitter',
+  'tiktok',
+  'reddit',
+  'youtube',
+  'pinterest',
+  'whatsapp',
+  'telegram',
+  'bitly',
+  'tinyurl',
+  'linktree',
+]);
+
+/** Second-level labels of a two-part public suffix (`co.uk`, `com.au`). */
 const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu', 'gob', 'or', 'ne']);
+
+/** The registrable label of a host (`www.viagogo.co.uk` → `viagogo`). */
+export function registrableLabel(host: string): string | undefined {
+  const labels = host.toLowerCase().split('.');
+  if (labels.length < 2) return undefined;
+  const drop =
+    labels.length >= 3 && labels.at(-1)!.length === 2 && SECOND_LEVEL.has(labels.at(-2)!) ? 2 : 1;
+  return labels.at(-1 - drop);
+}
+
+/** Whether a host may never carry a ticket link (shortener, hub, search, social, viagogo). */
+export function neverHost(host: string): boolean {
+  const bare = host.toLowerCase().replace(/^www\./, '');
+  if (NEVER_HOSTS.some((h) => hostIs(bare, h))) return true;
+  const label = registrableLabel(bare);
+  return label !== undefined && NEVER_LABELS.has(label);
+}
+
+/** Path segments that bounce somewhere else (r2): never linked. */
+const REDIRECT_SEGMENT = /^(?:redirect|redir|out|outbound|go|r|click|away|exit|track|tracking)$/i;
 
 /** Whether `host` is `of` or a subdomain of it. */
 export function hostIs(host: string, of: string): boolean {
@@ -140,8 +188,12 @@ export function sellerForName(name: string): TicketSeller | undefined {
 /**
  * The URL as Trav would send it, or undefined when it may not go out:
  * `https://host/path` only, never credentials, a port, an IP or punycode
- * host, odd path characters, or anything over `TICKET_LINK_MAX`. The query
- * string, fragment and `;params` are always dropped.
+ * host, odd path characters, an encoded slash, colon, backslash or dot
+ * (r2), a redirect-style segment (`/redirect`, `/out`, `/go`, `/r/`,
+ * `/click`), a bare homepage (an empty or `/` path once cleaned: r2, so
+ * `https://www.stubhub.com/?event=4123` is no link), or anything over
+ * `TICKET_LINK_MAX`. The query string, fragment and `;params` are always
+ * dropped.
  */
 export function safeTicketUrl(raw: string): string | undefined {
   if (raw.length > 2000) return undefined;
@@ -160,12 +212,16 @@ export function safeTicketUrl(raw: string): string | undefined {
   if (!/^[a-z0-9](?:[a-z0-9.-]{0,78}[a-z0-9])?$/.test(host)) return undefined;
   if (!host.includes('.') || host.includes('..')) return undefined;
   if (/^[\d.]+$/.test(host) || host.split('.').some((l) => l.startsWith('xn--'))) return undefined;
-  const bare = host.replace(/^www\./, '');
-  if (NEVER_HOSTS.some((h) => hostIs(bare, h))) return undefined;
+  if (neverHost(host)) return undefined;
   const path = u.pathname.replace(/;[^/]*/g, '').replace(/\/{2,}/g, '/');
   if (!/^[A-Za-z0-9\-._~/%]*$/.test(path)) return undefined;
   if (/%(?![0-9A-Fa-f]{2})/.test(path)) return undefined;
-  const clean = path === '/' ? '' : path.replace(/\/$/, '');
+  // r2: an encoded slash, colon, backslash or dot hides where the path goes
+  if (/%(?:2f|3a|5c|2e)/i.test(path)) return undefined;
+  const clean = path.replace(/\/+$/, '');
+  // r2: a homepage is no ticket page
+  if (clean.length === 0) return undefined;
+  if (clean.split('/').some((seg) => REDIRECT_SEGMENT.test(seg))) return undefined;
   const out = `https://${host}${clean}`;
   return out.length <= TICKET_LINK_MAX ? out : undefined;
 }
@@ -177,90 +233,4 @@ export function hostOfUrl(url: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** Labels of a host without its public suffix (`ticketing.slbenfica.pt` → `ticketing`, `slbenfica`). */
-function ownLabels(host: string): string[] {
-  const labels = host.split('.');
-  if (labels.length < 2) return [];
-  const drop =
-    labels.length >= 3 && labels.at(-1)!.length === 2 && SECOND_LEVEL.has(labels.at(-2)!) ? 2 : 1;
-  return labels.slice(0, -drop);
-}
-
-/** Words that never appear in an official site's own domain name: resale, ticket-shop and lure words. */
-const NOT_OFFICIAL =
-  /ticket|tix|seat|resale|resell|reseller|exchange|official|cheap|deal|discount|promo|secure|verify|login|account|pay|bonus|free|gift|win|offer|outlet|hub|swap|vip|book/;
-
-/** Generic words in a seller name that say nothing about which site it is. */
-const GENERIC_NAME_WORDS = new Set([
-  'official',
-  'site',
-  'website',
-  'web',
-  'page',
-  'club',
-  'team',
-  'store',
-  'shop',
-  'ticket',
-  'tickets',
-  'office',
-  'box',
-  'online',
-  'the',
-  'and',
-  'stadium',
-  'arena',
-  'venue',
-  'football',
-  'futbol',
-  'futebol',
-  'sport',
-  'sports',
-  'museum',
-  'museu',
-  'museo',
-  'theatre',
-  'theater',
-  'teatro',
-  'from',
-  'with',
-]);
-
-/** The name words (4+ letters, not generic) an official host must carry. */
-export function officialNameTokens(name: string): string[] {
-  return name
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 4 && !GENERIC_NAME_WORDS.has(w));
-}
-
-/**
- * The official-site pattern (T-243): a host this turn's search returned that
- * is no marketplace on the allowlist and no host on the never list, whose own
- * registrable label carries a word of the seller name the model gave
- * ("Benfica" → `slbenfica.pt`, `ticketing.slbenfica.pt`), has no resale or
- * lure word ("benfica-tickets-official.com" fails) and at most one hyphen. A
- * name only on a subdomain never passes ("benfica.blogspot.com"; also the
- * real `museupicasso.bcn.cat`, which then gets no official link: fail closed).
- * Residual, accepted and documented: a look-alike domain with a clean name
- * ("benficaclub.com") that the search returned and the model called official.
- */
-export function officialHostMatches(host: string, name: string): boolean {
-  const bare = host.replace(/^www\./, '');
-  if (sellerForHost(bare) !== undefined) return false;
-  if (NEVER_HOSTS.some((h) => hostIs(bare, h))) return false;
-  const labels = ownLabels(bare);
-  const registrable = labels.at(-1);
-  if (registrable === undefined || registrable.length < 3) return false;
-  if (NOT_OFFICIAL.test(registrable)) return false;
-  if ((registrable.match(/-/g) ?? []).length > 1) return false;
-  const tokens = officialNameTokens(name);
-  if (tokens.length === 0) return false;
-  // the name is in the registrable label itself: "benfica.blogspot.com" or
-  // "benfica-tickets.example.com" never pass on a subdomain alone
-  return tokens.some((t) => registrable.replace(/-/g, '').includes(t));
 }

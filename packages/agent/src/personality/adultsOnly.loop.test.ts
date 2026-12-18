@@ -1289,7 +1289,8 @@ describe('T-243: ticket links and prices for a club night in a family group', ()
     expect(groupTexts(turn)).toEqual([adultRoutedGroupText('Dean')]);
     expect(w.groupOut()).toEqual([adultRoutedGroupText('Dean')]);
     expect(dmTexts(turn, DEAN)).toEqual([
-      'a club night at grace bay on saturday, 21+.\ntickets on DICE: from about $25 as of today, check the page before you buy\nhttps://www.dice.fm/event/grace-bay-club-night',
+      // r2: every word code-written (the model's own line about the night is never sent)
+      'tickets on DICE: from about $25 as of today, check the page before you buy\nhttps://www.dice.fm/event/grace-bay-club-night',
     ]);
     expect(dmTexts(turn, LILY)).toEqual([]);
     expect(routedRows(w)).toHaveLength(1);

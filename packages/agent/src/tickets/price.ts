@@ -51,22 +51,71 @@ const PREFIX = new RegExp(String.raw`(US\$|[€$£]|\b(?:EUR|USD|GBP)\b)\s?(${NU
 /** "45€", "45 €", "45 EUR", "45 euros" (amount first). */
 const SUFFIX = new RegExp(String.raw`(?<![\d.,])(${NUM})\s?([€$£]|\b(?:${WORDS})\b)`, 'gi');
 
-/** Every price written in `text`, in order. */
+/**
+ * Words right before an amount that make it no ticket price (r2): a fee, a
+ * deposit, parking, an old price ("was €60 now €45").
+ */
+const NOT_A_PRICE_BEFORE =
+  /\b(?:was|were|previously|before|fees?|service(?: charge)?|booking(?: fee)?|handling|surcharge|parking|deposit(?: of)?|plus|\+)\s*[:\-–]?\s*$/i;
+/** Words right after an amount that make it no ticket price: "€4 service fee", "€60k". */
+const NOT_A_PRICE_AFTER =
+  /^(?:k\b|m\b|\s*(?:k|m)\b|\s*(?:service|booking|handling|surcharge|parking|deposit|fees?)\b|\s*\+\s*(?:fees?|service))/i;
+/** A dollar sign with letters stuck to it is not USD (CA$, A$, AU$, NZ$, R$, MX$, HK$, S$, C$, NT$). */
+const OTHER_DOLLAR_BEFORE = /[A-Za-z]$/;
+/** "$45 CAD", "45 $ AUD": any code but USD after a dollar amount. */
+const OTHER_CODE_AFTER =
+  /^\s?(?:CAD|AUD|NZD|MXN|HKD|SGD|TWD|BRL|XCD|BSD|JMD|BBD|BMD|KYD|ARS|CLP|COP)\b/i;
+/** "canadian dollars", "AUD 45" style words before a dollar word. */
+const OTHER_DOLLAR_WORD_BEFORE =
+  /\b(?:canadian|australian|aussie|kiwi|new zealand|hong kong|singapore|singaporean|mexican|taiwan|taiwanese|brazilian|east caribbean|caribbean|bahamian|jamaican|barbados|bermudian|cayman)\s*$/i;
+
+function refused(text: string, start: number, end: number, dollar: boolean): boolean {
+  const before = text.slice(Math.max(0, start - 30), start);
+  const after = text.slice(end, end + 30);
+  if (NOT_A_PRICE_BEFORE.test(before) || NOT_A_PRICE_AFTER.test(after)) return true;
+  if (dollar && (OTHER_DOLLAR_BEFORE.test(before) || OTHER_CODE_AFTER.test(after))) return true;
+  if (dollar && OTHER_DOLLAR_WORD_BEFORE.test(before)) return true;
+  return false;
+}
+
+/**
+ * Every ticket price written in `text`, in order. An amount next to a fee,
+ * deposit, parking or an old price, an amount followed by "k", and a dollar
+ * amount that may not be US dollars are not read (r2).
+ */
 export function pricesIn(text: string): Money[] {
-  const out: { at: number; money: Money }[] = [];
+  const out: { at: number; end: number; money: Money }[] = [];
   for (const m of text.matchAll(PREFIX)) {
-    const cur = currencyOfWord(m[1]!);
+    const sym = m[1]!;
+    const cur = currencyOfWord(sym);
     const minor = minorOf(m[2]!);
+    const dollar = /\$|usd/i.test(sym);
+    if (refused(text, m.index, m.index + m[0].length, dollar)) continue;
     if (cur !== undefined && minor !== undefined)
-      out.push({ at: m.index, money: { amountMinor: minor, currency: cur } });
+      out.push({
+        at: m.index,
+        end: m.index + m[0].length,
+        money: { amountMinor: minor, currency: cur },
+      });
   }
   for (const m of text.matchAll(SUFFIX)) {
-    const cur = currencyOfWord(m[2]!);
+    const word = m[2]!;
+    const cur = currencyOfWord(word);
     const minor = minorOf(m[1]!);
+    const dollar = /\$|dollar/i.test(word);
+    if (refused(text, m.index, m.index + m[0].length, dollar)) continue;
     if (cur !== undefined && minor !== undefined)
-      out.push({ at: m.index, money: { amountMinor: minor, currency: cur } });
+      out.push({
+        at: m.index,
+        end: m.index + m[0].length,
+        money: { amountMinor: minor, currency: cur },
+      });
   }
-  return out.sort((a, b) => a.at - b.at).map((x) => x.money);
+  // "$25 USD" is one amount, read by both shapes: keep the first of overlapping reads
+  const kept: typeof out = [];
+  for (const x of out.sort((a, b) => a.at - b.at))
+    if (kept.length === 0 || x.at >= kept.at(-1)!.end) kept.push(x);
+  return kept.map((x) => x.money);
 }
 
 /** The one price the model gave for a seller, or undefined ("none", no amount, two amounts). */

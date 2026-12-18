@@ -737,33 +737,34 @@ Card: none. Notes: header plus up to 3 lines, under 280 characters; each line op
 
 ### 4.15 Tickets and prices (T-243, D-0xx)
 
-**Trigger:** an ask about where tickets are sold or what they cost ("tickets and prices?" right after a match answer, "where can we buy tickets for the benfica game?", "how much are razzmatazz tickets?"), never an ask to buy ("get us 4 tickets", "book it"; those keep the bookings-off line on a live line ("i can't book from this chat yet, so nothing's held or bought. …", D-058), and the booking flow with bookings on). Trav cannot buy, hold or book from a live line and never says it can.
+**Trigger:** an ask about where tickets are sold or what they cost, with a sold or price cue ("tickets and prices?" right after an answer, "where can we buy tickets for the lisbon strings?", "who sells tickets for the derby?"), or "how much" with a named event ("how much are razzmatazz tickets?"). Never an ask to buy, anywhere in the message ("get us 4 tickets", "how much are tickets, book if cheap", "any left? grab 5"): those keep the bookings-off line on a live line ("i can't book from this chat yet, so nothing's held or bought. …", D-058) and the booking flow with bookings on. Never the ledger ("how much do i owe for tickets?", "what did the tickets cost?") or the group's own tickets ("tickets?", "who has the tickets?", "where can i download the tickets"): those answer as before. Trav cannot buy, hold or book from a live line and never says it can.
 
-**Example A (live search found sellers):** one message per seller, at most 3, the official seller first, each ending in its link. The event line rides with the first.
-
-> **trav:**
-> benfica v porto is sat dec 20 at the Estádio da Luz, kick-off 8:30pm.
-> tickets on the official site: from about €35 as of today, check the page before you buy
-> https://www.slbenfica.pt/en-us/bilhetes/benfica-porto
+**Example A (live search found sellers):** one message per seller, at most 3, primary sellers first, then resale marketplaces labelled "(resale)", each ending in its link. Every word is code's; nothing the model writes is sent.
 
 > **trav:**
-> tickets on StubHub: from about €62 as of today, check the page before you buy
-> https://www.stubhub.com/benfica-tickets/performer/40123
+> tickets on Ticketline: from about €25 as of today, check the page before you buy
+> https://ticketline.sapo.pt/evento/the-lisbon-strings-coliseu-81234
 
 > **trav:**
-> tickets on SeatGeek. no price i could check, so look on the page before you buy
-> https://seatgeek.com/sl-benfica-tickets
+> tickets on BOL. no price i could check, so look on the page before you buy
+> https://www.bol.pt/Comprar/Bilhetes/81234-the-lisbon-strings-coliseu
+
+> **trav:**
+> tickets on StubHub (resale): from about €40 as of today, check the page before you buy
+> https://www.stubhub.com/the-lisbon-strings-tickets/event/99123
 
 **Example B (no live search this turn: switched off, offline, the day's search cap, a DM):**
 
 > **trav:**
-> can't check tickets or prices from here right now. the event's official site is the safest place to look
+> can't check tickets or prices from here right now. the event's own site or box office is the safest place to look
 
-**Example C (searched, but no seller page Trav can link to):** `couldn't find a ticket page i trust for that. the event's official site is the safest place to look`
+**Example C (searched, but no seller page Trav can link to):** `couldn't find a ticket page i trust for that. the event's own site or box office is the safest place to look`
 
-**Example D (a group with anyone under 18 or not confirmed 18+, and the event's kind is not on the family-safe list):** `the event's official site is the safest place to look for tickets and prices`, with no link and no price. A club night, a bar crawl or an 18+/21+ event gets nothing in the group: the screen holds it and the family answer goes instead; an adult's adults-only ask ("tickets for a club night for me and dad?") is answered in their DM (SAFETY §2.7.1).
+**Example D (a football match where only resale pages came up; resale is never linked for football):** `only resale pages came up, and resold match tickets often get cancelled. the team's own site or box office is the safest place to look`
 
-Card: none. Notes: every seller line and link is written by code, never by the model. The seller is named the way the seller spells it (`StubHub`, `SeatGeek`) or as "the official site"; the link is the page this turn's own search returned, with no query string, tracking or affiliate code. A price is said only when this turn's results show that same amount on that seller's page, always as "from about €35 as of today, check the page before you buy" (`formatMoney`); otherwise "no price i could check". Never "available", "held", "sold out", "i can book" or "want me to", and never a request for card or payment details. The event line is at most two of the model's own lines about who, when and where, with any price, link, claim or payment ask removed.
+**Example E (a group with anyone under 18 or not confirmed 18+, and the event's kind is not museum, attraction, theme park, zoo, aquarium, landmark, family show or a sports match):** `the event's own site or box office is the safest place to look for tickets and prices`, text only, no link, no price (a show, festival, concert, theatre or tour too). A club night, a bar crawl, a tasting, a brewery, an 18+/21+ or "by night" event, or a known nightlife venue gets nothing in the group: the screen holds it and the family answer goes instead; an adult's adults-only ask ("tickets for a club night for me and dad?") is answered in their DM (SAFETY §2.7.1).
+
+Card: none. Notes: every line and link is written by code. A seller is named the way it spells itself (`StubHub`, `Ticketline`) and only sellers on the code's list are ever named or linked; nothing is ever called "official". The link is the page this turn's own search returned, never a homepage, with no query string, tracking or affiliate code. A price is said only when that same amount is in the text of the very page that is linked, never a fee, deposit or old price, always as "from about €25 as of today, check the page before you buy" (`formatMoney`); otherwise "no price i could check". Never "available", "held", "left", "selling fast", "i can book" or "want me to", never an amount the model wrote, and never a request for card or payment details.
 
 ---
 

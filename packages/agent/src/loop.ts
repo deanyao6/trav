@@ -2775,15 +2775,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
     const userText = `${sanitizeInline(me.displayName, 40)}: ${sanitizeInline(text, 1000)}`;
     const messages: ModelMessage[] = [{ role: 'user', content: userText }];
-    // T-243: "how much are razzmatazz tickets?" is a lookup: read tools and inventory reads only
+    // T-243: "where can we buy tickets for the benfica game?" is a lookup (rules on the member's words)
     const ticketsAsk = ticketsInfoAsk(text);
     // T-240: an adults-only ask is a suggestion ask only: read tools, nothing written
     const toolSpecs =
-      adults !== undefined
-        ? readOnlyToolSpecs(tools.specs(r.lane))
-        : ticketsAsk
-          ? tools.specs(r.lane).filter((s) => TICKETS_ASK_TOOLS.has(s.name))
-          : tools.specs(r.lane);
+      adults !== undefined ? readOnlyToolSpecs(tools.specs(r.lane)) : tools.specs(r.lane);
     // `request_settings_change` goes through the settings flow (T-017): the
     // flow's own messages (its "yes to confirm?", its refusals) are what this
     // turn sends. One settings change per turn.
@@ -2960,24 +2956,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       bookingReader === undefined &&
       searchAsk &&
       !ticketsTurn; // T-243: a tickets answer has its own messages
-    // T-243: no web search this turn (switched off, offline, the day's cap, a DM): one code
-    // line and no model call, so no price or link can be made up.
-    if (ticketsTurn && !webTurn) {
-      const line = message(r, TICKETS_CANT_CHECK_TEXT);
-      const draft = routed
-        ? { ...line, to: { kind: 'member' as const, memberId: me.memberId } }
-        : line;
-      const sent = await send(r, [draft]);
-      return {
-        outbound: sent,
-        toolCalls: [],
-        auditEventIds: auditIdsSince(r.group.groupId, before),
-        silent: sent.length === 0,
-        modelSources: [],
-        note: 'tickets:no_search',
-      };
-    }
-    if (ticketsTurn) system = withTicketsPrompt(system, ageRestricted); // T-243
+    // T-243: no web search this turn (switched off, offline, the day's cap, a DM): no model
+    // call; one code line goes through the turn's own send path below.
+    const ticketsNoSearch = ticketsTurn && !webTurn;
+    // T-243 r2: only a tickets turn loses the write tools (never a ledger or own-tickets ask)
+    const turnToolSpecs = ticketsTurn
+      ? toolSpecs.filter((s) => TICKETS_ASK_TOOLS.has(s.name))
+      : toolSpecs;
+    if (ticketsTurn) system = withTicketsPrompt(system); // T-243
     // T-240 (§2.7.1 E): in an age-restricted group each place carries a kind
     if (placeTurn) system = withPlaceLinksPrompt(system, webTurn, ageRestricted);
     // T-238: "so far we've done alfama, belém, sintra… what should we do today?":
@@ -3005,6 +2991,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       results: [],
       citations: [],
     };
+    const webInjected = new Set<string>(); // T-243 r2
     const webAfter = (res: CompletionResponse): void => {
       if (res.webSearch === undefined) return;
       webUsed += res.webSearch.requests;
@@ -3023,7 +3010,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         },
         res,
       );
-      for (const ev of webDone.events) deps.onWebSearchEvent?.(ev);
+      for (const ev of webDone.events) {
+        deps.onWebSearchEvent?.(ev);
+        // T-243 r2: a host with an injection hit gets no ticket link and no price
+        if (ev.type === 'websearch.injection' && ev.host !== undefined) webInjected.add(ev.host);
+      }
     };
     /** r2 flaw 6: searches billed before a call threw still count against the day. */
     const recordPartial = (e: unknown): void => {
@@ -3085,13 +3076,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
     // ---------- end T-233 ----------
 
-    for (let round = 0; round < maxRounds && terminal === undefined; round += 1) {
+    for (
+      let round = 0;
+      round < maxRounds && terminal === undefined && !ticketsNoSearch; // T-243
+      round += 1
+    ) {
       const req = {
         model: 'main' as const,
         systemPromptId: prompt.systemPromptId,
         system,
         messages: [...messages],
-        tools: toolSpecs,
+        tools: turnToolSpecs, // T-243 r2: `toolSpecs` unless a tickets turn
       };
       const res = await ask(req);
       sources.push(res.source);
@@ -3141,7 +3136,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           // T-240: nor does an adults-only ask.
           if (
             ((webTurn || adults !== undefined) && !WEB_SEARCH_READ_ONLY_TOOLS.has(call.name)) ||
-            (ticketsAsk && !TICKETS_ASK_TOOLS.has(call.name)) // T-243
+            (ticketsTurn && !TICKETS_ASK_TOOLS.has(call.name)) // T-243
           ) {
             throw new TravError(
               'not_authorized',
@@ -3304,20 +3299,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         : undefined;
 
     // T-243: a tickets answer is built by code: one message per verified seller, each
-    // ending in a link from this turn's own results; a price only when a result states it.
+    // ending in a link from this turn's own results; a price only when the linked page states it.
     const ticketAnswer =
       ticketsTurn &&
       terminal === undefined &&
       toolCalls.every((n) => WEB_SEARCH_READ_ONLY_TOOLS.has(n)) &&
       replyWithholdPattern(rawReply) === undefined
-        ? webFailed || (webFinished && webDegraded(webDone))
+        ? ticketsNoSearch || webFailed || (webFinished && webDegraded(webDone))
           ? ({ kind: 'none', messages: [TICKETS_CANT_CHECK_TEXT] } as const)
           : ticketMessages(rawReply, {
               sources: webSeen,
               ageRestricted,
               ask: text,
-              maxLines: REPLY_MAX_LINES,
-              maxChars: REPLY_MAX_CHARS,
+              injectedHosts: webInjected,
             })
         : undefined;
     /** T-243: tickets drafts the screen must read as nightlife (an age-restricted group). */
@@ -3353,11 +3347,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       drafts.push(...(await renderTerminal(r, terminal.value, me, event.messageId, before)));
     } else if (ticketAnswer !== undefined) {
       // T-243: each message on its own through the whole send path
-      note = `model:tickets:${ticketAnswer.kind}`;
+      note = ticketsNoSearch ? 'tickets:no_search' : `model:tickets:${ticketAnswer.kind}`;
       for (const t of ticketAnswer.messages) {
         const draft = draftOf(t);
         if (draft.to.kind === 'group') modelReplyIds.add(draft.id);
-        webReplyIds.add(draft.id);
+        if (!ticketsNoSearch) webReplyIds.add(draft.id);
         modelDraftIds.add(draft.id);
         if (ticketAnswer.kind === 'held') ticketHeldIds.add(draft.id);
         drafts.push(draft);
@@ -3500,10 +3494,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       m.displayName.split(/\s+/u)[0] ?? '',
       ...(m.nameAliases ?? []),
     ]);
-    const sendOptions = (o: Outbound): OutboundSendOptions | undefined => {
+    const turnSendOptions = (o: Outbound): OutboundSendOptions | undefined => {
       const base = adultOptions?.(o);
-      // T-243 (§2.7.1 D2): a nightlife tickets answer in an age-restricted group is held
-      if (ticketHeldIds.has(o.id)) return { ...(base ?? {}), contentTags: ['nightlife'] };
       if (
         !familyGroup ||
         isReaction(o) ||
@@ -3512,6 +3504,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       )
         return base;
       return { ...(base ?? {}), contentTags: ['alcohol'] };
+    };
+    // T-243 (§2.7.1 D2): a nightlife tickets answer in an age-restricted group is held;
+    // r2: the tag is added to whatever the turn's own options are, never instead of them
+    const sendOptions = (o: Outbound): OutboundSendOptions | undefined => {
+      const opts = turnSendOptions(o);
+      if (!ticketHeldIds.has(o.id)) return opts;
+      return { ...(opts ?? {}), contentTags: [...(opts?.contentTags ?? []), 'nightlife'] };
     };
     const sent: Outbound[] = [];
     if ((placeTexts !== undefined || ticketAnswer !== undefined) && terminal === undefined) {

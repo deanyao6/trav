@@ -1,79 +1,183 @@
 /**
  * T-243: which messages ask where tickets are sold and what they cost (a
- * read-only lookup), as opposed to asking Trav to buy them. Rules only, never
- * a model call. Pure.
+ * read-only lookup), as opposed to asking Trav to buy them, asking about the
+ * ledger, or asking about the group's own tickets. Rules only, never a model
+ * call. Pure. Fails toward "no": the turn then runs exactly as before T-243.
  *
  *   "tickets and prices?", "where can we buy tickets for the benfica game?",
  *   "how much are tickets for benfica?", "who sells tickets for the derby?",
  *   "ticket prices for the picasso museum?"
  *
- * Never a tickets ask: an ask to act ("get us 4 tickets", "@trav get the 5 of
- * us Razzmatazz tickets, Henry's sick", "can you book tickets", "let's grab
- * tickets"), a headcount next to a buy verb ("where can we get 6 tickets"), a
- * report or a price to log ("got the tickets", "tickets were €40"), the
- * group's own tickets ("where are our tickets", "send me my QR"), and
- * transport tickets ("metro tickets", "train tickets"): those keep the turn
- * they had before T-243 (the bookings-off line, the booking flow, the expense
- * reader, the normal search gate).
+ * A lookup needs an explicit sold or price cue ("prices", "where can we buy",
+ * "who sells", "on sale", "any left"), or "how much" / "cost" with a named
+ * event ("how much are benfica tickets", "how much are tickets for the
+ * derby"). Never a tickets ask (r2):
+ *   - an ask to act, anywhere in the message: "get us 4 tickets", "how much
+ *     are tickets, book if cheap", "any left? grab 5", "price check then buy
+ *     tickets", "buy them", "go ahead";
+ *   - the ledger: "how much do i owe for tickets?", "my share of the
+ *     tickets", "what did the tickets cost?", "per person after split";
+ *   - the group's own tickets: "tickets?", "the tickets?", "who has the
+ *     tickets?", "henry's ticket", "where can i download / print the
+ *     tickets", "how do we get in with the tickets", "where are our tickets";
+ *   - a report or an amount ("got the tickets", "tickets were €40");
+ *   - transport tickets ("metro tickets", "train tickets").
  */
 
 /** The ticket noun. "seats" alone is left out (a table, a train). */
 const TICKET = /\b(?:tickets?|tix)\b/;
 
 /**
- * What the ask wants to know: where they are sold, who sells them, how much
- * they are, whether there are any.
+ * An explicit cue that the ask wants to know where tickets are sold or what
+ * they cost now (never about the past). Read on the message itself.
  */
-const INFO_CUE: readonly RegExp[] = [
-  /\bwhere (?:can|could|do|does|should|would|to|is|are)\b(?: (?:we|i|you|u|people|one|they|the|best))? ?(?:get|buy|find|grab|book|score|purchase|sell|sells|sold|selling|best)?\b/,
-  /\bwho(?:'s| is| are|s)? (?:sells?|selling|has|have|sold)\b/,
-  /\bhow much\b/,
-  /\bprices?\b|\bpricing\b|\bcosts?\b|\bhow expensive\b|\bcheapest\b|\bface value\b/,
-  /\b(?:are|r|is) there (?:any |still )?(?:tickets?|tix)\b|\b(?:tickets?|tix) (?:left|still|on sale)\b|\bsold out\b|\bon sale\b/,
+const SOLD_OR_PRICE_CUE: readonly RegExp[] = [
+  /\bprices?\b|\bpricing\b|\bface value\b|\bcheapest\b/,
+  /\bwhere (?:can|could|do|does|should|would|to|is|are)\b(?: (?:we|i|you|u|people|one|they|the best))? ?(?:get|buy|find|purchase|book|sold|sells?|selling)\b/,
+  /\bwho(?:'s| is| are|s)? (?:sells?|selling)\b/,
+  /\b(?:are|r|is) there (?:any |still )?(?:tickets?|tix)\b|\b(?:tickets?|tix) (?:left|still|on sale)\b|\bany (?:tickets?|tix)? ?left\b|\bsold out\b|\bon sale\b/,
   /\bhow (?:do|can|would|should) (?:we|i|you|u|people) (?:get|buy|book|find)\b/,
+  /\b(?:best|cheapest|safest) (?:place|site|website|way|app) to (?:get|buy|book|find)\b/,
 ];
 
-/** The whole ask is a short noun phrase with a question mark ("tickets and prices?", "tickets for the derby?"). */
+/** "how much" and "cost": a price cue only next to a named event. */
+const PRICE_WORD = /\bhow much\b|\bcosts?\b|\bhow expensive\b/;
+
+/** The whole ask is a short noun phrase with a question mark ("tickets and prices?", "ticket prices for the derby?"). */
 const NOUN_FRAGMENT =
-  /^(?:and |so |ok |also )?(?:the )?(?:tickets?|tix|ticket prices?|ticket info)(?: (?:and|&|\+) (?:prices?|costs?|price info))?(?: (?:for|to) [^?.!\n]{1,60})?\?+$/;
+  /^(?:and |so |ok |also )?(?:tickets?|tix|ticket prices?|ticket info)(?: (?:and|&|\+) (?:prices?|price info))?(?: (?:for|to) [^?.!\n]{1,60})?\?+$/;
+
+/** Words before "tickets" that name nothing ("the tickets", "any tickets", "how much are tickets"). */
+const NOT_A_NAME = new Set([
+  'the',
+  'a',
+  'an',
+  'our',
+  'my',
+  'your',
+  'ur',
+  'his',
+  'her',
+  'their',
+  'any',
+  'some',
+  'more',
+  'extra',
+  'spare',
+  'many',
+  'those',
+  'these',
+  'them',
+  'are',
+  'is',
+  'r',
+  'were',
+  'was',
+  'much',
+  'how',
+  'what',
+  'where',
+  'who',
+  'which',
+  'and',
+  'or',
+  'of',
+  'for',
+  'to',
+  'get',
+  'buy',
+  'find',
+  'book',
+  'cheap',
+  'cheapest',
+  'still',
+  'sell',
+  'sells',
+  'selling',
+  'there',
+  'trav',
+  'ok',
+  'so',
+  'also',
+  'do',
+  'did',
+  'can',
+  'we',
+  'i',
+  'you',
+  'u',
+  'event',
+  'game',
+  'match',
+  'show',
+  'ticket',
+]);
+
+/** "for it", "for tonight", "for dad": not a named event. */
+const NOT_AN_EVENT =
+  /^(?:it|this|that|them|those|these|one|us|me|you|him|her|everyone|everybody|all|tonight|today|tomorrow|now|later|then|there|here|dad|mom|mum|kids|the kids|the adults|adults|grown ?ups)\b/;
+
+/** Whether the ask names an event: "benfica tickets", "tickets for the derby", "tickets to razzmatazz". */
+function namesEvent(t: string): boolean {
+  for (const m of t.matchAll(/\b([a-z0-9][\w'.-]*) (?:tickets?|tix)\b/g)) {
+    const w = (m[1] ?? '').replace(/'s$/, '');
+    if (!NOT_A_NAME.has(w) && !/^\d+$/.test(w)) return true;
+  }
+  for (const m of t.matchAll(
+    /\b(?:tickets?|tix)\b[^?!.]*?\b(?:for|to) (?:the )?([^?!.,]{2,60})/g,
+  )) {
+    const rest = (m[1] ?? '').trim();
+    if (rest.length > 0 && !NOT_AN_EVENT.test(rest)) return true;
+  }
+  return false;
+}
 
 /** Verbs that ask Trav to act on inventory. */
 const BUY_VERB =
-  '(?:get|grab|snag|buy|purchase|order|score|secure|sort(?: out)?|book|reserve|hold|nab|pick up)';
+  '(?:get|grab|snag|buy|buying|purchase|order|score|secure|sort(?: out)?|book|booking|reserve|hold|nab|pick up|cop)';
 
-/** An ask to act, not a lookup. Any one of these and the message is not a tickets ask. */
-const ACT: readonly RegExp[] = [
-  // opens with the verb: "get us tickets", "pls book tickets", "can you grab 5"
-  new RegExp(
-    `^(?:(?:hey|ok|okay|yo|so|pls|please|plz|just|go ahead and|can you|could you|can u|would you|will you)[\\s,]+)*${BUY_VERB}\\b`,
-  ),
-  // "can you get us tickets", "could trav book them", "would you grab some"
-  new RegExp(`\\b(?:can|could|would|will) (?:you|u|trav) (?:please |pls |just )?${BUY_VERB}\\b`),
-  // "get us 4", "buy me one", "book the 6 of us", "grab everyone tickets"
-  new RegExp(
-    `\\b${BUY_VERB} (?:us|me|them|him|her|everyone|everybody|all of us|the \\w+ of us|\\w+ of us|for us|for me|for everyone)\\b`,
-  ),
-  // intent: "let's get tickets", "i want to book", "we should buy them"
-  new RegExp(
-    `\\b(?:let'?s|lets|i want to|we want to|i wanna|we wanna|wanna|i'?d like to|we'?d like to|i'?ll|we'?ll|gonna|we should|should we|i need to|we need to) (?:just )?${BUY_VERB}\\b`,
-  ),
-  // a headcount: "6 tickets", "tickets for the 5 of us", "for all of us"
-  /\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|a couple of|a pair of) (?:tickets?|tix|seats?)\b|\b(?:the \w+ of us|all of us|for us|for everyone|for the group|for everybody)\b/,
-  // "book it", "book option 2", "reserve that"
-  /\b(?:book|reserve|buy|grab|get) (?:it|that|this|them|those|one|option \w+)\b/,
-];
+/**
+ * Any buy verb left once the where/how frames are read as "find": "book if
+ * cheap", "grab 5", "then buy tickets", "buy them", "buy 2".
+ */
+const BUY_ANYWHERE = new RegExp(`\\b${BUY_VERB}\\b`);
 
-/** A report, or a price to log: the expense reader's. */
+/** A go-ahead: "go ahead", "do it", "lock it in", "if it's under 30". */
+const GO_AHEAD =
+  /\b(?:go ahead|go for it|do it|lock (?:it|them|those) in|pull the trigger|send it|yes please|yes pls|let'?s do it|if (?:it'?s|they'?re|under|less than|below|cheap)|if cheap)\b/;
+
+/** A headcount: "6 tickets", "tickets for the 5 of us", "for all of us". */
+const HEADCOUNT =
+  /\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|a couple of|a pair of) (?:tickets?|tix|seats?)\b|\b(?:the \w+ of us|all of us|for us|for everyone|for the group|for everybody)\b/;
+
+/** The ledger: what someone owes, a share, a split, what tickets cost already. */
+const LEDGER =
+  /\b(?:owe|owed|owes|owing|share|shares|split|splits|splitting|per person|per head|pp|each|ledger|tab|balance|balances|reimburse|refund|refunded|expense|expenses|settle|paid|pay for|paying for|cost us|costs us|costed)\b|\bhow much (?:were|was|did|have|has|had)\b|\bwhat (?:did|were|was)\b[^?!.]*\bcost\b|\bdid\b[^?!.]*\bcost\b/;
+
+/** A report: the expense reader's. */
 const REPORT =
-  /\b(?:bought|booked|got (?:the |our |us |my |some |\w+ )?(?:tickets?|tix)|paid|purchased|ordered|reserved|spent|came to|cost us|were|was)\b/;
+  /\b(?:bought|booked|got (?:the |our |us |my |some |\w+ )?(?:tickets?|tix)|purchased|ordered|reserved|spent|came to|were|was)\b/;
 
 /** A money amount said in the message ("€40", "40 euros", "$25"). */
 const MONEY_SAID =
   /[€$£]\s?\d|\d\s?[€$£]|\b\d+(?:[.,]\d+)?\s?(?:eur|euros?|usd|dollars?|bucks|gbp|pounds?|quid)\b/;
 
-/** The group's own tickets: their QR codes, where theirs are. */
-const OWN_TICKETS =
-  /\b(?:my|our|your|ur|his|her|their|mine|ours|yours)\s+(?:own\s+)?(?:tickets?|tix|qr)\b|\bqr\b|\bwhere (?:are|r|is) (?:the|my|our|your) (?:tickets?|tix)\b|\b(?:send|resend|forward|show) (?:me |us )?(?:the |my |our )?(?:tickets?|tix)\b/;
+/**
+ * The group's own tickets (r2): their QR codes, whose they are, getting them
+ * onto a phone or paper, getting in with them, "the tickets" with no event.
+ */
+const OWN_TICKETS: readonly RegExp[] = [
+  /\b(?:my|our|your|ur|his|her|their|mine|ours|yours)\s+(?:own\s+)?(?:tickets?|tix|qr)\b/,
+  /\bqr\b/,
+  /\b[a-z]+'s (?:tickets?|tix)\b/,
+  /\bwho(?:'s|s| is| has| have| got| had)?\s*(?:got|has|have|holding|carrying|keeping)\b/,
+  /\b(?:download|downloaded|print|printed|printing|printout|scan|scanned|wallet|screenshot|email|emailed|forward|forwarded|resend|send|sent|lost|find my)\b|\bin the app\b/,
+  /\bshow(?:ing)? (?:me|us|them|it|my|our|your|the (?:tickets?|tix|qr))\b/,
+  /\bget in\b/,
+  /\bwhere (?:are|r|is) (?:the|my|our|your) (?:tickets?|tix)\b/,
+  // "the tickets" with no event after it: the ones they have
+  /\b(?:the|those|these) (?:tickets?|tix)\b(?! (?:for|to) )/,
+];
 
 /** Transport and travel passes: not event tickets (the normal search gate keeps them). */
 const TRANSPORT =
@@ -97,8 +201,7 @@ export const TICKETS_ASK_MAX = 200;
 
 /**
  * Whether a member's message asks where tickets are sold or what they cost,
- * and nothing else Trav would act on. Rules only; fails toward "no" (the turn
- * then runs exactly as before T-243).
+ * and nothing else Trav would act on. Rules only; fails toward "no".
  */
 export function ticketsInfoAsk(text: string): boolean {
   const t = fold(text);
@@ -106,28 +209,37 @@ export function ticketsInfoAsk(text: string): boolean {
   if (t.includes('\n')) return false;
   if (!TICKET.test(t)) return false;
   if (TRANSPORT.test(t)) return false;
-  if (OWN_TICKETS.test(t)) return false;
+  if (OWN_TICKETS.some((re) => re.test(t))) return false;
+  if (LEDGER.test(t)) return false;
   if (MONEY_SAID.test(t) || REPORT.test(t)) return false;
-  if (ACT.some((re) => re.test(t))) return false;
-  if (NOUN_FRAGMENT.test(t)) return true;
-  return INFO_CUE.some((re) => re.test(t));
+  if (HEADCOUNT.test(t)) return false;
+  // r2: a buy verb or a go-ahead anywhere outside the where/how frames
+  if (BUY_ANYWHERE.test(ticketsGateText(t)) || GO_AHEAD.test(t)) return false;
+  if (SOLD_OR_PRICE_CUE.some((re) => re.test(t))) return true;
+  const named = namesEvent(t);
+  if (named && PRICE_WORD.test(t)) return true;
+  return named && NOUN_FRAGMENT.test(t);
 }
 
 /**
  * The message as the search gate's deny rules should read it, for a tickets
  * ask only: the info frames' buy and book verbs ("where can we buy", "how do
- * we book") become "find", so the gate's never-search words for buying and
- * booking do not deny a lookup. Every other deny rule reads the text as is.
+ * we book", "best place to get") become "find", so the gate's never-search
+ * words for buying and booking do not deny a lookup. Every other word reads
+ * as is (a buy verb outside these frames is never a tickets ask).
  */
 export function ticketsGateText(folded: string): string {
   return folded
     .replace(
-      /\b(where (?:can|could|do|does|should|would|to)(?: (?:we|i|you|u|people|one|they))? )(?:buy|book|get|grab|score|purchase|reserve)\b/g,
+      /\b(where (?:can|could|do|does|should|would|to)(?: (?:we|i|you|u|people|one|they|the best))? )(?:buy|book|get|grab|score|purchase|reserve)\b/g,
       '$1find',
     )
     .replace(
       /\b(how (?:do|can|would|should) (?:we|i|you|u|people) )(?:buy|book|get|purchase|reserve)\b/g,
       '$1find',
     )
-    .replace(/\b(?:buy|book|booking|purchase|reserve)\b(?= (?:tickets?|tix)\b)/g, 'find');
+    .replace(
+      /\b((?:best|cheapest|safest) (?:place|site|website|way|app) to )(?:buy|book|get|purchase)\b/g,
+      '$1find',
+    );
 }

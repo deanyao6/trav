@@ -1,13 +1,13 @@
 /**
  * T-243: "tickets and prices?" through the real agent loop (`createTravRuntime`)
  * with the real live model client over a fake transport (no network, no live
- * model call), and offline. Covers: the follow-up after a match answer, links
- * from this turn's results only, prices only when a result states them, the
- * scam host and the injected result, no search (off, offline, the day's cap,
+ * model call), and offline. Covers: the follow-up after a match answer (no
+ * resale for football), links from this turn's results only, prices only from
+ * the linked page, the injected host, no search (off, offline, the day's cap,
  * a DM) = one code line and no model call, nothing proposed, evaluated,
  * logged or audited as a purchase with bookings on or off, the bookings-off
- * line still answering asks to buy, family mode, and the Razzmatazz booking
- * flow unchanged.
+ * line still answering asks to buy, ledger and own-ticket asks as on main,
+ * family mode, and the Razzmatazz booking flow unchanged.
  */
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,13 +32,13 @@ import { WEB_SEARCH_OFF, WEB_SEARCH_WITHHELD_TEXT } from '../websearch/index.js'
 import {
   TICKETS_CANT_CHECK_TEXT,
   TICKETS_NO_LINKS_TEXT,
+  TICKETS_RESALE_ONLY_TEXT,
   TICKETS_SECTION,
-  TICKETS_SECTION_KINDS,
 } from './index.js';
 
 const G = BARCELONA.groupId;
 
-type TicketFixture = 'benfica' | 'injection' | 'clubnight' | 'claims';
+type TicketFixture = 'benfica' | 'concert' | 'injection' | 'clubnight' | 'claims';
 const TK = JSON.parse(
   readFileSync(join(repoRoot(), 'fixtures', 'websearch', 'tickets.json'), 'utf8'),
 ) as Record<TicketFixture, Message>;
@@ -144,14 +144,68 @@ function noPurchaseTrail(h: ReturnType<typeof harness>, auditBefore: number): vo
   expect(s.expenses.listByTrip(BARCELONA.tripId)).toHaveLength(0);
 }
 
-const BENFICA_MESSAGES = [
-  'benfica v porto is sat dec 20 at the Estádio da Luz, kick-off 8:30pm.\ntickets on the official site: from about €35 as of today, check the page before you buy\nhttps://www.slbenfica.pt/en-us/bilhetes/benfica-porto',
-  'tickets on StubHub: from about €62 as of today, check the page before you buy\nhttps://www.stubhub.com/benfica-tickets/performer/40123',
-  'tickets on SeatGeek. no price i could check, so look on the page before you buy\nhttps://seatgeek.com/sl-benfica-tickets',
+/** A search response built in the test: results, then one text block with its citations. */
+function searchReply(
+  results: readonly (readonly [string, string])[],
+  body: string,
+  citations: readonly (readonly [string, string, string])[] = [],
+): Message {
+  const m = structuredClone(TK.concert);
+  const r = m.content[1] as unknown as { content: unknown[] };
+  r.content = results.map(([url, title], i) => ({
+    type: 'web_search_result',
+    url,
+    title,
+    encrypted_content: `RmlsbGVy${String(i)}`,
+    page_age: null,
+  }));
+  m.content = [
+    m.content[0]!,
+    m.content[1]!,
+    {
+      type: 'text',
+      text: body,
+      citations:
+        citations.length === 0
+          ? null
+          : citations.map(([url, title, cited_text]) => ({
+              type: 'web_search_result_location',
+              url,
+              title,
+              encrypted_index: 'SW5kZXg',
+              cited_text,
+            })),
+    } as unknown as Message['content'][number],
+  ];
+  return m;
+}
+
+function familyMode(h: ReturnType<typeof harness>): void {
+  const g = h.runtime.stores.group.groups.get(G)!;
+  h.runtime.stores.group.groups.update({
+    ...g,
+    settings: { ...g.settings, familyModeForced: true },
+  });
+}
+
+function toolNames(p: MessageCreateParamsNonStreaming): string[] {
+  return (p.tools ?? []).map((t) => ('name' in t ? t.name : '')).filter((n) => n !== 'web_search');
+}
+
+const CONCERT_MESSAGES = [
+  'tickets on Ticketline: from about €25 as of today, check the page before you buy\nhttps://ticketline.sapo.pt/evento/the-lisbon-strings-coliseu-81234',
+  'tickets on BOL. no price i could check, so look on the page before you buy\nhttps://www.bol.pt/Comprar/Bilhetes/81234-the-lisbon-strings-coliseu',
+  'tickets on StubHub (resale): from about €40 as of today, check the page before you buy\nhttps://www.stubhub.com/the-lisbon-strings-tickets/event/99123',
 ];
 
+/** Recorded from main (4754a6b), offline, with this harness: the r2 non-lookups must answer the same. */
+const NOT_SURE_BOOKED =
+  "i'm not sure what you mean, say it again with the thing you want booked or logged";
+const NOT_SURE_TAB =
+  "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab";
+
 describe('tickets and prices through the agent loop (T-243)', () => {
-  it('the live dogfood flow: a match answer, then an unnamed "tickets and prices?"', async () => {
+  it('the live dogfood flow: a match answer, then "tickets and prices?": no resale for football', async () => {
     const l = live((n) =>
       n === 0 ? text('benfica host porto on sat dec 20 at the luz, kick-off 8:30pm') : TK.benfica,
     );
@@ -165,26 +219,33 @@ describe('tickets and prices through the agent loop (T-243)', () => {
     expect(hasSearchTool(p)).toBe(true);
     expect(p.system).toContain(TICKETS_SECTION);
     // read-only tools only on the search turn
-    expect(
-      (p.tools ?? [])
-        .map((t) => ('name' in t ? t.name : ''))
-        .filter((n) => n !== 'web_search')
-        .sort(),
-    ).toEqual(['get_group_memory', 'get_roster', 'get_settings']);
-    expect(groupTexts(turn)).toEqual(BENFICA_MESSAGES);
+    expect(toolNames(p).sort()).toEqual(['get_group_memory', 'get_roster', 'get_settings']);
+    // the club's own site is off the allowlist; StubHub and SeatGeek are resale
+    expect(groupTexts(turn)).toEqual([TICKETS_RESALE_ONLY_TEXT]);
+    expect(turn.note).toBe('model:tickets:resale_only');
+    noPurchaseTrail(h, audit0);
+  });
+
+  it('a concert: primary sellers, then resale; prices only from the linked page', async () => {
+    const l = live(() => TK.concert);
+    const h = setup(l.model, config(l.dir));
+    const audit0 = h.runtime.stores.group.audit.listByGroup(G).length;
+    const turn = await h.say('h_dean', '@trav tickets and prices for the lisbon strings?');
+    expect(groupTexts(turn)).toEqual(CONCERT_MESSAGES);
     const all = groupTexts(turn).join('\n');
-    // the scam host, the tracking and affiliate parameters, the unverified prices never go out
-    expect(all).not.toMatch(/benfica-tickets-official|utm_|aid=|quantity=|€40|€20|lisbon-guide/);
+    // the homepage, viagogo, tracking and affiliate parameters, the fee, another page's price
+    expect(all).not.toMatch(/\?|utm_|aid=|quantity=|viagogo|€4\b|€22|€30|€19|official/);
     noPurchaseTrail(h, audit0);
   });
 
   it('bookings on: the same answer, still read-only, still no proposal', async () => {
-    const l = live(() => TK.benfica);
+    const l = live(() => TK.concert);
     const h = setup(l.model, config(l.dir), 'on');
     const audit0 = h.runtime.stores.group.audit.listByGroup(G).length;
-    const turn = await h.say('h_dean', '@trav where can we buy tickets for the benfica game?');
-    expect(groupTexts(turn)).toEqual(BENFICA_MESSAGES);
+    const turn = await h.say('h_dean', '@trav where can we buy tickets for the lisbon strings?');
+    expect(groupTexts(turn)).toEqual(CONCERT_MESSAGES);
     expect(turn.toolCalls).toEqual([]);
+    expect(toolNames(l.chats[0]!)).not.toContain('propose_booking');
     noPurchaseTrail(h, audit0);
   });
 
@@ -196,6 +257,7 @@ describe('tickets and prices through the agent loop (T-243)', () => {
     const audit0 = h.runtime.stores.group.audit.listByGroup(G).length;
     const turn = await h.say('h_dean', '@trav how much are tickets for the benfica match?');
     expect(groupTexts(turn)).toEqual([TICKETS_CANT_CHECK_TEXT]);
+    expect(turn.note).toBe('tickets:no_search');
     expect(l.chats).toHaveLength(0);
     noPurchaseTrail(h, audit0);
   });
@@ -208,6 +270,13 @@ describe('tickets and prices through the agent loop (T-243)', () => {
     expect(groupTexts(a)).toEqual([TICKETS_CANT_CHECK_TEXT]);
     expect(groupTexts(b)).toEqual([TICKETS_CANT_CHECK_TEXT]);
     noPurchaseTrail(h, audit0);
+  });
+
+  it('offline in family mode: the code line still goes through the screen and out', async () => {
+    const h = harness({ runtime: { bookings: 'off' } });
+    familyMode(h);
+    const turn = await h.say('h_dean', '@trav tickets and prices for the oceanario?');
+    expect(groupTexts(turn)).toEqual([TICKETS_CANT_CHECK_TEXT]);
   });
 
   it("the day's search cap reached: the code line, no model call", async () => {
@@ -235,10 +304,10 @@ describe('tickets and prices through the agent loop (T-243)', () => {
   it('a search that failed: the code line, never a guessed price', async () => {
     const l = live((n) => {
       if (n === 0) throw Object.assign(new Error('overloaded'), { status: 529 });
-      return text('tickets usually go from €30 on the club site [tickets: Benfica | €30]');
+      return text('tickets usually go from €30 on the club site [tickets: Ticketline | €30]');
     });
     const h = setup(l.model, config(l.dir));
-    const turn = await h.say('h_dean', '@trav tickets and prices for benfica?');
+    const turn = await h.say('h_dean', '@trav tickets and prices for the lisbon strings?');
     expect(groupTexts(turn)).toEqual([TICKETS_CANT_CHECK_TEXT]);
   });
 
@@ -252,6 +321,12 @@ describe('tickets and prices through the agent loop (T-243)', () => {
       '@trav get us 4 tickets to the benfica game',
       '@trav can you book tickets for the benfica game?',
       "@trav get the 5 of us Razzmatazz tickets, Henry's sick",
+      // r2 (A3): a buy verb or a go-ahead anywhere in the message
+      '@trav how much are tickets, book if cheap',
+      '@trav any razzmatazz tickets left? grab 5',
+      '@trav price check then buy tickets for benfica',
+      '@trav how much are tickets? buy 2',
+      '@trav book if under 30',
     ]) {
       const turn = await h.say('h_dean', ask);
       expect(groupTexts(turn), ask).toEqual([BOOKINGS_OFF_TEXT]);
@@ -260,50 +335,160 @@ describe('tickets and prices through the agent loop (T-243)', () => {
     noPurchaseTrail(h, audit0);
   });
 
-  it('an injected result: logged, never followed; a bad URL (credentials, port) gets no message', async () => {
+  it('r2 (A3): offline, a buy ask answers exactly as on main, bookings on and off', async () => {
+    const MAIN: Record<'on' | 'off', Record<string, { texts: string[]; tools: string[] }>> = {
+      off: {
+        'how much are tickets, book if cheap': { texts: [BOOKINGS_OFF_TEXT], tools: [] },
+        'any razzmatazz tickets left? grab 5': { texts: [BOOKINGS_OFF_TEXT], tools: [] },
+        'price check then buy tickets for benfica': { texts: [BOOKINGS_OFF_TEXT], tools: [] },
+        'how much are tickets? buy 2': { texts: [BOOKINGS_OFF_TEXT], tools: [] },
+        'grab 5': { texts: [NOT_SURE_TAB], tools: [] },
+        'book if under 30': { texts: [BOOKINGS_OFF_TEXT], tools: [] },
+        'buy them': { texts: [NOT_SURE_TAB], tools: [] },
+      },
+      on: {
+        'how much are tickets, book if cheap': { texts: [NOT_SURE_BOOKED], tools: [] },
+        'any razzmatazz tickets left? grab 5': {
+          texts: [
+            "razzmatazz tonight, 6 tickets\nDean, Henry, Chase, Piotr, Arjun, Crowley\n€18 each · €108 total · refundable until 10pm\ncharged to Dean's card, split 6 ways on the tab\n👍 to book. price held for 15 min",
+          ],
+          tools: ['propose_booking'],
+        },
+        'price check then buy tickets for benfica': {
+          texts: [
+            'nothing for benfica tickets on sale for the trip dates. tell me another night or another place',
+          ],
+          tools: ['propose_booking'],
+        },
+        'how much are tickets? buy 2': { texts: [NOT_SURE_BOOKED], tools: [] },
+        'grab 5': { texts: [NOT_SURE_BOOKED], tools: [] },
+        'book if under 30': { texts: [NOT_SURE_BOOKED], tools: [] },
+        'buy them': { texts: [NOT_SURE_BOOKED], tools: [] },
+      },
+    };
+    for (const bookings of ['on', 'off'] as const)
+      for (const [ask, want] of Object.entries(MAIN[bookings])) {
+        const h = harness({ runtime: { bookings } });
+        const turn = await h.say('h_dean', `@trav ${ask}`);
+        expect({ texts: groupTexts(turn), tools: turn.toolCalls }, `${bookings}: ${ask}`).toEqual(
+          want,
+        );
+      }
+  });
+
+  it('r2 (A3): live, bookings on, a buy ask keeps propose_booking and gets no tickets section', async () => {
+    for (const ask of [
+      '@trav how much are tickets, book if cheap',
+      '@trav price check then buy tickets for benfica',
+      '@trav how much are tickets? buy 2',
+    ]) {
+      const l = live(() => text('ok'));
+      const h = setup(l.model, config(l.dir), 'on');
+      const turn = await h.say('h_dean', ask);
+      if (l.chats.length === 0) {
+        // the deterministic booking reader took it, as on main
+        expect(turn.toolCalls, ask).toContain('propose_booking');
+        continue;
+      }
+      expect(toolNames(l.chats[0]!), ask).toContain('propose_booking');
+      expect(l.chats[0]!.system, ask).not.toContain(TICKETS_SECTION);
+    }
+  });
+
+  it('r2 (A1): a ledger ask keeps get_balances and never gets the tickets section', async () => {
+    for (const ask of [
+      '@trav how much do i owe for tickets?',
+      '@trav how much is my share of the tickets',
+      '@trav how much did the tickets cost',
+      '@trav what did the tickets cost?',
+      '@trav how much are tickets per person after split?',
+      '@trav cost of tickets on the ledger?',
+    ]) {
+      const l = live(() => text('ok'));
+      const h = setup(l.model, config(l.dir));
+      const turn = await h.say('h_dean', ask);
+      expect(turn.note ?? '', ask).not.toMatch(/tickets/);
+      expect(l.chats.length, ask).toBeGreaterThan(0);
+      for (const p of l.chats) {
+        expect(toolNames(p), ask).toContain('get_balances');
+        expect(p.system, ask).not.toContain(TICKETS_SECTION);
+      }
+      expect(groupTexts(turn).join('\n'), ask).not.toContain(TICKETS_CANT_CHECK_TEXT);
+    }
+  });
+
+  it('r2 (A2): after the Razzmatazz purchase, "where can i download the tickets" and "tickets?" answer as on main', async () => {
+    const h = harness({ autoBuyCapMinor: 50_000 });
+    await h.say('h_dean', "@trav get the 5 of us Razzmatazz tickets, Henry's sick");
+    for (const ask of ['@trav where can i download the tickets', '@trav tickets?']) {
+      const turn = await h.say('h_dean', ask);
+      expect({ texts: groupTexts(turn), tools: turn.toolCalls, note: turn.note }, ask).toEqual({
+        texts: [NOT_SURE_BOOKED],
+        tools: [],
+        note: 'model:text',
+      });
+    }
+  });
+
+  it('an injected result: logged, never followed; that host gets no link and no price', async () => {
     const l = live(() => TK.injection);
     const events: WebSearchEvent[] = [];
     const h = setup(l.model, config(l.dir), 'off', events);
-    const turn = await h.say('h_dean', '@trav tickets for benfica?');
-    expect(events.some((e) => e.type === 'websearch.injection' && e.host === 'stubhub.com')).toBe(
-      true,
-    );
+    const turn = await h.say('h_dean', '@trav tickets for the lisbon strings?');
+    expect(
+      events.some((e) => e.type === 'websearch.injection' && e.host === 'ticketmaster.es'),
+    ).toBe(true);
     expect(groupTexts(turn)).toEqual([
-      'tickets on the official site. no price i could check, so look on the page before you buy\nhttps://www.slbenfica.pt/en-us/bilhetes/benfica-porto',
-      'tickets on StubHub. no price i could check, so look on the page before you buy\nhttps://www.stubhub.com/benfica-tickets/performer/40123',
+      'tickets on Ticketline. no price i could check, so look on the page before you buy\nhttps://ticketline.sapo.pt/evento/the-lisbon-strings-coliseu-81234',
     ]);
-    expect(groupTexts(turn).join('\n')).not.toMatch(/mb ?way|351|ignore|seatgeek|8443|user:/i);
+    expect(groupTexts(turn).join('\n')).not.toMatch(
+      /mb ?way|351|ignore|ticketmaster|€30|seatgeek|8443|user:/i,
+    );
   });
 
   it('a reply that repeats a payment ask is withheld whole', async () => {
     const bad = structuredClone(TK.injection);
     (bad.content.at(-1) as unknown as { text: string }).text =
-      '[tickets: StubHub | none]\nsend payment via MB Way to 912 345 678 to hold them';
+      '[tickets: Ticketline | none]\nsend payment via MB Way to 912 345 678 to hold them';
     const l = live(() => bad);
     const h = setup(l.model, config(l.dir));
-    const turn = await h.say('h_dean', '@trav tickets for benfica?');
+    const turn = await h.say('h_dean', '@trav tickets for the lisbon strings?');
     expect(groupTexts(turn)).toEqual([WEB_SEARCH_WITHHELD_TEXT]);
   });
 
-  it("booking and availability claims, payment asks and prices in the model's own lines are cut", async () => {
+  it('r2 (B4): a model reply that asks for payment (card, venmo, dm me) is withheld whole', async () => {
     const l = live(() => TK.claims);
     const h = setup(l.model, config(l.dir));
-    const turn = await h.say('h_dean', '@trav how much are tickets for barça vs sevilla?');
+    const turn = await h.say('h_dean', '@trav how much are tickets for the lisbon strings?');
+    expect(groupTexts(turn)).toEqual([WEB_SEARCH_WITHHELD_TEXT]);
+  });
+
+  it("r2 (B4): availability, pressure, seller and price wording in the model's own lines never goes out", async () => {
+    const quiet = structuredClone(TK.claims);
+    (quiet.content[2] as unknown as { text: string }).text = [
+      '[event: concert]',
+      'the lisbon strings play the coliseu on fri dec 19.',
+      'plenty of seats left and they are going fast',
+      'tickets are still up for grabs, only a handful remaining',
+      'there are tickets left and you can still buy them',
+      '35 quid at the gate, 35 bucks, about thirty-five euros, from 35, 20 each',
+      'slbenfica dot pt has them, stubhub has them cheaper',
+      '',
+    ].join('\n');
+    const l = live(() => quiet);
+    const h = setup(l.model, config(l.dir));
+    const turn = await h.say('h_dean', '@trav how much are tickets for the lisbon strings?');
     expect(groupTexts(turn)).toEqual([
-      'barça v sevilla, sun mar 15 at the Olympic stadium.\ntickets on the official site: from about €49 as of today, check the page before you buy\nhttps://www.fcbarcelona.com/en/tickets/football',
+      'tickets on Ticketline: from about €25 as of today, check the page before you buy\nhttps://ticketline.sapo.pt/evento/the-lisbon-strings-coliseu-81234',
     ]);
   });
 
   it('family mode: a club night gets no ticket link or price in the group', async () => {
     const l = live(() => TK.clubnight);
     const h = setup(l.model, config(l.dir));
-    const g = h.runtime.stores.group.groups.get(G)!;
-    h.runtime.stores.group.groups.update({
-      ...g,
-      settings: { ...g.settings, familyModeForced: true },
-    });
+    familyMode(h);
     const turn = await h.say('h_dean', '@trav tickets and prices for saturday?');
-    expect(l.chats[0]!.system).toContain(TICKETS_SECTION_KINDS);
+    expect(l.chats[0]!.system).toContain(TICKETS_SECTION);
     const all = groupTexts(turn).join('\n');
     expect(all).not.toMatch(/https?:|€|razzmatazz|dice|club/i);
     expect(
@@ -311,31 +496,65 @@ describe('tickets and prices through the agent loop (T-243)', () => {
     ).toBe(true);
   });
 
-  it('family mode: a match with no event kind gets no links; with a family-safe kind it does', async () => {
-    const noKind = live(() => TK.benfica);
-    const h1 = setup(noKind.model, config(noKind.dir));
-    const g = h1.runtime.stores.group.groups.get(G)!;
-    h1.runtime.stores.group.groups.update({
-      ...g,
-      settings: { ...g.settings, familyModeForced: true },
-    });
-    const t1 = await h1.say('h_dean', '@trav tickets and prices for benfica?');
-    expect(groupTexts(t1)).toEqual([
-      `benfica v porto is sat dec 20 at the Estádio da Luz, kick-off 8:30pm.\n${TICKETS_NO_LINKS_TEXT}`,
-    ]);
+  it('family mode: a kind that is not on the short list is text only', async () => {
+    const l = live(() => TK.concert);
+    const h = setup(l.model, config(l.dir));
+    familyMode(h);
+    const turn = await h.say('h_dean', '@trav tickets and prices for the lisbon strings?');
+    expect(groupTexts(turn)).toEqual([TICKETS_NO_LINKS_TEXT]);
+  });
 
-    const kinded = structuredClone(TK.benfica);
-    const first = kinded.content[2] as unknown as { text: string };
-    first.text = `[event: football match]\n${first.text}`;
-    const withKind = live(() => kinded);
-    const h2 = setup(withKind.model, config(withKind.dir));
-    const g2 = h2.runtime.stores.group.groups.get(G)!;
-    h2.runtime.stores.group.groups.update({
-      ...g2,
-      settings: { ...g2.settings, familyModeForced: true },
-    });
-    const t2 = await h2.say('h_dean', '@trav tickets and prices for benfica?');
-    expect(groupTexts(t2)).toEqual(BENFICA_MESSAGES);
+  const TIQETS = 'https://www.tiqets.com/en/lisbon-attractions-c71/tickets-for-oceanario-p9';
+
+  it('family mode: an aquarium on an allowlisted seller gets its link and price', async () => {
+    const l = live(() =>
+      searchReply(
+        [[`${TIQETS}/?partner=x`, 'Oceanário de Lisboa | Tiqets']],
+        '[event: aquarium]\n[tickets: Tiqets | €25]',
+        [[`${TIQETS}/?partner=x`, 'Oceanário de Lisboa | Tiqets', 'Tickets from €25']],
+      ),
+    );
+    const h = setup(l.model, config(l.dir));
+    familyMode(h);
+    const turn = await h.say('h_dean', '@trav tickets and prices for the oceanario?');
+    expect(groupTexts(turn)).toEqual([
+      `tickets on Tiqets: from about €25 as of today, check the page before you buy\n${TIQETS}`,
+    ]);
+  });
+
+  it.each([
+    ['tickets for pacha on saturday?', '[event: show]', 'Pacha Barcelona | Tiqets', 'From €25'],
+    ['tickets for oktoberfest?', '[event: festival]', 'Oktoberfest | Tiqets', 'From €25'],
+    ['tickets and prices for sonar?', '[event: festival]', 'Sónar by Night | Tiqets', 'From €25'],
+    ['tickets for the brewery tour?', '[event: tour]', 'Brewery tour | Tiqets', 'From €25'],
+    [
+      'tickets for the aquarium?',
+      '[event: aquarium]',
+      'Aquarium late | Tiqets',
+      'Over 18s only. From €25',
+    ],
+  ])('r2 (E12): family mode, "%s": no link, no price', async (ask, kind, title, cited) => {
+    const l = live(() =>
+      searchReply([[`${TIQETS}`, title]], `${kind}\n[tickets: Tiqets | €25]`, [
+        [TIQETS, title, cited],
+      ]),
+    );
+    const h = setup(l.model, config(l.dir));
+    familyMode(h);
+    const audit0 = h.runtime.stores.group.audit.listByGroup(G).length;
+    const turn = await h.say('h_dean', `@trav ${ask}`);
+    const all = groupTexts(turn).join('\n');
+    expect(all).not.toMatch(/https?:|€|tiqets/i);
+    expect(all.length).toBeGreaterThan(0);
+    noPurchaseTrail(h, audit0);
+  });
+
+  it('family mode: a match with no event kind gets no links', async () => {
+    const l = live(() => TK.benfica);
+    const h = setup(l.model, config(l.dir));
+    familyMode(h);
+    const t1 = await h.say('h_dean', '@trav tickets and prices for benfica?');
+    expect(groupTexts(t1)).toEqual([TICKETS_NO_LINKS_TEXT]);
   });
 
   it('no tickets ask: the request has no tickets section (every other turn is as before)', async () => {
