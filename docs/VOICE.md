@@ -501,6 +501,14 @@ Card: `recap` with `photos[]` (may be empty). Notes: one ☀️, that's the emoj
 
 The day itself: `today's Boxing Day, a public holiday here, so check hours before you head out`. Both at once: `heads up: today's Christmas Day, tomorrow's Boxing Day, both public holidays here. check hours and stock up today`. Asked "@trav is tomorrow a public holiday?": `yes, tomorrow's Christmas Day, a public holiday here. lots of places close, so stock up or book today` (a "no" only from the live provider's full list, with a `via Nager.Date` line).
 
+**When no ideas are left (T-299):** a morning with nothing to recap whose ideas were all dropped (too few passed the checks, they didn't fit, or the family check held them) still says the code-written facts: the plain header, the weather clause on it, and the holiday line. No ideas header and no word about what was dropped or why. With neither weather nor a holiday line there is nothing to say, so no message (as "if nothing happened, no message" above). A recap morning loses only the ideas section, as before.
+
+> **trav:**
+> morning, day 6 ☀️ high 85°F, 20% chance of rain, UV 10 (via a made-up demo forecast)
+> today's New Year's Day, a public holiday here, so check hours before you head out
+
+On a family pot, "yesterday" is the whole day before (06:00 to 06:00): spend logged before the morning message on that day is listed the next morning, once.
+
 ### 4.8 End-of-trip Wrapped
 
 **Trigger:** the day after the last departure, or "@trav wrapped". Shareable card. Final settle attached.
