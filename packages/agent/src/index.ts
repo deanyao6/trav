@@ -55,6 +55,10 @@ export * as onboarding from './onboarding/index.js';
 export * as prefs from './prefs/index.js';
 // T-232 (D-063): the morning message's ideas section, its scheduling and chat commands.
 export * as morningIdeas from './recaps/morningIdeas.js';
+// T-260: weather asks, the morning clause and the per-day forecast cache.
+export * as weather from './weather/index.js';
+// T-262: public-holiday heads-up (the morning line, the ask, the per-year cache).
+export * as holidays from './holidays/index.js';
 export { travContactCard, HOW_TO_ADD_TRAV, type ContactCardInput } from './onboarding/vcard.js';
 // T-183 (D-047): model-first interpretation, its strict tools and its eval cases.
 export {

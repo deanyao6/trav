@@ -1,0 +1,25 @@
+{
+  "countryCode": "ES",
+  "year": 2026,
+  "holidays": [
+    {
+      "date": "2026-12-06",
+      "localName": "Día de la Constitución",
+      "name": "Constitution Day",
+      "nationwide": true
+    },
+    {
+      "date": "2026-12-08",
+      "localName": "Inmaculada Concepción",
+      "name": "Immaculate Conception",
+      "nationwide": true
+    },
+    {
+      "date": "2026-12-26",
+      "localName": "Sant Esteve",
+      "name": "St. Stephen's Day",
+      "nationwide": false,
+      "subdivisions": ["ES-CT"]
+    }
+  ]
+}

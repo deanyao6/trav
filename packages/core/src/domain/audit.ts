@@ -70,6 +70,8 @@ export type AuditEventType =
   | 'roast.generated'
   | 'roast.suppressed'
   | 'content.suppressed'
+  /** T-240 (D-070): an adults-only ask in a family-mode group answered in the asker's DM (owner-visible; ids only, never text). */
+  | 'content.adult_routed'
   | 'message.budget_dropped'
   | 'message.sent'
   | 'injection.detected'

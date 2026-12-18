@@ -18,6 +18,17 @@
  * - No link for a place whose text names a member, a handle, a phone number
  *   or an email, that leaks private-thread wording, or that reads as
  *   nightlife or alcohol in a group with a minor or anyone not confirmed 18+.
+ * - T-240 (SAFETY §2.7.1 E): in such a group the model also tags each
+ *   place with a kind, `[map: <name>, <area>, <kind>]` (`placeKindOf`,
+ *   `screenPlaceKinds`). Only a kind on `FAMILY_SAFE_KINDS` gets a link; a
+ *   bar-type kind (`RESTRICTED_KINDS`, or one that reads as nightlife) drops
+ *   the whole place; no kind, or one not on either list, fails closed: the
+ *   text goes, no link. So an unlisted bar with an innocent line ("rooftop on
+ *   the strip, sunset over the water") never gets a maps link.
+ * - T-240 (§2.7.1 G): the wording check reads strong signals only (am hours,
+ *   "open late", "late night", dj, dance floor, ...), after blanking daytime
+ *   phrases ("late lunch", "dancing fountains", "midnight snack"); a bare
+ *   "late", "midnight" or "dancing" no longer stops the split.
  * - No marker, no split: the caller sends the reply as ordinary text.
  */
 import type { Member } from '@trav/core';
@@ -378,14 +389,32 @@ export function replaceMarkersInLine(line: string, restore?: RestoreName): strin
   return out;
 }
 
-// ---------- age-restricted groups (T-237 r2) ----------
+// ---------- age-restricted groups (T-237 r2, T-240 §2.7.1 G) ----------
 
 /**
- * Late hours and night-out wording the keyword tagger does not read as
- * nightlife: "open till 2am", "until 01:30", "late", "dj", "after dark".
+ * T-240 (SAFETY §2.7.1 G): the strong night-out signals the keyword tagger
+ * does not read: clock hours from 1 to 6 am ("2am", "till 2", "until 01:30"),
+ * late-night wording ("open late", "till late", "after midnight"), and club
+ * words ("dj", "dance floor", "night out", "bottle service", "bouncer").
+ * Weak words ("late", "midnight", "dance", "dancing", "after dark") are never
+ * enough on their own.
  */
-const LATE_WORDING =
-  /\b0?[1-6](?:[:.]\d\d)?\s?a\.?m\b|\b(?:till|until|til|to)\s+0?[1-6](?:[:.h]\d\d|h)\b|\b0[1-6][:.]\d\d\b|\bmidnight\b|\blate\b|\bdjs?\b|\bafter dark\b|\bdanc(?:e|es|ing)\b|\bdance ?floor\b|\bnight ?out\b|\bbottle service\b|\bcover charge\b|\bbouncers?\b|\bpre-?drinks?\b/i;
+/**
+ * A bare "till 3": a late hour or an afternoon one. It stops the split only
+ * for a place whose kind is not on the family-safe allowlist (T-240 r2 #5:
+ * "shay cafe: great pastries, open 7 till 3" is a breakfast place).
+ */
+const BARE_LATE_HOUR =
+  /\b(?:till|until|til)\s+0?[1-6]\b(?!\s*(?:[:.]\d\d)?\s*(?:pm\b|p\.m|in the afternoon))/i;
+const STRONG_NIGHT_WORDING =
+  /\b0?[1-6](?:[:.]\d\d)?\s?a\.?m\b|\b(?:till|until|til|to)\s+0?[1-6](?:[:.h]\d\d|h)\b|\b0[1-6][:.]\d\d\b|\blate[- ]night\b|\bopen late\b|\b(?:till|until|til) late\b|\bstays? open late\b|\b(?:after|past) midnight\b|\bdjs?\b|\bdance ?floor\b|\bdance ?club\b|\bnight ?out\b|\bbottle service\b|\bcover charge\b|\bbouncers?\b|\bpre-?drinks?\b/i;
+/** Everyday phrases with a weak word, blanked before the check (§2.7.1 G). */
+/** "juice bar", "snack bar", "kids club": a bar or club word that is not one (T-240). */
+const BENIGN_BAR_CLUB =
+  /\b(?:juice|snack|salad|candy|granola|chocolate) bars?\b|\bkids'? clubs?\b|\bkid's clubs?\b/gi;
+
+const DAYTIME_PHRASES =
+  /\blate (?:breakfast|lunch|start|checkout|check-out)\b|\brunning late\b|\bdancing fountains?\b|\bdance (?:class|classes|lesson|lessons)\b|\bfolk dancing\b|\bmidnight snacks?\b/gi;
 /** An ask for a night out: "tonight" with drinks, bar, club or party wording. */
 const NIGHT_ASK =
   /\b(?:drinks?|drinking|club|clubs|clubbing|bars?|pubs?|party|partying|going out|go out|cocktails?|beers?|wine|shots|nightlife|dancing|rave)\b/i;
@@ -419,21 +448,175 @@ function restrictedVenueNames(): readonly string[] {
 }
 
 /**
- * Whether text reads as nightlife or alcohol for an age-restricted group: the
- * shared keyword tagger, late-hours wording, or a venue the bundled
- * inventories mark nightlife, alcohol or 18+.
+ * Whether text reads as nightlife or alcohol for an age-restricted group,
+ * from strong signals only (T-240, SAFETY §2.7.1 G): the shared keyword
+ * tagger, the strong late-hours and club wording, or a venue the bundled
+ * inventories mark nightlife, alcohol or 18+. "a late breakfast spot",
+ * "late lunch by the water", "dancing fountains" and "open till midnight,
+ * gelato" are not a night out.
  */
-export function readsAsNightOut(text: string): boolean {
-  if (safety.isRestrictedContent(safety.detectContentTags(text))) return true;
-  if (LATE_WORDING.test(text)) return true;
-  const f = ` ${fold(text)} `;
+export function readsAsNightOut(
+  text: string,
+  opts: {
+    /** A bare "till 3" counts (default); false for a place of a family-safe kind. */
+    readonly bareLateHour?: boolean;
+  } = {},
+): boolean {
+  const t = text.replace(DAYTIME_PHRASES, ' ');
+  if (safety.isRestrictedContent(safety.detectContentTags(t))) return true;
+  if (STRONG_NIGHT_WORDING.test(t)) return true;
+  if (opts.bareLateHour !== false && BARE_LATE_HOUR.test(t)) return true;
+  const f = ` ${fold(t)} `;
   return restrictedVenueNames().some((v) => f.includes(` ${v} `));
 }
 
-/** The member's ask is for a night out (restricted words, or "tonight" with drinks/club/bar words). */
+// ---------- place kinds in age-restricted groups (T-240, SAFETY §2.7.1 E) ----------
+
+/**
+ * The kinds of place that may get a code-built link in an age-restricted
+ * group (§2.7.1 E): the positive condition for a link. Folded, singular.
+ */
+export const FAMILY_SAFE_KINDS: readonly string[] = [
+  'cafe',
+  'bakery',
+  'restaurant',
+  'ice cream',
+  'market',
+  'shop',
+  'beach',
+  'park',
+  'garden',
+  'viewpoint',
+  'museum',
+  'gallery',
+  'landmark',
+  'church',
+  'zoo',
+  'aquarium',
+  'tour',
+  'boat trip',
+  'snorkel',
+  'dive',
+  'water sports',
+  'activity',
+];
+
+/** Kinds that drop the whole place block in an age-restricted group (§2.7.1 E). */
+export const RESTRICTED_KINDS: readonly string[] = [
+  'bar',
+  'pub',
+  'lounge',
+  'club',
+  'beach bar',
+  'rum shack',
+  'brewery',
+  'winery',
+  'distillery',
+  'casino',
+];
+
+const SAFE_KIND_SET: ReadonlySet<string> = new Set(FAMILY_SAFE_KINDS);
+/** A restricted kind word anywhere in the kind ("rooftop bar", "cocktail lounge", "beach club"). */
+const RESTRICTED_KIND_WORD =
+  /\b(?:bars?|pubs?|lounges?|clubs?|nightclubs?|shacks?|brewer(?:y|ies)|winer(?:y|ies)|distiller(?:y|ies)|casinos?|taverns?|speakeas(?:y|ies)|taprooms?|saloons?|cantinas?|discos?)\b/;
+
+/** A kind as written, folded: lowercase, no accents, single spaces, singular. */
+function foldKind(raw: string): string {
+  const k = fold(raw);
+  if (SAFE_KIND_SET.has(k)) return k;
+  const singular = k.replace(/ies$/, 'y').replace(/(?<!s)s$/, '');
+  return singular;
+}
+
+export type PlaceKindVerdict = 'safe' | 'restricted' | 'unknown';
+
+/**
+ * The kind a marker carries (`[map: name, area, kind]`, its last part) and
+ * what it means in an age-restricted group: `safe` (on the allowlist; the
+ * link query is the place without its kind), `restricted` (bar, pub, lounge,
+ * club, …, or a kind that reads as a night out: the place is dropped), or
+ * `unknown` (no kind, or one on neither list: text, no link). Fails closed.
+ */
+export function placeKindOf(place: string): {
+  readonly place: string;
+  readonly verdict: PlaceKindVerdict;
+} {
+  const parts = place.split(',').map((p) => p.trim());
+  if (parts.length < 2) {
+    // no kind: only a place that reads as restricted on its own is dropped
+    return { place, verdict: readsAsNightOut(place) ? 'restricted' : 'unknown' };
+  }
+  const raw = parts.at(-1) ?? '';
+  const kind = foldKind(raw);
+  const cleaned = safety.normalizeText(raw).replace(BENIGN_BAR_CLUB, ' ');
+  if (
+    RESTRICTED_KINDS.includes(kind) ||
+    RESTRICTED_KIND_WORD.test(cleaned.toLowerCase()) ||
+    readsAsNightOut(raw)
+  )
+    return { place: parts.slice(0, -1).join(', '), verdict: 'restricted' };
+  if (SAFE_KIND_SET.has(kind)) return { place: parts.slice(0, -1).join(', '), verdict: 'safe' };
+  return { place, verdict: 'unknown' };
+}
+
+/**
+ * T-240 (§2.7.1 E): an age-restricted group's place answer, read by kind
+ * before anything else. A place whose marker carries a restricted kind is
+ * dropped whole (its marker line and every line of its block: no text, no
+ * link); every other marker loses its kind, and only a place whose kind is
+ * on the family-safe allowlist may get a link (`linkable`). A marker with no
+ * kind, or one on neither list, keeps its text and gets no link.
+ */
+export function screenPlaceKinds(text: string): {
+  readonly text: string;
+  readonly linkable: (place: string) => boolean;
+  readonly dropped: number;
+} {
+  const safe = new Set<string>();
+  const out: string[] = [];
+  let dropping = false;
+  let dropped = 0;
+  for (const line of text.split('\n')) {
+    const spans = markerSpans(line);
+    if (spans.length === 0) {
+      if (!dropping) out.push(line);
+      continue;
+    }
+    // a marker line starts a new block
+    const read = spans.map((s) => (s.place === undefined ? undefined : placeKindOf(s.place)));
+    if (read.some((v) => v?.verdict === 'restricted')) {
+      dropping = true;
+      dropped += 1;
+      continue;
+    }
+    dropping = false;
+    let rewritten = line;
+    for (let i = spans.length - 1; i >= 0; i -= 1) {
+      const s = spans[i]!;
+      const v = read[i];
+      if (v === undefined) continue;
+      if (v.verdict === 'safe') safe.add(fold(sanitizePlaceText(v.place)));
+      rewritten = `${rewritten.slice(0, s.start)}[map: ${v.place.replace(/[[\]]/g, ' ')}]${rewritten.slice(s.end)}`;
+    }
+    out.push(rewritten);
+  }
+  return {
+    text: out.join('\n'),
+    linkable: (place) => safe.has(fold(sanitizePlaceText(place))),
+    dropped,
+  };
+}
+
+/**
+ * The member's ask is for a night out (restricted words, or "tonight" with
+ * drinks/club/bar words). T-240 (§2.7.1 G): read after the same daytime
+ * phrases as `readsAsNightOut` are blanked ("late lunch", "dancing
+ * fountains"), and "juice bar" / "kids club" are not a bar or a club.
+ */
 export function askIsNightOut(ask: string): boolean {
-  if (safety.isRestrictedContent(safety.detectContentTags(ask))) return true;
-  return /\btonight\b/i.test(ask) && NIGHT_ASK.test(ask);
+  const t = ask.replace(DAYTIME_PHRASES, ' ').replace(BENIGN_BAR_CLUB, ' ');
+  if (safety.isRestrictedContent(safety.detectContentTags(t))) return true;
+  return /\btonight\b/i.test(t) && NIGHT_ASK.test(t);
 }
 
 /**
@@ -485,24 +668,38 @@ export interface PlaceMessageOptions {
    * with the first place that is.
    */
   readonly skipPlace?: (place: string) => boolean;
+  /**
+   * T-240 (§2.7.1 E): in an age-restricted group, whether the place's kind
+   * is on the family-safe allowlist (`screenPlaceKinds`). Absent: no kind
+   * check (a group with everyone confirmed 18+, or an adult's own DM).
+   * False: no link.
+   */
+  readonly linkable?: (place: string) => boolean;
 }
 
 /** Why a place gets no link (tests and the runtime note). */
-export type NoLinkReason = 'empty' | 'personal' | 'private' | 'age_restricted' | 'too_long';
+export type NoLinkReason =
+  'empty' | 'personal' | 'private' | 'age_restricted' | 'kind' | 'too_long';
 
 /** The link for one place, or why there is none. */
 export function placeLink(
   place: string,
   body: string,
-  opts: Pick<PlaceMessageOptions, 'city' | 'members' | 'ageRestricted' | 'privateLeak'>,
+  opts: Pick<
+    PlaceMessageOptions,
+    'city' | 'members' | 'ageRestricted' | 'privateLeak' | 'linkable'
+  >,
 ): { readonly link: string } | { readonly reason: NoLinkReason } {
   if (sanitizePlaceText(place).length === 0) return { reason: 'empty' };
   const q = screenQueries([place], opts.members);
   if (q.member_name + q.handle + q.phone + q.email > 0 || /(?<![\w.])@[a-z_]/i.test(place))
     return { reason: 'personal' };
   if (opts.privateLeak?.(place) === true) return { reason: 'private' };
-  if (opts.ageRestricted && readsAsNightOut(`${place}\n${body}`))
+  const safeKind = opts.linkable?.(place) === true;
+  if (opts.ageRestricted && readsAsNightOut(`${place}\n${body}`, { bareLateHour: !safeKind }))
     return { reason: 'age_restricted' };
+  // T-240 (§2.7.1 E): only a family-safe kind is the positive condition for a link
+  if (opts.linkable !== undefined && !opts.linkable(place)) return { reason: 'kind' };
   const link = mapsLink(place, opts.city);
   return link === undefined ? { reason: 'too_long' } : { link };
 }
@@ -525,9 +722,17 @@ export function placeMessages(text: string, opts: PlaceMessageOptions): string[]
   // reply (an opener like "three rooftop bars for tonight:", a later place)
   // or in the ask means no split and no links. The reply goes out as one
   // message and the outbound screen judges it exactly as before T-237.
+  // T-240 r2 #5: a bare "till 3" counts only outside a place of a family-safe kind.
+  const bareLate =
+    BARE_LATE_HOUR.test(parsed.intro.join('\n')) ||
+    parsed.blocks.some(
+      (b) => opts.linkable?.(b.place) !== true && BARE_LATE_HOUR.test(b.lines.join('\n')),
+    );
   if (
     opts.ageRestricted &&
-    (readsAsNightOut(text) || (opts.ask !== undefined && askIsNightOut(opts.ask)))
+    (readsAsNightOut(text, { bareLateHour: false }) ||
+      bareLate ||
+      (opts.ask !== undefined && askIsNightOut(opts.ask)))
   )
     return undefined;
   // r2 flaw 7: a 4th place onward is never dropped silently; its lines ride

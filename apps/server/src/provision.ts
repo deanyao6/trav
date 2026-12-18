@@ -63,6 +63,14 @@ export interface ProvisionedMember {
    */
   readonly addresses?: readonly string[];
   readonly role?: 'lead' | 'member';
+  /**
+   * T-240 r2 (SAFETY §2.7.1 B5): words the group uses for this person
+   * besides their name ("dad", "mum"). Lowercase single words, at most
+   * `MAX_ALIASES`, never shared by two members or equal to another member's
+   * name. An adults-only ask ("somewhere for me and dad") recognises a
+   * confirmed adult by name or by one of these, and nothing else.
+   */
+  readonly aliases?: readonly string[];
   /** YYYY-MM-DD. Without it the member's age is unknown (no roast mode, family-safe plans). */
   readonly birthDate?: string;
   /**
@@ -154,6 +162,52 @@ function optLongStr(o: Record<string, unknown>, key: string, path: string): stri
   return v.trim();
 }
 
+/** T-240 r2: name aliases one member may list. */
+export const MAX_ALIASES = 5;
+/** One alias: a lowercase word of letters (an apostrophe or hyphen inside is fine). */
+const ALIAS = /^\p{Ll}[\p{Ll}'-]{0,19}$/u;
+/**
+ * Words that can never be one person's alias: they mean the sender, a group,
+ * or a child (an alias like "kids" would make "the kids" read as one adult).
+ */
+const RESERVED_ALIASES: ReadonlySet<string> = new Set([
+  'me',
+  'i',
+  'myself',
+  'we',
+  'us',
+  'our',
+  'you',
+  'everyone',
+  'everybody',
+  'all',
+  'the',
+  'and',
+  'adults',
+  'adult',
+  'grown-ups',
+  'parents',
+  'family',
+  'kids',
+  'kid',
+  'children',
+  'child',
+  'minor',
+  'minors',
+  'teen',
+  'teens',
+  'baby',
+  'trav',
+  'she',
+  'he',
+  'her',
+  'him',
+  'they',
+  'them',
+]);
+const MOM_FOLD: ReadonlySet<string> = new Set(['mom', 'mum', 'mam']);
+const foldAlias = (w: string): string => (MOM_FOLD.has(w) ? 'mom' : w);
+
 /** Handles one member may list (a phone and a few Apple ID emails). */
 export const MAX_ADDRESSES = 5;
 
@@ -168,6 +222,59 @@ export const REPORTED_PHONE = /^(?:00)?[1-9]\d{6,14}$/;
 /** T-231: every handle of a provisioned member, normalized, `address` first. */
 export function addressesOf(pm: ProvisionedMember): readonly string[] {
   return [...new Set([pm.address, ...(pm.addresses ?? [])].map(normalizeRelayAddress))];
+}
+
+/** T-240 r2: a member's `aliases` (absent ⇒ none). Names the field, never the value. */
+function parseAliases(raw: unknown, mp: string): string[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_ALIASES) {
+    throw new ProvisionError(
+      `${mp}.aliases must be an array of at most ${String(MAX_ALIASES)} words`,
+    );
+  }
+  const out: string[] = [];
+  for (const [i, v] of raw.entries()) {
+    const at = `${mp}.aliases[${String(i)}]`;
+    const w = typeof v === 'string' ? v.trim().toLowerCase().replace(/[‘’]/gu, "'") : '';
+    if (!ALIAS.test(w)) throw new ProvisionError(`${at} must be one lowercase word, like "dad"`);
+    if (RESERVED_ALIASES.has(w)) {
+      throw new ProvisionError(
+        `${at} is a word for a group, a child or the sender, not one person`,
+      );
+    }
+    if (!out.includes(w)) out.push(w);
+  }
+  return out;
+}
+
+/**
+ * T-240 r2: in one group, an alias may not be listed for two members, and may
+ * not be another member's name (any word of it). mom / mum / mam count as one.
+ */
+function checkAliases(members: readonly ProvisionedMember[], p: string): void {
+  const owner = new Map<string, number>();
+  for (const [mi, m] of members.entries())
+    for (const w of m.aliases ?? []) {
+      const k = foldAlias(w);
+      const prev = owner.get(k);
+      if (prev !== undefined && prev !== mi) {
+        throw new ProvisionError(
+          `${p}.members[${String(mi)}].aliases lists a word members[${String(prev)}] also lists`,
+        );
+      }
+      owner.set(k, mi);
+    }
+  for (const [mi, m] of members.entries()) {
+    const own = m.name.toLowerCase().split(/\s+/u).map(foldAlias);
+    for (const w of own) {
+      const other = owner.get(w);
+      if (other !== undefined && other !== mi) {
+        throw new ProvisionError(
+          `${p}.members[${String(other)}].aliases lists the name of members[${String(mi)}]`,
+        );
+      }
+    }
+  }
 }
 
 /** Parses and validates a groups file's JSON. Pure. */
@@ -252,16 +359,19 @@ export function parseGroupsFile(json: unknown): ProvisionedGroup[] {
       }
       const birthDate = optStr(m, 'birthDate', mp, DATE);
       const preferences = optLongStr(m, 'preferences', mp);
+      const aliases = parseAliases(m['aliases'], mp);
       return {
         memberId,
         name: str(m, 'name', mp),
         address,
         addresses: own,
         ...(role !== undefined ? { role } : {}),
+        ...(aliases.length > 0 ? { aliases } : {}),
         ...(birthDate !== undefined ? { birthDate } : {}),
         ...(preferences !== undefined ? { preferences } : {}),
       };
     });
+    checkAliases(members, p);
     let trip: ProvisionedTrip | undefined;
     if (g['trip'] !== undefined) {
       const tp = `${p}.trip`;
@@ -415,7 +525,17 @@ export function provisionGroups(
       });
     }
     for (const [i, pm] of spec.members.entries()) {
-      if (stores.group.members.get(pm.memberId) !== undefined) continue;
+      const stored = stores.group.members.get(pm.memberId);
+      if (stored !== undefined) {
+        // T-240 r2: the file is where aliases live; a changed list is applied on start.
+        const want = pm.aliases ?? [];
+        const have = stored.nameAliases ?? [];
+        if (want.join('\n') !== have.join('\n')) {
+          const { nameAliases: _old, ...rest } = stored;
+          stores.group.members.upsert(want.length > 0 ? { ...rest, nameAliases: want } : rest);
+        }
+        continue;
+      }
       const role: MemberRole = pm.role ?? (i === 0 ? 'lead' : 'member');
       const base: Member = {
         memberId: pm.memberId,
@@ -427,6 +547,7 @@ export function provisionGroups(
         ageBand: 'unknown',
         joinedAt: now,
         ...(pm.birthDate !== undefined ? { birthDate: pm.birthDate } : {}),
+        ...(pm.aliases !== undefined && pm.aliases.length > 0 ? { nameAliases: pm.aliases } : {}),
       };
       const ageBand =
         pm.birthDate === undefined ? 'unknown' : safety.isMinor(base, now) ? 'under18' : 'adult';

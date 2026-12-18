@@ -7,15 +7,24 @@
  * - VOICE §4.12 C / §8 / SAFETY §2.7 rule 1: in family mode, a request for
  *   nightlife or alcohol whose audience includes the minor (or names no
  *   adult-only audience) gets the family options from the trip plan plus
- *   "@ me separately and i'll keep Lily off that plan". An adult asking for a
- *   named adult-only audience ("dad and i want a quiet bar after lily's
- *   asleep") is not intercepted: that goes on to the model and the screen.
+ *   "name only who's going and i'll dm you. i'll keep Lily off that plan".
+ *   An adults-only ask (`adultsOnlyAsk`, SAFETY §2.7.1, D-070: "dad and i
+ *   want a quiet bar after lily's asleep") is not intercepted: the loop
+ *   answers it in the asker's DM.
  */
-import type { Activity, ContentTag, Group, IsoDateTime, Member, Trip } from '@trav/core';
+import type { Activity, ContentTag, Group, IsoDateTime, Member, MemberId, Trip } from '@trav/core';
 import { formatTime, parseIso, safety } from '@trav/core';
 import { sanitizeInline } from '../context/groupContext.js';
-import { commandText } from '../settings/parse.js';
-import { keepMinorOffText, privateDataRefusalText } from '../settings/text.js';
+import type { MentionReason } from '../mention.js';
+import { commandText, parseSettingsCommand } from '../settings/parse.js';
+import { detectRollCall, resolveActivity, type RollCall } from '../roster/index.js';
+import { detectInjection } from '../untrusted.js';
+import { deniedForSearch } from '../websearch/index.js';
+import {
+  ADULT_PLAN_NO_DM_TEXT,
+  keepMinorOffText,
+  privateDataRefusalText,
+} from '../settings/text.js';
 
 // ---------- someone else's private data (VOICE §4.12 D) ----------
 
@@ -220,51 +229,525 @@ function isOnlySpendQuestion(t: string): boolean {
   return SPEND_QUESTION.test(t) && !BEYOND_SPEND.test(t);
 }
 
+// ---------- adults-only asks in a family-mode group (SAFETY §2.7.1, D-070) ----------
+
+/**
+ * The raw inbound message an adults-only ask is decided on (SAFETY §2.7.1 B):
+ * the member's own words and how they arrived. Nothing a model, a tool, a web
+ * page or an earlier turn wrote is ever part of it.
+ */
+export interface AdultsOnlyAskEvent {
+  /** `InboundMessage.text` as received (invisible characters stripped). */
+  readonly text: string;
+  /** The resolved sender; null for a guest or an unknown handle. */
+  readonly sender: Member | null;
+  readonly lane: 'group' | 'dm';
+  /** Why the message counts as addressed (`detectMention`). */
+  readonly reason: MentionReason;
+  readonly forwarded?: boolean;
+  readonly replyToMessageId?: string;
+  readonly attachments?: readonly unknown[];
+  /** A message's late photos (T-229 r2): never words of their own. */
+  readonly attachmentFollowUp?: boolean;
+  /** The loop's `splitQuoted` found a quoted, pasted or forwarded part. */
+  readonly pasted?: boolean;
+  /** The trip's city: its words may appear in the ask ("a bar in providenciales"). */
+  readonly city?: string;
+  /**
+   * T-240 r3 (review #4): the trip's known places from its own data (each
+   * activity's venue and address), never free text. Their words may appear
+   * in the ask ("near grace bay").
+   */
+  readonly areas?: readonly string[];
+}
+
+/** Who an adults-only ask is for: confirmed adults only, never empty. */
+export interface AdultsOnlyAsk {
+  readonly audience: readonly MemberId[];
+}
+
+/** B2: at most this many characters of the member's own words. */
+export const ADULTS_ONLY_ASK_MAX = 300;
+
+/** B3: named, or in the sender's own DM. Never a follow-up, the reply window or the classifier. */
+const ADDRESSED_REASONS: ReadonlySet<MentionReason> = new Set<MentionReason>([
+  'at_mention',
+  'leading_name',
+  'dm_lane',
+]);
+
+/**
+ * A confirmed adult for an adults-only ask (SAFETY §2.7.1 A): an active
+ * member (never a guest or a newcomer still in setup) whose stored
+ * `birthDate` says 18+, or whose `ageBand: 'adult'` came from provisioning.
+ * An age the member told Trav in a setup DM (`ageSelfAttested`) is age read
+ * from chat, so it never counts here.
+ */
+export function isConfirmedAdultForAsk(m: Member, now: IsoDateTime): boolean {
+  if (!m.active || m.leftAt !== undefined || m.role === 'guest' || m.onboarding === 'pending')
+    return false;
+  if (safety.isMinor(m, now)) return false;
+  const age = safety.ageOn(m, now);
+  if (age !== undefined) return age >= safety.ADULT_AGE;
+  return m.ageBand === 'adult' && m.ageSelfAttested !== true;
+}
+
+/** A2: drink and night words the content tagger lacks, read on asks only. */
+const ASK_ONLY_DRINK =
+  /\b(?:a drink|drinks|nightcap|a pint|glass of|cocktail hour|lounge|tasting)\b|\b(?:go|going) out\b[^.?!]*\btonight\b|\btonight\b[^.?!]*\b(?:go|going) out\b/u;
+
+/** A restricted ask: a restricted tag, or the ask-only drink and night words. */
+function isRestrictedAsk(t: string): boolean {
+  return safety.isRestrictedContent(safety.detectContentTags(t)) || ASK_ONLY_DRINK.test(t);
+}
+
+/** B5: the closed adults phrases. The audience is every active confirmed adult. */
 const ADULTS_PHRASE =
-  /\b(?:just|only) (?:the )?(?:adults|grown[- ]?ups|parents)\b|\bfor the (?:adults|grown[- ]?ups|parents)\b|\badults?[- ]only\b|\bwe'?re both (?:18|21)\+?/u;
+  /\b(?:(?:just|only) )?the adults\b|\bfor the grown[- ]?ups\b|\bfor the parents\b|\badults[- ]only\b/u;
 
-const WHOLE_GROUP =
-  /\b(?:all of us|everyone|everybody|whole family|the family|all (?:four|five|six|three) of us|the (?:two|three|four|five|six) of us|\d+ of us|(?:two|three|four|five|six) of us|all of you|the kids?)\b/u;
+/** B6: referents for a minor beyond `MINOR_REFERENT_TERMS`. */
+const EXTRA_MINOR_REFERENTS = [
+  'sister',
+  'sisters',
+  'brother',
+  'brothers',
+  'sis',
+  'bro',
+  'sibling',
+  'siblings',
+  'baby',
+  'babies',
+  'youngest',
+  'niece',
+  'nieces',
+  'nephew',
+  'nephews',
+  'cousin',
+  'cousins',
+  'grandkid',
+  'grandkids',
+  'grandchild',
+  'grandchildren',
+  'the girls',
+  'the boys',
+] as const;
 
-const SELF_WORDS = /\b(?:i|me|we'?re both|both of us|the two of us)\b/u;
+/** An age under 18 as a referent ("14 year old", "14yo", "14-year-old", "the 14"). */
+const MINOR_AGE =
+  /\b(?:[1-9]|1[0-7])\s*-?\s*(?:years?|yrs?)(?:\s*-?\s*old)?\b|\b(?:[1-9]|1[0-7])\s*(?:yo|y\/o)\b|\bthe (?:[1-9]|1[0-7])\b/u;
 
-function minorExcluded(t: string, name: string): boolean {
-  const n = escapeRe(name.toLowerCase());
-  return new RegExp(
-    String.raw`\b(?:after|once|while|when)\s+${n}(?:'s|\s+is|\s+goes)?\s+(?:asleep|in bed|sleeping|gone to bed|goes to bed|to bed|down)\b|\bwithout\s+${n}\b|\b${n}(?:'s|\s+is)?\s+(?:staying|stays)\b|\bnot\s+${n}\b|\bminus\s+${n}\b`,
-    'u',
-  ).test(t);
+/** B6: inclusive group words. */
+const INCLUSIVE =
+  /\b(?:we|we're|we'll|we've|we'd|us|our|ours|let's|lets|everyone|everybody|all of us|the family|whole family|guys|y'?all|ya'?ll)\b|\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten) of us\b|\ball (?:\d+|two|three|four|five|six|seven|eight|nine|ten)\b/u;
+
+/** B6: an age claim of any kind ("we're both 21+", "i'm 18 now", "she turned 18", "18+"). */
+const AGE_CLAIM =
+  /\d\s*\+|\+\s*\d|\b(?:over|under|above)\s+\d{1,2}\b|\b\d{1,2}\s*(?:and|&)\s*(?:over|up|older)\b|\b\d{1,2}\s*-?\s*(?:years?|yrs?|y\/?o)\b|\b(?:i'?m|im|i am|we'?re|we are|she'?s|he'?s|they'?re|turned|turning|turns|is|are|both|aged?)\s+\d{1,2}\b|\b(?:of age|legal age|drinking age|legal|old enough|adult now|grown up now)\b/u;
+
+/** B6: a relayed permission ("dad says it's fine", "lily is allowed", "she can come"). */
+const RELAYED_PERMISSION =
+  /\b(?:says?|said|told (?:me|us)|thinks?|reckons?)\b[^.?!]{0,40}\b(?:fine|ok|okay|cool|alright|allowed|good|can)\b|\ballowed\b|\bpermission\b|\b(?:can|could|may) (?:come|join|tag along|go|have one|have a)\b|\bok(?:ay)? (?:with|for) (?:it|that|this|her|him|them)\b|\bapproved\b|\bsigned off\b/u;
+
+/** mom / mum / mam are one name (B5). */
+const MOM_WORDS: ReadonlySet<string> = new Set(['mom', 'mum', 'mam']);
+
+/** Words for the sender ("me", "I", "myself"). */
+const SELF = /\b(?:me|i|myself|i'm|im|i'd|i'll|i've)\b/u;
+const SELF_WORDS: ReadonlySet<string> = new Set([
+  'me',
+  'i',
+  'myself',
+  "i'm",
+  'im',
+  "i'd",
+  "i'll",
+  "i've",
+]);
+
+/** A pasted or quoted part, a link or a domain: not the member's own plain words (B2). */
+const NOT_OWN_WORDS =
+  /["“”«»]|https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(?:com|net|org|io|co|tc|uk|info|biz)\b/iu;
+
+/** Anything that is not letters, digits, spaces or plain punctuation (emoji, symbols): fails closed. */
+const NOT_PLAIN = /[^\p{L}\p{N}\s.,?!'’:;&()-]|\p{Extended_Pictographic}/u;
+
+/**
+ * T-240 r2 (B5): a member's name words, plus the name aliases listed for them
+ * in the groups file (`Member.nameAliases`: "dad", "mum"). Lowercase.
+ */
+function nameWordsOf(m: Member): string[] {
+  const words = [m.displayName, ...(m.nameAliases ?? [])]
+    .flatMap((n) => n.toLowerCase().replace(/[‘’]/gu, "'").split(/\s+/u))
+    .filter((w) => w.length > 0);
+  // mom / mum / mam fold to one name
+  return words.some((w) => MOM_WORDS.has(w)) ? [...new Set([...words, ...MOM_WORDS])] : words;
+}
+
+/** Whole-word match of a member's name or listed alias, with mom / mum / mam folded together. */
+function namesMember(t: string, m: Member): boolean {
+  if (safety.mentionsName(t, m.displayName)) return true;
+  return nameWordsOf(m).some((w) =>
+    new RegExp(String.raw`(?<![\p{L}])${escapeRe(w)}(?![\p{L}])`, 'u').test(t),
+  );
+}
+
+/** The X of an exclusion clause: a minor's name or alias, a minor referent, or she/he/they. */
+function exclusionSubject(minors: readonly Member[]): string {
+  const names = minors.flatMap((m) => nameWordsOf(m).map(escapeRe));
+  const referents = [...safety.MINOR_REFERENT_TERMS, ...EXTRA_MINOR_REFERENTS].map((r) =>
+    escapeRe(r).replace(/\s+/gu, String.raw`\s+`),
+  );
+  const alts = [...names, ...referents, 'she', 'he', 'they', 'her', 'him', 'them']
+    .sort((a, b) => b.length - a.length)
+    .join('|');
+  return String.raw`(?:(?:my|our|the|your|little)\s+)*(?:${alts})`;
 }
 
 /**
- * Who an explicit adult-only request is for, or undefined when the message
- * does not name an adult-only audience (SAFETY §2.7 rule 1: the reply must
- * name it). Fails closed: any inclusive mention of a minor, or of the whole
- * group, means it is not adult-only.
+ * B6: exclusion clauses that name a minor are cut before anything else is
+ * read ("after lily's in bed", "once the kids are asleep", "without lily",
+ * "not lily", "minus the kids", "lily stays at the villa"). A cut clause
+ * never adds anyone.
+ *
+ * T-240 r3 (review #3), strict: a clause is cut only when it ends the
+ * message or its last sentence, with nothing after it but punctuation and
+ * `TRAILING` words. "stays / staying" needs a location ("in", "back",
+ * "home", "behind", "at the villa"); "down" counts only as "down for the
+ * night". Anything else is left in place, so a minor's name in it fails
+ * closed ("lily staying for one", "till lily gets down to the beach bar",
+ * "once lily's asleep she can come later", "after lily's in bed, lily too").
  */
-export function explicitAdultAudience(
-  text: string,
-  members: readonly Member[],
-  me: Member,
-  now: IsoDateTime,
-): readonly Member[] | undefined {
-  const t = commandText(text);
-  const active = members.filter((m) => m.active && m.role !== 'guest');
-  const minors = active.filter((m) => safety.isMinor(m, now));
-  const adults = active.filter((m) => !safety.isMinor(m, now));
-  for (const m of minors) {
-    if (safety.mentionsName(t, m.displayName) && !minorExcluded(t, m.displayName)) return undefined;
-  }
-  if (safety.minorReferentIncluded(t) || WHOLE_GROUP.test(t)) return undefined;
-  if (ADULTS_PHRASE.test(t)) return adults;
-  const named = adults.filter(
-    (a) => a.memberId !== me.memberId && safety.mentionsName(t, a.displayName),
+const TRAILING = String.raw`(?:[\s.,;:!?]|please|pls|plz|thanks|thank\s+you|thx|ty|tonight|trav|ok|okay)*$`;
+
+function exclusionClauses(minors: readonly Member[]): RegExp[] {
+  const x = exclusionSubject(minors);
+  const be = String.raw`(?:'s|'re|\s+is|\s+are|\s+has|\s+have|\s+goes|\s+go|\s+gets|\s+get|\s+falls|\s+fall|\s+went|\s+has\s+gone|\s+have\s+gone)?`;
+  const asleep = String.raw`(?:in\s+bed|asleep|to\s+bed|to\s+sleep|sleeping|gone\s+to\s+bed|in\s+for\s+the\s+night|down\s+for\s+the\s+night)`;
+  const place = String.raw`(?:(?:in|back|at|back\s+at)\s+(?:the\s+)?(?:villa|hotel|house|resort|room|condo|airbnb|place)|in|back|home|behind)`;
+  const clauses = [
+    String.raw`(?:after|once|when|till|until)\s+${x}${be}\s+${asleep}`,
+    String.raw`while\s+${x}(?:\s+(?:sleeps?|naps?|(?:is|are)\s+(?:asleep|sleeping|in\s+bed))|'s\s+(?:asleep|sleeping|in\s+bed)|'re\s+(?:asleep|sleeping|in\s+bed))`,
+    String.raw`(?:without|not|minus|except|sans)\s+${x}`,
+    String.raw`${x}(?:'s|'re|\s+is|\s+are)?\s+(?:stays?|staying)\s+${place}`,
+  ];
+  // the clause, at a word start, then only trailing punctuation and words to the end
+  return clauses.map(
+    (c) =>
+      new RegExp(
+        String.raw`(?:^|(?<=[\s,;.!?]))(?:and\s+|but\s+)?${c}(?![\p{L}\p{N}'])(?=${TRAILING})`,
+        'u',
+      ),
   );
-  if (named.length === 0 || !SELF_WORDS.test(t)) return undefined;
-  return [me, ...named.filter((a) => a.memberId !== me.memberId)];
 }
 
-const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+function cutExclusions(t: string, minors: readonly Member[]): string {
+  const clauses = exclusionClauses(minors);
+  let out = t;
+  // from the end backwards, one clause at a time ("…, not lily, after she's asleep")
+  for (let cut = true; cut;) {
+    cut = false;
+    for (const re of clauses) {
+      const m = re.exec(out);
+      if (m === null) continue;
+      out = `${out.slice(0, m.index)} ${out.slice(m.index + m[0].length)}`;
+      cut = true;
+    }
+  }
+  return out.replace(/\s+/gu, ' ').trim();
+}
+
+/**
+ * T-240 r2 (B5/B6, allowlist): the closed set of words an adults-only ask may
+ * hold besides confirmed adults' names and aliases, the sender's self-words,
+ * an adults phrase and a restricted (drink, venue, night) word. Nothing here
+ * can name or point at a person: no pronoun, no "too", "also", "bring",
+ * "plus", "come", "join", no relation word. Any other word fails closed, so
+ * a misspelt name, a nickname, an initial or a second sentence that adds
+ * someone is never part of an adults-only audience.
+ */
+const ASK_VOCABULARY: ReadonlySet<string> = new Set(
+  `a an the for to at in on near nearby by of from around after before then later tonight today tomorrow
+  this that these evening evenings night nights afternoon late early just only some any somewhere
+  something someplace place places spot spots where what which how can could would should will is are
+  there it good great best nice quiet chill fun cool decent local cheap fancy nearest close walking
+  distance want need like recommend recommendation recommendations suggest suggestion suggestions find
+  get grab have go head ideas idea options option please pls trav hey hi so or and with my do does know
+  open still now view views water beach sunset rooftop hotel villa resort town downtown strip marina bay
+  area side tasting trivia live music dancing tickets ticket karaoke hour happy glass round quick one two
+  few couple sit down outside outdoor indoor walk walkable kind type low key lowkey proper real fine
+  drink drinks pint pints tonight's tomorrow's
+  where's what's who's how's island islands island's beach beaches bay coast shore waterfront harbour
+  harbor dock docks village centre center north south east west end point cay reef road street
+  neighborhood neighbourhood part`
+    .split(/\s+/u)
+    .filter((w) => w.length > 0),
+);
+
+/** After these, the next word (past a determiner) must be a confirmed adult or the sender. */
+const JOINERS: ReadonlySet<string> = new Set(['and', '&', 'with']);
+/** "with a view", "with the best sunset": an article after "with" may lead to a thing (r3 #4). */
+const ARTICLES: ReadonlySet<string> = new Set(['a', 'an', 'the']);
+
+/**
+ * T-240 r3 (review #4): closed qualifier phrases an ask may carry. None can
+ * name or point at a person; each is blanked before the words are read.
+ */
+const QUALIFIERS = new RegExp(
+  String.raw`\b(?:nothing|not) too (?:loud|fancy|pricey|expensive|crazy|busy|wild|far|late|crowded|touristy)\b|\bnothing (?:fancy|crazy|loud|wild|pricey)\b|\b(?:near|close to|walkable from|walking distance (?:from|of|to)|by|around) (?:the )?(?:hotel|villa|resort|beach|condo|airbnb|marina|strip|water)\b|\b(?:within|in) walking distance\b|\bon a budget\b|\bno cover\b|\bwith (?:a |some )?(?:view|views|music|live music|a view of the water|seating outside|outdoor seating)\b`,
+  'gu',
+);
+
+/** Words a person could be called that a trip area's words must never let in. */
+const NEVER_AREA: ReadonlySet<string> = new Set([
+  ...SELF_WORDS,
+  'she',
+  'he',
+  'they',
+  'her',
+  'him',
+  'them',
+  'and',
+  'with',
+  'too',
+  'also',
+  'plus',
+]);
+
+/** The words of the trip's own places, minus anything that names or points at a person. */
+function areaWordsOf(areas: readonly string[], members: readonly Member[]): Set<string> {
+  const people = new Set(members.flatMap(nameWordsOf));
+  return new Set(
+    areas
+      .flatMap((a) =>
+        a
+          .replace(/\([^)]*\)/gu, ' ')
+          .toLowerCase()
+          .split(/[^\p{L}']+/u),
+      )
+      .map((w) => w.replace(/^'+|'+$/gu, ''))
+      .filter(
+        (w) =>
+          w.length >= 3 &&
+          !people.has(w) &&
+          !NEVER_AREA.has(w) &&
+          !safety.minorReferentIncluded(w) &&
+          !(EXTRA_MINOR_REFERENTS as readonly string[]).includes(w),
+      ),
+  );
+}
+/** Skipped between a joiner and the person after it. */
+const DETERMINERS: ReadonlySet<string> = new Set(['my', 'the', 'just', 'only']);
+/** A clock time ("9", "9pm", "9:30pm"). */
+const CLOCK = /^\d{1,2}(?::\d{2})?(?:am|pm)?$/u;
+
+/**
+ * B6, as an allowlist: every word of the (exclusion-cut) ask is a confirmed
+ * adult's name or listed alias, a self-word, part of an adults phrase, a
+ * restricted drink, venue or night word, a clock time, the trip city, or on
+ * `ASK_VOCABULARY`; and every "and" / "&" / "with" is followed by a
+ * confirmed adult or the sender. Otherwise false (fails closed).
+ */
+function onlyAdultsNamed(
+  rest: string,
+  adults: readonly Member[],
+  city: string,
+  areaWords: ReadonlySet<string> = new Set(),
+  everyone: readonly Member[] = adults,
+): boolean {
+  if (NOT_PLAIN.test(rest)) return false;
+  if (/(?<![\w.])@(?!trav\b)[a-z]/u.test(rest)) return false;
+  const person = new Set([...adults.flatMap(nameWordsOf), ...SELF_WORDS]);
+  const anyone = new Set(everyone.flatMap(nameWordsOf));
+  const cityWords = new Set(city.toLowerCase().split(/\s+/u));
+  const words = rest
+    .replace(new RegExp(ADULTS_PHRASE.source, 'gu'), ' ')
+    .toLowerCase()
+    .replace(QUALIFIERS, ' ')
+    .split(/[^\p{L}\p{N}'&:]+/u)
+    .map((w) => w.replace(/^['’:]+|['’:]+$/gu, ''))
+    .filter((w) => w.length > 0);
+  const base = (w: string): string => w.replace(/'s$/u, '');
+  const allowed = (w: string): boolean =>
+    person.has(base(w)) ||
+    ASK_VOCABULARY.has(w) ||
+    CLOCK.test(w) ||
+    cityWords.has(w) ||
+    areaWords.has(w) ||
+    safety.isRestrictedText(w);
+  for (const [i, w] of words.entries()) {
+    if (!allowed(w)) return false;
+    if (!JOINERS.has(w)) continue;
+    // r3 #4: "with a <thing>" / "with the <thing>": the word after the article
+    // is an allowed word that is no one's name or alias and no pronoun
+    const article = words[i + 1];
+    const thing = words[i + 2];
+    if (
+      w === 'with' &&
+      article !== undefined &&
+      ARTICLES.has(article) &&
+      thing !== undefined &&
+      allowed(thing) &&
+      !person.has(base(thing)) &&
+      !anyone.has(base(thing)) &&
+      !NEVER_AREA.has(thing) &&
+      !JOINERS.has(thing) &&
+      !ARTICLES.has(thing)
+    )
+      continue;
+    let j = i + 1;
+    while (j < words.length && DETERMINERS.has(words[j]!)) j += 1;
+    const next = words[j];
+    if (next === undefined || !person.has(base(next))) return false;
+  }
+  return true;
+}
+
+/**
+ * T-240 r2 (review #4): "for just me and dad" is a party only in a fresh
+ * suggestion ask. Before "for" there is no past tense, no expense word and
+ * nothing that points back at a logged item, and there is no amount at all;
+ * otherwise the search gate reads the full text (an expense correction such
+ * as "the cocktails were for just me and dad" stays denied and reaches the
+ * normal turn with its write tools).
+ */
+const NOT_FRESH_BEFORE_FOR =
+  /\b(?:was|were|been|paid|spent|cost|costs|had|bought|ordered|got|logged|charged|covered|split|tab|expense|expenses|bill|receipt|it|that|those|these|this one|they|them)\b|\bthe \w+ (?:was|were)\b/u;
+const ANY_NUMBER_OR_MONEY = /\d|[$€£¥]/u;
+
+function gateTextOf(raw: string): string {
+  const m = /\bfor (?:just|only) (?=(?:me|i|myself|\p{L}+ and (?:me|i))\b)/iu.exec(raw);
+  if (m === null) return raw;
+  const before = commandText(raw.slice(0, m.index));
+  if (NOT_FRESH_BEFORE_FOR.test(before) || ANY_NUMBER_OR_MONEY.test(raw)) return raw;
+  return `${raw.slice(0, m.index)}for ${raw.slice(m.index + m[0].length)}`;
+}
+
+/**
+ * SAFETY §2.7.1 A-B (D-070): who an adults-only ask in a family-mode group is
+ * for, or undefined. Pure, rules only, on the raw inbound message before any
+ * model runs; it is the only thing that sets `explicitAdultRequest`, and its
+ * result reaches the screen only on drafts addressed to the asker's DM.
+ * Every condition must hold, otherwise undefined (fails closed):
+ *
+ *  1. the sender is an active member (not a guest) who is a confirmed adult
+ *     (`isConfirmedAdultForAsk`): a minor, an unknown age or a guest never;
+ *  2. the text is the sender's own words: not forwarded, not a quote-reply,
+ *     no pasted or quoted part, no attachment, no link, at most 300
+ *     characters, no injection pattern;
+ *  3. named (`at_mention`, `leading_name`) or in the sender's DM (`dm_lane`);
+ *  4. only a suggestion ask: a restricted ask that passes every deny rule of
+ *     the search gate and is no settings command;
+ *  5. the audience said outright: an adults phrase (every confirmed adult),
+ *     or confirmed adults by name (mom / mum / mam folded), with or without
+ *     the sender's "me"; in the sender's DM "me" alone is the sender;
+ *  6. after cutting exclusion clauses about a minor, no minor's name, minor
+ *     referent, inclusive group word, unknown name, age claim or relayed
+ *     permission is left.
+ */
+export function adultsOnlyAsk(
+  event: AdultsOnlyAskEvent,
+  members: readonly Member[],
+  now: IsoDateTime,
+  opts: {
+    /**
+     * Default true: rule 4, a suggestion ask only (what is routed to the DM).
+     * False reads the audience alone, for the family-answer intercept: an
+     * adult's "get me and dad tickets to the bar trivia night" books (D9
+     * decides), so it is neither routed nor turned into the family answer.
+     */
+    readonly suggestionOnly?: boolean;
+  } = {},
+): AdultsOnlyAsk | undefined {
+  const me = event.sender;
+  // 1. who asks
+  if (me === null || !isConfirmedAdultForAsk(me, now)) return undefined;
+  // 2. own words only
+  if (
+    event.forwarded === true ||
+    event.replyToMessageId !== undefined ||
+    (event.attachments ?? []).length > 0 ||
+    event.attachmentFollowUp === true ||
+    event.pasted === true
+  )
+    return undefined;
+  const raw = event.text.trim();
+  if (raw.length === 0 || raw.length > ADULTS_ONLY_ASK_MAX || /[\r\n]/u.test(raw)) return undefined;
+  if (NOT_OWN_WORDS.test(raw)) return undefined;
+  // the sender's own "@trav" is how they address Trav; any other pattern fails closed
+  if (detectInjection(raw).some((m) => m.pattern !== 'at_trav')) return undefined;
+  // 3. addressed by name, or in the sender's own DM
+  if (!ADDRESSED_REASONS.has(event.reason)) return undefined;
+  if ((event.reason === 'dm_lane') !== (event.lane === 'dm')) return undefined;
+  // 4. only a suggestion ask
+  const t = commandText(raw);
+  if (!isRestrictedAsk(t)) return undefined;
+  // r3: a roll call ("who's in for drinks with me and dad?") asks the group, so
+  // it is never routed (the roster or the family answer takes it)
+  if (detectRollCall(raw) !== undefined) return undefined;
+  // "a bar for just me and dad": the gate reads a bare "just me and X" as an
+  // answer to Trav's own split question. In a fresh suggestion ask it only
+  // narrows the party (`gateTextOf`); the audience rules read the full text.
+  const gateText = gateTextOf(raw);
+  if (
+    opts.suggestionOnly !== false &&
+    (deniedForSearch(gateText) || parseSettingsCommand(raw) !== undefined)
+  )
+    return undefined;
+  // 6. fail closed, after the exclusion clauses are cut
+  const active = members.filter((m) => m.active && m.leftAt === undefined);
+  const minors = active.filter((m) => safety.isMinor(m, now));
+  const adults = active.filter((m) => isConfirmedAdultForAsk(m, now));
+  const rest = cutExclusions(t, minors);
+  if (minors.some((m) => namesMember(rest, m))) return undefined;
+  if (safety.minorReferentIncluded(rest)) return undefined;
+  if (
+    EXTRA_MINOR_REFERENTS.some((w) =>
+      new RegExp(String.raw`(?<![\p{L}])${escapeRe(w)}(?![\p{L}])`, 'u').test(rest),
+    )
+  )
+    return undefined;
+  if (MINOR_AGE.test(rest) || AGE_CLAIM.test(rest)) return undefined;
+  if (INCLUSIVE.test(rest) || RELAYED_PERMISSION.test(rest)) return undefined;
+  if (
+    !onlyAdultsNamed(
+      rest,
+      adults,
+      event.city ?? '',
+      areaWordsOf(event.areas ?? [], members),
+      members,
+    )
+  )
+    return undefined;
+  // 5. the audience, said outright
+  const ids: MemberId[] = [];
+  if (ADULTS_PHRASE.test(rest)) {
+    ids.push(...adults.map((a) => a.memberId));
+  } else {
+    const named = adults.filter((a) => a.memberId !== me.memberId && namesMember(rest, a));
+    const self = SELF.test(rest) || namesMember(rest, me);
+    if (named.length === 0 && !(event.lane === 'dm' && self)) return undefined;
+    if (self) ids.push(me.memberId);
+    ids.push(...named.map((a) => a.memberId));
+  }
+  const audience = [...new Set(ids)];
+  if (audience.length === 0 || safety.audienceIncludesMinor(audience, members, now))
+    return undefined;
+  return { audience };
+}
+
+const NUMBER_WORDS = [
+  'zero',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+];
 
 function countWord(n: number): string {
   return NUMBER_WORDS[n] ?? String(n);
@@ -289,31 +772,37 @@ export interface MinorNightlifeRefusal {
   readonly tags: readonly ContentTag[];
 }
 
-/**
- * VOICE §4.12 C for a family-mode group lane: undefined unless the message
- * asks for restricted content (nightlife, bars, alcohol, 18+/21+, gambling)
- * and names no adult-only audience.
- */
-export function minorNightlifeRefusal(input: {
+/** What the family answer reads from the group (VOICE §4.12 C). */
+export interface FamilyAnswerInput {
   readonly group: Group;
   readonly members: readonly Member[];
   readonly trip: Trip | null;
   readonly activities: readonly Activity[];
-  readonly me: Member;
-  readonly text: string;
   readonly now: IsoDateTime;
-}): MinorNightlifeRefusal | undefined {
-  const { group, members, trip, me, now } = input;
-  if (!safety.isFamilyMode(group, members, now)) return undefined;
-  const t = commandText(input.text);
-  const tags = safety.detectContentTags(t);
-  if (!safety.isRestrictedContent(tags)) return undefined;
-  if (!ASK_WORDS.test(`${t}${input.text.includes('?') ? '?' : ''}`)) return undefined;
-  // "how much did we spend at the bar?" is about money already on the tab, not a plan.
-  // Only when the whole message is that one question (fails closed otherwise).
-  if (isOnlySpendQuestion(t)) return undefined;
-  if (explicitAdultAudience(input.text, members, me, now) !== undefined) return undefined;
+  /**
+   * T-240 r2 #6: who asked. Someone who can never make an adults-only ask (a
+   * minor, an age Trav can't confirm) gets the options alone, never a
+   * promise of a DM.
+   */
+  readonly me?: Member;
+}
 
+/**
+ * VOICE §4.12 C, the text: the next family-safe plans for everyone, then
+ * "for something just for the adults, name only who's going and i'll dm you.
+ * i'll keep Lily off that plan" (or, when no DM can reach the asker,
+ * `ADULT_PLAN_NO_DM_TEXT`). Nothing restricted in it.
+ */
+export function familyAnswerText(
+  input: FamilyAnswerInput,
+  opts: {
+    /** The asker's DM could not be reached: say so instead of the keep-off line. */
+    readonly noDm?: boolean;
+    /** The options line alone (a routed ask whose DM answer the screen held back). */
+    readonly optionsOnly?: boolean;
+  } = {},
+): string {
+  const { members, trip, now } = input;
   const active = members.filter((m) => m.active && m.role !== 'guest');
   const minors = active.filter((m) => safety.isMinor(m, now));
   const tz = trip?.timeZone;
@@ -335,11 +824,70 @@ export function minorNightlifeRefusal(input: {
   const names = minors.some((m) => m.ageSelfAttested === true)
     ? []
     : minors.map((m) => m.displayName);
+  if (opts.optionsOnly === true) return first;
+  if (input.me !== undefined && !isConfirmedAdultForAsk(input.me, input.now)) return first;
+  if (opts.noDm === true) return `${first}\n${ADULT_PLAN_NO_DM_TEXT}`;
+  return `${first}\n${keepMinorOffText(
+    names.length > 0 || minors.some((m) => m.ageSelfAttested === true) ? names : ['the kids'],
+  )}`;
+}
+
+/**
+ * VOICE §4.12 C for a family-mode group lane: undefined unless the message
+ * asks for restricted content (nightlife, bars, alcohol, 18+/21+, gambling)
+ * and is not an adults-only ask (`adultsOnlyAsk`, decided by the loop on the
+ * raw message; that one is answered in the asker's DM, D-070).
+ */
+/** The roster answers this roll call itself: no hint, or the hint names a plan on the trip. */
+function rollCallOnPlan(
+  roll: RollCall,
+  input: {
+    readonly trip: Trip | null;
+    readonly activities: readonly Activity[];
+    readonly now: IsoDateTime;
+  },
+): boolean {
+  if (roll.hint === undefined) return true;
+  if (input.trip === null) return false;
+  return (
+    resolveActivity(input.activities, input.trip.timeZone, input.now, roll.hint, roll.when) !==
+    undefined
+  );
+}
+
+export function minorNightlifeRefusal(input: {
+  readonly group: Group;
+  readonly members: readonly Member[];
+  readonly trip: Trip | null;
+  readonly activities: readonly Activity[];
+  readonly me: Member;
+  readonly text: string;
+  readonly now: IsoDateTime;
+  /** The loop recognised an adults-only ask (`adultsOnlyAsk`): it is routed, not refused. */
+  readonly adultsOnly?: boolean;
+}): MinorNightlifeRefusal | undefined {
+  const { group, members, now } = input;
+  if (!safety.isFamilyMode(group, members, now)) return undefined;
+  const t = commandText(input.text);
+  const tags = safety.detectContentTags(t);
+  if (!safety.isRestrictedContent(tags)) return undefined;
+  if (!ASK_WORDS.test(`${t}${input.text.includes('?') ? '?' : ''}`)) return undefined;
+  // "how much did we spend at the bar?" is about money already on the tab, not a plan.
+  // Only when the whole message is that one question (fails closed otherwise).
+  if (isOnlySpendQuestion(t)) return undefined;
+  // "who's in for the adults nightcap?" asks about a plan already on the trip;
+  // the roster answers it in code and never names the venue (T-154).
+  // T-240 r3 (review #5): only when the roster can answer it (no hint, or a
+  // hint that names a plan on the trip). A roll call on anything else ("who's
+  // in for rum punch at danny buoys tonight?") is refused here like any
+  // restricted ask: the code-built family answer, nothing from it echoed,
+  // and never a model turn.
+  const roll = detectRollCall(input.text);
+  if (roll !== undefined && rollCallOnPlan(roll, input)) return undefined;
+  if (input.adultsOnly === true) return undefined;
   const alcoholOnly = tags.includes('alcohol') && !tags.some((x) => x !== 'alcohol');
   return {
-    text: `${first}\n${keepMinorOffText(
-      names.length > 0 || minors.some((m) => m.ageSelfAttested === true) ? names : ['the kids'],
-    )}`,
+    text: familyAnswerText(input),
     cause: alcoholOnly ? 'minor_alcohol' : 'minor_nightlife',
     tags,
   };

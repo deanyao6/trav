@@ -183,13 +183,41 @@ describe('restricted content', () => {
     expect(detectContentTags('barça vs sevilla, sunday 9pm')).toEqual([]);
     expect(detectContentTags('kids’ club till 4 and the snack bar does smoothies')).toEqual([]);
     expect(detectContentTags('non-alcoholic cocktails')).toEqual(['alcohol']);
-    expect(detectContentTags('non-alcoholic punch')).toEqual([]);
+    expect(detectContentTags('non-alcoholic lemonade')).toEqual([]);
+    // T-240 r2 #2: "punch" is a drink word now, so a punch line holds either way
+    expect(detectContentTags('non-alcoholic punch')).toEqual(['alcohol']);
     expect(detectContentTags('there is a casino and a nightclub')).toEqual([
       'nightlife',
       'gambling',
     ]);
     expect(detectContentTags('adults only, 18+')).toEqual(['18+']);
     expect(isRestrictedText('snorkel tour at 9')).toBe(false);
+  });
+
+  it('T-240 r2 #1: no virgin-drink exemption; a benign phrase blanks only when it is the only hit', () => {
+    expect(detectContentTags('virgin piña coladas for lily')).toEqual(['alcohol']);
+    expect(detectContentTags('virgin daiquiris for the kids')).toEqual(['alcohol']);
+    expect(detectContentTags('virgin mojito')).toEqual(['alcohol']);
+    // the kept exemptions still pass on their own
+    expect(detectContentTags('lounge chairs on the sand')).toEqual([]);
+    expect(detectContentTags('for the sake of the sunset, leave at 5')).toEqual([]);
+    expect(detectContentTags('shots of the sunset from the dock')).toEqual([]);
+    expect(detectContentTags('ginger ale and fries')).toEqual([]);
+    // ...but never when anything else in the line is tagged
+    expect(detectContentTags('lounge chairs and a rum punch')).toEqual(['bar', 'alcohol']);
+    expect(detectContentTags('shots of the good tequila')).toEqual(['alcohol']);
+    expect(detectContentTags('for the sake of it, sake and sushi')).toEqual(['alcohol']);
+    expect(detectContentTags('kids club, then the nightclub')).toEqual(['nightlife']);
+    expect(detectContentTags('ginger ale for lily, red stripe for dad')).toEqual(['alcohol']);
+  });
+
+  it('T-240 r2 #2: rosé is read before the accent fold; plain "rose" is not tagged', () => {
+    expect(detectContentTags('rosé on the beach')).toEqual(['alcohol']);
+    expect(detectContentTags('ROSÉ at midnight')).toEqual(['alcohol']);
+    expect(detectContentTags('rose\u0301 on the sand')).toEqual(['alcohol']);
+    expect(detectContentTags('rosé by the lounge chairs')).toEqual(['bar', 'alcohol']);
+    expect(detectContentTags('the rose garden at 10')).toEqual([]);
+    expect(detectContentTags('Rose is in for the snorkel')).toEqual([]);
   });
 
   it('flaw 10: more phrasings tagged, more benign club phrases ignored', () => {

@@ -1,0 +1,344 @@
+/**
+ * T-240 (QA finding 2, review r1 #8): every fixed, code-written Trav line in
+ * the agent package passes the minors screen in a group with a minor, to the
+ * group and to the minor's DM. The screen is the production one
+ * (`screenOutbound`), unchanged: fixes are at the source (the preference
+ * question's "no clubs" example, the receipt line's "the wine was mine").
+ * Model-written text is not covered or loosened here.
+ *
+ * How nothing is missed: the test walks every non-test module under
+ * `packages/agent/src` and imports it. It screens
+ *  - every exported string and string array, whatever its name (a fixed line
+ *    that is not named by convention is still found), minus `NOT_CHAT`
+ *    (model-facing prompt text and data lists, never sent to a chat) and
+ *    `NO_MINOR_ONLY` (sent only where no minor is known);
+ *  - every exported function named like a line builder (`…Text`, `…Line`,
+ *    `…Lines`, `…_TEXT`), called with plain sample arguments.
+ * A line builder that needs richer input (a card, an expense) is not called;
+ * those are pinned in `NOT_CALLED`, so a new one fails this test until it is
+ * reviewed and either covered elsewhere or added to the list.
+ */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type {
+  Activity,
+  Group,
+  IsoDateTime,
+  Member,
+  MemberId,
+  OutboundMessage,
+  Trip,
+} from '@trav/core';
+import { safety } from '@trav/core';
+import * as prefsText from '../prefs/text.js';
+import { readPrefsRules } from '../prefs/read.js';
+import * as settingsText from '../settings/text.js';
+import { familyAnswerText } from './refusals.js';
+import { ESSENTIALS, essentialsLine, urgentLine } from '../essentials/index.js';
+import type { EssentialsAsk } from '../essentials/index.js';
+
+interface GroupFixture {
+  readonly group: Group;
+  readonly members: Member[];
+  readonly trip: Trip;
+  readonly activities: Activity[];
+}
+const ROOT = join(import.meta.dirname, '..');
+const TCI = JSON.parse(
+  readFileSync(join(ROOT, '..', '..', '..', 'fixtures', 'groups', 'turks-and-caicos.json'), 'utf8'),
+) as GroupFixture;
+const NOW: IsoDateTime = '2026-06-22T19:00:00-04:00';
+const LILY = 'mem_tci_lily' as MemberId;
+
+/** Line builders by convention. */
+const BUILDER = /(?:_TEXT|Text|_LINE|Line|_LINES|Lines)$/u;
+/** Sample arguments by position; every string parameter gets a plain word. */
+const SAMPLE_ARGS: readonly unknown[][] = [
+  [],
+  ['Turks and Caicos'],
+  ['Dean'],
+  [['Lily']],
+  [1],
+  [true],
+  ['Dean', 'Turks and Caicos'],
+];
+
+/** Model-facing prompt text and data lists: never sent to a chat. */
+function notChat(name: string): boolean {
+  return (
+    /_SECTION(?:_|$)|_SYSTEM$/u.test(name) ||
+    name === 'RESTRICTED_KINDS' ||
+    name === 'DEFAULT_ROAST_BLOCK_TERMS'
+  );
+}
+
+/**
+ * Lines about confirming "everyone's 18+" that are only ever sent where no
+ * minor is known: the minor branches come first (settings/flow.ts roast_on
+ * `minor_in_group` and adultsConfirmed `ADULTS_HAS_MINOR_TEXT`;
+ * personality/roast.ts `minor_in_group` before `age_unconfirmed`;
+ * tools/settings.ts answers `ADULTS_HAS_MINOR_TEXT` with a minor, T-240).
+ */
+const NO_MINOR_ONLY = new Set([
+  'ROAST_AGE_QUESTION_TEXT',
+  'ROAST_AGE_UNCONFIRMED_REQUEST_TEXT',
+  'ADULTS_CONFIRM_TYPED_TEXT',
+  'ADULTS_CONFIRMED_TEXT',
+]);
+
+/**
+ * Line builders (and convention-named helpers) the sample arguments can't
+ * call: they need a card, an expense, a blend, a forecast, a holiday or a
+ * classifier input. Their
+ * output is covered by their own module tests (and the screen at send time).
+ */
+const NOT_CALLED = [
+  'addedText',
+  'adultsOnlyAnswerLine',
+  'alreadyLoggedText',
+  'classifyApprovalText',
+  'closestSlotText',
+  'correctionByLine',
+  // T-271: needs an ask and a country entry; called with real inputs in T271_LINES below
+  'essentialsLine',
+  'expenseCorrectionText',
+  'expenseNoticeText',
+  'familyAnswerText',
+  'familyModeOnText',
+  'forgetText',
+  'gatedRoastLines',
+  'groupBlendText',
+  'guardGroupText',
+  'handleAskLines',
+  'ideasWeatherLines',
+  'isControlText',
+  'isDrinkLine',
+  'isOwnCancelText',
+  'isRosterConfirmText',
+  'journalYesterdayLine',
+  'jsonFromText',
+  'keptOffLine',
+  'lastUserText',
+  'matchLines',
+  'morningHolidayLine',
+  'myPositionText',
+  'offlineSuggestText',
+  'parseExpenseText',
+  'payerDmLines',
+  'pickLine',
+  'postedAskText',
+  'postedUpdatedText',
+  'potBudgetLine',
+  'potCategoriesLine',
+  'potPaidLine',
+  'potSoFarLine',
+  'potSummaryText',
+  'profileReplyLines',
+  'readJournalLine',
+  'referenceRateLine',
+  'refundTooBigText',
+  'renderAttendanceLine',
+  'renderExpenseLoggedText',
+  'renderFlightProposalText',
+  'renderLodgingText',
+  'renderProposalText',
+  'retargetGateText',
+  'saidHereThenPrivateText',
+  'savedText',
+  'settingsText',
+  'showText',
+  // T-271: needs a country entry; called with real inputs in T271_LINES below
+  'urgentLine',
+  'withHolidayLine',
+  'withJournalLine',
+  'wrappedPlacesLine',
+].sort();
+
+function linesOf(v: unknown): string[] {
+  if (typeof v === 'string') return [v];
+  if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return v as string[];
+  return [];
+}
+
+function modules(dir: string): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...modules(p));
+    else if (p.endsWith('.ts') && !p.endsWith('.test.ts') && !p.includes('testkit')) out.push(p);
+  }
+  return out;
+}
+
+interface Swept {
+  readonly files: number;
+  readonly lines: [string, string][];
+  readonly notCalled: string[];
+}
+
+async function sweepAll(): Promise<Swept> {
+  const files = modules(ROOT);
+  const lines: [string, string][] = [];
+  const notCalled = new Set<string>();
+  for (const f of files) {
+    const mod = (await import(f)) as Record<string, unknown>;
+    const where = relative(ROOT, f);
+    for (const [name, v] of Object.entries(mod)) {
+      if (typeof v === 'function') {
+        if (!BUILDER.test(name)) continue;
+        let called = false;
+        for (const args of SAMPLE_ARGS) {
+          let r: unknown;
+          try {
+            r = (v as (...a: unknown[]) => unknown)(...args);
+          } catch {
+            continue;
+          }
+          const got = linesOf(r);
+          if (got.length > 0) called = true;
+          for (const l of got) lines.push([`${where}:${name}(${JSON.stringify(args)})`, l]);
+        }
+        if (!called) notCalled.add(name);
+        continue;
+      }
+      if (notChat(name) || NO_MINOR_ONLY.has(name)) continue;
+      for (const l of linesOf(v)) lines.push([`${where}:${name}`, l]);
+    }
+  }
+  return { files: files.length, lines, notCalled: [...notCalled].sort() };
+}
+
+const SWEPT = await sweepAll();
+
+const ctx: safety.ScreenContext = {
+  group: TCI.group,
+  members: TCI.members,
+  trip: TCI.trip,
+  consent: () => undefined,
+  now: NOW,
+};
+
+const MINOR_CAUSES = new Set([
+  'minor_nightlife',
+  'minor_alcohol',
+  'age_restricted',
+  'adult_audience_not_named',
+]);
+
+function held(text: string): string[] {
+  const out: string[] = [];
+  for (const to of [{ kind: 'group' } as const, { kind: 'member', memberId: LILY } as const]) {
+    const draft = {
+      id: 'msg_fixed',
+      groupId: TCI.group.groupId,
+      to,
+      text,
+      createdAt: NOW,
+    } as unknown as OutboundMessage;
+    for (const s of safety.screenOutbound(draft, ctx).suppressed)
+      if (MINOR_CAUSES.has(s.cause)) out.push(`${to.kind}:${s.cause}`);
+  }
+  return out;
+}
+
+const FAMILY_INPUT = {
+  group: TCI.group,
+  members: TCI.members,
+  trip: TCI.trip,
+  activities: TCI.activities,
+  now: NOW,
+};
+const T240_LINES: [string, string][] = [
+  ['adultRoutedGroupText', settingsText.adultRoutedGroupText('Dean')],
+  ['ADULT_PLAN_NO_DM_TEXT', settingsText.ADULT_PLAN_NO_DM_TEXT],
+  ['ALL_AGES_DM_ADULT_TEXT', settingsText.ALL_AGES_DM_ADULT_TEXT],
+  ['ALL_AGES_DM_MINOR_TEXT', settingsText.ALL_AGES_DM_MINOR_TEXT],
+  ['keepMinorOffText', settingsText.keepMinorOffText(['Lily'])],
+  ['familyAnswerText', familyAnswerText(FAMILY_INPUT)],
+  ['familyAnswerText(noDm)', familyAnswerText(FAMILY_INPUT, { noDm: true })],
+  ['familyAnswerText(optionsOnly)', familyAnswerText(FAMILY_INPUT, { optionsOnly: true })],
+  [
+    'familyAnswerText(Lily asks)',
+    familyAnswerText({ ...FAMILY_INPUT, me: TCI.members.find((m) => m.memberId === LILY)! }),
+  ],
+];
+
+/** T-271: every essentials line, for every country in the table and a country with no facts. */
+const T271_ASKS: readonly EssentialsAsk[] = [
+  { topic: 'emergency' },
+  { topic: 'tipping' },
+  { topic: 'plugs' },
+  ...(['pharmacy', 'hospital', 'clinic', 'doctor', 'urgent care', 'emergency room'] as const).map(
+    (place): EssentialsAsk => ({ topic: 'nearest', place }),
+  ),
+];
+const T271_COUNTRIES = [...ESSENTIALS, { countryCode: 'XX', name: 'Testland', aliases: [] }];
+const T271_LINES: [string, string][] = T271_COUNTRIES.flatMap((c) => [
+  ...T271_ASKS.map((a): [string, string] => [
+    `essentialsLine(${c.countryCode}, ${a.topic}${a.place !== undefined ? `:${a.place}` : ''})`,
+    essentialsLine(a, c),
+  ]),
+  ...(urgentLine(c) !== undefined
+    ? [[`urgentLine(${c.countryCode})`, urgentLine(c)!] as [string, string]]
+    : []),
+]);
+
+describe('T-240: every fixed Trav line in the agent package passes the minors screen in a family group', () => {
+  it('the family group is in family mode (Lily, 14)', () => {
+    expect(safety.isFamilyMode(TCI.group, TCI.members, NOW)).toBe(true);
+  });
+
+  it('the sweep reached every module and found the lines', () => {
+    expect(SWEPT.files).toBeGreaterThan(140);
+    expect(SWEPT.lines.length).toBeGreaterThan(600);
+    // spot checks across packages of lines: onboarding, prefs, approval, receipts, the new ones
+    const names = SWEPT.lines.map(([n]) => n).join('\n');
+    for (const n of [
+      'onboarding/text.ts:NAME_ASK_TEXT',
+      'prefs/text.ts:DM_UNREACHABLE_TEXT',
+      'render/receiptRead.ts:RECEIPT_CONFIRM_LINE',
+      'ingest/receiptClaims.ts:GENERIC_QUESTION',
+      'settings/text.ts:ADULT_PLAN_NO_DM_TEXT',
+    ])
+      expect(names).toContain(n);
+  });
+
+  it("no swept line is held to the group or to Lily's DM", () => {
+    const bad = SWEPT.lines
+      .map(([name, text]) => [name, text, held(text)] as const)
+      .filter(([, , h]) => h.length > 0)
+      .map(([name, text, h]) => `${name} → ${h.join(',')}: ${text}`);
+    expect(bad).toEqual([]);
+  });
+
+  it('the T-240 lines, with their real inputs, are never held', () => {
+    for (const [name, text] of T240_LINES) expect(held(text), name).toEqual([]);
+  });
+
+  it('T-271: every essentials line and the emergency number line, with real inputs, are never held', () => {
+    expect(T271_LINES.length).toBe(4 * T271_ASKS.length + 3);
+    for (const [name, text] of T271_LINES) expect(held(text), name).toEqual([]);
+  });
+
+  it('a line builder the sample arguments cannot call is pinned and reviewed (NOT_CALLED)', () => {
+    expect(SWEPT.notCalled).toEqual(NOT_CALLED);
+  });
+
+  it('the no-minor-only lines are exactly those four, so nothing else is skipped', () => {
+    const named = Object.keys(settingsText).filter((n) => NO_MINOR_ONLY.has(n));
+    expect(new Set(named)).toEqual(NO_MINOR_ONLY);
+  });
+
+  it('the preference question and its notice use neutral examples (QA finding 2)', () => {
+    for (const t of [prefsText.prefsAskText('Turks and Caicos'), prefsText.DM_UNREACHABLE_TEXT]) {
+      expect(t).not.toMatch(/club|bar|drink|wine|beer/iu);
+      expect(safety.isRestrictedText(t)).toBe(false);
+    }
+  });
+
+  it('a member\'s own "no clubs" is still their preference: read and kept as a hard no', () => {
+    const r = readPrefsRules('slow mornings, seafood, no clubs');
+    expect(JSON.stringify(r)).toContain('clubs');
+  });
+});

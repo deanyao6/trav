@@ -6,7 +6,7 @@
  *   read it: Taverna del Gat Blau, €184 on Piotr
  *   drinks (€58) split 5 ways without Arjun, food 6 ways
  *   Arjun €21 · everyone else €32.60
- *   👍 to log it, or send fixes ("the wine was mine")
+ *   👍 to log it, or send fixes ("the fries were mine")
  *
  * Nothing is on the ledger until that 👍 (SAFETY §2.4 "structured results are
  * proposals"). The last line is the one question when Trav still needs
@@ -31,7 +31,7 @@ import { isDrinkLine } from '../ingest/receiptLines.js';
 
 /** SAFETY §2.4: the line a low-confidence receipt card carries. */
 export const RECEIPT_LOW_CONFIDENCE_LINE = "i'm not certain about this one, please check the total";
-export const RECEIPT_CONFIRM_LINE = '👍 to log it, or send fixes ("the wine was mine")';
+export const RECEIPT_CONFIRM_LINE = '👍 to log it, or send fixes ("the fries were mine")';
 
 export interface ReceiptReadInput {
   /** The provisional expense the 👍 would log (`status: 'logged'` shape, not yet stored). */

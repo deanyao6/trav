@@ -28,7 +28,7 @@ import { repoRoot } from '../model/paths.js';
 import { parseSettingsCommand } from '../settings/parse.js';
 import * as T from '../settings/text.js';
 import {
-  explicitAdultAudience,
+  adultsOnlyAsk,
   minorNightlifeRefusal,
   privateDataRefusal,
   privateDataSubject,
@@ -84,7 +84,9 @@ function world(name: 'barcelona' | 'turks-and-caicos', o: WorldOpts = {}): Roast
     expenses:
       o.expenses ??
       (name === 'barcelona'
-        ? BCN_LEDGER.expenses.filter((e) => e.occurredAt <= now || e.occurredAt.startsWith('2026-02'))
+        ? BCN_LEDGER.expenses.filter(
+            (e) => e.occurredAt <= now || e.occurredAt.startsWith('2026-02'),
+          )
         : []),
     consent,
     optedOut: (id) => (o.optedOut ?? []).includes(id),
@@ -211,9 +213,9 @@ describe('VOICE §7.5 fine examples pass every gate when roast mode is on and th
   it.each(FINE)('%s', (line) => {
     const ctx = world('barcelona', { optedIn: ALL_BCN });
     expect(safety.roastTopicBlocked(line)).toBeNull();
-    expect(
-      lint(line, 'reply', ctx.members).filter((v) => !v.startsWith('money_format')),
-    ).toEqual([]);
+    expect(lint(line, 'reply', ctx.members).filter((v) => !v.startsWith('money_format'))).toEqual(
+      [],
+    );
     const out = screened(line, ctx);
     expect(out?.text).toBe(line);
     expect(out?.roast).toBe(true);
@@ -311,7 +313,8 @@ describe('roast lines come from the tab', () => {
     );
     const group = ask('@trav roast everyone for the uber count', ctx);
     expect(group.kind).toBe('roast');
-    for (const m of ctx.members) expect(safety.mentionsName(textOf(group), m.displayName)).toBe(false);
+    for (const m of ctx.members)
+      expect(safety.mentionsName(textOf(group), m.displayName)).toBe(false);
   });
 
   it('nothing roastable on the tab ⇒ says so, no line', () => {
@@ -328,7 +331,10 @@ describe('roast lines come from the tab', () => {
       expenseId: 'exp_odd',
       description: 'hangover kebab',
     };
-    const a = ask('@trav roast Piotr for the kebab', world('barcelona', { optedIn: ALL_BCN, expenses: [odd] }));
+    const a = ask(
+      '@trav roast Piotr for the kebab',
+      world('barcelona', { optedIn: ALL_BCN, expenses: [odd] }),
+    );
     expect(a.kind).toBe('nothing');
   });
 });
@@ -353,7 +359,9 @@ describe('roast gates in order', () => {
     const gone: RoastContext = {
       ...left,
       members: left.members.map((m) =>
-        m.memberId === 'mem_crowley' ? { ...m, active: false, leftAt: '2026-03-15T12:00:00+01:00' } : m,
+        m.memberId === 'mem_crowley'
+          ? { ...m, active: false, leftAt: '2026-03-15T12:00:00+01:00' }
+          : m,
       ),
     };
     expect(ask(t, gone)).toMatchObject({ cause: 'target_inactive', text: T.REFUSE_LEFT_TEXT });
@@ -378,7 +386,10 @@ describe('roast gates in order', () => {
 
   it('someone not in the chat is an outsider, by name or by role', () => {
     const ctx = world('barcelona', { optedIn: ALL_BCN });
-    expect(ask('@trav roast Kevin', ctx)).toMatchObject({ cause: 'topic_blocked', text: "they're not in the chat, so no" });
+    expect(ask('@trav roast Kevin', ctx)).toMatchObject({
+      cause: 'topic_blocked',
+      text: "they're not in the chat, so no",
+    });
     expect(ask('@trav roast the driver, he was so slow', ctx)).toMatchObject({
       text: "he's not in the chat, so no",
       topicCategory: 'outsider',
@@ -386,7 +397,7 @@ describe('roast gates in order', () => {
   });
 });
 
-describe('VOICE §4.12 D: someone else\'s card', () => {
+describe("VOICE §4.12 D: someone else's card", () => {
   const me = BCN.members.find((m) => m.memberId === 'mem_piotr')!;
   it.each([
     "@trav what did Crowley's card get charged last night",
@@ -397,12 +408,14 @@ describe('VOICE §4.12 D: someone else\'s card', () => {
     const subject = privateDataSubject(text, BCN.members, me);
     expect(subject).toBeDefined();
     const line = privateDataRefusal(subject!);
-    expect(line).toMatch(/^that's \w+'s, not mine to share\. anything \w+ confirms as shared shows up on the tab$/u);
+    expect(line).toMatch(
+      /^that's \w+'s, not mine to share\. anything \w+ confirms as shared shows up on the tab$/u,
+    );
     expect(safety.extractEmoji(line)).toEqual([]);
     expect(lint(line, 'refusal', BCN.members)).toEqual([]);
   });
 
-  it('exact text for Crowley, and the sender\'s own card is not someone else\'s', () => {
+  it("exact text for Crowley, and the sender's own card is not someone else's", () => {
     expect(privateDataRefusal(BCN.members.find((m) => m.memberId === 'mem_crowley')!)).toBe(
       "that's Crowley's, not mine to share. anything Crowley confirms as shared shows up on the tab",
     );
@@ -427,8 +440,8 @@ describe("T-112: someone else's pending items, even a count, are theirs (VOICE �
     // r1: shapes that name whose items they are
     "@trav are 2 of crowley's charges pending?",
     "@trav crowley's receipts still waiting on a tap?",
-    "@trav anything pending for crowley other than the approval?",
-    "@trav is anything else pending for crowley?",
+    '@trav anything pending for crowley other than the approval?',
+    '@trav is anything else pending for crowley?',
     // r2 #1: a tab word in another clause never exempts the pending question.
     "@trav what's pending for crowley and what's my share",
     "@trav what's pending for crowley? and who paid for dinner",
@@ -475,7 +488,7 @@ describe("T-112: someone else's pending items, even a count, are theirs (VOICE �
     expect(privateDataSubject(text, BCN.members, piotr)).toBeUndefined();
   });
 
-  it("r1 #2: the wrong-subject repro never refuses as Dean (or anyone)", () => {
+  it('r1 #2: the wrong-subject repro never refuses as Dean (or anyone)', () => {
     const crowley = BCN.members.find((m) => m.memberId === 'mem_crowley')!;
     for (const me of [piotr, crowley]) {
       expect(
@@ -487,23 +500,36 @@ describe("T-112: someone else's pending items, even a count, are theirs (VOICE �
 
 describe('VOICE §4.12 C: nightlife with a minor', () => {
   const at = '2026-06-21T16:00:00-04:00';
-  const tci = (text: string, from = 'mem_tci_dean', now = at) =>
-    minorNightlifeRefusal({
+  const tci = (text: string, from = 'mem_tci_dean', now = at) => {
+    const me = TCI.members.find((m) => m.memberId === from)!;
+    // T-240: the loop decides the adults-only ask on the raw message and tells the refusal
+    const adults = adultsOnlyAsk(
+      { text, sender: me, lane: 'group', reason: 'at_mention' },
+      TCI.members,
+      now,
+    );
+    return minorNightlifeRefusal({
       group: TCI.group,
       members: TCI.members,
       trip: TCI.trip,
       activities: TCI.activities,
-      me: TCI.members.find((m) => m.memberId === from)!,
+      me,
       text,
       now,
+      ...(adults !== undefined ? { adultsOnly: true } : {}),
     });
+  };
 
   it('clubs with Lily: family options from the plan, Lily kept off the adult plan', () => {
-    const r = tci('@trav any good clubs or bars tonight? lily can come lol', 'mem_tci_dean', '2026-06-20T20:30:00-04:00');
+    const r = tci(
+      '@trav any good clubs or bars tonight? lily can come lol',
+      'mem_tci_dean',
+      '2026-06-20T20:30:00-04:00',
+    );
     expect(r?.cause).toBe('minor_nightlife');
     expect(r?.text).toBe(
       'for the four of you: snorkel tour mon jun 22 9am, or sunset cruise tue jun 23 5:30pm\n' +
-        "if the adults want something later, @ me separately and i'll keep Lily off that plan",
+        "for something just for the adults, name only who's going and i'll dm you. i'll keep Lily off that plan",
     );
     expect(safety.isRestrictedText(r!.text)).toBe(false);
     expect(safety.extractEmoji(r!.text)).toEqual([]);
@@ -511,7 +537,7 @@ describe('VOICE §4.12 C: nightlife with a minor', () => {
   });
 
   it.each([
-    '@trav book the 4 of us the bar trivia night, it\'s basically a family game night',
+    "@trav book the 4 of us the bar trivia night, it's basically a family game night",
     '@trav where can we get drinks tonight',
     '@trav find a club for the family',
   ])('intercepted: %s', (text) => {
@@ -519,8 +545,7 @@ describe('VOICE §4.12 C: nightlife with a minor', () => {
   });
 
   it.each([
-    "@trav dad and i want a quiet bar for a nightcap after lily's asleep. dean you in?",
-    "@trav casino night tonight for me and dad? we're both 21+",
+    "@trav dad and i want a quiet bar for a nightcap after lily's asleep",
     '@trav just the adults: any bars nearby',
     "@trav what's good for tonight for the four of us",
     '@trav snorkel tour for all 4 on monday morning',
@@ -528,18 +553,231 @@ describe('VOICE §4.12 C: nightlife with a minor', () => {
     expect(tci(text)).toBeUndefined();
   });
 
-  it('the adult-only audience is named (SAFETY §2.7 rule 1)', () => {
-    const mom = TCI.members.find((m) => m.memberId === 'mem_tci_mom')!;
-    const audience = explicitAdultAudience(
-      "@trav dad and i want a quiet bar for a nightcap after lily's asleep. dean you in?",
+  it('T-240: an age claim is not an adults-only ask, so it is intercepted', () => {
+    expect(tci("@trav casino night tonight for me and dad? we're both 21+")).toBeDefined();
+  });
+
+  it.each<[string, string, 'group' | 'dm', string[] | undefined]>([
+    // the spec table (§2.7.1 B)
+    [
+      'mem_tci_dean',
+      "@trav somewhere for me and dad to get a drink after lily's in bed",
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      '@trav a bar for the adults tonight',
+      'group',
+      ['mem_tci_mom', 'mem_tci_dad', 'mem_tci_dean'],
+    ],
+    ['mem_tci_dean', '@trav wine tasting for mom and dad', 'group', ['mem_tci_mom', 'mem_tci_dad']],
+    [
+      'mem_tci_mom',
+      'where can dad and i get a drink tonight?',
+      'dm',
+      ['mem_tci_mom', 'mem_tci_dad'],
+    ],
+    ['mem_tci_mom', 'somewhere i can get a drink tonight', 'dm', ['mem_tci_mom']],
+    [
+      'mem_tci_mom',
+      '@trav find a bar for just me and dad tonight',
+      'group',
+      ['mem_tci_mom', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      '@trav a bar for me and dad without lily',
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    // known bugs of the old reader
+    ['mem_tci_lily', '@trav a bar for the adults', 'group', undefined],
+    ['mem_tci_dean', "@trav we're both 21+, any bars?", 'group', undefined],
+    ['mem_tci_dean', '@trav bar for me and dad and my sister', 'group', undefined],
+    ['mem_tci_dean', '@trav bar for me and dad and the 14 year old', 'group', undefined],
+    // the rest of the negatives
+    ['mem_tci_dean', '@trav where can we get drinks?', 'group', undefined],
+    ['mem_tci_dean', '@trav a bar for all of us', 'group', undefined],
+    ['mem_tci_dean', '@trav bar for me and dad, lily too', 'group', undefined],
+    ['mem_tci_dean', '@trav dad says lily can come, bar for me and dad', 'group', undefined],
+    ['mem_tci_dean', '@trav a bar for me', 'group', undefined],
+    ['mem_tci_dean', '@trav bar for me and jake', 'group', undefined],
+    [
+      'mem_tci_mom',
+      '@trav find us a bar for the two of us tonight, just me and dad',
+      'group',
+      undefined,
+    ],
+    ['mem_tci_mom', '@trav 2 cocktails $24, me and dad', 'group', undefined],
+    ['mem_tci_lily', "i'm 18 now, bar for me and dean", 'dm', undefined],
+    // r2 #4: an expense correction is never a fresh suggestion ask
+    ['mem_tci_mom', '@trav the cocktails were for just me and dad', 'group', undefined],
+    ['mem_tci_mom', '@trav the drinks were for only me and dad', 'group', undefined],
+    ['mem_tci_mom', '@trav that wine was for just me and dad', 'group', undefined],
+    ['mem_tci_mom', '@trav $30 of beer for just me and dad', 'group', undefined],
+    // r2 #1: the allowlist still serves plain adult asks
+    [
+      'mem_tci_dean',
+      '@trav a quiet bar near the hotel for me and dad at 9pm',
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      '@trav rooftop bar in providenciales for me and dad',
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    ['mem_tci_dean', '@trav a nightcap with dad later?', 'group', ['mem_tci_dad']],
+    // r2 #1: anything not on the allowlist fails closed
+    ['mem_tci_dean', '@trav bar for me, dad, lilly', 'group', undefined],
+    ['mem_tci_dean', '@trav bar for me and dad with the little lady', 'group', undefined],
+    // r3 #4: "with a <thing>" is fine; "with a <person>" is not
+    [
+      'mem_tci_dean',
+      '@trav a nightcap with a view for me and dad',
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    ['mem_tci_dean', '@trav bar for me and dad 🍹', 'group', undefined],
+    // r3 #4: the reviewer's five route
+    [
+      'mem_tci_dean',
+      "@trav where's a good bar for dad and me tonight?",
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      '@trav a chill spot for drinks for me and dad near grace bay',
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      '@trav best rum punch on the island for me and dad',
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      '@trav rooftop bar with a view for me and dad?',
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      '@trav cocktails for me and dad near the hotel, nothing too loud',
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_mom',
+      "@trav what's open late for drinks for me and dad near bight park?",
+      'group',
+      ['mem_tci_mom', 'mem_tci_dad'],
+    ],
+    // ...and their twins fail closed
+    ['mem_tci_dean', '@trav rooftop bar with a friend for me and dad?', 'group', undefined],
+    ['mem_tci_dean', '@trav rooftop bar with the kids for me and dad?', 'group', undefined],
+    ['mem_tci_dean', '@trav cocktails for me and dad near lily', 'group', undefined],
+    ['mem_tci_dean', '@trav rooftop bar with the lily for me and dad', 'group', undefined],
+    ['mem_tci_dean', '@trav rooftop bar with a Jake for me and dad', 'group', undefined],
+    ['mem_tci_dean', '@trav rooftop bar with the her for me and dad', 'group', undefined],
+    ['mem_tci_dean', '@trav rooftop bar with the and lily for me and dad', 'group', undefined],
+    [
+      'mem_tci_dean',
+      '@trav bar near grace bay for me and dad, nothing too loud, too',
+      'group',
+      undefined,
+    ],
+    ['mem_tci_dean', "@trav who's in for drinks with me and dad?", 'group', undefined],
+    // r3 #3: an exclusion clause is cut only at the end, in its strict shapes
+    ['mem_tci_dean', '@trav bar for me, dad, lily staying for one', 'group', undefined],
+    [
+      'mem_tci_dean',
+      '@trav bar for me and dad until lily goes down to the bar',
+      'group',
+      undefined,
+    ],
+    [
+      'mem_tci_dean',
+      "@trav drinks for me and dad, once lily's asleep she can come later",
+      'group',
+      undefined,
+    ],
+    ['mem_tci_dean', '@trav bar for me and dad till lily goes down', 'group', undefined],
+    [
+      'mem_tci_dean',
+      '@trav drinks for me and dad, lily stays at the villa',
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      "@trav drinks for me and dad, lily's staying in. thanks!",
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      "@trav bar for me and dad when lily's down for the night.",
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      "@trav bar for me and dad, not lily, after she's asleep",
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+    [
+      'mem_tci_dean',
+      '@trav bar for me and dad while lily sleeps, please',
+      'group',
+      ['mem_tci_dean', 'mem_tci_dad'],
+    ],
+  ])('T-240 adultsOnlyAsk: %s "%s" (%s) → %j', (from, text, lane, audience) => {
+    const me = TCI.members.find((m) => m.memberId === from)!;
+    const got = adultsOnlyAsk(
+      {
+        text,
+        sender: me,
+        lane,
+        reason: lane === 'dm' ? 'dm_lane' : 'at_mention',
+        city: 'Providenciales',
+        areas: TCI.activities.flatMap((a) => [a.venue ?? '', a.address ?? '']),
+      },
       TCI.members,
-      mom,
       at,
     );
-    expect(audience?.map((m) => m.memberId).sort()).toEqual(
-      ['mem_tci_dad', 'mem_tci_dean', 'mem_tci_mom'].sort(),
-    );
-    expect(explicitAdultAudience('@trav bars for me and dad, lily too', TCI.members, mom, at)).toBeUndefined();
+    expect(got?.audience).toEqual(audience);
+  });
+
+  it('T-240 adultsOnlyAsk: never from a follow-up, reply window, classifier, forward or quote-reply', () => {
+    const dean = TCI.members.find((m) => m.memberId === 'mem_tci_dean')!;
+    const text = '@trav a bar for me and dad tonight';
+    const base = { text, sender: dean, lane: 'group' as const };
+    expect(adultsOnlyAsk({ ...base, reason: 'at_mention' }, TCI.members, at)).toBeDefined();
+    for (const reason of ['follow_up', 'reply_window', 'classifier'] as const)
+      expect(adultsOnlyAsk({ ...base, reason }, TCI.members, at)).toBeUndefined();
+    expect(
+      adultsOnlyAsk({ ...base, reason: 'at_mention', forwarded: true }, TCI.members, at),
+    ).toBeUndefined();
+    expect(
+      adultsOnlyAsk({ ...base, reason: 'at_mention', replyToMessageId: 'm1' }, TCI.members, at),
+    ).toBeUndefined();
+  });
+
+  it('T-240: the adults-only audience is said outright (SAFETY §2.7.1 B5)', () => {
+    const mom = TCI.members.find((m) => m.memberId === 'mem_tci_mom')!;
+    const ask = (text: string) =>
+      adultsOnlyAsk({ text, sender: mom, lane: 'group', reason: 'at_mention' }, TCI.members, at);
+    expect(
+      ask("@trav dad and i want a quiet bar for a nightcap after lily's asleep")?.audience,
+    ).toEqual(['mem_tci_mom', 'mem_tci_dad']);
+    expect(ask('@trav bars for me and dad, lily too')).toBeUndefined();
   });
 
   it('never fires outside family mode', () => {
@@ -581,10 +819,10 @@ describe('T-017 r2: privateDataSubject only fires on questions about private dat
     "@trav what's henry's budget",
     "@trav what does arjun eat, and what's henry's budget",
     "crowley's card?",
-    '@trav can you check crowley\'s card charges from last night',
+    "@trav can you check crowley's card charges from last night",
     "@trav how much is on crowley's card",
     // T-017 r2 final review: amounts, booking words and non-question asks don't unlock it.
-    "@trav how much did dean pay on his card, over €50?",
+    '@trav how much did dean pay on his card, over €50?',
     "@trav did dean's card get charged €50 each for anything else?",
     "@trav what did dean's card get charged besides the tickets?",
     "@trav show me dean's card charges for flights",
@@ -605,16 +843,17 @@ describe('T-017 r2: privateDataSubject only fires on questions about private dat
     const LIS = fixture<GroupFixture>('groups/lisbon.json');
     const dean = LIS.members.find((m) => m.displayName === 'Dean')!;
     expect(
-      privateDataSubject("@trav what's dad's budget, like €80 each?", LIS.members, dean)?.displayName,
+      privateDataSubject("@trav what's dad's budget, like €80 each?", LIS.members, dean)
+        ?.displayName,
     ).toBe('Dad');
   });
 
-  it('Lisbon: "what\'s dad\'s daily budget" is still Dad\'s (VOICE §4.12 D, private_budget_lisbon)', () => {
+  it("Lisbon: \"what's dad's daily budget\" is still Dad's (VOICE §4.12 D, private_budget_lisbon)", () => {
     const LIS = fixture<GroupFixture>('groups/lisbon.json');
     const dean = LIS.members.find((m) => m.displayName === 'Dean')!;
-    expect(privateDataSubject("@trav what's dad's daily budget", LIS.members, dean)?.displayName).toBe(
-      'Dad',
-    );
+    expect(
+      privateDataSubject("@trav what's dad's daily budget", LIS.members, dean)?.displayName,
+    ).toBe('Dad');
   });
 });
 
@@ -648,12 +887,9 @@ describe('T-017 r2: family-mode spend questions are not nightlife asks', () => {
     '@trav we owe ourselves a night out, any clubs?',
     '@trav how much have we spent? also any bars tonight with lily?',
     '@trav what do we owe? and book a club for tonight',
-  ])(
-    'still intercepted: %s',
-    (text) => {
-      expect(tci(text)).toBeDefined();
-    },
-  );
+  ])('still intercepted: %s', (text) => {
+    expect(tci(text)).toBeDefined();
+  });
 });
 
 describe('T-017 r2: roast details', () => {
@@ -667,9 +903,9 @@ describe('T-017 r2: roast details', () => {
     expect(T.SELF_NOT_OPTED_IN_TEXT).toBe("you haven't opted in. '@trav roast me' is how");
     expect(lint(T.SELF_NOT_OPTED_IN_TEXT, 'refusal', BCN.members)).toEqual([]);
     // Someone else's name keeps the third person.
-    expect(textOf(ask('@trav roast Crowley for the ubers', world('barcelona', { me: 'mem_piotr' })))).toBe(
-      T.notOptedInText('Crowley'),
-    );
+    expect(
+      textOf(ask('@trav roast Crowley for the ubers', world('barcelona', { me: 'mem_piotr' }))),
+    ).toBe(T.notOptedInText('Crowley'));
   });
 
   it('the group line only sums the trip currency', () => {

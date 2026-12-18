@@ -8,7 +8,7 @@ import { PROFILE_ASK_LINES } from '../settle/profiles.js';
 import type { Blend } from './blend.js';
 import type { BudgetFeel, Pace, PrefsRead } from './read.js';
 
-const EXAMPLE = '"slow mornings, seafood, no clubs"';
+const EXAMPLE = '"slow mornings, seafood, no long hikes"';
 
 /**
  * The question's body, shared by the provisioned and newcomer versions. The
@@ -146,7 +146,7 @@ export function addedText(r: PrefsRead): string {
  * After the prefs DM failed twice for someone (T-230 r2): once per group,
  * naming nobody, with the way to say it in the group instead.
  */
-export const DM_UNREACHABLE_TEXT = `couldn't reach everyone by DM. tell me what you like on a trip here instead: "@trav prefs: slow mornings, seafood, no clubs"`;
+export const DM_UNREACHABLE_TEXT = `couldn't reach everyone by DM. tell me what you like on a trip here instead: "@trav prefs: slow mornings, seafood, no long hikes"`;
 
 function blendParts(b: Blend): string[] {
   const parts: string[] = [];

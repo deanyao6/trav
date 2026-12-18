@@ -44,12 +44,21 @@ function referenceTopic(
   return null;
 }
 
-/** Pre-T-181 `detectContentTags`: every term's own regex. */
+/**
+ * Pre-T-181 `detectContentTags`: every term's own regex. T-240 r2 #1: the
+ * benign phrases are blanked only when nothing else in the text is tagged.
+ */
 function referenceTags(text: string): ContentTag[] {
-  let cleaned = normalizeText(text);
+  const rose = /(?<![\p{L}\p{N}])ros(?:é|e\u0301)s?(?![\p{L}\p{N}])/iu.test(text.normalize('NFC'));
+  const tagsOf = (t: string): ContentTag[] =>
+    CONTENT_RES.filter((g) => g.res.some((re) => re.test(t)) || (rose && g.tag === 'alcohol')).map(
+      (g) => g.tag,
+    );
+  const full = normalizeText(text);
+  const tags = tagsOf(full);
+  let cleaned = full;
   for (const re of BENIGN_RES) cleaned = cleaned.replace(re, ' ');
-  const t = normalizeText(cleaned);
-  return CONTENT_RES.filter((g) => g.res.some((re) => re.test(t))).map((g) => g.tag);
+  return tagsOf(normalizeText(cleaned)).length === 0 ? [] : tags;
 }
 
 /** Each term in the shapes that probe its boundaries, plural and case handling. */

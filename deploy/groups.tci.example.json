@@ -1,0 +1,54 @@
+{
+  "_readme": "A second chat on the same server (docs/MACMINI.md, two groups on one server). Every name, number, email and the chat id here are made up: copy this group into your own groups file and put in the real ones. A member under 18 needs a birthDate, so Trav keeps the chat all-ages: no bars, wine or nightlife for the group, adults-only asks answered by DM, roast mode off. Optional \"aliases\" are the words the group uses for someone besides their name (\"mom\", \"dad\"): an adults-only ask recognises a confirmed adult only by name or by a listed alias.",
+  "groups": [
+    {
+      "groupId": "grp_tci_example",
+      "name": "turks and caicos",
+      "chatId": "iMessage;+;chat555000111222",
+      "currency": "USD",
+      "morningTime": "09:00",
+      "members": [
+        {
+          "memberId": "mem_tci_parent_a",
+          "name": "Pat",
+          "aliases": ["mom"],
+          "addresses": ["+15555550101", "pat.example@example.com"],
+          "birthDate": "1972-03-14",
+          "role": "lead"
+        },
+        {
+          "memberId": "mem_tci_parent_b",
+          "name": "Sam",
+          "aliases": ["dad"],
+          "addresses": ["+15555550102", "sam.example@example.com"],
+          "birthDate": "1970-11-02",
+          "role": "member"
+        },
+        {
+          "memberId": "mem_tci_adult_kid",
+          "name": "Robin",
+          "addresses": ["+15555550103"],
+          "birthDate": "2003-06-30",
+          "role": "member"
+        },
+        {
+          "memberId": "mem_tci_minor",
+          "name": "Kit",
+          "addresses": ["+15555550104"],
+          "birthDate": "2012-01-20",
+          "role": "member"
+        }
+      ],
+      "trip": {
+        "tripId": "trip_tci_example",
+        "name": "turks and caicos",
+        "city": "Providenciales",
+        "countryCode": "TC",
+        "timeZone": "America/Grand_Turk",
+        "startDate": "2026-12-26",
+        "endDate": "2027-01-02",
+        "splitStyle": "family"
+      }
+    }
+  ]
+}

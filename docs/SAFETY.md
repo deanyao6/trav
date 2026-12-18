@@ -521,7 +521,7 @@ Options weighed:
 
 - (a) **Answer in the group, naming the adults.** Rejected. The minor reads every group message, and a venue, a description, a maps link and its preview card are shown to her whatever names the line carries. The answer would also sit in the group transcript, which later group prompts, the trip journal, recaps and morning ideas read, so the bar could drift into family plans.
 - (c) **Refuse, and tell the adult to ask in a DM.** Rejected as the default. It costs an extra round trip, and a DM-lane turn has no web search (D-062). It is kept as the fallback when no DM can be delivered.
-- (b) **Answer in the asker's DM.** Chosen. Only the adult sees it, the group transcript stays clean, and it reuses the DM lane and the screen's recipient rules. This is what VOICE §4.12 C already promises ("@ me separately and i'll keep Lily off that plan").
+- (b) **Answer in the asker's DM.** Chosen. Only the adult sees it, the group transcript stays clean, and it reuses the DM lane and the screen's recipient rules. This is what VOICE §4.12 C promises ("for something just for the adults, name only who's going and i'll dm you. i'll keep Lily off that plan").
 
 Rules:
 

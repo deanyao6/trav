@@ -267,9 +267,9 @@ describe('place answers through the agent loop (T-237)', () => {
     expect(outboundGroup(h)).not.toContain(MAPS_SEARCH_BASE);
   });
 
-  it('a family group still gets links for a bakery answer', async () => {
+  it('a family group still gets links for a bakery answer (T-240: its kind is on the allowlist)', async () => {
     const s = stand(
-      '[map: Forn Baluard, Barceloneta]\nforn baluard: the custard tarts sell out early',
+      '[map: Forn Baluard, Barceloneta, bakery]\nforn baluard: the custard tarts sell out early',
     );
     const h = harness({ model: s.model, runtime: { bookings: 'off' } });
     familyMode(h);

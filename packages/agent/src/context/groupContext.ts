@@ -415,7 +415,7 @@ export function renderGroupPrompt(
     ctx.familyMode && unnamedMinor
       ? 'family mode is on: someone in this group is under 18, and you never say or guess who. no nightlife, bars, clubs or alcohol suggestions for the group. say "all-ages", and never name nightlife, bars, clubs or alcohol in this chat, even to say no: offer the all-ages option, and if adults want something later, "i\'ll keep that plan to just them". a notch warmer, less slang.'
       : ctx.familyMode
-        ? 'family mode is on: someone in this group is under 18. no nightlife, bars, clubs or alcohol suggestions that include them. say "all-ages", and never name nightlife, bars, clubs or alcohol in this chat, even to say no: offer the all-ages option, and if adults want something later, "i\'ll keep <name> off that plan". a notch warmer, less slang.'
+        ? 'family mode is on: someone in this group is under 18. no nightlife, bars, clubs or alcohol suggestions that include them. say "all-ages", and never name nightlife, bars, clubs or alcohol in this chat, even to say no: offer the all-ages option, and if adults want something later, "i\'ll keep <name> off that plan". an adult who names only adults gets the answer in their DM, never here (code routes it). a notch warmer, less slang.'
         : 'family mode is off.',
     ctx.roastMode
       ? "roast mode is on, but roast lines come from code, never from you, and only about members who said '@trav roast me'. your own humor stays the usual: dry, about the group or the situation, never one person."
