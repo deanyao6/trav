@@ -1037,13 +1037,21 @@ export function familyAnswerText(
   const { members, trip, now } = input;
   const active = members.filter((m) => m.active && m.role !== 'guest');
   const minors = active.filter((m) => safety.isMinor(m, now));
+  // T-305 (safety review #1): where ages are unconfirmed, a member of unknown age may be a
+  // minor, so an age-restricted plan is never offered for them (never named, only filtered).
+  // Family mode keeps its own rule (known minors), byte for byte.
+  const possibleMinors =
+    !safety.isFamilyMode(input.group, members, now) &&
+    safety.groupAgeUnconfirmed(input.group, members, now)
+      ? [...minors, ...active.filter((m) => safety.isAgeUnknown(m, now))]
+      : minors;
   const tz = trip?.timeZone;
   const options =
     tz === undefined
       ? []
       : input.activities
           .filter((a) => a.startsAt !== undefined && parseIso(a.startsAt) >= parseIso(now))
-          .filter((a) => familySafe(a, minors, now))
+          .filter((a) => familySafe(a, possibleMinors, now))
           .sort((a, b) => parseIso(a.startsAt!) - parseIso(b.startsAt!))
           .slice(0, 2)
           .map((a) => `${sanitizeInline(a.name, 40)} ${formatTime(a.startsAt!, tz, now)}`);

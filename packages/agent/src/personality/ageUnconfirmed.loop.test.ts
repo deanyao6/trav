@@ -399,6 +399,84 @@ describe('T-305 with SC-20: an unmarked nightlife venue name in an unconfirmed g
   });
 });
 
+describe('T-305 safety review #1: the options line never offers an 18+ plan where ages are unconfirmed', () => {
+  /** An 18+ event tonight with no restricted tag or word: only its age limit keeps it out. */
+  function withEvent(fx: GroupFixture, a: Partial<Activity> & { name: string }): GroupFixture {
+    return {
+      ...fx,
+      activities: [
+        ...fx.activities,
+        {
+          activityId: 'act_t305_event',
+          tripId: fx.trip.tripId,
+          groupId: fx.group.groupId,
+          kind: 'event',
+          startsAt: '2026-03-14T23:00:00+01:00',
+          contentTags: [],
+          ageRestriction: 18,
+          createdAt: '2026-03-14T12:00:00+01:00',
+          ...a,
+        } as Activity,
+      ],
+    };
+  }
+  const OPIUM = { name: 'Opium Barcelona' };
+  const input = (fx: GroupFixture, now: IsoDateTime) => ({
+    group: fx.group,
+    members: fx.members,
+    trip: fx.trip,
+    activities: fx.activities,
+    now,
+  });
+
+  it('Barcelona with no birth dates: the held bar reply gets an options line without Opium', async () => {
+    const fx = withEvent(BCN_U, OPIUM);
+    const w = world({ fx, reply: BAR_REPLY });
+    const turn = await w.say('h_dean', TONIGHT_ASK);
+    const out = groupTexts(turn);
+    expect(out).toEqual([optionsLine(w)]);
+    expect(out.join('\n')).not.toMatch(/opium/iu);
+    expect(out.join('\n')).toMatch(/^for the six of you: /u);
+    expect(w.groupOut().join('\n')).not.toMatch(BAR_WORDS);
+    expectNoMinorClaim(w.groupOut());
+  });
+
+  it('controls: confirmed adults (birth dates, or the allAdults flag) still get Opium offered', () => {
+    const dated = familyAnswerText(input(withEvent(BCN, OPIUM), BARCELONA_NOW), {
+      optionsOnly: true,
+    });
+    expect(dated).toMatch(/Opium Barcelona/u);
+    const flagged = withEvent(
+      {
+        ...BCN_U,
+        group: { ...BCN_U.group, settings: { ...BCN_U.group.settings, allAdultsConfirmed: true } },
+      },
+      OPIUM,
+    );
+    expect(familyAnswerText(input(flagged, BARCELONA_NOW), { optionsOnly: true })).toMatch(
+      /Opium Barcelona/u,
+    );
+  });
+
+  it('control: family mode keeps its own rule (known minors only), even with a member of unknown age', () => {
+    // TCI with Lily 14 and one adult's birth date removed: a 13+ event is still offered
+    const tci = unconfirmed(
+      TCI,
+      TCI.members.map((m) => m.memberId).filter((id) => id !== 'mem_tci_dean'),
+    );
+    expect(safety.isFamilyMode(tci.group, tci.members, TCI_NOW)).toBe(true);
+    expect(safety.groupAgeUnconfirmed(tci.group, tci.members, TCI_NOW)).toBe(true);
+    const teen = withEvent(tci, {
+      name: 'glow bowling night',
+      startsAt: '2026-06-22T20:00:00-04:00',
+      ageRestriction: 13,
+    });
+    expect(familyAnswerText(input(teen, TCI_NOW), { optionsOnly: true })).toMatch(
+      /glow bowling night/u,
+    );
+  });
+});
+
 describe('T-305 controls: the same fixtures with their birth dates', () => {
   it('Barcelona (confirmed adults): the cab and bar replies go out as model text, no check', async () => {
     const cab = world({ fx: BCN, reply: CAB_REPLY });
