@@ -119,7 +119,7 @@ import {
   TURN_FAILED_AFTER_PURCHASE_TEXT,
   TURN_FAILED_TEXT,
 } from './approval/text.js';
-import { isBookingAsk, isIdeasAsk } from './booking/disabled.js';
+import { isBookingAsk } from './booking/disabled.js';
 import { autoBuyVerdict } from './booking/autoBuy.js';
 import { pickTextIndex, planLive } from './booking/choice.js';
 import type { ProposalService, ProposeInput, ProposeResult } from './booking/proposals.js';
@@ -237,11 +237,18 @@ import { dropRecapPhoto, parseDropPhoto, type DropPhotoRequest } from './recaps/
 import {
   DM_CHAT_PROMPT,
   GROUP_CHAT_PROMPT,
+  withAlreadyDonePrompt,
   withPlaceLinksPrompt,
   type PromptTemplate,
 } from './prompts/index.js';
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
-import { placeMessages, stripPlaceMarkers } from './places/maps.js';
+import {
+  ALL_PLACES_DONE_TEXT,
+  placeMessages,
+  placeNameRestore,
+  stripPlaceMarkers,
+} from './places/maps.js';
+import { alreadyDoneLine, dropDonePlaces, isAlreadyDone } from './places/alreadyDone.js';
 import {
   detectMention,
   detectMentionRules,
@@ -371,6 +378,11 @@ import {
   recordWebSearches,
   replyWithholdPattern,
   suggestionModelOptions,
+  NEEDS_NORMAL_TURN_LINE,
+  NEEDS_NORMAL_TURN_SPEC,
+  alreadyDoneForAsk,
+  closingIdeasAsk,
+  isBareFragment,
   webSearchAskKind,
   webSearchHeldBack,
   webSearchRequest,
@@ -382,7 +394,11 @@ import {
   type WebSearchEvent,
 } from './websearch/index.js';
 import type { CompletionRequest, CompletionResponse, WebSearchReport } from './model/client.js';
-import { partialWebSearchesOf, WEB_SEARCH_READ_ONLY_TOOLS } from './model/webSearch.js';
+import {
+  NEEDS_NORMAL_TURN_TOOL,
+  partialWebSearchesOf,
+  WEB_SEARCH_READ_ONLY_TOOLS,
+} from './model/webSearch.js';
 
 // ---------- dependencies ----------
 
@@ -1289,6 +1305,32 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const laneKey = (groupId: GroupId, lane: 'group' | 'dm', memberId: MemberId | null): string =>
     lane === 'group' ? `${groupId}:group` : `${groupId}:dm:${memberId ?? '?'}`;
 
+  /**
+   * T-238 r3: Trav's latest message in this lane, when it asked something:
+   * when it was sent and whose message it was answering (the member's
+   * message just before it). Undefined when Trav's latest line asked nothing.
+   */
+  const travQuestionOf = (
+    key: string,
+  ): { readonly at: IsoDateTime; readonly askedMemberId: MemberId | null } | undefined => {
+    const list = recent.get(key) ?? [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const m = list[i]!;
+      if (!m.fromTrav) continue;
+      if (!/\?/.test(m.text)) return undefined;
+      let asked: MemberId | null = null;
+      for (let j = i - 1; j >= 0; j -= 1) {
+        const prev = list[j]!;
+        if (!prev.fromTrav) {
+          asked = prev.senderMemberId;
+          break;
+        }
+      }
+      return { at: m.at, askedMemberId: asked };
+    }
+    return undefined;
+  };
+
   const pushRecent = (key: string, summary: GroupMessageSummary): void => {
     const list = recent.get(key) ?? [];
     list.push(summary);
@@ -2168,6 +2210,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     event: InboundMessage,
     text: string,
     reason: MentionReason,
+    /**
+     * T-238 r3: this is the one rerun of a catch-all search turn whose model
+     * said the message is not a lookup: a normal turn, full tools, no search
+     * tool, and no second rerun. Its context is built fresh from the stores
+     * and transcript, so nothing from the search turn is in it.
+     */
+    turnOpts: { readonly rerun?: boolean } = {},
   ): Promise<TurnResult> {
     const before = snapshotAudit(r.group.groupId);
     const me = r.me;
@@ -2334,13 +2383,38 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       trip: r.trip,
       now: r.now,
     };
+    // T-238: the gate is inverted: any addressed question that passes every
+    // deny rule. An open question (`question`) that may be the answer to one
+    // of Trav's own cards (a quote-reply to it, or its question still inside
+    // the reply window) keeps the normal turn and its write tools.
+    const askKind = webSearchAskKind(text, memberNames);
+    // r2 flaw 2: a pending proposal in the group (quote-reply or not), a
+    // quote-reply to any Trav card, or a card question still in the reply
+    // window: whatever it asks, the message may be about that booking or card,
+    // so it keeps the normal turn and the proposal tools.
+    const answersCard =
+      (event.replyToMessageId !== undefined && cards.get(event.replyToMessageId) !== undefined) ||
+      cardIndexFor(r.group.groupId).lastTravQuestion(r.lane, me.memberId) !== undefined ||
+      pendingFor(r).length > 0;
+    // r2 flaw 1, r3: Trav's own latest message here asked something. An open
+    // question is an answer to it when it is a bare fragment ("the old town
+    // one?"), or when the member Trav was answering replies inside the reply
+    // window. Anyone else, or later, with a real question, still searches.
+    const travQ = askKind === 'question' ? travQuestionOf(key) : undefined;
+    const answersTrav =
+      travQ !== undefined &&
+      (isBareFragment(text) ||
+        (travQ.askedMemberId === me.memberId &&
+          parseIso(r.now) - parseIso(travQ.at) <= REPLY_WINDOW_MS));
+    const searchAsk =
+      turnOpts.rerun !== true && askKind !== undefined && !answersCard && !answersTrav;
     const webTurn =
       webCfg.enabled &&
       model.mode === 'live' &&
       r.lane === 'group' &&
       reason !== 'reply_window' &&
       bookingReader === undefined &&
-      webSearchAskKind(text, memberNames) !== undefined &&
+      searchAsk &&
       suggestionModelOptions(webCtx) !== undefined;
     // r3: search is on, but this message also logs or changes something, so
     // the normal turn runs with its write tools and says to ask on its own.
@@ -2357,11 +2431,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // per place, each ending in a maps link it builds. A message that logs,
     // pays or changes anything never gets here (`webSearchAskKind`).
     const placeTurn =
-      r.lane === 'group' &&
-      reason !== 'reply_window' &&
-      bookingReader === undefined &&
-      webSearchAskKind(text, memberNames) !== undefined;
+      r.lane === 'group' && reason !== 'reply_window' && bookingReader === undefined && searchAsk;
     if (placeTurn) system = withPlaceLinksPrompt(system, webTurn);
+    // T-238: "so far we've done alfama, belém, sintra… what should we do today?":
+    // the list goes to the model as data, and a marked place that is one of
+    // them is not sent.
+    // r2 flaw 7: only on a turn that passes the search gate (`alreadyDoneForAsk`)
+    const alreadyDone = placeTurn ? alreadyDoneForAsk(text, memberNames) : [];
+    if (alreadyDone.length > 0)
+      system = withAlreadyDonePrompt(system, alreadyDoneLine(alreadyDone));
+    // T-238 r3: a catch-all search turn (no named search wording) gets the
+    // no-argument "this is not a lookup" signal; the loop reruns the message
+    // once as a normal turn when the model gives it.
+    const catchAllTurn = webTurn && askKind === 'question';
+    if (catchAllTurn) system = `${system}\n${NEEDS_NORMAL_TURN_LINE}`;
     /** The model's own reply text, before any finishing (the place split reads its markers). */
     let rawReply = '';
     let webUsed = 0;
@@ -2409,14 +2492,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           count: total,
         });
     };
-    const ask = async (base: CompletionRequest): Promise<CompletionResponse> => {
+    const ask = async (given: CompletionRequest): Promise<CompletionResponse> => {
       if (!webTurn) {
         const req = webHeldBack
-          ? { ...base, system: withWebSearchHeldBackPrompt(base.system) }
-          : base;
+          ? { ...given, system: withWebSearchHeldBackPrompt(given.system) }
+          : given;
         return bookingReader?.complete?.(req) ?? (await model.complete(req));
       }
       const ws = suggestionModelOptions({ ...webCtx, usedThisTurn: webUsed });
+      // T-238 r3: the not-a-lookup signal rides on every request of a catch-all turn
+      const base = catchAllTurn
+        ? { ...given, tools: [...given.tools, NEEDS_NORMAL_TURN_SPEC] }
+        : given;
       // Without the web tool (searches used up, day cap reached, the retry
       // below), the live client sends earlier server blocks as plain text
       // plus tool calls, never as server blocks (r2 flaw 4).
@@ -2461,6 +2548,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       };
       const res = await ask(req);
       sources.push(res.source);
+      // T-238 r3: the model says this message is not a lookup. Everything this
+      // turn produced is dropped (its text, results and tool calls never reach
+      // anyone or any later prompt); searches already made were counted in
+      // `ask`. The member's own message runs once more as a normal turn.
+      if (catchAllTurn && res.toolCalls.some((c) => c.name === NEEDS_NORMAL_TURN_TOOL)) {
+        deps.onWebSearchEvent?.({ type: 'websearch.rerun', groupId: r.group.groupId });
+        const again = await modelTurn(r, event, text, reason, { rerun: true });
+        return {
+          ...again,
+          modelSources: [...sources, ...again.modelSources],
+          note: `rerun:${again.note ?? ''}`,
+        };
+      }
       if (res.toolCalls.length === 0) {
         modelText = res.text;
         rawReply = res.text;
@@ -2636,11 +2736,33 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               safety.groupAgeUnconfirmed(r.group, r.members),
             privateLeak: (t) => laneText.leaks(r.group.groupId, t, 'strict').length > 0,
             ask: text,
+            ...(alreadyDone.length > 0
+              ? { skipPlace: (p: string) => isAlreadyDone(p, alreadyDone) }
+              : {}),
             ...(webTurn && (webFailed || (webFinished && webDegraded(webDone)))
               ? { note: COULDNT_CHECK_LIVE_TEXT }
               : {}),
           })
         : undefined;
+
+    /**
+     * A reply that is not split: every marker out (T-247), a nightlife name
+     * never put back in an age-restricted group, and (T-238 r2 flaw 5) no
+     * place the member said they already did, by marker or by name.
+     */
+    const notSplitText = (reply: string): string => {
+      const ageRule = placeNameRestore(
+        safety.isFamilyMode(r.group, r.members, r.now) ||
+          safety.groupAgeUnconfirmed(r.group, r.members),
+      );
+      if (alreadyDone.length === 0) return stripPlaceMarkers(reply, ageRule);
+      const kept = stripPlaceMarkers(
+        dropDonePlaces(reply, alreadyDone),
+        (name, line) =>
+          !isAlreadyDone(name, alreadyDone) && (ageRule === undefined || ageRule(name, line)),
+      );
+      return kept.trim().length === 0 && reply.trim().length > 0 ? ALL_PLACES_DONE_TEXT : kept;
+    };
 
     const drafts: Outbound[] = [];
     let note = 'model:text';
@@ -2664,7 +2786,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         stripMarkdown(
           !bookingsOn && modelText.trim() === OFFLINE_NOT_SURE_TEXT
             ? OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT
-            : stripPlaceMarkers(modelText),
+            : notSplitText(modelText),
         ),
       );
       const lastTool = results.at(-1);
@@ -4106,7 +4228,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
       const line = ask
         ? BOOKINGS_OFF_TEXT
-        : model.mode !== 'live' && isIdeasAsk(text)
+        : model.mode !== 'live' &&
+            closingIdeasAsk(
+              text,
+              r.members.map((m) => m.displayName),
+            )
           ? SUGGEST_OFF_TEXT
           : undefined;
       if (line !== undefined)

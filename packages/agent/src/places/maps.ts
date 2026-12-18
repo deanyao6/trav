@@ -190,17 +190,21 @@ export function parsePlaceAnswer(text: string): PlaceAnswer | undefined {
  * split). A line that merely starts "map:" is left alone off a place turn: it
  * may be the model's own words.
  */
-export function stripPlaceMarkers(text: string): string {
+export function stripPlaceMarkers(text: string, restore?: RestoreName): string {
   if (!MARKER_START.test(text)) return text;
   return scrubMarkerRemnants(
     text
       .split('\n')
       .map((raw) => {
-        const rest = raw.replace(MARKER, ' ');
+        const rest = replaceMarkersInLine(raw, restore);
         if (rest === raw) return raw;
         // what quoted the marker goes with it: empty quotes and brackets, a hanging colon
         const tidy = rest
           .replace(/"\s*"|“\s*”|'\s*'|‘\s*’|\(\s*\)/g, ' ')
+          // a marker that became its name inside quotes: "Evil Place", not " Evil Place "
+          .replace(/"[ \t]+([^"\n]*?)[ \t]*"|"[ \t]*([^"\n]*?)[ \t]+"/g, '"$1$2"')
+          .replace(/([“(])[ \t]+/g, '$1')
+          .replace(/[ \t]+([”)])/g, '$1')
           .replace(/[ \t]{2,}/g, ' ')
           .replace(/\s+([.,;:!?])/g, '$1')
           .replace(/[,;:]\s*$/, '')
@@ -209,24 +213,169 @@ export function stripPlaceMarkers(text: string): string {
       })
       .filter((l): l is string => l !== undefined)
       .join('\n'),
+    restore,
   );
 }
 
 /**
- * The last pass on any text that may go out: whatever is left of a marker
- * ("[map:" or "[[map:" that did not parse) is cut through the end of its line.
+ * The last pass on any text that may go out: every marker, well-formed or
+ * not, is taken out of its line (T-247). A marker that closes on its line
+ * ("[map: Café [the old one], Gràcia]", nested brackets or over-long) is cut
+ * through its closing bracket and the rest of the line stays; one that never
+ * closes loses only its "[map:" opener. Mid-sentence, the marker becomes its
+ * sanitised place name (`replaceMarkersInLine`).
  */
-export function scrubMarkerRemnants(text: string): string {
+export function scrubMarkerRemnants(text: string, restore?: RestoreName): string {
   if (!MARKER_START.test(text)) return text;
-  return text
+  let out = text
     .split('\n')
-    .map((l) => {
-      const at = l.search(MARKER_START);
-      return at < 0 ? l : l.slice(0, at).trimEnd();
-    })
+    .map((l) =>
+      replaceMarkersInLine(l, restore)
+        .replace(/[ \t]{2,}/g, ' ')
+        .trimEnd(),
+    )
     .filter((l) => !EMPTY_LINE.test(l))
     .join('\n')
     .trim();
+  // T-238 r2 flaw 6: taking markers out can leave brackets that spell a new
+  // opener ("[[[[[map:map:map:[" → "[ map:["). Cut openers until none is left;
+  // each pass makes the text shorter, so this ends.
+  while (MARKER_START.test(out)) out = out.replace(MARKER_OPENER_ANY, ' ');
+  return out.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+/** Every marker opener, for the last cut (`scrubMarkerRemnants`). */
+const MARKER_OPENER_ANY = /\[\[?[ \t]*map[ \t]*:/gi;
+
+/**
+ * T-238 r2: the place text of every marker on a line that closes (for the
+ * already-done drop on a reply that is not split).
+ */
+export function markerPlaces(line: string): string[] {
+  return markerSpans(line)
+    .map((s) => s.place)
+    .filter((p): p is string => p !== undefined);
+}
+
+/** Sent when every place the model named is one the member said they already did (T-238 r2). */
+export const ALL_PLACES_DONE_TEXT =
+  "everything i had in mind, you've already done. want ideas a bit further out?";
+
+/**
+ * Whether a marker's sanitised place name may be put back into its line
+ * (`name`, and the line's own words around it). Absent: always.
+ */
+export type RestoreName = (name: string, line: string) => boolean;
+
+/**
+ * The restore rule for a group: in an age-restricted group (family mode, a
+ * minor, or an age not confirmed) a name that reads as nightlife or alcohol,
+ * or sits in a line that does, is never put back (T-247: the outbound screen
+ * does not know every venue name, so a bare "Razzmatazz" could pass it).
+ */
+export function placeNameRestore(ageRestricted: boolean): RestoreName | undefined {
+  return ageRestricted ? (name, line) => !readsAsNightOut(`${name}\n${line}`) : undefined;
+}
+
+/** A marker opener anywhere in a line ("[map:", "[[map:"), for the bracket scan. */
+const MARKER_OPEN = /\[(\[?)[ \t]*map[ \t]*:/gi;
+
+interface MarkerSpan {
+  readonly start: number;
+  readonly end: number;
+  /** The place text inside the brackets; undefined when the marker never closes. */
+  readonly place: string | undefined;
+}
+
+/**
+ * Every marker in a line, by bracket depth: a "[map:" opener runs to the
+ * bracket that closes it (nested brackets counted), or, when nothing closes
+ * it on the line, it is only its opener.
+ */
+function markerSpans(line: string): MarkerSpan[] {
+  const spans: MarkerSpan[] = [];
+  MARKER_OPEN.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = MARKER_OPEN.exec(line)) !== null) {
+    const start = m.index;
+    const bodyStart = start + m[0].length;
+    const double = (m[1] ?? '').length > 0;
+    let depth = double ? 2 : 1;
+    let closedAt = -1;
+    /** For "[[map: x]": the first close that leaves one bracket open. */
+    let halfClosedAt = -1;
+    for (let i = bodyStart; i < line.length; i += 1) {
+      const c = line[i];
+      if (c === '[') depth += 1;
+      else if (c === ']') {
+        depth -= 1;
+        if (depth === 1 && double && halfClosedAt < 0) halfClosedAt = i;
+        if (depth === 0) {
+          closedAt = i;
+          break;
+        }
+      }
+    }
+    if (closedAt < 0 && halfClosedAt >= 0) closedAt = halfClosedAt;
+    if (closedAt < 0) {
+      spans.push({ start, end: bodyStart, place: undefined });
+      MARKER_OPEN.lastIndex = bodyStart;
+      continue;
+    }
+    const inner = line.slice(bodyStart, closedAt).replace(/\]+$/, '');
+    // a "[[map: x]]" closes with both brackets
+    const end = double && line[closedAt + 1] === ']' ? closedAt + 2 : closedAt + 1;
+    spans.push({ start, end, place: inner });
+    MARKER_OPEN.lastIndex = end;
+  }
+  return spans;
+}
+
+/** The name part of a marker's place text: before its first comma, sanitised. */
+function markerName(place: string): string {
+  const name = place.split(',')[0] ?? '';
+  return sanitizePlaceText(name.replace(/[[\]]/g, ' ')).replace(/,/g, '').trim();
+}
+
+/**
+ * A line with every marker taken out (T-247). A marker with the model's own
+ * words after it (mid-sentence, or opening the line) becomes its sanitised
+ * place name, unless the line already names the place; at the end of its
+ * line, or alone on it, it becomes a space (the model's own lines name the
+ * place, as the prompt asks). Words after a malformed marker on the same
+ * line are kept.
+ */
+export function replaceMarkersInLine(line: string, restore?: RestoreName): string {
+  const spans = markerSpans(line);
+  if (spans.length === 0) return line;
+  let outside = '';
+  let p = 0;
+  for (const s of spans) {
+    outside += `${line.slice(p, s.start)} `;
+    p = s.end;
+  }
+  outside += line.slice(p);
+  const lineWords = ` ${fold(outside)} `;
+  let out = '';
+  let at = 0;
+  for (const s of spans) {
+    const after = line.slice(s.end);
+    let fill = ' ';
+    // mid-sentence, or opening a line of the model's words that never names it
+    if (s.place !== undefined && !EMPTY_LINE.test(after) && !EMPTY_LINE.test(outside)) {
+      const name = markerName(s.place);
+      if (
+        name.length > 0 &&
+        !lineWords.includes(` ${fold(name)} `) &&
+        (restore === undefined || restore(name, outside))
+      )
+        fill = ` ${name} `;
+    }
+    out += line.slice(at, s.start) + fill;
+    at = s.end;
+  }
+  out += line.slice(at);
+  return out;
 }
 
 // ---------- age-restricted groups (T-237 r2) ----------
@@ -330,6 +479,12 @@ export interface PlaceMessageOptions {
   readonly note?: string;
   /** The member's ask, for the age-restricted night-out check. */
   readonly ask?: string;
+  /**
+   * T-238: a place to leave out (one the member said the group already did,
+   * `places/alreadyDone.ts`). Its block is not sent; the opener still goes
+   * with the first place that is.
+   */
+  readonly skipPlace?: (place: string) => boolean;
 }
 
 /** Why a place gets no link (tests and the runtime note). */
@@ -359,8 +514,13 @@ export function placeLink(
  * marker or nothing is left to send (the caller then sends it as plain text).
  */
 export function placeMessages(text: string, opts: PlaceMessageOptions): string[] | undefined {
-  const parsed = parsePlaceAnswer(text);
-  if (parsed === undefined) return undefined;
+  const all = parsePlaceAnswer(text);
+  if (all === undefined) return undefined;
+  const kept =
+    opts.skipPlace === undefined ? all.blocks : all.blocks.filter((b) => !opts.skipPlace!(b.place));
+  // r2 flaw 5: every place was one to leave out; none of them is named
+  if (kept.length === 0) return [ALL_PLACES_DONE_TEXT];
+  const parsed: PlaceAnswer = { intro: all.intro, blocks: kept };
   // Age-restricted group (r2 flaw 1): any night-out reading anywhere in the
   // reply (an opener like "three rooftop bars for tonight:", a later place)
   // or in the ask means no split and no links. The reply goes out as one
@@ -379,6 +539,7 @@ export function placeMessages(text: string, opts: PlaceMessageOptions): string[]
         ? { ...b, extra: parsed.blocks.slice(MAX_PLACES).flatMap((x) => x.lines) }
         : { ...b, extra: [] as string[] },
     );
+  const restore = placeNameRestore(opts.ageRestricted);
   const out: string[] = [];
   /** r2 flaw 4: keyed on the folded place, so "Manteigaria" and "MANTEIGARIA" link once. */
   const usedPlaces = new Set<string>();
@@ -386,8 +547,8 @@ export function placeMessages(text: string, opts: PlaceMessageOptions): string[]
   const noteText =
     opts.note !== undefined && !/couldn'?t check/i.test(text) ? opts.note : undefined;
   blocks.forEach((b, i) => {
-    const own = cleanBody(b.lines);
-    const body = [i === 0 ? cleanBody(parsed.intro) : '', own, cleanBody(b.extra)]
+    const own = cleanBody(b.lines, restore);
+    const body = [i === 0 ? cleanBody(parsed.intro, restore) : '', own, cleanBody(b.extra, restore)]
       .filter((x) => x.length > 0)
       .join('\n');
     const got = placeLink(b.place, own, opts);
@@ -427,7 +588,7 @@ export function placeMessages(text: string, opts: PlaceMessageOptions): string[]
     const msg = parts.join('\n');
     if (!out.includes(msg)) out.push(msg);
   });
-  const final = out.map(scrubMarkerRemnants).filter((m) => m.length > 0);
+  const final = out.map((m) => scrubMarkerRemnants(m, restore)).filter((m) => m.length > 0);
   return final.length > 0 ? final : undefined;
 }
 
@@ -436,13 +597,13 @@ export function placeMessages(text: string, opts: PlaceMessageOptions): string[]
  * handle, email and phone number cut (`cleanLinks` with no sources: none is
  * kept). A line with none of them keeps its own punctuation.
  */
-function cleanBody(lines: readonly string[]): string {
+function cleanBody(lines: readonly string[], restore?: RestoreName): string {
   return lines
     .map((l) => {
       const cleaned = cleanLinks(l, { maxLines: 99, maxChars: 99_999 });
       return wordsOf(cleaned) === wordsOf(l) ? l.trim() : trimDangling(cleaned);
     })
-    .map(scrubMarkerRemnants)
+    .map((l) => scrubMarkerRemnants(l, restore))
     .filter((l) => l.length > 0)
     .join('\n');
 }

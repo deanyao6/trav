@@ -2,10 +2,12 @@
  * Live web search for suggestion and current-info asks (T-233, D-062).
  *
  * `TRAV_WEB_SEARCH=on` lets the main chat model use Anthropic's server-side
- * web search tool on turns that ask for ideas or for something that depends
- * on now: "what should we do this afternoon", "is the tile museum open
- * monday", "what's on tonight", "good seafood near Alfama". Never on
- * expense, balance, settings, approval, roster or onboarding turns. Off by
+ * web search tool on addressed group questions: "what should we do this
+ * afternoon", "is the tile museum open monday", "any benfica games coming
+ * up?", "good seafood near Alfama". Since T-238 (D-068) the gate is deny
+ * first: any question that passes every deny rule is offered the tool and
+ * the model decides whether to search. Never on expense, balance, settings,
+ * approval, roster or onboarding turns, or on anything that changes state. Off by
  * default, and always off offline (`TRAV_OFFLINE=1` or no key), under Vitest
  * unless a test passes a config, and in evals (they pass their own env).
  *
@@ -36,6 +38,8 @@
 import type { GroupId, IsoDateTime, Member, Stores, Trip } from '@trav/core';
 import { localDate, TravError } from '@trav/core';
 import { classifyApprovalText } from '../approval/events.js';
+import { detectInjection } from '../untrusted.js';
+import { alreadyDoneOf } from '../places/alreadyDone.js';
 import { parseBalanceAsk } from '../balances/ask.js';
 import { isBookingAsk, isIdeasAsk } from '../booking/disabled.js';
 import { detectRollCall, parseRosterUpdate } from '../roster/index.js';
@@ -49,6 +53,7 @@ import type {
 } from '../model/client.js';
 import { join } from 'node:path';
 import {
+  NEEDS_NORMAL_TURN_TOOL,
   DEFAULT_WEB_SEARCH_TOOL_TYPE,
   WEB_SEARCH_MAX_CONTINUATIONS,
   WEB_SEARCH_READ_ONLY_TOOLS,
@@ -197,7 +202,11 @@ export function readWebSearchConfig(
 
 // ---------- which turns may search ----------
 
-export type WebSearchAskKind = 'suggestion' | 'current_info';
+/**
+ * `question` (T-238): any other addressed question or request that passed
+ * every deny rule; the model decides whether it needs a search.
+ */
+export type WebSearchAskKind = 'suggestion' | 'current_info' | 'question';
 
 /** Asks whose answer depends on now: hours, closures, what's on, entry prices, weather. */
 const CURRENT_INFO: readonly RegExp[] = [
@@ -241,6 +250,30 @@ const CURRENT_INFO: readonly RegExp[] = [
   // "which places in alfama have we visited", "what places have dad and i been to": the trip
   // journal, not the web
   /\b(?![^?.!\n]*\b(?:(?:did|have|had)\b[^?.!\n]{0,30}\b(?:been|gone|go|went|visit|visited|see|seen|try|tried)|(?:we|i) (?:went|visited|were)|we'?ve been)\b)(?:a couple(?: of)?|couple of|a few|any|which|what|top)\s+(?:\w+\s+){0,2}?(?:spots?|places?)\b[^?.!\n]{0,60}\b(?:for|near|around|in|by|close to)\b/,
+];
+
+/**
+ * T-238 (live dogfood): sports fixtures, schedules and anything "coming up"
+ * depend on now: "any benfica or sporting home games coming up?", "when do
+ * porto play next", "fixtures this weekend", "what's the ferry schedule".
+ * Read only in a sentence that asks, so "dad's birthday is coming up" stays
+ * a statement.
+ */
+const SPORTS_AND_SCHEDULES: readonly RegExp[] = [
+  // "any benfica or sporting home games coming up?", "when do porto play next",
+  // "fixtures this weekend", "what's the ferry schedule"
+  /\bany (?:[\w'-]+ ){1,4}(?:games?|matches|fixtures?|concerts?|gigs?|shows?|events?|festivals?|exhibitions?|races?|fights?)\b/,
+  /\b(?:games?|matches|match|fixtures?|derby|kick-?offs?|tip-?offs?)\b[^?.!\n]{0,40}\b(?:today|tonight|tomorrow|this (?:week|weekend|month)|next week|coming up|upcoming|while we'?re|when we'?re)\b/,
+  /\b(?:coming up|upcoming|fixtures?|kick-?off times?|line-?ups?)\b(?! (?:on|in) (?:the|our|my) (?:plan|agenda|itinerary)\b)/,
+  /\b(?:when|what time|what day)\b[^?.!\n]{1,40}\b(?:play|plays|playing|kick off|kicks off|kick-off|race|races|racing|fight|fights|perform|performs|performing|on stage)\b/,
+  /\b(?:play|plays|playing)\b(?: at)? (?:at home|home|away|tonight|today|tomorrow|this (?:week|weekend)|next)\b/,
+  /\b(?:train|trains|bus|buses|ferry|ferries|tram|trams|metro|boat|flight|match|game|fixture|concert|festival|event|opening|season|league|tour) (?:schedules?|timetables?|dates?)\b|\b(?:schedules?|timetables?) (?:for|of)\b/,
+  // T-238 r3: "when's sporting's next match at alvalade", "what time is the benfica game
+  // saturday?", "match at the luz": never left to the catch-all
+  /\bnext (?:home |away |league |cup )?(?:match|game|fixture|race|fight|gig|concert|show)\b|\b(?:play|plays|playing|on) next\b/,
+  /\b(?:games?|match(?:es)?|fixtures?|derby)\b (?:on |this |next |for )?(?:mon|tues|wednes|thurs|fri|satur|sun)(?:day)?s?\b/,
+  /\b(?:match|game|fixture|concert|gig|show)(?:es|s)? (?:at|in) (?:the )?[a-z]/,
+  /\b(?:scores?|results?|standings)\b[^?.!\n]{0,30}\b(?:game|match|race|fight|last night|today|yesterday|league|cup)\b|\bwho (?:won|is winning|'s winning)\b/,
 ];
 
 /**
@@ -340,7 +373,7 @@ const NEAR_ASK =
  * tools and nothing is searched.
  */
 const NEVER =
-  /\b(?:paid|pay|paying|spent|split|owe|owes|owed|log|logged|undo|refund|settle|balances?|tab|cap|roast|family mode|quiet mode|settings?|approve|approval|approvals|confirm|vote|votes|voting|poll|polls|book|booked|booking|reserve|buy|bought|remember|forget|expense|expenses|receipt|receipts|card|cards|charge|charges|charged|transaction|transactions|statement|pending|share|shares|agenda|itinerary|add|put|remove|cancel|swap|count me|i'?m (?:in|out)|we'?re (?:in|out)|(?:is|are) (?:in|out) (?:for|tonight))\b|\b[a-z]+'s (?:in|out)\b(?! (?:the|this|there|here|town|lisbon)\b)|\b(?:the|our|my|tomorrow's|today's|tonight's|trip|group) plans?\b|\b(?:to|on|off|into|from) (?:the|our|my) plan\b/;
+  /\b(?:paid|pay|paying|spent|split|owe|owes|owed|log|logged|undo|refund|settle|balances?|tab|cap|roast|family mode|quiet mode|settings?|approve|approval|approvals|confirm|vote|votes|voting|poll|polls|book|booked|booking|reserve|buy|bought|(?<!\b(?:i|we) (?:can'?t|cannot|don'?t|do not|didn'?t|barely) |\bif (?:i|we) )remember|(?<!\b(?:i|we) (?:always |sometimes |often |totally |completely )?)forget|expense|expenses|receipt|receipts|card|cards|charge|charges|charged|transaction|transactions|statement|pending|share|shares|agenda|itinerary|add|put|remove|cancel|swap|count me|i'?m (?:in|out)|we'?re (?:in|out)|(?:is|are) (?:in|out) (?:for|tonight))\b|\b[a-z]+'s (?:in|out)\b(?! (?:the|this|there|here|town|lisbon)\b)|\b(?:the|our|my|tomorrow's|today's|tonight's|trip|group) plans?\b|\b(?:to|on|off|into|from) (?:the|our|my) plan\b/;
 
 /**
  * r3: attendance, preferences and Trav's own settings, beyond `NEVER`.
@@ -372,7 +405,22 @@ const CONTROL =
  * to 30", "dad got it", "got the tickets". Only a plain "how much is/are/does"
  * question with no past-tense spend verb is still a price ask.
  */
+/** Amounts written as words ("was thirty", "came to forty-five"). */
+const NUMBER_WORD =
+  '(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|a hundred|hundred)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?';
+/** Things people pay for ("uber to the stadium, 25?", "museum tickets 12 each"). */
+const COST_NOUN =
+  '(?:uber|ubers|taxi|taxis|cab|cabs|lyft|bolt|ride|tickets?|entry|admission|dinner|lunch|breakfast|brunch|drinks?|coffees?|tram|train|bus|ferry|boat|tour|groceries|parking|tip|bill|fare|rental|gas|petrol|snacks|food)';
+
 const MONEY: readonly RegExp[] = [
+  // T-238 r3: a bare amount next to something paid for is a spend to log
+  new RegExp(
+    `\\b${COST_NOUN}\\b[^?.!\\n]{0,40}(?:[\\s,:]|^)(?<!\\b(?:till|until|at|after|before|by|from|around|about|line|number|no|route|gate|platform|bus|tram) )(?:\\d+(?:[.,]\\d{1,2})?|${NUMBER_WORD})(?:\\s*(?:each|pp|per person|a head|apiece|total|all in|altogether))?\\s*[?!.]*$`,
+  ),
+  new RegExp(`\\b(?:\\d+(?:[.,]\\d{1,2})?|${NUMBER_WORD}) (?:each|apiece|pp|per person|a head)\\b`),
+  new RegExp(
+    `\\b(?:was|were|came to|come to|cost us|costs us|totall?ed|ran us|set us back)\\s+(?:about |like |around |roughly |just )?${NUMBER_WORD}\\b`,
+  ),
   /[€$£]\s?\d|\d\s?[€$£]|\b\d+(?:[.,]\d+)?\s?(?:eur|euros?|usd|dollars?|bucks|gbp|pounds?|quid)\b/,
   /\b(?:was|were|came to|come to|cost us|costs us|totall?ed|ran us|set us back)\s+[€$£]?\d/,
   /\bgot (?:it|that|this|us|the (?:bill|check|tab|round|tickets?|drinks?|dinner|lunch|breakfast|taxi|uber|cab|coffees?|food|groceries|tram))\b/,
@@ -387,9 +435,18 @@ function carriesMoney(t: string): boolean {
 }
 
 /** Logs, pays, changes attendance, a preference, a setting or the plan: never a search turn. */
+/**
+ * T-238 r2: questions about the group's own money ("are we even?", "how much
+ * did we spend on food?", "what did dinner cost?", "whats everyone at?"):
+ * `get_balances` answers them, never the web.
+ */
+const MONEY_ASK =
+  /\bwhat (?:did|does|do|has|have) [^?.!\n]{1,30} (?:come to|came to|cost(?: us| me)?|set us back|run us)\b|\bhow much (?:did|does|was|were|has|have|had) [^?.!\n]{1,30}\b(?:cost|come to|set us back|run us)\b|\b(?:are|r) we (?:even|square|squared|settled|all square|good on money|quits)\b|\b(?:how much|what) (?:did|have|has|do) (?:we|i|you|u|everyone|everybody|\w+) (?:spend|spent|spending)\b|\bspend(?:ing)? (?:on|so far)\b|\btotal spend\b|\bwhat (?:did|does|do) (?:the |our |my |that |this )?\w+(?: \w+)? cost\b|\b(?:what'?s|whats|what is|where'?s|wheres|where is) (?:every(?:one|body)|every1|each of us|every person) at\b|\bhow much (?:each|per person|a head|pp)\b|\bwho(?:'s| is|s)? (?:ahead|behind|up|down)\b|\bkitty\b|\b(?:the|our|family|group) pot\b/;
+
 function changesState(text: string, t: string): boolean {
   return (
     NEVER.test(t) ||
+    MONEY_ASK.test(t) ||
     CONTROL.test(t) ||
     STATE_CHANGE.some((re) => re.test(t)) ||
     carriesMoney(t) ||
@@ -410,6 +467,12 @@ function askKindOf(
   if (DIRECTIONS.test(t)) return 'current_info';
   if (isBookingAsk(text)) return undefined;
   if (CURRENT_INFO.some((re) => re.test(t))) return 'current_info';
+  if (
+    sentencesOf(t)
+      .filter(isAskSentence)
+      .some((x) => !aboutPerson(x, names) && SPORTS_AND_SCHEDULES.some((re) => re.test(x)))
+  )
+    return 'current_info';
   if (verdictAsk(t, names)) return 'current_info';
   if (
     isIdeasAsk(text) ||
@@ -421,40 +484,329 @@ function askKindOf(
   return undefined;
 }
 
+/** "Trav, …", "hey trav …", "… trav?": the name said to Trav, not part of the ask. */
+const VOCATIVE_LEAD =
+  /^(?:(?:hey|hi|yo|ok|okay|so|and|also|oh|ah|um|uh)[\s,]+)?@?trav\b(?!')[\s,:;!.-]*/;
+const VOCATIVE_TAIL = /[\s,]+@?trav\s*([?!.]*)$/;
+
 function foldAsk(text: string): string {
   return text
     .replace(/@trav\b/gi, ' ')
     .replace(/[‘’]/g, "'")
     .toLowerCase()
     .replace(/\s+/g, ' ')
+    .trim()
+    .replace(VOCATIVE_LEAD, '')
+    .replace(VOCATIVE_TAIL, '$1')
     .trim();
 }
 
+// ---------- T-238: the length rule ----------
+
+/** A message up to this long (folded) may search on any ask. */
+export const WEB_SEARCH_ASK_MAX = 300;
+/**
+ * T-238: a longer message (up to this) may search only when it reads as the
+ * member's own words ending in an ask: a few lines of chat, no link, handle,
+ * email, phone number or instruction-like text, and the last sentence is the
+ * ask. Longer than this: never (pasted text). The cap exists so a paste or an
+ * injected block can't turn a turn into a read-only search turn.
+ */
+export const WEB_SEARCH_LONG_ASK_MAX = 700;
+/** The closing ask of a long message is at most this long. */
+const LONG_ASK_LAST_MAX = 200;
+const LONG_ASK_MAX_LINES = 4;
+/** Links, bare domains, handles, emails and phone numbers: pasted, never typed in a chat ask. */
+const PASTED =
+  /https?:|www\.|\b[a-z0-9-]+\.(?:com|net|org|io|co|pt|es|uk|fr|de|it|app|ly|me|info)\b|(?<![\w.])@[a-z_]|[\w.+-]+@[\w-]+\.|\+?\d[\d\s().-]{7,}\d/;
+
+/** Whether a message longer than `WEB_SEARCH_ASK_MAX` still reads as a member's own ask. */
+function longAskOk(text: string, t: string): boolean {
+  if (t.length > WEB_SEARCH_LONG_ASK_MAX) return false;
+  const lines = text.split('\n').filter((l) => l.trim().length > 0);
+  if (lines.length > LONG_ASK_MAX_LINES) return false;
+  if (PASTED.test(t)) return false;
+  if (detectInjection(text.replace(/@trav\b/gi, ' ')).length > 0) return false;
+  const last = sentencesOf(t).at(-1);
+  return last !== undefined && last.length <= LONG_ASK_LAST_MAX && isAskSentence(last);
+}
+
+/** Within the length rule (`WEB_SEARCH_ASK_MAX`, or a long message that is still the member's own ask). */
+function withinLength(text: string, t: string): boolean {
+  return t.length > 0 && (t.length <= WEB_SEARCH_ASK_MAX || longAskOk(text, t));
+}
+
+// ---------- T-238: any other addressed question ----------
+
+/**
+ * Sentences, each keeping its own end mark ("can you be more specific?",
+ * "also …"); a comma that opens a new question starts one too ("i can't
+ * remember the name, what's it called?").
+ */
+function sentencesOf(t: string): string[] {
+  return t
+    .split(
+      /(?<=[?!.])\s+|\n+|,\s+(?=(?:what|what's|whats|where|where's|when|which|who|how|is|are|any|can|could|should|does|do (?:you|they))\b)/,
+    )
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+/** Lead-in words before the ask itself ("also can you…", "ok so where…"). */
+const ASK_LEAD =
+  /^(?:(?:also|and|so|ok|okay|oh|hey|hi|yo|pls|please|plz|btw|but|then|maybe|actually|quick q|quick question|q|question|real quick)[\s,:]+)+/;
+
+/** A sentence that opens like a question or a request. */
+const ASK_START =
+  /^(?:what|what's|whats|where|where's|wheres|when|when's|which|who|who's|whos|whose|why|how|how's|hows|is|are|was|were|will|would|could|can|should|shall|do (?:you|u|we|i|they|people|locals|any)|does|did|any|anything|anywhere|anyone know|got any|know any|find|recommend|suggest|tell (?:us|me)|show (?:us|me)|give (?:us|me)|look up|search|google|check (?:if|whether|when|what|how)|list|name (?:a|some|the)|pick|help (?:us|me)|ideas?|recs?|thoughts on|cheapest|nearest|closest)\b(?!')/;
+
+function isAskSentence(s: string): boolean {
+  if (/\?\s*$/.test(s)) return true;
+  return ASK_START.test(s.replace(ASK_LEAD, ''));
+}
+
+/** Questions about Trav itself: answered from what Trav is, never searched. */
+const SELF =
+  /\bwhat (?:else |all |other stuff |other things )?(?:can|could|do|does|will) (?:you|u|trav) (?:actually |really |even |else |exactly |all )?do\b(?!\s+(?:in|at|around|near|on|over|for (?:a|the|fun)|with|when|if|about)\b)|\bwhat (?:are|r) (?:you|u)\b(?!\s+(?:up to|doing|thinking|saying)\b)|\bwho (?:are|r) (?:you|u)\b|\bhow (?:do|does) (?:you|u|trav|this|this thing) work\b|\bare (?:you|u) (?:a |an )?(?:bot|ai|robot|real|human|there|alive|awake|up|ok|okay|working|on|online|listening)\b|\byour (?:name|features|commands|abilities|skills|limits|rules|settings|job|deal)\b|^(?:help|commands|menu|features)\W*$|\bwhat (?:can|could) (?:you|u|trav) help\b|\bhow (?:can|do|should) (?:i|we) use (?:you|u|trav|this)\b|\bwhat (?:are|r) (?:you|u) (?:able|good|for)\b|\bcan (?:you|u) do (?:anything|more|other)\b|\b(?:did|have|do|can) (?:you|u) (?:get|see|catch|hear|read|save|understand|follow) (?:that|this|it|me|my|what)\b/;
+
+/** What the group itself thinks, says or wants: their own talk, not the web. */
+const GROUP_TALK =
+  /\b(?:what|how|where|which)\b[^?.!\n]{0,12}\b(?:everyone|everybody|others|other people|they|y'?all|you guys|u guys|the group|the others|people|folks|we|guys)\b[^?.!\n]{0,20}\b(?:think|thinks|thought|say|says|said|saying|feel|feels|felt|want|wants|wanted|like|liked|reckon|prefer|vote|voted|decide|decided)\b/;
+
+/** The trip journal: where the group went, what it did ("which places did we go to"). */
+const JOURNAL =
+  /\b(?:did|have|had|has)\b[^?.!\n]{0,30}\b(?:been|gone|go|went|visit|visited|see|seen|saw|try|tried|eat|ate|eaten|do|done|order|ordered|drink|drank)\b|\b(?:we|i) (?:went|visited|were|ate|saw)\b|\b(?:we|i)'?ve (?:been|done|seen|tried|visited|eaten)\b|\bwhere (?:were|was) (?:we|i)\b|\bwhat did (?:we|i|you|u)\b/;
+
+/** Trav's own features and the group's own records: never a web question. */
+const TRAV_DOMAIN =
+  /\b(?:kitty|the pot|our pot|family pot|reminders?|remind|recaps?|wrapped|prefs|preferences|roster|ledger|proposals?|qr codes?|group chat|this chat|the chat|admins?|the lead|group lead|trip lead|invite|invites|inviting|join (?:the|this|our) (?:group|chat|trip))\b|\b(?:group|trip|chat|our) members?\b|\bwho(?:'s| is| are|s)? in (?:the|this|our) (?:group|chat|trip)\b|\b(?:our|my|the|trip|group|everyone'?s|dad'?s|mom'?s) (?:photos|pics|pictures|albums?)\b|\b(?:our|my|the|a|group|daily|food|trip|weekly) budgets?\b(?![- ]friendly)|\b(?:the|our|my|group|trav'?s) rules\b(?!\s+(?:for|at|of|in|on|about)\b)|\b(?:roast|family|quiet|group|chill|party) mode\b/;
+
+/** The group's own plan and bookings ("what time is dinner", "when is our flight home"): the chat knows, the web doesn't. */
+const OWN_PLAN =
+  /\b(?:are|r) we still\b|\bis (?:our|my|the group'?s) [\w' -]{1,30} still\b|\bstill on for (?:us|tomorrow|tonight|today)\b|\bis (?:dinner|lunch|breakfast|brunch|the \w+|it|that) still (?:at|on|happening)\b|\bwhat (?:are|r) we (?:doing|up to|getting up to)\b|\bwhat(?:'s| is|s) (?:tomorrow|today|tonight|the plan|the day)(?:'s plan)?(?: look(?:ing)? like)?\W*$|\bwhat (?:does|do) (?:tomorrow|today|tonight|the day|the weekend) look like\b|\bwhen (?:are|r|do|should) we (?:leaving|leave|meeting|meet|heading out|head out|going|eating)\b|\bwhere (?:are|r|do|should) we (?:meeting|meet|staying|eating tonight)\b|\b(?:when|what time|what day)\b[^?.!\n]{0,16}\b(?:our|my|the group'?s)\s+(?:\w+\s+)?(?:flights?|trains?|dinner|lunch|breakfast|brunch|reservations?|table|booking|tickets?|tour|pickup|pick-up|transfer|check-?in|check-?out|plans?)\b|^(?:when|what time)(?:'s| is|s)? (?:dinner|lunch|breakfast|brunch)(?: tonight| today| tomorrow)?\W*$/;
+
+/**
+ * A request for Trav to do something ("can you mark dad out", "please rename
+ * the trip", "send everyone the plan"): it may need a write tool, so it never
+ * becomes a read-only search turn, whatever it asks.
+ */
+const ACTION_REQUEST =
+  /(?:^|\b(?:can|could|would|will|pls|please|plz|go ahead and|just)\s+(?:you\s+|u\s+)?(?:please\s+|pls\s+|just\s+)?)(?:mark|set|change|update|rename|edit|delete|clear|reset|move|kick|invite|send|dm|text|message|ping|schedule|create|save|track|record|note|include|exclude|switch|enable|disable|unmute|pin|tag|assign|nudge|chase|lock|unlock|fix|correct|redo|merge|connect|sync|import|upload|share|tell (?:dad|mom|everyone|everybody|him|her|them|the group)|(?:make|start|end|close|post|hold|keep|drop|link) (?:it|this|that|these|those|the|a|an|my|our|his|her|their|everyone|everybody|me|us|him|them|[a-z]+'s)\b)\b/;
+
+/** A member, a family word or a pronoun for a person right after the opening verb. */
+const SUBJECT_AFTER_AUX =
+  /(?:^|\b(?:what|where|when|how|why|which|who)\s+)(?:is|are|was|were|does|did|do|has|have|can|could|will|would|should|isn'?t|aren'?t|doesn'?t|didn'?t|won'?t|can'?t)\s+(?:my |our |your |ur |the )?([a-z']+)/;
+/** Pronouns that are the group asking about the world, not a person being asked about. */
+const ASKER_WORDS: ReadonlySet<string> = new Set([
+  'we',
+  'i',
+  'you',
+  'u',
+  'it',
+  'that',
+  'this',
+  'there',
+  'anyone',
+  'everyone',
+  'everybody',
+  'someone',
+]);
+
+function aboutPerson(s: string, names: readonly string[]): boolean {
+  const m = SUBJECT_AFTER_AUX.exec(s);
+  if (m === null) return false;
+  const w = (m[1] ?? '').replace(/'s$/, '');
+  if (ASKER_WORDS.has(w)) return false;
+  return PERSON_WORDS.has(w) || names.includes(w);
+}
+
+/** A verdict ask whose subject is a person ("is henry any good", "thoughts on dad", "what's the word on it"). */
+function verdictOnPerson(t: string, names: readonly string[]): boolean {
+  for (const re of [VERDICT_ANY, VERDICT_GOOD, THOUGHTS_ON, WORD_ON]) {
+    const m = re.exec(t);
+    if (m !== null && namesPerson(m[1] ?? '', names)) return true;
+  }
+  return false;
+}
+
+/** An ask sentence about the group, a member or Trav itself: the chat and Trav's tools answer it. */
+function internalAsk(s: string, names: readonly string[]): boolean {
+  return (
+    SELF.test(s) ||
+    GROUP_TALK.test(s) ||
+    JOURNAL.test(s) ||
+    TRAV_DOMAIN.test(s) ||
+    OWN_PLAN.test(s) ||
+    aboutPerson(s, names) ||
+    verdictOnPerson(s, names)
+  );
+}
+
+/**
+ * T-238: any other addressed question or ask, once every deny rule has passed.
+ * Undefined when nothing in the message asks, or when an ask is about the
+ * group, a member or Trav itself (`internalAsk`).
+ */
+function openAskKind(
+  text: string,
+  t: string,
+  names: readonly string[],
+): WebSearchAskKind | undefined {
+  if (isBookingAsk(text)) return undefined;
+  if (TRAV_DOMAIN.test(t) || ANSWER_OR_CHANGE.test(t)) return undefined;
+  const sentences = sentencesOf(t);
+  if (sentences.some((s) => ACTION_REQUEST.test(s.replace(ASK_LEAD, '')))) return undefined;
+  // r2: a sentence that opens with its own subject ("we're not big on
+  // museums?", "dad can't do stairs?") is a statement, whatever its end mark
+  const asks = sentences.filter((s) => isAskSentence(s) && !statementStart(s, names));
+  if (asks.length === 0) return undefined;
+  if (asks.some((s) => internalAsk(s, names))) return undefined;
+  // r2: positive evidence only. An ask sentence must name the outside world;
+  // a bare fragment ("both?", "option 2?", "the museum one?") is an answer.
+  const outside = asks.filter((s) => !isFragment(s) && EXTERNAL.some((re) => re.test(s)));
+  return outside.length > 0 ? 'question' : undefined;
+}
+
+/**
+ * T-238 r2: positive evidence that an open question is about the outside
+ * world: a place or venue, an event or team, hours, a schedule, the price of
+ * something out there, weather, transport and distance, "near", "around
+ * here", "in town", local customs and facts. Meals, money, people, dates and
+ * times alone are never evidence ("can we do dinner at 9 instead?").
+ */
+const EXTERNAL: readonly RegExp[] = [
+  /\b(?:restaurants?|cafes?|cafés?|coffee shops?|bakery|bakeries|pastelarias?|bars?|pubs?|clubs?|museums?|galler(?:y|ies)|beach(?:es)?|parks?|gardens?|markets?|shops?|stores?|supermarkets?|pharmac(?:y|ies)|chemists?|hospitals?|clinics?|doctors?|atms?|cash machines?|churches|church|cathedrals?|castles?|towers?|monaster(?:y|ies)|palaces?|viewpoints?|miradouros?|lookouts?|stadiums?|stadia|arenas?|zoo|aquarium|oceanarium|theat(?:re|er)s?|cinemas?|venues?|neighbou?rhoods?|old town|downtown|city cent(?:re|er)|post office|laundr(?:y|omat)|launderettes?|pools?|spas?|gyms?|hostels?|trails?|hikes?|islands?|lakes?|rivers?|waterfront|promenade|boardwalk|piers?|harbou?r|port|marina|landmarks?|attractions?|sights?|tours?|spots?|places?|somewhere|anywhere)\b/,
+  /\b(?:games?|match(?:es)?|fixtures?|concerts?|gigs?|shows?|festivals?|events?|exhibitions?|parades?|fireworks|performances?|plays?|operas?|ballets?|fado|teams?|league|tickets? for)\b/,
+  /\b(?:open|opens|opening|closed|closes|closing|hours)\b/,
+  /\b(?:weather|forecast|rain|raining|sunny|temperature|degrees|windy|humid|tide|tides|waves|sunset|sunrise)\b/,
+  /\b(?:metro|subway|tram|trams|trains?|bus|buses|ferr(?:y|ies)|funicular|airport|stations?|flights?|strikes?|delays?|traffic|parking|how far|how long (?:to|does it take)|walk(?:ing|able)? (?:to|from|distance)|get (?:to|from|there|back)|drive (?:to|from))\b/,
+  /\b(?:near|nearby|nearest|closest|close to|around here|near here|close by|in town|in the area|in the city|locally|local|from here|this area)\b/,
+  /\b(?:tipping|tip (?:here|in)|customs?|etiquette|dress code|currency|exchange rate|language|in portuguese|in spanish|in catalan|in french|capital|history|population|safe to|safe (?:at|in|for)|swim|swimming|surf|surfing|tap water|plug|adapter|visa|holiday|public holiday|christmas|easter|new year)\b/,
+  // T-238 r3: sea, wildlife, rentals, rideshare and seasons (a Turks and Caicos trip)
+  /\b(?:water|sea|ocean|bay|cay|reef|reefs|surf|current|currents|rip|visibility|calm|choppy|jellyfish|sharks?|turtles?|rays?|stingrays?|dolphins?|whales?|iguanas?|wildlife|birds?|mosquito(?:e)?s|bugs|snorkel(?:ing|ling)?|dive|diving|scuba|kayak(?:s|ing)?|paddle ?boards?|sup|boat trips?|excursions?|rent|rental|rentals|hire|gear|uber|lyft|taxi|taxis|rideshare|ride share|car rental|hurricane|hurricanes|season|seasons|sunscreen|reef safe|sargassum|seaweed)\b/,
+];
+
+/** Subjects that open a statement, not a question ("we're…", "i'm…", "my sister…", "dad…"). */
+const STATEMENT_SUBJECT =
+  /^(?:we|i|we're|were|i'm|im|we've|i've|we'll|i'll|we'd|i'd|he|she|they|he's|she's|they're|my|our|his|her|their|everyone|everybody|nobody|no one|none of us|all of us)\b(?!')/;
+
+function statementStart(s: string, names: readonly string[]): boolean {
+  const body = s.replace(ASK_LEAD, '');
+  if (STATEMENT_SUBJECT.test(body)) return true;
+  const first = (body.split(/[\s,]/)[0] ?? '').replace(/'s$|'ll$|'d$/, '');
+  return PERSON_WORDS.has(first) && !ASKER_WORDS.has(first) ? true : names.includes(first);
+}
+
+/**
+ * T-238 r3: a whole message that is a bare fragment ("the old town one?",
+ * "both?", "the museum one?"), place word or not: one short sentence with no
+ * question word or verb to open it. Read as an answer when Trav just asked.
+ */
+export function isBareFragment(text: string): boolean {
+  const sentences = sentencesOf(foldAsk(text));
+  if (sentences.length !== 1) return false;
+  const body = sentences[0]!.replace(ASK_LEAD, '').replace(/[?!.\s]+$/, '');
+  const words = body.split(/\s+/).filter((w) => w.length > 0);
+  return words.length > 0 && words.length <= 5 && !FRAGMENT_OPENER.test(body);
+}
+
+/** Words that open a real question or request, never a fragment. */
+const FRAGMENT_OPENER =
+  /^(?:what|what's|whats|where|where's|wheres|when|when's|which|who|who's|whos|why|how|how's|hows|is|are|was|were|will|would|could|can|should|do|does|did|any|anything|anywhere|find|recommend|suggest|tell|show|give|look|search|check|best|good|nearest|closest|cheapest)\b/;
+
+/** A bare fragment: a few words with no question word or verb to open it ("both?", "the museum one?", "just me and maria?"). */
+function isFragment(s: string): boolean {
+  const body = s.replace(ASK_LEAD, '').replace(/[?!.\s]+$/, '');
+  const words = body.split(/\s+/).filter((w) => w.length > 0);
+  if (words.length > 5) return false;
+  // "post office near us?", "close to alfama, any bakeries?": a place, said briefly
+  if (EXTERNAL[0]!.test(body) || EXTERNAL[5]!.test(body)) return false;
+  return !/^(?:what|what's|whats|where|where's|wheres|when|when's|which|who|who's|whos|why|how|how's|hows|is|are|was|were|will|would|could|can|should|do|does|did|any|anything|anywhere|find|recommend|suggest|tell|show|give|look|search|check|best|good|nearest|closest|cheapest)\b/.test(
+    body,
+  );
+}
+
+/**
+ * T-238 r2: answers to Trav's own split, pick and plan questions, and plan
+ * changes ("everyone but henry?", "just me and maria?", "option 2?",
+ * "can we do dinner at 9 instead?", "how about thursday instead?"): they need
+ * the normal turn and its write tools.
+ */
+const ANSWER_OR_CHANGE =
+  /^(?:no|no more|nothing|only|just|stop|less|fewer|more) [^?.!\n]{0,50}\b(?:for (?:me|us|him|her|them|the kids|the group|everyone|\w+)(?: please| pls)?|from now(?: on)?|anymore|any more|going forward|please|pls)\W*$|\bfrom now\b|\ball of us\W*$|\binstead\b|\b(?:everyone|everybody|all of us|all) (?:but|except|minus|apart from|besides)\b|\bexcept (?:for )?\w+|\b(?:just|only) (?:me|us|the \w+ of us|the two of us|\w+ and (?:me|i|\w+))\b|\bthe (?:\w+ )?(?:of us|one|ones)\b(?! (?:near|in|at|by|on)\b)|\boption \w+\b|\b(?:first|second|third|last|other) one\b|^(?:both|neither|either|all|none|yes|yeah|yep|no|nope|sure|ok|okay)\W*$|\bhow about (?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\bhow about (?:tomorrow|tonight|today|at \d|\d)/;
+
 /**
  * Whether a member's message is an ask web search may help with, and which
- * kind. Rules, never the model. Undefined for anything that logs, pays,
- * settles, changes a setting, answers an approval or books.
+ * kind. Rules, never the model. Deny first, then allow (T-238):
+ *
+ *  1. the length rule (`WEB_SEARCH_ASK_MAX`; a longer message only when it is
+ *     still the member's own ask, `longAskOk`);
+ *  2. anything that logs, pays, settles, changes attendance, a preference,
+ *     a setting or the plan, answers an approval or a roll call, or carries
+ *     money (`changesState`: NEVER, CONTROL, STATE_CHANGE, MONEY, the balance,
+ *     approval, roster and roll-call readers);
+ *  3. a question about Trav itself or Trav's own features and records
+ *     (`SELF`, `TRAV_DOMAIN`);
+ *  4. the named rules (`askKindOf`: directions, booking asks out, current
+ *     info, sports and schedules in an ask sentence, verdicts, ideas);
+ *  5. any other question or request (`openAskKind`, kind `question`), unless
+ *     it is a booking ask, any sentence asks Trav to act (`ACTION_REQUEST`),
+ *     or an ask sentence is about the group, a member or Trav (`internalAsk`).
+ *
+ * The model then decides whether to search (`WEB_SEARCH_SECTION`).
  */
 export function webSearchAskKind(
   text: string,
   memberNames?: readonly string[],
 ): WebSearchAskKind | undefined {
   const t = foldAsk(text);
-  if (t.length === 0 || t.length > 300) return undefined;
+  if (!withinLength(text, t)) return undefined;
   if (changesState(text, t)) return undefined;
-  return askKindOf(text, t, nameWords(memberNames));
+  // T-238: Trav itself is never a web question, whatever rule fires. (r2: Trav's
+  // own features and records veto only the open path, so "a budget dinner near
+  // alfama" and "our photos at sunset" still search.)
+  if (SELF.test(t)) return undefined;
+  const names = nameWords(memberNames);
+  return askKindOf(text, t, names) ?? openAskKind(text, t, names);
+}
+
+/**
+ * T-238 r2 flaw 7: what the member says the group already did, read only from
+ * a message that passes the search gate (so nothing from a message that logs,
+ * books, roasts or changes anything ever reaches the prompt). Empty otherwise.
+ */
+export function alreadyDoneForAsk(text: string, memberNames?: readonly string[]): string[] {
+  return webSearchAskKind(text, memberNames) === undefined ? [] : alreadyDoneOf(text);
+}
+
+/**
+ * T-238: an ideas ask that closes a longer message ("we're here till the
+ * 23rd, so far we've done … what should we do today?"). `isIdeasAsk` reads
+ * only messages up to 200 characters; this reads the closing sentence of a
+ * message that passes every deny rule here. Used offline, where the bookings-
+ * off ideas line answers it.
+ */
+export function closingIdeasAsk(text: string, memberNames?: readonly string[]): boolean {
+  if (isIdeasAsk(text)) return true;
+  if (webSearchAskKind(text, memberNames) === undefined) return false;
+  const last = sentencesOf(foldAsk(text)).at(-1);
+  return last !== undefined && isIdeasAsk(last);
 }
 
 /**
  * r3: a message that asks something a search could answer AND changes state
  * ("dinner was 64, what's on tonight"). The turn runs as usual, write tools
- * and all, with `WEB_SEARCH_HELD_BACK_LINE` in its prompt.
+ * and all, with `WEB_SEARCH_HELD_BACK_LINE` in its prompt. Only the named
+ * rules count here (T-238): an open question next to a state change is just
+ * answered, with no "ask me on its own" clause.
  */
 export function webSearchHeldBack(text: string, memberNames?: readonly string[]): boolean {
   const t = foldAsk(text);
-  if (t.length === 0 || t.length > 300) return false;
+  if (!withinLength(text, t)) return false;
   return (
     !CONTROL.test(t) &&
+    !SELF.test(t) &&
+    !TRAV_DOMAIN.test(t) &&
     changesState(text, t) &&
     askKindOf(text, t, nameWords(memberNames)) !== undefined
   );
@@ -556,6 +908,22 @@ export function suggestionModelOptions(ctx: WebSearchContext): WebSearchToolOpti
     maxContinuations: config.maxContinuations,
   };
 }
+
+/**
+ * T-238 r3: offered only on a catch-all search turn (kind `question`). No
+ * input, no handler: the loop reads the call and reruns the member's message
+ * as a normal turn (`loop.ts`). Nothing from the search turn reaches the rerun.
+ */
+export const NEEDS_NORMAL_TURN_SPEC: ToolSpec = {
+  name: NEEDS_NORMAL_TURN_TOOL,
+  description:
+    'call this, alone, when the message is not a question about the outside world: the member is telling you something, changing something or answering you. no input.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+};
+
+/** The prompt line on a catch-all search turn (short; VOICE: no user-facing text). */
+export const NEEDS_NORMAL_TURN_LINE =
+  '- if this message is not a lookup (they are telling you something, changing something or answering you), call needs_normal_turn and nothing else.';
 
 /** Only the read-only tools (`WEB_SEARCH_READ_ONLY_TOOLS`) of a tool list. */
 export function readOnlyToolSpecs(specs: readonly ToolSpec[]): readonly ToolSpec[] {

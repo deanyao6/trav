@@ -40,6 +40,15 @@ export const WEB_SEARCH_TOOL_TYPES: readonly WebSearchToolType[] = [
   'web_search_20260318',
 ];
 
+/**
+ * T-238 r3: the no-argument signal a catch-all search turn may give when the
+ * message is not a lookup (the member is telling Trav something, changing
+ * something or answering Trav). It has no handler and no effect: the loop
+ * sees it, throws the turn away and reruns the member's message once as a
+ * normal turn with the full tools and no search tool.
+ */
+export const NEEDS_NORMAL_TURN_TOOL = 'needs_normal_turn';
+
 /** Hard cap on `pause_turn` continuations inside one `complete` call. */
 export const WEB_SEARCH_MAX_CONTINUATIONS = 2;
 
@@ -54,6 +63,7 @@ export const WEB_SEARCH_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'get_roster',
   'get_group_memory',
   'get_settings',
+  NEEDS_NORMAL_TURN_TOOL,
 ]);
 
 /** Throws `invariant_violation` when a web-search request carries a client tool outside the read-only set. */

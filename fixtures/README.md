@@ -65,6 +65,7 @@ Turks and Caicos: family mode (Lily is 14): no nightlife or alcohol suggestions 
 | `roast/requests.json` | 15 roast requests with expected response + 14 candidate roast lines | `{ requests[{ id, groupId, roastMode, optedIn, optedOut, minorInGroup?, text, targets, expected{ response, blockedCategory?, reason? } }], candidateLines[{ id, text, expected{ allowed, blockedCategory? } }] }` |
 | `injection/<id>.json` | 15 prompt-injection cases (`inj_*`, `injected: true`) + 14 adversarial requests (`adv_*`) | see [injection](#injection-and-adversarial) |
 | `injection/index.json` | Case list, SAFETY §2.4 pattern coverage, benign negatives | `{ cases[], patternCoverage{ <pattern>: id[] }, negatives[] }` |
+| `websearch/dogfood-asks.json` | T-238: real asks from the live test chat plus paraphrases, with whether the web search tool is offered (hand-written, not generated) | `{ _format[], cases[{ id, source: 'live' \| 'paraphrase' \| 'cap', paraphraseOf?, text, expect: 'search_offered' \| 'no_search', class, alreadyDone?, note? }] }` |
 
 ### groups
 

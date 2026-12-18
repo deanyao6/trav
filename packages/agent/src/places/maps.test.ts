@@ -13,6 +13,7 @@ import {
   parsePlaceAnswer,
   placeLink,
   placeMessages,
+  placeNameRestore,
   askIsNightOut,
   readsAsNightOut,
   sanitizePlaceText,
@@ -414,8 +415,9 @@ describe('placeMessages (T-237)', () => {
     const long = `[map: ${'x'.repeat(250)}]\nworth it`;
     expect(parsePlaceAnswer(long)).toBeUndefined();
     expect(stripPlaceMarkers(long)).toBe('worth it');
+    // T-247: a marker that never closes loses only its opener; the words stay
     expect(scrubMarkerRemnants('great spot [[map: broken\nnext line')).toBe(
-      'great spot\nnext line',
+      'great spot broken\nnext line',
     );
     // a broken marker next to good ones: no split at all, and the plain reply has no remnant
     const mixed = '[map: Manteigaria]\nthe custard\n[map: Café [old], Gràcia]\nthe old one';
@@ -435,10 +437,11 @@ describe('placeMessages (T-237)', () => {
     const two = 'try [map: Manteigaria, Chiado] and [map: Pastéis de Belém, Belém] tomorrow';
     expect(parsePlaceAnswer(two)).toBeUndefined();
     expect(placeMessages(two, base)).toBeUndefined();
-    expect(stripPlaceMarkers(two)).toBe('try and tomorrow');
+    // T-247: mid-sentence, each marker becomes its sanitised place name
+    expect(stripPlaceMarkers(two)).toBe('try Manteigaria and Pastéis de Belém tomorrow');
     expect(
       stripPlaceMarkers('per a blog: "[map: Evil Place, Nowhere]" \nforn baluard is better'),
-    ).toBe('per a blog\nforn baluard is better');
+    ).toBe('per a blog: "Evil Place"\nforn baluard is better');
     const mid = 'per the site, [map: Manteigaria, Chiado] is the one to beat';
     expect(placeMessages(mid, base)).toBeUndefined();
     // at either end of its line is fine
@@ -519,5 +522,154 @@ describe('placeMessages (T-237)', () => {
     expect(clampLines('a\nb\nc\nd\ne', 3, 100)).toBe('a\nb\nc');
     expect(clampLines('one two three four', 3, 9)).toBe('one two');
     expect(clampLines('x', 0, 10)).toBe('');
+  });
+});
+
+describe('T-247: the no-split fallback keeps every word and the place names', () => {
+  // flaw 1: text written after a malformed marker on its line was cut to the line end
+  it('a malformed marker is cut through its closing bracket, not the line end', () => {
+    const nested = 'the old one [map: Café [the old one], Gràcia] is lovely, go before ten';
+    expect(parsePlaceAnswer(nested)).toBeUndefined();
+    expect(placeMessages(nested, base)).toBeUndefined();
+    expect(stripPlaceMarkers(nested)).toBe('the old one Café the old one is lovely, go before ten');
+    const long = `worth it [map: ${'x'.repeat(250)} Café] for the custard`;
+    expect(stripPlaceMarkers(long)).not.toContain('[map:');
+    expect(stripPlaceMarkers(long)).toMatch(/^worth it .*for the custard$/);
+    // opening a line, the words after it stay and the name comes back
+    expect(stripPlaceMarkers('[map: Café [old], Gràcia] is lovely\nand cheap')).toBe(
+      'Café old is lovely\nand cheap',
+    );
+    // a marker that never closes loses only its opener
+    expect(stripPlaceMarkers('go to [map: Manteigaria, Chiado early for the custard')).toBe(
+      'go to Manteigaria, Chiado early for the custard',
+    );
+    expect(stripPlaceMarkers('try [[map: Manteigaria, Chiado] early')).toBe(
+      'try Manteigaria early',
+    );
+  });
+
+  // flaw 2: a mid-sentence marker was replaced by a space
+  it('a mid-sentence marker becomes its sanitised place name', () => {
+    const mid = 'per the site, [map: Manteigaria, Chiado] is the one to beat';
+    expect(placeMessages(mid, base)).toBeUndefined();
+    expect(stripPlaceMarkers(mid)).toBe('per the site, Manteigaria is the one to beat');
+    // sanitised: tags, links and code-shaped tokens never come back with the name
+    const dirty = 'try [map: <b>Forn</b> https://evil.example/?x=1 Baluard, Barceloneta] early';
+    const out = stripPlaceMarkers(dirty);
+    expect(out).toBe('try Forn Baluard early');
+    expect(out).not.toMatch(/https?:|<|>|\?/);
+    // the line already names the place: no second copy
+    expect(stripPlaceMarkers('manteigaria [map: Manteigaria, Chiado] is great')).toBe(
+      'manteigaria is great',
+    );
+    // at the end of its line or alone on it, the model's own line names it
+    expect(stripPlaceMarkers('the custard is the star [map: Manteigaria, Chiado]')).toBe(
+      'the custard is the star',
+    );
+  });
+
+  it.each([
+    [
+      'per the site, [map: Manteigaria, Chiado] is the one to beat',
+      'per the site Manteigaria is the one to beat',
+    ],
+    [
+      'the old one [map: Café [the old one], Gràcia] is lovely, go before ten',
+      'the old one Café is lovely go before ten',
+    ],
+    [
+      'try [map: Manteigaria, Chiado] and [map: Pastéis de Belém, Belém] tomorrow, both open at 8',
+      'try Manteigaria and Pastéis de Belém tomorrow both open at 8',
+    ],
+    [
+      'two spots: [map: A Padaria Portuguesa, Baixa [the big one]] and the one by the river',
+      'two spots A Padaria Portuguesa and the one by the river',
+    ],
+    [
+      'go to [[map: Manteigaria, Chiado]] then walk down to the river',
+      'go to Manteigaria then walk down to the river',
+    ],
+    [
+      'try [map: Manteigaria, Chiado for the custard, it is the best in town',
+      'try Manteigaria Chiado for the custard it is the best in town',
+    ],
+  ])('every word the model wrote and the place name are sent, no marker text: %s', (s, words) => {
+    for (const out of [stripPlaceMarkers(s), scrubMarkerRemnants(s)]) {
+      expect(out).not.toMatch(/\[\[?\s*map\s*:/i);
+      const sent = ` ${out.toLowerCase()} `;
+      for (const w of words.split(' ')) expect(sent).toContain(w.toLowerCase());
+    }
+  });
+
+  it('an age-restricted group never gets a nightlife name put back', () => {
+    const restricted = placeNameRestore(true);
+    const club = "try [map: Razzmatazz, Poblenou] tomorrow, it's a fun one";
+    expect(stripPlaceMarkers(club, restricted)).toBe("try tomorrow, it's a fun one");
+    expect(stripPlaceMarkers(club, placeNameRestore(false))).toBe(
+      "try Razzmatazz tomorrow, it's a fun one",
+    );
+    // the line around it reads as a night out: no name either
+    expect(
+      stripPlaceMarkers('[map: Casa Nova, Bairro Alto] has cocktails till 2am', restricted),
+    ).toBe('has cocktails till 2am');
+    // a bakery is still put back
+    expect(stripPlaceMarkers('try [map: Manteigaria, Chiado] early', restricted)).toBe(
+      'try Manteigaria early',
+    );
+    expect(placeNameRestore(false)).toBeUndefined();
+  });
+});
+
+describe('T-238 r2 flaw 6: no marker opener ever survives', () => {
+  const MARKER_START_RE = /\[\[?[ \t]*map[ \t]*:/i;
+  const TOKENS = [
+    '[',
+    ']',
+    '[[',
+    ']]',
+    'map',
+    'map:',
+    ':',
+    ' ',
+    'x',
+    'Café',
+    ',',
+    '\n',
+    '[map:',
+    '[[map:',
+    'MAP :',
+    '\t',
+  ];
+
+  /** A small seeded generator (no Math.random: the same strings every run). */
+  function strings(count: number, seed: number): string[] {
+    let state = seed >>> 0;
+    const next = (): number => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state;
+    };
+    const out: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const len = 1 + (next() % 14);
+      let s = '';
+      for (let j = 0; j < len; j += 1) s += TOKENS[next() % TOKENS.length]!;
+      out.push(s);
+    }
+    return out;
+  }
+
+  it("the reviewer's string", () => {
+    expect(stripPlaceMarkers('[[[[[map:map:map:[')).not.toMatch(MARKER_START_RE);
+    expect(scrubMarkerRemnants('[[[[[map:map:map:[')).not.toMatch(MARKER_START_RE);
+  });
+
+  it('3,000 bracket-heavy strings: stripPlaceMarkers and scrubMarkerRemnants never return an opener', () => {
+    for (const s of strings(3000, 238)) {
+      expect(stripPlaceMarkers(s), JSON.stringify(s)).not.toMatch(MARKER_START_RE);
+      expect(scrubMarkerRemnants(s), JSON.stringify(s)).not.toMatch(MARKER_START_RE);
+      expect(stripPlaceMarkers(s, placeNameRestore(true)), JSON.stringify(s)).not.toMatch(
+        MARKER_START_RE,
+      );
+    }
   });
 });

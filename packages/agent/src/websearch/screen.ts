@@ -30,7 +30,9 @@ export interface WebSearchEvent {
     | 'websearch.injection'
     | 'websearch.query_flagged'
     | 'websearch.degraded'
-    | 'websearch.reply_withheld';
+    | 'websearch.reply_withheld'
+    /** T-238 r3: the model said a catch-all search turn was not a lookup; the message ran again as a normal turn. */
+    | 'websearch.rerun';
   readonly groupId: GroupId;
   readonly count?: number;
   /** The result's host (`museu.example.pt`). */

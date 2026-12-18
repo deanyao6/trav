@@ -207,6 +207,27 @@ describe('place answers through the agent loop (T-237)', () => {
     expect(outboundGroup(h)).not.toContain(MAPS_SEARCH_BASE);
   });
 
+  it('T-247: a mid-sentence marker in a family group: a club name is not put back, a bakery is', async () => {
+    const club = stand("try [map: Razzmatazz, Poblenou] tomorrow, it's a fun one for the group");
+    const h = harness({ model: club.model, runtime: { bookings: 'off' } });
+    familyMode(h);
+    await h.say('h_dean', '@trav any good spots near the beach?');
+    expect(outboundGroup(h)).not.toMatch(/razzmatazz|\[map:/i);
+    expect(outboundGroup(h)).not.toContain(MAPS_SEARCH_BASE);
+    const bakery = stand('try [map: Forn Baluard, Barceloneta] early, the custard sells out');
+    const h2 = harness({ model: bakery.model, runtime: { bookings: 'off' } });
+    familyMode(h2);
+    const turn = await h2.say('h_dean', '@trav any good spots near the beach?');
+    expect(groupTexts(turn)).toEqual(['try Forn Baluard early, the custard sells out']);
+  });
+
+  it('T-247: an adult group gets the place name back and every word the model wrote', async () => {
+    const s = stand('the old one [map: Café [the old one], Gràcia] is lovely, go before ten');
+    const h = harness({ model: s.model, runtime: { bookings: 'off' } });
+    const turn = await h.say('h_dean', '@trav any good spots near the beach?');
+    expect(groupTexts(turn)).toEqual(['the old one Café the old one is lovely, go before ten']);
+  });
+
   const THREE_BARS = [
     'three rooftop bars for tonight:',
     '[map: Park, Calçada do Combro]',
