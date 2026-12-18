@@ -37,6 +37,7 @@ import * as settingsText from '../settings/text.js';
 import { familyAnswerText } from './refusals.js';
 import { ESSENTIALS, essentialsLine, urgentLine } from '../essentials/index.js';
 import type { EssentialsAsk } from '../essentials/index.js';
+import { rideAskFor, rideTurnText } from '../rides/index.js'; // T-253
 
 interface GroupFixture {
   readonly group: Group;
@@ -144,6 +145,8 @@ const NOT_CALLED = [
   'renderLodgingText',
   'renderProposalText',
   'retargetGateText',
+  // T-253: needs a parsed ride ask and a trip; every line it makes is screened in T253_LINES below
+  'rideTurnText',
   'saidHereThenPrivateText',
   'savedText',
   'settingsText',
@@ -283,6 +286,29 @@ const T271_LINES: [string, string][] = T271_COUNTRIES.flatMap((c) => [
     ? [[`urgentLine(${c.countryCode})`, urgentLine(c)!] as [string, string]]
     : []),
 ]);
+// T-253: every ride line shape, built from the real family trip and roster (Lily, 14, going).
+const T253_LINES: [string, string][] = [
+  '@trav how much is a taxi to grace bay',
+  '@trav how much is a taxi to blue haven for me',
+  '@trav how expensive are taxis here',
+  '@trav how do we get to chalk sound',
+  '@trav how do we get to the airport',
+  '@trav how do we get to long bay',
+  '@trav how do we get around',
+  '@trav want an uber?',
+  '@trav book an uber',
+  '@trav call us a taxi to turtle cove',
+].flatMap((ask) =>
+  (['group', 'dm'] as const).map((lane): [string, string] => [
+    `rideTurnText(${ask}, ${lane})`,
+    rideTurnText(rideAskFor(ask, ['Mom', 'Dad', 'Dean', 'Lily'])!, {
+      trip: TCI.trip,
+      going: TCI.members,
+      now: NOW,
+      lane,
+    })?.text ?? '',
+  ]),
+);
 
 describe('T-240: every fixed Trav line in the agent package passes the minors screen in a family group', () => {
   it('the family group is in family mode (Lily, 14)', () => {
@@ -310,6 +336,13 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       .filter(([, , h]) => h.length > 0)
       .map(([name, text, h]) => `${name} → ${h.join(',')}: ${text}`);
     expect(bad).toEqual([]);
+  });
+
+  it('T-253: every ride line, with the real family trip, is never held', () => {
+    for (const [name, text] of T253_LINES) {
+      expect(text, name).not.toBe('');
+      expect(held(text), name).toEqual([]);
+    }
   });
 
   it('the T-240 lines, with their real inputs, are never held', () => {

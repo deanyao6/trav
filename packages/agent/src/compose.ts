@@ -225,6 +225,8 @@ export interface TravRuntimeOptions {
   readonly onWeatherEvent?: (e: WeatherEvent) => void;
   /** T-277: the family meaning check's time cap (tests; default 3 s, never an off switch). */
   readonly familyCheckTimeoutMs?: number;
+  /** T-253: `'off'` turns off the rule-made ride lines (default on). */
+  readonly rides?: 'off';
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
   /** Subscribe `agent.handleInbound` to `channel.onEvent` (default false: the caller feeds events). */
@@ -463,6 +465,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     ...(options.familyCheckTimeoutMs !== undefined
       ? { familyCheckTimeoutMs: options.familyCheckTimeoutMs }
       : {}),
+    ...(options.rides !== undefined ? { rides: options.rides } : {}), // T-253
   };
   const agent = createTravAgent(deps);
 
