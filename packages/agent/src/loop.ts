@@ -3127,8 +3127,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // normal turn and its write tools (`set_attendance`); no search, no
     // retarget, no tickets lookup. The shared gate is unchanged, and offline
     // the turn is main's (the can't-check line for the price part).
+    // r3: never in a family or ages-unconfirmed group: there the tickets turn's
+    // `restrictedEvent` hold and the place screens run exactly as on main.
     const attendanceHere =
-      adults === undefined && model.mode === 'live' && saysAttendance(text, memberNames);
+      adults === undefined &&
+      !ageRestricted &&
+      model.mode === 'live' &&
+      saysAttendance(text, memberNames);
     const ownKind = attendanceHere
       ? undefined
       : (webSearchAskKind(text, memberNames) ?? (adults !== undefined ? 'suggestion' : undefined));

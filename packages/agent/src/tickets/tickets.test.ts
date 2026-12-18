@@ -1242,6 +1242,15 @@ describe('T-289: follow-ups from the T-243 review', () => {
     'send-to-bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq',
     'pay-1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2',
     'pay-3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy',
+    // review r2 #2: a topic noun never spares a money word elsewhere in the path
+    'bitcoin-week-wallet',
+    'bitcoin-festival-checkout',
+    'bitcoin-conference-checkout',
+    'bitcoin-summit-send-to',
+    'bitcoin-conference-donate',
+    'bitcoin-conference-deposit',
+    'bitcoin-museum-buy',
+    'bitcoin-week-tickets',
   ])('payment path "%s" is never linked', (path) => {
     expect(pathRefused(at(path))).toBe(true);
   });

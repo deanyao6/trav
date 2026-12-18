@@ -1368,3 +1368,44 @@ describe('T-289 r2: attendance said with an adults-only ask keeps the T-240 rout
     familySafe(w.groupOut());
   });
 });
+
+describe('T-289 r3: attendance said with a tickets or place ask in a family group is held as on main', () => {
+  const NEUTRAL = "tickets are about €25 on the venue's site, doors at midnight";
+  const suppressedRows = (w: World) => w.audit().filter((e) => e.type === 'content.suppressed');
+
+  it.each([
+    "@trav dad can't make it. how much are tickets for the techno night at sala apolo?",
+    "@trav henry can't make it. how much are razzmatazz tickets?",
+  ])(
+    '"%s": the tickets turn holds it (family line, content.suppressed), never model:text',
+    async (text) => {
+      // a neutral live reply; the meaning check is the offline stub, which answers "no"
+      const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: NEUTRAL, webSearch: true });
+      const turn = await w.say('h_dean', text);
+      expect(turn.note).toBe('model:tickets:held');
+      expect(suppressedRows(w).length).toBeGreaterThan(0);
+      for (const t of w.groupOut()) expect(t).not.toMatch(/€25|midnight|https?:/u);
+      familySafe(w.groupOut());
+    },
+  );
+
+  it.each([
+    "@trav dad can't make it. any bars near us?",
+    "@trav dean can't make it. any bars near us?",
+  ])('"%s": still the minor refusal', async (text) => {
+    const w = world({ fx: BCN_FAMILY, now: BCN_NOW, reply: BCN_BARS, webSearch: true });
+    const turn = await w.say('h_chase', text);
+    expect(turn.note).toBe('refusal:minor_nightlife');
+    familySafe(w.groupOut());
+  });
+
+  it('control: the same razzmatazz line in a friends group keeps the normal turn (attendance read, live)', async () => {
+    const w = world({ fx: BCN, now: BCN_NOW, reply: 'noted, henry is out', webSearch: true });
+    const turn = await w.say(
+      'h_dean',
+      "@trav henry can't make it. how much are razzmatazz tickets?",
+    );
+    expect(turn.note).not.toMatch(/tickets/u);
+    expect(w.stand.chats[0]?.tools.map((t) => t.name)).toContain('set_attendance');
+  });
+});

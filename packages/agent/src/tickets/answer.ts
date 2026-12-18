@@ -260,6 +260,10 @@ const PAYMENT_PATH: readonly RegExp[] = [
 const BITCOIN_TOPIC =
   /\bbitcoin\s+(?=(?:conference|show|museum|summit|meetup|expo|week|festival|documentary)\b)|(?<=\b(?:conference|show|museum|summit|meetup|expo|week|festival|documentary)\s+)bitcoin\b/gi;
 
+/** T-289 r3: a money word anywhere in the path: no "bitcoin" in it is a topic. */
+const BITCOIN_NOT_TOPIC =
+  /\b(?:wallets?|donat(?:e|es|ion|ions)|deposits?|send(?:ing)?|buy(?:ing)?|tickets?|tix|checkout|pay(?:ment|ments|ing)?|address(?:es)?)\b/i;
+
 /**
  * T-289 r2: a coin wallet address in a path: bech32 (`bc1…`) or a legacy
  * base58 address (`1…`/`3…`, 26 to 35 characters, mixed case, never a 0, O,
@@ -280,7 +284,9 @@ export function pathRefused(url: string): boolean {
   const words = pathWords(url);
   if (PAYMENT_PATH.some((re) => re.test(words)) || walletAddress(words)) return true;
   // T-289 r2: only a topic "bitcoin" is spared the reply screen's payment_app hit
-  return replyWithholdPattern(words.replace(BITCOIN_TOPIC, ' ')) !== undefined;
+  // r3: and only when no money word is anywhere in the path ("bitcoin-week-wallet")
+  const spared = BITCOIN_NOT_TOPIC.test(words) ? words : words.replace(BITCOIN_TOPIC, ' ');
+  return replyWithholdPattern(spared) !== undefined;
 }
 
 export interface VerifiedSeller {
