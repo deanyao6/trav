@@ -20,6 +20,7 @@ import { TravError, ledger, parseIso } from '@trav/core';
 import type { RenderContext } from './common.js';
 import { GROUP, inMemberOrder, listNames, nameOf, textMessage } from './common.js';
 import { paidPhrase } from './expenseConfirm.js';
+import { echoCut } from '../context/groupContext.js';
 
 /** "~60 seconds" (T-165): notices landing this close together share one line. */
 export const NOTICE_BATCH_WINDOW_MS = 60_000;
@@ -97,7 +98,8 @@ function itemPhrase(
     payers.length > 0 && !(payers.length === 1 && payers[0] === actor)
       ? ` on ${listNames(ctx, payers)}`
       : '';
-  return `${expense.description} ${said}${approx}${onPayer}`;
+  // T-290 r2 #3: a long description is cut at a word (40 characters)
+  return `${echoCut(expense.description)} ${said}${approx}${onPayer}`;
 }
 
 /**
@@ -234,7 +236,7 @@ export function expenseCorrectionText(
   }
   const items = expenses.map((e) => {
     const { said, approx } = paidPhrase(e);
-    return { actor: actorOf(e, ctx), item: `${e.description} ${said}${approx}` };
+    return { actor: actorOf(e, ctx), item: `${echoCut(e.description)} ${said}${approx}` };
   });
   const segment = (actor: MemberId, list: readonly string[]): string => {
     const named =
@@ -282,6 +284,10 @@ export function renderExpenseCorrection(
     kind: 'system_notice',
     noticeExpenseIds: expenses.map((e) => e.expenseId),
     noticeCorrection: true,
+    // T-290: a ledger record (SAFETY §2.7.1): screened like the "logged:" line
+    ledgerRecord: {
+      echoes: [...new Set(expenses.flatMap((e) => [echoCut(e.description), e.description]))],
+    },
   };
 }
 
@@ -302,5 +308,9 @@ export function renderExpenseNotice(
     ...message,
     kind: 'system_notice',
     noticeExpenseIds: input.expenses.map((e) => e.expenseId),
+    // T-290: a ledger record (SAFETY §2.7.1): screened like the "logged:" line
+    ledgerRecord: {
+      echoes: [...new Set(input.expenses.flatMap((e) => [echoCut(e.description), e.description]))],
+    },
   };
 }

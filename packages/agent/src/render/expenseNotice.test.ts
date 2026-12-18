@@ -188,9 +188,14 @@ describe('expenseNoticeText (a batch)', () => {
   it('long descriptions shrink the named list to fit the cap', () => {
     const long = (id: string): Expense =>
       expense({ expenseId: id, description: `a very long description ${'x'.repeat(70)} ${id}` });
-    const line = expenseNoticeText({ expenses: [long('e1'), long('e2'), long('e3')] }, ctx);
+    // T-290 r2 #3: each description is cut to 40 characters first, so it takes more of them
+    const line = expenseNoticeText(
+      { expenses: ['e1', 'e2', 'e3', 'e4', 'e5', 'e6'].map(long) },
+      ctx,
+    );
     expect(line.length).toBeLessThanOrEqual(NOTICE_MAX_CHARS);
     expect(line).toMatch(/\+\d more on the tab$/);
+    expect(line).toContain('a very long description…');
   });
 });
 

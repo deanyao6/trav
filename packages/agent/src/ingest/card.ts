@@ -191,12 +191,13 @@ const EMPTY = {
 
 /** VOICE: the owner's DM when a charge they shared posted at another amount and the tab followed. */
 export function postedUpdatedText(merchant: string, posted: Money, was: Money): string {
-  return `your ${merchant} charge posted at ${formatMoney(posted)}, not ${formatMoney(was)}. updated it on the tab`;
+  // T-290 r2 #2: '' is the neutral form ("your charge posted at …")
+  return `your ${merchant === '' ? '' : `${merchant} `}charge posted at ${formatMoney(posted)}, not ${formatMoney(was)}. updated it on the tab`;
 }
 
 /** VOICE: the same, when the tab can't simply follow (another currency, a split Trav won't guess). */
 export function postedAskText(merchant: string, posted: Money, was: Money): string {
-  return `your ${merchant} charge posted at ${formatMoney(posted)}, the tab still says ${formatMoney(was)}. 👎 my "logged:" message from when you shared it takes it off, then log the right amount`;
+  return `your ${merchant === '' ? '' : `${merchant} `}charge posted at ${formatMoney(posted)}, the tab still says ${formatMoney(was)}. 👎 my "logged:" message from when you shared it takes it off, then log the right amount`;
 }
 
 /** Plaid personal-finance category → ledger category. */
@@ -454,11 +455,14 @@ export async function importCardTransactions(
         owner.memberId,
         markPrivate({ ...item, sourceItemId: rowId, amount: posted }),
       );
-    const dmLine = (text: string): OutboundMessage => ({
+    // T-290 r2 #2: a ledger record naming the merchant; held (a minor owner, a
+    // drink word outside it), the owner still gets the line without the name.
+    const dmLine = (text: string, neutral: string, merchant: string): OutboundMessage => ({
       id: ids.next('msg'),
       groupId: group.groupId,
       to: { kind: 'member', memberId: owner.memberId },
       text,
+      ledgerRecord: { echoes: [merchant], neutral },
     });
     if (expense === undefined || expense.status !== 'logged') {
       keepItem();
@@ -473,7 +477,11 @@ export async function importCardTransactions(
       expense.paidBy[0]!.memberId === owner.memberId;
     if (!rescalable) {
       keepItem();
-      return dmLine(postedAskText(merchant, posted, expense.amount));
+      return dmLine(
+        postedAskText(merchant, posted, expense.amount),
+        postedAskText('', posted, expense.amount),
+        merchant,
+      );
     }
     const updated: Expense = {
       ...expense,
@@ -502,7 +510,11 @@ export async function importCardTransactions(
     });
     keepItem();
     ledgerUpdated.push(expense.expenseId);
-    return dmLine(postedUpdatedText(merchant, posted, expense.amount));
+    return dmLine(
+      postedUpdatedText(merchant, posted, expense.amount),
+      postedUpdatedText('', posted, expense.amount),
+      merchant,
+    );
   };
 
   for (const tx of batch.added) {
