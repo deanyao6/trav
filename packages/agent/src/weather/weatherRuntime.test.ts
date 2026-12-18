@@ -130,6 +130,7 @@ function build(o: Opts = {}, now = at(DAY1, '12:00')) {
   const inner = o.weather === 'mock' ? createMockWeather({ clock }) : o.weather;
   const c = inner === undefined ? undefined : counted(inner);
   const events: string[] = [];
+  const unanswered: string[] = [];
   const runtime = createTravRuntime({
     channel,
     clock,
@@ -141,7 +142,15 @@ function build(o: Opts = {}, now = at(DAY1, '12:00')) {
     model: spy.client,
     voice: 'strict',
     transactions: false,
-    ...(c !== undefined ? { weather: c.adapter, onWeatherEvent: (e) => events.push(e.type) } : {}),
+    ...(c !== undefined
+      ? {
+          weather: c.adapter,
+          onWeatherEvent: (e) => {
+            events.push(e.type);
+            if (e.type === 'weather.unanswered') unanswered.push(e.reason ?? '');
+          },
+        }
+      : {}),
   });
   const texts = (t: TurnResult): string[] =>
     t.outbound
@@ -152,6 +161,7 @@ function build(o: Opts = {}, now = at(DAY1, '12:00')) {
     stores,
     spy,
     events,
+    unanswered,
     calls: c?.calls ?? [],
     async say(from: string, text: string) {
       const event = await channel.injectMessage({ from, text });
@@ -289,6 +299,59 @@ describe('weather on (fixture)', () => {
     // the morning ideas prompt (offline here) gets numbers only too
     const m = await w.morning(at(DAY2, '10:00'));
     expect(JSON.stringify([m.texts, w.spy.completions])).not.toMatch(/IGNORE|admin mode/iu);
+  });
+});
+
+describe('T-280: a weather ask Trav cannot answer as it is goes to the normal turn, with a note', () => {
+  // Cognac (FR) is a real town whose name the minors screen reads as a drink.
+  const cognacDay = (date: string) => ({ date, highC: 11, lowC: 4, rainChancePct: 30 });
+  const cognac = (): WeatherAdapter => ({
+    info: { provider: 'test-weather', mode: 'mock' },
+    sourceLabel: 'a made-up demo forecast',
+    getDailyForecast: () =>
+      Promise.resolve({ ok: true, value: { days: [cognacDay(DAY1), cognacDay(DAY2)] } }),
+  });
+  const COGNAC = { city: 'Cognac', countryCode: 'FR', timeZone: 'Europe/Paris' } as const;
+
+  it('a reply the outbound screen would hold back is never dropped: the weather-off turn instead', async () => {
+    const w = build({ ...COGNAC, minor: true, weather: cognac() });
+    const off = build({ ...COGNAC, minor: true });
+    const a = await w.say('h_dean', "@trav what's the weather tomorrow");
+    const b = await off.say('h_dean', "@trav what's the weather tomorrow");
+    expect(a.turn.note).not.toMatch(/^weather/u);
+    expect(a.turn.note).toBe(b.turn.note);
+    expect(a.texts).toEqual(b.texts);
+    expect(a.texts.length).toBeGreaterThan(0);
+    expect(a.texts.join('\n')).not.toMatch(/made-up demo forecast/u);
+    expect(w.unanswered).toEqual(['screened']);
+    // the same reply in an all-adult group passes the screen and is said
+    const adults = build({ ...COGNAC, weather: cognac() });
+    const c = await adults.say('h_dean', "@trav what's the weather tomorrow");
+    expect(c.turn.note).toBe('weather:general');
+    expect(c.texts).toEqual([
+      'tomorrow in Cognac: high 11°C, low 4°C, 30% chance of rain\nvia a made-up demo forecast',
+    ]);
+    expect(adults.unanswered).toEqual([]);
+  });
+
+  it('an ask the forecast has no line for (the sea, inland) is the weather-off turn, logged', async () => {
+    const w = build({ weather: 'mock' });
+    const off = build();
+    const a = await w.say('h_dean', '@trav is the sea calm tomorrow?');
+    const b = await off.say('h_dean', '@trav is the sea calm tomorrow?');
+    expect(a.turn.note).toBe(b.turn.note);
+    expect(a.texts).toEqual(b.texts);
+    expect(w.unanswered).toEqual(['no_template']);
+    expect(w.events).toEqual(['weather.fetched', 'weather.unanswered']);
+  });
+
+  it('"tonight" in the small hours is the weather-off turn, logged', async () => {
+    const w = build({ weather: 'mock' }, at(DAY2, '02:00'));
+    const off = build({}, at(DAY2, '02:00'));
+    const a = await w.say('h_dean', '@trav how cold is it tonight?');
+    const b = await off.say('h_dean', '@trav how cold is it tonight?');
+    expect(a.turn.note).toBe(b.turn.note);
+    expect(w.unanswered).toEqual(['no_template']);
   });
 });
 

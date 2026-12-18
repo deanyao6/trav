@@ -2527,19 +2527,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (days === undefined) return undefined;
     // r2 #5: "tonight" in the small hours is ambiguous: the normal turn
     const night = read.ask.day.kind === 'offset' && read.ask.day.night === true;
-    if (night && weatherMod.inSmallHours(r.now, trip.timeZone)) return undefined;
-    const reply = weatherMod.weatherReply(
-      read.ask,
-      days,
-      weatherMod.tripDayOf(r.now, trip.timeZone),
-      {
-        city: trip.city,
-        countryCode: trip.countryCode,
-        sourceLabel: weatherSource.sourceLabel,
-      },
-    );
-    if (reply === undefined) return undefined;
-    const sent = await send(r, [message(r, reply)]);
+    if (night && weatherMod.inSmallHours(r.now, trip.timeZone))
+      return weatherMod.weatherFallthrough(deps.onWeatherEvent, r.group.groupId, 'no_template'); // T-280
+    // T-280: no template, a reply the screen would change or drop, or nothing
+    // sent: the normal turn, with a note in the log (never a dropped reply)
+    const got = weatherMod.weatherAskAnswer(read.ask, days, {
+      ...r,
+      trip,
+      stores,
+      sourceLabel: weatherSource.sourceLabel,
+    });
+    if (got.kind === 'fallthrough')
+      return weatherMod.weatherFallthrough(deps.onWeatherEvent, r.group.groupId, got.reason);
+    const sent = await send(r, [message(r, got.text)]);
+    if (sent.length === 0)
+      return weatherMod.weatherFallthrough(deps.onWeatherEvent, r.group.groupId, 'not_sent');
     return {
       outbound: sent,
       toolCalls: [],

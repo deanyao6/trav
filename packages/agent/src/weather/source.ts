@@ -28,9 +28,10 @@ export const FORECAST_DAYS = 7;
 export const FAILED_RETRY_MS = 60 * 60 * 1000;
 
 export interface WeatherEvent {
-  readonly type: 'weather.fetched' | 'weather.failed';
+  /** T-280: `weather.unanswered`: an ask went to the normal turn (`reason` says why). */
+  readonly type: 'weather.fetched' | 'weather.failed' | 'weather.unanswered';
   readonly groupId: GroupId;
-  /** Days kept (fetched) or an error code (failed); never provider text. */
+  /** Days kept (fetched) or an error or fallthrough code; never provider text. */
   readonly count?: number;
   readonly reason?: string;
 }
@@ -79,6 +80,11 @@ function dayFrom(v: unknown): DayWeather | undefined {
   return out as unknown as DayWeather;
 }
 
+/** T-280: the provider and its label (a kept day is said only under the label it came with). */
+export function sourceKey(adapter: Pick<WeatherAdapter, 'info' | 'sourceLabel'>): string {
+  return `${adapter.info.provider}|${adapter.info.mode}|${adapter.sourceLabel}`;
+}
+
 function geoKey(trip: Trip): string {
   return `${trip.city.trim().toLowerCase()}|${trip.countryCode.toUpperCase()}`;
 }
@@ -91,6 +97,8 @@ export function createWeatherSource(deps: {
   const { adapter, stores } = deps;
   const runtime = stores.group.runtime;
   const inFlight = new Map<string, Promise<readonly DayWeather[] | undefined>>();
+  /** T-280: which provider a kept day came from, so its label always matches it. */
+  const source = sourceKey(adapter);
 
   function cached(
     groupId: GroupId,
@@ -100,6 +108,10 @@ export function createWeatherSource(deps: {
   ): readonly DayWeather[] | undefined | 'miss' {
     const v = runtime.get(WEATHER_DAY_NAMESPACE, groupId, day)?.value;
     if (!isRecord(v) || v['city'] !== city) return 'miss';
+    // T-280: days kept from another provider (the made-up demo forecast before
+    // a restart on Open-Meteo, or the other way round) are never said under
+    // this one's label: fetched again from this one.
+    if (v['source'] !== source) return 'miss';
     // r2 #8: a provider that was down is asked again after an hour, not tomorrow
     const retryAt = v['retryAt'];
     if (
@@ -121,7 +133,7 @@ export function createWeatherSource(deps: {
       groupId,
       tripId: trip.tripId,
       key: day,
-      value: { ...value, city: geoKey(trip) },
+      value: { ...value, city: geoKey(trip), source },
     });
   }
 
