@@ -20,13 +20,14 @@ import { createTravRuntime } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import type { CompletionRequest, CompletionResponse, ModelClient } from '../model/client.js';
 import {
+  DIRECTIONS_SECTION_KINDS,
   PLACE_LINKS_SECTION,
   PLACE_LINKS_SECTION_KINDS_WEB_SEARCH,
   PLACE_LINKS_SECTION_WEB_SEARCH,
 } from '../prompts/index.js';
 import { familyCheckStandIn, offlineModel, tempStateDir } from '../runtime.testkit.js';
 import { WEB_SEARCH_OFF } from '../websearch/index.js';
-import { MAPS_SEARCH_BASE, mapsLink } from './maps.js';
+import { MAPS_DIRECTIONS_BASE, MAPS_SEARCH_BASE, mapsLink } from './maps.js';
 
 interface GroupFixture {
   readonly group: Group;
@@ -251,6 +252,88 @@ describe('T-292: the TCI family chat gets maps links to the essentials (QA Q3)',
       });
     }
   });
+});
+
+/** All adults, but Dean's age was never given and no one confirmed it: ages unconfirmed. */
+const TCI_UNCONFIRMED: GroupFixture = {
+  ...TCI_ADULTS,
+  group: { ...TCI.group, settings: { ...TCI.group.settings, allAdultsConfirmed: false } },
+  members: TCI_ADULTS.members.map((m) => {
+    if (m.memberId !== 'mem_tci_dean') return m;
+    const { birthDate: _birthDate, ...rest } = m;
+    return { ...rest, ageBand: 'unknown' as const };
+  }),
+};
+/** All adults, confirmed, with family mode switched on by hand. */
+const TCI_FORCED: GroupFixture = {
+  ...TCI_ADULTS,
+  group: {
+    ...TCI_ADULTS.group,
+    settings: { ...TCI_ADULTS.group.settings, familyModeForced: true },
+  },
+};
+
+describe('T-292 r2: directions, an unconfirmed-age group and a forced family-mode group', () => {
+  it('"how do we get to the hospital?": one directions link, the kind stripped', async () => {
+    const w = world(
+      '[map: Cheshire Hall Medical Centre, Cheshire Hall, hospital]\nabout 10 min by taxi from grace bay',
+    );
+    const out = await w.say('h_dad', '@trav how do we get to the hospital?');
+    expect(w.chats[0]!.system).toContain(DIRECTIONS_SECTION_KINDS);
+    const links = out.flatMap((t) => t.split('\n')).filter((l) => l.startsWith('https://'));
+    expect(links).toHaveLength(1);
+    expect(links[0]!.startsWith(MAPS_DIRECTIONS_BASE)).toBe(true);
+    const dest = new URL(links[0]!).searchParams.get('destination') ?? '';
+    expect(dest).toBe(`Cheshire Hall Medical Centre, Cheshire Hall, ${CITY}`);
+    expect(links[0]!.toLowerCase()).not.toContain('hospital');
+    expect(out.at(-1)).toBe(`about 10 min by taxi from grace bay\n${links[0]!}`);
+  });
+
+  it('a directions ask to a couples-only hotel gets no link', async () => {
+    const w = world(
+      '[map: Couples Resort, Grace Bay, hotel]\nall inclusive, couples only, 10 min by taxi',
+    );
+    const out = await w.say('h_dad', '@trav how do we get to couples resort?');
+    expect(out.join('\n')).not.toContain(MAPS_DIRECTIONS_BASE);
+    expect(out.join('\n')).not.toContain(MAPS_SEARCH_BASE);
+  });
+
+  for (const [name, fx] of [
+    ['ages unconfirmed', TCI_UNCONFIRMED],
+    ['familyModeForced, all adults', TCI_FORCED],
+  ] as const) {
+    describe(name, () => {
+      it('is age-restricted: the kind prompt, and a pharmacy gets its link', async () => {
+        const w = world(PHARMACY_REPLY, fx);
+        const out = await w.say('h_mom', "@trav where's the nearest pharmacy?");
+        expect(w.chats[0]!.system).toContain(PLACE_LINKS_SECTION_KINDS_WEB_SEARCH);
+        expect(linksIn(out)).toEqual([PHARMACY_LINK]);
+      });
+
+      it('a supermarket and a hospital get theirs', async () => {
+        const a = world(SUPERMARKET_REPLY, fx);
+        expect(linksIn(await a.say('h_dad', '@trav closest supermarket'))).toEqual([
+          SUPERMARKET_LINK,
+        ]);
+        const b = world(HOSPITAL_REPLY, fx);
+        expect(linksIn(await b.say('h_dad', '@trav is there a hospital near grace bay'))).toEqual([
+          HOSPITAL_LINK,
+        ]);
+      });
+
+      it('must-not-link: a liquor store, a vape shop as pharmacy, a couples-only hotel', async () => {
+        for (const reply of [
+          '[map: Island Liquors, Grace Bay, liquor store]\nisland liquors: by the plaza',
+          '[map: Cloud Nine Vapes, Grace Bay, pharmacy]\nopen',
+          '[map: Couples Resort, Grace Bay, hotel]\nall inclusive, couples only',
+        ]) {
+          const w = world(reply, fx);
+          const out = await w.say('h_dad', '@trav closest supermarket');
+          expect(out.join('\n'), reply).not.toContain(MAPS_SEARCH_BASE);
+        }
+      });
+    });
+  }
 });
 
 describe('T-292: an adults-only group is unchanged', () => {

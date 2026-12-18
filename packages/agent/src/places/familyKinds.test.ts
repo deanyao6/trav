@@ -255,6 +255,155 @@ describe('T-292: kinds a child must never be sent to stay off the list', () => {
   });
 });
 
+describe('T-292 r2: vape, bottle-o, cigar, cbd and shisha words, every kind', () => {
+  /** Every family-safe kind, old and new: the words apply to all of them. */
+  const ALL_KINDS = FAMILY_SAFE_KINDS;
+
+  const DENY: readonly (readonly [name: string, line: string])[] = [
+    // the reviewer's repros (name or line)
+    ['Cloud Nine Vapes', 'open'],
+    ['Cloud Nine', 'cloud nine: vape and juice'],
+    ['Bottle-O', 'bottle-o: cold drinks'],
+    ['CBD Wellness', 'oils and gummies'],
+    // each word on its own
+    ['Island Corner', 'vaping supplies at the counter'],
+    ['Island Corner', 'they sell vapes too'],
+    ['Island Corner', 'sells vapers and pods'],
+    ['The Bottle O', 'by the plaza'],
+    ['Island Corner', 'hand-rolled cigars by the till'],
+    ['Island Corner', 'cigarettes and snacks'],
+    ['Island Corner', 'cbd oils by the door'],
+    ['Sahara', 'shisha on the terrace'],
+    ['Sahara', 'hookah lounge out back'],
+  ];
+
+  describe('must-not-link: under every family-safe kind', () => {
+    for (const [name, line] of DENY) {
+      it(`${name} / ${line}`, () => {
+        for (const kind of ALL_KINDS) {
+          const out = family(`[map: ${name}, Grace Bay, ${kind}]\n${line}`);
+          expect(hasLink(out), `${name} / ${kind}`).toBe(false);
+        }
+      });
+    }
+  });
+
+  describe('must-still-link: everyday words near them', () => {
+    const KEEP: readonly (readonly [name: string, kind: string, line: string])[] = [
+      ['Tobacco Caye', 'beach', 'tobacco caye: shallow water, good for kids'],
+      ['Smokehouse BBQ', 'restaurant', 'smokehouse bbq: ribs and corn, big tables'],
+      ["Smokey's on the Bay", 'restaurant', "smokey's on the bay: fish fry on the beach"],
+      ['The Head Start Cafe', 'cafe', 'smoothies and bagels'],
+      ['Seven Stars Resort', 'hotel', 'the package holiday desk is in the lobby'],
+      // decided: "no smoking" links. "smoking" alone is not a deny word; a
+      // pharmacy saying so is not selling anything a child can't buy.
+      ['Graceway IGA Pharmacy', 'pharmacy', 'no smoking inside, open till 7'],
+      ['Grace Bay Plaza', 'shop', 'bottled water and snacks'],
+    ];
+    for (const [name, kind, line] of KEEP) {
+      it(`${name} (${kind})`, () => {
+        const out = family(`[map: ${name}, Grace Bay, ${kind}]\n${line}`);
+        expect(out).toEqual([`${line}\n${mapsLink(`${name}, Grace Bay`, CITY)!}`]);
+      });
+    }
+  });
+});
+
+describe('T-292 r2: a hotel or airport that reads as adults-only or a drinks deal', () => {
+  const DENY_WORDS = [
+    'couples only',
+    'couples-only',
+    'adults only',
+    'adults-only',
+    'adult only',
+    '18+',
+    '21+',
+    'swim-up bar',
+    'swim up bar',
+    'unlimited drinks',
+    'free drinks',
+    'open bar',
+    'slots',
+    'slot machines',
+    'shisha',
+    'hookah',
+  ];
+
+  it("the reviewer's repros lose the link", () => {
+    for (const reply of [
+      '[map: Couples Resort, Grace Bay, hotel]\nall inclusive, couples only',
+      '[map: Party Palace, Grace Bay, hotel]\nall-inclusive with unlimited drinks',
+      '[map: Sahara, Grace Bay, hotel]\nshisha on the terrace',
+    ])
+      expect(hasLink(family(reply)), reply).toBe(false);
+  });
+
+  describe('every deny word, in the line and in the name, for hotel and airport', () => {
+    for (const w of DENY_WORDS) {
+      it(w, () => {
+        for (const kind of ['hotel', 'hotels', 'airport']) {
+          expect(
+            hasLink(family(`[map: Seven Stars Resort, Grace Bay, ${kind}]\nnice rooms, ${w}`)),
+            `${kind} line`,
+          ).toBe(false);
+          expect(
+            hasLink(family(`[map: Seven Stars ${w} Resort, Grace Bay, ${kind}]\nnice rooms`)),
+            `${kind} name`,
+          ).toBe(false);
+        }
+      });
+    }
+  });
+
+  it('only the denied place loses its link; the next place keeps its own', () => {
+    const out = family(
+      [
+        '[map: Couples Resort, Grace Bay, hotel]',
+        'all inclusive, couples only',
+        '[map: Seven Stars Resort, Grace Bay, hotel]',
+        'family suites and a kids club',
+      ].join('\n'),
+    );
+    expect(out).toEqual([
+      'all inclusive, couples only',
+      `family suites and a kids club\n${mapsLink('Seven Stars Resort, Grace Bay', CITY)!}`,
+    ]);
+  });
+
+  it('must-still-link: a family hotel and the airport', () => {
+    expect(
+      family('[map: Seven Stars Resort, Grace Bay, hotel]\nfamily suites and a kids club'),
+    ).toEqual([
+      `family suites and a kids club\n${mapsLink('Seven Stars Resort, Grace Bay', CITY)!}`,
+    ]);
+    expect(
+      family(
+        '[map: Providenciales International Airport, Airport Road, airport]\nabout 15 min from grace bay',
+      ),
+    ).toEqual([
+      `about 15 min from grace bay\n${mapsLink('Providenciales International Airport, Airport Road', CITY)!}`,
+    ]);
+    // "18 holes", "slot" (singular), "time slots" are not the deny words
+    expect(
+      hasLink(
+        family(
+          '[map: Seven Stars Resort, Grace Bay, hotel]\nnext to the 18 hole course, book a check-in slot',
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('other kinds are not read for the hotel words (only hotel and airport are)', () => {
+    expect(
+      hasLink(
+        family(
+          "[map: Smith's Reef, Grace Bay, snorkel]\nfree drinks of water at the hut, limited slots",
+        ),
+      ),
+    ).toBe(true);
+  });
+});
+
 describe('T-292: adults-only groups are unchanged', () => {
   it('no kind check: the same answers link exactly as before, kind or not', () => {
     // An adults group's prompt has no kind, so markers carry name and area only.
@@ -275,5 +424,13 @@ describe('T-292: adults-only groups are unchanged', () => {
       true,
     );
     expect(hasLink(adults('[map: Island Smoke Shop, Grace Bay]\ncigars'))).toBe(true);
+    for (const reply of [
+      '[map: Cloud Nine Vapes, Grace Bay]\nopen',
+      '[map: Bottle-O, Grace Bay]\nbottle-o: cold drinks',
+      '[map: CBD Wellness, Grace Bay]\noils and gummies',
+      '[map: Couples Resort, Grace Bay]\nall inclusive, couples only',
+      '[map: Sahara, Grace Bay]\nshisha on the terrace',
+    ])
+      expect(hasLink(adults(reply)), reply).toBe(true);
   });
 });
