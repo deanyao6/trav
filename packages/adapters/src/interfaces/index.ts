@@ -18,3 +18,4 @@ export type * from './album.js';
 export type * from './places.js';
 export type * from './context.js';
 export type * from './weather.js';
+export type * from './holidays.js';

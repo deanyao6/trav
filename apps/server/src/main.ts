@@ -51,6 +51,8 @@ async function main(): Promise<void> {
     imports: server.sources.imports,
     // T-260: none, fixture or live (Open-Meteo).
     weather: server.sources.weather,
+    // T-262: none, static or live (Nager.Date).
+    holidays: server.holidays,
     // Which relay variables are set (names only).
     detail: describeRelayConfig(server.relayConfig, serverRelayEnv(env, demo)).replaceAll(
       ' · ',

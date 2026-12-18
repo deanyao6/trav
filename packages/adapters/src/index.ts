@@ -68,3 +68,5 @@ export {
   parseOpenMeteoGeocoding,
   parseOpenMeteoMarine,
 } from './weather/parse.js';
+// T-262: public holidays (Nager.Date behind `HolidaysAdapter`, off by default; a static fallback table).
+export * from './holidays/index.js';

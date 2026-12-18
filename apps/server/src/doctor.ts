@@ -55,6 +55,7 @@ import type { ProvisionedGroup } from './provision.js';
 import { REPORTED_PHONE, addressesOf, readGroupsFile } from './provision.js';
 import { serverRelayEnv } from './server.js';
 import { parseWeatherEnv, resolveServerSources, type WeatherSourceKind } from './sources.js';
+import { holidaysCheck } from './holidays.js'; // T-262
 
 export type CheckStatus = 'pass' | 'warn' | 'fail' | 'skip';
 
@@ -744,6 +745,7 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   checks.push(webSearchCheck(env));
   checks.push(spendCheck(env));
   checks.push(liveSourcesCheck(env));
+  checks.push(holidaysCheck(env)); // T-262
   if (config !== undefined) checks.push(await portCheck(config));
   return checks;
 }

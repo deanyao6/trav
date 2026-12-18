@@ -39,6 +39,7 @@ import type {
   RelayEnv,
   RelayEnvConfig,
   WeatherAdapter,
+  HolidaysAdapter,
 } from '@trav/adapters';
 import {
   createInboundMediaFromEnv,
@@ -78,6 +79,7 @@ import type { ServerConfig } from './config.js';
 import { LOOPBACK } from './config.js';
 import { resolveServerBookings } from './bookings.js';
 import { resolveServerSources, type ServerSources } from './sources.js';
+import { holidaysConfigFor, resolveHolidaysSource, type HolidaysSourceKind } from './holidays.js'; // T-262
 import { monotonicMs } from './clock.js';
 import type { Logger } from './log.js';
 import { errorKind } from './log.js';
@@ -127,6 +129,8 @@ export interface TravServerOptions {
   readonly downloadFetch?: DownloadFetchLike;
   /** T-260 test seam: the weather provider, instead of the one `TRAV_WEATHER` picks. */
   readonly weather?: WeatherAdapter;
+  /** T-262 test seam: the holidays provider (with the static fallback), instead of `TRAV_HOLIDAYS`'s. */
+  readonly holidays?: HolidaysAdapter;
 }
 
 export interface ServerHealth {
@@ -142,6 +146,8 @@ export interface ServerHealth {
   readonly imports: ServerSources['imports'];
   /** T-260: where weather comes from (`none` by default on a live line). */
   readonly weather: ServerSources['weather'];
+  /** T-262: where public holidays come from (`none` unless TRAV_HOLIDAYS is set). */
+  readonly holidays: HolidaysSourceKind;
   readonly groups: number;
   readonly jobs: number;
   readonly queued: number;
@@ -155,6 +161,8 @@ export interface TravServer {
   readonly bookings: 'on' | 'off';
   /** T-235 (D-066): the FX and import sources (no mock on a live line). */
   readonly sources: ServerSources;
+  /** T-262: `TRAV_HOLIDAYS` as the server runs it. */
+  readonly holidays: HolidaysSourceKind;
   readonly runtime: TravRuntime;
   readonly stores: Stores;
   readonly relay: RelayChannel;
@@ -232,6 +240,9 @@ export function createTravServer(options: TravServerOptions): TravServer {
       : sources.weather === 'fixture'
         ? createMockWeather({ clock })
         : undefined);
+  // T-262: TRAV_HOLIDAYS (none unless set; a test may pass its own provider).
+  const holidaySource = resolveHolidaysSource(options.env);
+  const holidays = holidaysConfigFor(holidaySource, options.holidays);
   const ids = options.ids ?? createUlidIdGenerator(clock);
   const stores =
     options.stores ??
@@ -371,6 +382,22 @@ export function createTravServer(options: TravServerOptions): TravServer {
             e.type === 'weather.failed'
               ? log.warn(e.type, { groupId: e.groupId, reason: e.reason })
               : log.info(e.type, { groupId: e.groupId, count: e.count }),
+        }
+      : {}),
+    // T-262: public holidays only from TRAV_HOLIDAYS (static table or Nager.Date).
+    ...(holidays !== undefined
+      ? {
+          holidays,
+          onHolidayEvent: (e: {
+            type: string;
+            countryCode: string;
+            year: number;
+            count?: number;
+            reason?: string;
+          }) =>
+            e.type === 'holidays.failed'
+              ? log.warn(e.type, { note: `${e.countryCode} ${String(e.year)}`, reason: e.reason })
+              : log.info(e.type, { note: `${e.countryCode} ${String(e.year)}`, count: e.count }),
         }
       : {}),
     env: options.env,
@@ -694,6 +721,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
       bookings: runtime.bookings,
       fx: runtime.fx,
       weather: sources.weather,
+      holidays: holidaySource.kind, // T-262
       imports: runtime.imports === 'off' ? 'none' : 'mock',
       groups: Math.max(0, groups),
       jobs: groups >= 0 ? runtime.scheduler.list().length : 0,
@@ -790,6 +818,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
     relayConfig,
     bookings,
     sources,
+    holidays: holidaySource.kind, // T-262
     runtime,
     stores,
     relay,

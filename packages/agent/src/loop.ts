@@ -403,6 +403,8 @@ import {
 import type { CompletionRequest, CompletionResponse, WebSearchReport } from './model/client.js';
 // T-260: weather (off unless the runtime is given a WeatherAdapter).
 import * as weatherMod from './weather/index.js';
+// T-262: public holidays (off unless the runtime is given `holidays`).
+import * as holidaysMod from './holidays/index.js';
 import {
   NEEDS_NORMAL_TURN_TOOL,
   partialWebSearchesOf,
@@ -550,6 +552,10 @@ export interface AgentDeps {
   readonly weather?: WeatherAdapter;
   /** T-260: weather fetches for the runtime log (counts and codes only). */
   readonly onWeatherEvent?: (e: weatherMod.WeatherEvent) => void;
+  /** T-262: public holidays (`holidays/`). Absent ⇒ off and no message changes. */
+  readonly holidays?: holidaysMod.HolidaysConfig;
+  /** T-262: holiday fetches for the runtime log (counts and codes only). */
+  readonly onHolidayEvent?: (e: holidaysMod.HolidayEvent) => void;
 }
 
 export interface TurnResult {
@@ -1155,6 +1161,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           adapter: deps.weather,
           stores,
           ...(deps.onWeatherEvent !== undefined ? { onEvent: deps.onWeatherEvent } : {}),
+        });
+  // T-262: one fetch per country per year, kept in the runtime-wide state.
+  const holidaySource =
+    deps.holidays === undefined
+      ? undefined
+      : holidaysMod.createHolidaySource({
+          ...deps.holidays,
+          stores,
+          ...(deps.onHolidayEvent !== undefined ? { onEvent: deps.onHolidayEvent } : {}),
         });
   const prompts = deps.prompts ?? { group: GROUP_CHAT_PROMPT, dm: DM_CHAT_PROMPT };
   const bookingsOn = deps.bookings !== 'off';
@@ -2468,6 +2483,48 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
 
   // ---------- end T-260 ----------
+
+  // ---------- T-262: public holidays ----------
+
+  /**
+   * "is tomorrow a public holiday?" by rule (`holidays/`), in a group, with
+   * the weather ask's guards (a card, a pending proposal or Trav's own open
+   * question keeps the turn it had). Undefined: the normal turn.
+   */
+  async function holidayAskTurn(
+    r: Resolved,
+    event: InboundMessage,
+    text: string,
+    reason: MentionReason,
+    me: Member,
+  ): Promise<TurnResult | undefined> {
+    if (holidaySource === undefined || r.lane !== 'group' || r.trip === null) return undefined;
+    if (reason === 'reply_window' || event.forwarded === true) return undefined;
+    if (holidaysMod.holidayAskFor(text, r.trip.city) === undefined) return undefined;
+    const travQ = travQuestionOf(laneKey(r.group.groupId, r.lane, me.memberId));
+    if (
+      (event.replyToMessageId !== undefined && cards.get(event.replyToMessageId) !== undefined) ||
+      cardIndexFor(r.group.groupId).lastTravQuestion(r.lane, me.memberId) !== undefined ||
+      pendingFor(r).length > 0 ||
+      (travQ !== undefined &&
+        travQ.askedMemberId === me.memberId &&
+        parseIso(r.now) - parseIso(travQ.at) <= REPLY_WINDOW_MS)
+    )
+      return undefined;
+    const got = await holidaysMod.holidayAskAnswer(holidaySource, r.trip, text, r.now);
+    if (got === undefined) return undefined;
+    const sent = await send(r, [message(r, got.reply)]);
+    return {
+      outbound: sent,
+      toolCalls: [],
+      auditEventIds: [],
+      silent: sent.length === 0,
+      modelSources: [],
+      note: got.note,
+    };
+  }
+
+  // ---------- end T-262 ----------
 
   async function modelTurn(
     r: Resolved,
@@ -4670,6 +4727,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // nothing for it: the turn goes on exactly as before.
     const weatherTurnResult = await weatherAskTurn(r, event, text, mention.reason, me);
     if (weatherTurnResult !== undefined) return withResumed(weatherTurnResult);
+    // 5d''. T-262: "is tomorrow a public holiday?" by rule (nothing when holidays are off).
+    const holidayTurnResult = await holidayAskTurn(r, event, text, mention.reason, me);
+    if (holidayTurnResult !== undefined) return withResumed(holidayTurnResult);
 
     if (modelFirst) {
       // 5e. T-183 (D-047): the model reads the message (one strict tool call),
@@ -6771,11 +6831,25 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // SEAM(T-226) changes the body, never this). Any failure: the recap as it was.
     let draft: OutboundMessage = composed.message;
     let ideasNote = '';
+    // T-262: the day's holiday line (nothing when holidays are off or nothing is due).
+    const holiday =
+      composed.kind === 'ok'
+        ? await holidaysMod.morningHolidayNote(
+            { source: holidaySource, stores },
+            group,
+            r.members,
+            trip,
+            date,
+            now,
+          )
+        : undefined;
     if (wantIdeas && composed.kind === 'ok') {
       // r2 #5: a throw while composing the ideas costs the ideas, never the recap.
       const res = await safeMorningIdeasFor(group, trip, date, now);
       const withIdeas =
-        res.kind === 'ok' ? ideasMod.appendIdeas(composed.message, res.ideas) : undefined;
+        res.kind === 'ok'
+          ? ideasMod.appendIdeas(composed.message, res.ideas, holiday?.line) // T-262
+          : undefined;
       if (withIdeas !== undefined && ideasPassScreen(r, withIdeas, res, roastLines)) {
         draft = withIdeas;
         ideasNote = '+ideas';
@@ -6784,6 +6858,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         ideasNote = `+no_ideas:${res.kind === 'none' ? res.reason : 'unfit'}`;
       }
     }
+    // T-262: the holiday line goes before the weather clause (it wins when both don't fit).
+    if (composed.kind === 'ok') draft = holidaysMod.withMorningHoliday(draft, holiday);
     // T-260: one weather clause for the day (nothing when weather is off).
     if (composed.kind === 'ok')
       draft = withMorningWeather(
@@ -6806,6 +6882,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         },
       });
     }
+    holidaysMod.markHolidaySaid(stores, group.groupId, trip.tripId, holiday, draft); // T-262
     const draftId = draft.id;
     const sent = await send(r, [draft, ...extra], (o) =>
       o.id === draftId ? { roastLines } : undefined,
@@ -7010,12 +7087,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const res = await safeMorningIdeasFor(group, trip, date, now);
     if (res.kind !== 'ok') return silent(`scheduled:morning_ideas:none:${res.reason}`);
     const members = stores.group.members.listByGroup(group.groupId);
+    const holiday = await holidaysMod.morningHolidayNote(
+      { source: holidaySource, stores },
+      group,
+      members,
+      trip,
+      date,
+      now,
+    ); // T-262
     const msg = ideasMod.ideasOnlyMessage(
       { groupId: group.groupId, members, timeZone: trip.timeZone, now, ids },
       res.ideas,
       ideasMod.dayNumberOf(trip, date),
       trip.city,
       first,
+      holiday?.line, // T-262: a third idea gives way to the holiday line
     );
     const r: Resolved = {
       group,
@@ -7031,6 +7117,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     sentIdeas.ideas = ideasMod.ideasIn(msg.text, res.ideas);
     // T-260: one weather clause on the header line (nothing when weather is off).
     const out = withMorningWeather(r, msg, await morningWeatherFor(group, trip, date, now), []);
+    holidaysMod.markHolidaySaid(stores, group.groupId, trip.tripId, holiday, out); // T-262
     const sent = await send(r, [out]);
     return turnOf(
       r,

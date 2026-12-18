@@ -1083,14 +1083,44 @@ function fits(text: string, kind: safety.MessageKind): boolean {
 export function appendIdeas(
   message: OutboundMessage,
   ideas: readonly Idea[],
+  extraLine?: string, // T-262: a holiday line, kept over a third idea
 ): OutboundMessage | undefined {
   const kind = lintKindFor(message);
+  // T-262: with a holiday line, try it first (a third idea gives way to it)
+  const lined = withExtraLine([message.text.trimEnd()], ideas, renderIdeasSection, extraLine, kind);
+  if (lined !== undefined)
+    return message.card === undefined
+      ? { ...message, text: lined }
+      : ({
+          ...message,
+          text: lined,
+          card: { ...message.card, fallbackText: lined },
+        } as OutboundMessage);
   for (let n = Math.min(ideas.length, IDEAS_MAX); n >= IDEAS_MIN; n--) {
     const text = [message.text.trimEnd(), ...renderIdeasSection(ideas.slice(0, n))].join('\n');
     if (!fits(text, kind)) continue;
     return message.card === undefined
       ? { ...message, text }
       : ({ ...message, text, card: { ...message.card, fallbackText: text } } as OutboundMessage);
+  }
+  return undefined;
+}
+
+/**
+ * T-262: `head`, then `n` ideas (3, else 2), then `extra` as the last line,
+ * when that fits the kind's limits; undefined otherwise (or with no `extra`).
+ */
+function withExtraLine(
+  head: readonly string[],
+  ideas: readonly Idea[],
+  render: (ideas: readonly Idea[]) => readonly string[],
+  extra: string | undefined,
+  kind: safety.MessageKind,
+): string | undefined {
+  if (extra === undefined) return undefined;
+  for (let n = Math.min(ideas.length, IDEAS_MAX); n >= IDEAS_MIN; n--) {
+    const text = [...head, ...render(ideas.slice(0, n)), extra].join('\n');
+    if (fits(text, kind)) return text;
   }
   return undefined;
 }
@@ -1109,8 +1139,13 @@ export function ideasOnlyMessage(
   dayNumber: number,
   city: string,
   first: boolean,
+  extraLine?: string, // T-262: a holiday line, kept over a third idea
 ): OutboundMessage | undefined {
   const header = ideasOnlyHeader(dayNumber, sanitizeInline(city, 40), first);
+  // T-262: with a holiday line, try it first (a third idea gives way to it)
+  const lined = withExtraLine([header], ideas, (l) => l.map(ideaLine), extraLine, 'reply');
+  if (lined !== undefined)
+    return { ...textMessage(ctx, GROUP, lined.split('\n')), proactive: true };
   for (let n = Math.min(ideas.length, IDEAS_MAX); n >= IDEAS_MIN; n--) {
     const lines = [header, ...ideas.slice(0, n).map(ideaLine)];
     if (!fits(lines.join('\n'), 'reply')) continue;

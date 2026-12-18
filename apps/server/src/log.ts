@@ -34,6 +34,8 @@ export const LOG_FIELDS: ReadonlySet<string> = new Set([
   'fx',
   'groupId',
   'groups',
+  // T-262: the startup line's TRAV_HOLIDAYS (none, static or live).
+  'holidays',
   'host',
   'ignored',
   'imports',

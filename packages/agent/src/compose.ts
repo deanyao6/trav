@@ -101,6 +101,7 @@ import { createV0ToolRegistry } from './tools/index.js';
 import type { ToolRegistry } from './tools/registry.js';
 import { readWebSearchConfig, WEB_SEARCH_OFF } from './websearch/index.js';
 import type { WeatherEvent } from './weather/source.js';
+import type { HolidayEvent, HolidaysConfig } from './holidays/index.js'; // T-262
 import type { WebSearchConfig, WebSearchEvent } from './websearch/index.js';
 import type { JournalErrorEvent } from './journal/service.js';
 
@@ -212,6 +213,14 @@ export interface TravRuntimeOptions {
    * Open-Meteo adapter only with `live`).
    */
   readonly weather?: WeatherAdapter;
+  /**
+   * T-262: public holidays (a `HolidaysAdapter`, and whether the static table
+   * answers while a fetch has failed). Absent (the default everywhere) ⇒ off
+   * and every message exactly as before. apps/server wires it from `TRAV_HOLIDAYS`.
+   */
+  readonly holidays?: HolidaysConfig;
+  /** T-262: holiday fetch events (counts and codes) for the runtime log. */
+  readonly onHolidayEvent?: (e: HolidayEvent) => void;
   /** T-260: weather fetch events (counts and codes) for the runtime log. */
   readonly onWeatherEvent?: (e: WeatherEvent) => void;
   /** Called after every turn the channel subscription or `drain()` triggers. */
@@ -441,6 +450,9 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     ...(options.onMorningLost !== undefined ? { onMorningLost: options.onMorningLost } : {}),
     // T-260: weather, only when given.
     ...(options.weather !== undefined ? { weather: options.weather } : {}),
+    // T-262: holidays, only when given.
+    ...(options.holidays !== undefined ? { holidays: options.holidays } : {}),
+    ...(options.onHolidayEvent !== undefined ? { onHolidayEvent: options.onHolidayEvent } : {}),
     ...(options.onWeatherEvent !== undefined ? { onWeatherEvent: options.onWeatherEvent } : {}),
   };
   const agent = createTravAgent(deps);
