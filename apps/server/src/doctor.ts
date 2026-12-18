@@ -638,15 +638,21 @@ async function portCheck(config: ServerConfig): Promise<DoctorCheck> {
 /**
  * The FX and import sources a live line runs with (`resolveServerSources`):
  * no fixture rates, no mock card, email or album source. `TRAV_FX=fixture`
- * would be refused at startup, so it is a fail here.
+ * would be refused at startup, so it is a fail here, as is a `TRAV_FX_URL`
+ * that isn't a bare https URL (T-261).
  */
 export function liveSourcesCheck(env: RelayEnv): DoctorCheck {
   try {
     const s = resolveServerSources(env, { live: true });
-    return pass(
-      'live sources',
-      `fx ${s.fx} (other currencies are asked in the trip currency) · card, email and album imports ${s.imports}`,
-    );
+    // T-261: `live` names where the rates come from (the default host, or
+    // that TRAV_FX_URL overrides it; never its value). Nothing is fetched here.
+    const custom = (env['TRAV_FX_URL'] ?? '').trim().length > 0;
+    const from = custom ? 'TRAV_FX_URL' : 'api.frankfurter.dev';
+    const fx =
+      s.fx === 'live'
+        ? `fx live (ECB reference rates from ${from}; asked in the trip currency when a rate is missing)`
+        : `fx ${s.fx} (other currencies are asked in the trip currency)`;
+    return pass('live sources', `${fx} · card, email and album imports ${s.imports}`);
   } catch (e) {
     return fail(
       'live sources',

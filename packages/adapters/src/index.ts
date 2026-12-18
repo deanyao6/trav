@@ -10,6 +10,8 @@ export * from './mock/tickets/index.js';
 export * from './mock/payments/index.js';
 export * from './mock/flights/index.js';
 export * from './mock/fx/index.js';
+// T-261: the one real FX source (Frankfurter, ECB reference rates) and its cache.
+export * from './fx/index.js';
 // T-029-b: factories (plus their option/hook types) and the email injection scan.
 export { createMockTransactions } from './mock/transactions/index.js';
 export type {

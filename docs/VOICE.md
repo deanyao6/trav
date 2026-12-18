@@ -94,6 +94,7 @@ iMessage renders nothing; WhatsApp only `*bold*` and `_italic_`. So: **no markdo
 ### 3.4 Money
 - Symbol of the expense's currency, before the number: `€84`, `$23.40`, `£12`. Whole amounts drop the cents (`€90`), otherwise two decimals (`€16.80`). Thousands get a comma (`€2,340`).
 - Mixed currencies on one trip: show the original currency on the item and the trip currency on totals ("$23.40 uber (≈€21.60)"). Trip currency is set at trip creation.
+- A conversion at a live reference rate (`TRAV_FX=live`, T-261) adds one line under the "logged:" line naming the rate, its day and that it is a reference rate, never what anyone's bank charged: `converted at the ECB reference rate for fri mar 13 (1.0842 per €1). your bank's may differ` (on a family pot: `…, tell me the euro amount and i'll fix it`). The rate is written bare, "<rate> per €1", because only a `formatMoney` amount carries a currency mark. The fixture table adds no line.
 - Who owes whom uses an arrow, debtor first: `Chase → Dean €31.60`. Never "Dean is owed by Chase".
 - Per-person: `€18 each`. Unequal: `Dean €40 · Chase €22 · Crowley €22`.
 - Always say who paid: "€84 dinner on Dean". If Trav paid via a booking: "charged to Dean's card".

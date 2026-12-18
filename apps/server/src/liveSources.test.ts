@@ -320,7 +320,7 @@ describe('T-235: resolveServerSources and the doctor', () => {
   it('off a live line: the fixture rates and the mocks by default; TRAV_FX=none turns FX off', () => {
     expect(resolveServerSources({}, { live: false })).toEqual({ fx: 'fixture', imports: 'mock' });
     expect(resolveServerSources({ TRAV_FX: 'none' }, { live: false }).fx).toBe('none');
-    expect(() => parseFxEnv('live')).toThrow(/^TRAV_FX must be fixture or none$/);
+    expect(() => parseFxEnv('sometimes')).toThrow(/^TRAV_FX must be live, fixture or none$/);
   });
 
   it('a live server refuses to start with TRAV_FX=fixture', async () => {
@@ -338,7 +338,7 @@ describe('T-235: resolveServerSources and the doctor', () => {
     expect(bad.note).toBe(FX_FIXTURE_ON_LIVE_REFUSED);
     expect(liveSourcesCheck({ TRAV_FX: 'sometimes' })).toMatchObject({
       status: 'fail',
-      note: 'TRAV_FX must be fixture or none',
+      note: 'TRAV_FX must be live, fixture or none',
     });
   });
 });
