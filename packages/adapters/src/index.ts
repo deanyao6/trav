@@ -50,3 +50,23 @@ export type { RelayLoopback, RelayLoopbackOptions } from './mock/relay/loopback.
 // T-167: read-only places for suggestions.
 export { createMockVenues, parseVenueCatalog } from './mock/places/index.js';
 export type { MockVenuesOptions, VenueCatalog } from './mock/places/index.js';
+// T-260: weather (Open-Meteo behind `WeatherAdapter`, off by default; a fixture mock).
+export {
+  createOpenMeteoWeather,
+  KNOWN_PLACES,
+  OPEN_METEO_DAILY,
+  OPEN_METEO_FORECAST_URL,
+  OPEN_METEO_GEOCODING_URL,
+  OPEN_METEO_MARINE_URL,
+  readCapped,
+} from './weather/openMeteo.js';
+export type { OpenMeteoOptions, WeatherFetch } from './weather/openMeteo.js';
+export { createMockWeather, loadMockWeatherTable, parseMockWeatherTable } from './weather/mock.js';
+export type { MockWeatherOptions, MockWeatherTable } from './weather/mock.js';
+export {
+  parseOpenMeteoForecast,
+  parseOpenMeteoGeocoding,
+  parseOpenMeteoMarine,
+} from './weather/parse.js';
+// T-262: public holidays (Nager.Date behind `HolidaysAdapter`, off by default; a static fallback table).
+export * from './holidays/index.js';

@@ -87,7 +87,8 @@ const NO_MINOR_ONLY = new Set([
 
 /**
  * Line builders (and convention-named helpers) the sample arguments can't
- * call: they need a card, an expense, a blend or a classifier input. Their
+ * call: they need a card, an expense, a blend, a forecast, a holiday or a
+ * classifier input. Their
  * output is covered by their own module tests (and the screen at send time).
  */
 const NOT_CALLED = [
@@ -106,6 +107,7 @@ const NOT_CALLED = [
   'groupBlendText',
   'guardGroupText',
   'handleAskLines',
+  'ideasWeatherLines',
   'isControlText',
   'isDrinkLine',
   'isOwnCancelText',
@@ -115,6 +117,7 @@ const NOT_CALLED = [
   'keptOffLine',
   'lastUserText',
   'matchLines',
+  'morningHolidayLine',
   'myPositionText',
   'offlineSuggestText',
   'parseExpenseText',
@@ -140,6 +143,7 @@ const NOT_CALLED = [
   'savedText',
   'settingsText',
   'showText',
+  'withHolidayLine',
   'withJournalLine',
   'wrappedPlacesLine',
 ].sort();

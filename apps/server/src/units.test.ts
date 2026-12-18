@@ -32,6 +32,15 @@ describe('T-235 r3: the startup line keeps its switches', () => {
     expect(r).toMatchObject({ bookings: 'off', fx: 'none', imports: 'none' });
     expect(r).not.toHaveProperty('droppedFields');
   });
+
+  it('T-260 / T-262: weather and holidays survive too', () => {
+    const r = logRecord('2026-12-18T10:00:00+00:00', 'info', 'server.started', {
+      weather: 'live',
+      holidays: 'static',
+    });
+    expect(r).toMatchObject({ weather: 'live', holidays: 'static' });
+    expect(r).not.toHaveProperty('droppedFields');
+  });
 });
 import { parseGroupsFile, provisionGroups, seedBarcelonaOnRelay } from './provision.js';
 import { createRelayState } from './relayState.js';

@@ -197,7 +197,7 @@ describe('T-235: a live line runs with no mock data source', () => {
   it('/healthz and the server say fx none and imports none; nothing mock is wired', async () => {
     const b = await boot(true);
     expect(b.server.relayConfig.live).toBe(true);
-    expect(b.server.sources).toEqual({ fx: 'none', imports: 'none' });
+    expect(b.server.sources).toEqual({ fx: 'none', imports: 'none', weather: 'none' });
     expect(b.server.runtime.fx).toBe('none');
     expect(b.server.runtime.imports).toBe('off');
     expect(b.server.runtime.transactions).toBeUndefined();
@@ -267,7 +267,7 @@ describe('T-235: a live line runs with no mock data source', () => {
 
   it('control: off a live line the fixture rates and the mock card source are still wired', async () => {
     const b = await boot(false);
-    expect(b.server.sources).toEqual({ fx: 'fixture', imports: 'mock' });
+    expect(b.server.sources).toEqual({ fx: 'fixture', imports: 'mock', weather: 'fixture' });
     expect(b.server.health()).toMatchObject({ mode: 'mock', fx: 'fixture', imports: 'mock' });
     expect(b.server.runtime.transactions).toBeDefined();
     expect(b.server.runtime.scheduler.list().some((j) => j.kind === 'card_import')).toBe(true);
@@ -310,7 +310,11 @@ describe('docs/MACMINI.md smoke test, on a live line (family pot, bookings off, 
 
 describe('T-235: resolveServerSources and the doctor', () => {
   it('a live line: fx none and imports none; TRAV_FX=fixture is refused', () => {
-    expect(resolveServerSources({}, { live: true })).toEqual({ fx: 'none', imports: 'none' });
+    expect(resolveServerSources({}, { live: true })).toEqual({
+      fx: 'none',
+      imports: 'none',
+      weather: 'none',
+    });
     expect(resolveServerSources({ TRAV_FX: 'none' }, { live: true }).fx).toBe('none');
     expect(() => resolveServerSources({ TRAV_FX: 'fixture' }, { live: true })).toThrow(
       FX_FIXTURE_ON_LIVE_REFUSED,
@@ -318,7 +322,11 @@ describe('T-235: resolveServerSources and the doctor', () => {
   });
 
   it('off a live line: the fixture rates and the mocks by default; TRAV_FX=none turns FX off', () => {
-    expect(resolveServerSources({}, { live: false })).toEqual({ fx: 'fixture', imports: 'mock' });
+    expect(resolveServerSources({}, { live: false })).toEqual({
+      fx: 'fixture',
+      imports: 'mock',
+      weather: 'fixture',
+    });
     expect(resolveServerSources({ TRAV_FX: 'none' }, { live: false }).fx).toBe('none');
     expect(() => parseFxEnv('live')).toThrow(/^TRAV_FX must be fixture or none$/);
   });
@@ -331,7 +339,7 @@ describe('T-235: resolveServerSources and the doctor', () => {
     expect(liveSourcesCheck({})).toEqual({
       name: 'live sources',
       status: 'pass',
-      note: 'fx none (other currencies are asked in the trip currency) · card, email and album imports none',
+      note: 'fx none (other currencies are asked in the trip currency) · card, email and album imports none · weather none (TRAV_WEATHER=live answers weather asks and adds a line to the morning message)',
     });
     const bad = liveSourcesCheck({ TRAV_FX: 'fixture' });
     expect(bad.status).toBe('fail');

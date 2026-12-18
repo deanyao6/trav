@@ -1,0 +1,56 @@
+[
+  {
+    "date": "2026-01-01",
+    "localName": "Ano Novo",
+    "name": "New Year's Day",
+    "countryCode": "PT",
+    "global": true,
+    "counties": null,
+    "types": ["Public"]
+  },
+  {
+    "date": "2026-04-03",
+    "localName": "Sexta-feira Santa",
+    "name": "Good Friday",
+    "countryCode": "PT",
+    "global": true,
+    "counties": null,
+    "types": ["Public"]
+  },
+  {
+    "date": "2026-04-25",
+    "localName": "Dia da Liberdade",
+    "name": "Freedom Day",
+    "countryCode": "PT",
+    "global": true,
+    "counties": null,
+    "types": ["Public"]
+  },
+  {
+    "date": "2026-12-01",
+    "localName": "Restauração da Independência",
+    "name": "Restoration of Independence",
+    "countryCode": "PT",
+    "global": true,
+    "counties": null,
+    "types": ["Public"]
+  },
+  {
+    "date": "2026-12-08",
+    "localName": "Imaculada Conceição",
+    "name": "Immaculate Conception",
+    "countryCode": "PT",
+    "global": true,
+    "counties": null,
+    "types": ["Public"]
+  },
+  {
+    "date": "2026-12-25",
+    "localName": "Natal",
+    "name": "Christmas Day",
+    "countryCode": "PT",
+    "global": true,
+    "counties": null,
+    "types": ["Public"]
+  }
+]
