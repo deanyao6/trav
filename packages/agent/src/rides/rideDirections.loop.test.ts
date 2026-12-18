@@ -350,8 +350,11 @@ describe('T-293: a way-there ask on a Provo trip is a directions ask, not the ai
       expect(t).not.toContain('https://');
       expect(t.toLowerCase()).not.toContain('danny');
     }
-    // the all-ages line, as on main (QA M4b / T-278)
-    expect(pub.texts).toEqual(['nothing on the plan for the four of you that fits yet']);
+    // SC-20: Danny Buoy's is a listed pub, so the ask reads as a night out: the family answer
+    // with the adults line (before SC-20 the name was unknown and the options line went alone)
+    expect(pub.texts).toEqual([
+      "nothing on the plan for the four of you that fits yet\nfor something just for the adults, name only who's going and i'll dm you. i'll keep Kit off that plan",
+    ]);
     const { texts } = await h.say('h_robin', '@trav how do we get to the casino');
     for (const t of texts) expect(t).not.toContain('https://');
   });

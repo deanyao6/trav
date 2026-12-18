@@ -54,6 +54,14 @@ export interface RideTurnInput {
    * grounded search answer is never replaced by "no figure".
    */
   readonly searchOffered?: () => boolean;
+  /**
+   * SC-20: in an age-restricted group, a place no ride line may name, quote
+   * a fare to or from, or link (`maps.ts` `familyBlockedDestination`: a
+   * listed nightlife venue or a bar-shaped name). A ride ask whose "to" or
+   * "from" is one gets no ride line: the turn goes on to the model turn,
+   * which holds it and sends the family answer.
+   */
+  readonly blockedPlace?: (place: string) => boolean;
   /** T-293: the trip's lodging (names, venues, addresses), for "to the villa". */
   readonly stays?: () => readonly string[];
 }
@@ -72,6 +80,11 @@ export interface RideTurnText {
  *   turn would not search (r2 #2).
  */
 export function rideTurnText(ask: RideAsk, input: RideTurnInput): RideTurnText | undefined {
+  if (
+    input.blockedPlace !== undefined &&
+    [ask.to, ask.from].some((p) => p !== undefined && input.blockedPlace!(p))
+  )
+    return undefined;
   const table = fareTableFor(input.trip);
   if (table === undefined) {
     if (ask.kind !== 'fare' || input.searchOffered?.() === true) return undefined;

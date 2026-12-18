@@ -429,7 +429,7 @@ describe('T-304 safety: the profile never decides age or lifts a restriction', (
 });
 
 describe('T-304 seam: features from the integration batch never print the profile', () => {
-  it('spend (T-244), ticket prices (T-289), rides and fares (T-274), FX line, place-answer owner (T-301) do not read it', () => {
+  it('spend (T-244), ticket prices (T-289), rides and fares (T-274), FX line, place-answer owner (T-301), SC-20 family check and venue list do not read it', () => {
     const files = [
       '../spend/ask.ts',
       '../spend/index.ts',
@@ -444,6 +444,10 @@ describe('T-304 seam: features from the integration batch never print the profil
       '../rides/uberLink.ts',
       '../render/fxRateLine.ts',
       '../websearch/placeAnswerOwner.ts',
+      // SC-20: the family check's place notes and the per-country venue list
+      '../outbound/familyCheck.ts',
+      '../places/restrictedVenues.ts',
+      '../places/maps.ts',
     ];
     for (const file of files) {
       // every file must exist: a rename should fail here, not skip the check
