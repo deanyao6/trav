@@ -91,6 +91,10 @@ const NO_MINOR_ONLY = new Set([
   'ROAST_AGE_UNCONFIRMED_REQUEST_TEXT',
   'ADULTS_CONFIRM_TYPED_TEXT',
   'ADULTS_CONFIRMED_TEXT',
+  // T-304: the chat caution flag's hedged roast refusal; the provisioned-minor and
+  // family-mode branches come first (settings/flow.ts roastMode and the age answer,
+  // core groupRoastBlock orders age_hint after minor_in_group and family_mode).
+  'ROAST_HINT_TEXT',
 ]);
 
 /**

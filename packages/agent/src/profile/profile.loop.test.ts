@@ -40,6 +40,7 @@ import {
 } from './render.js';
 import { loadGroupProfile } from './store.js';
 import { PROFILE_NOTHING_YET_TEXT } from './text.js';
+import { ROAST_HINT_TEXT } from '../settings/text.js';
 
 interface GroupFixture {
   readonly group: Group;
@@ -539,7 +540,8 @@ describe('T-304 r2: ordinary adult chatter never makes an adult group age-restri
     expect(profileOf(h).minorHint).toBe(true);
     const roast = await h.say('h_dean', '@trav roast mode on');
     // while the flag is set roast mode is refused with the minors line, and the flag stays
-    expect(roast.note).toBe('settings:roast_on:minor');
+    expect(roast.note).toBe('settings:roast_on:hint');
+    expect(groupTexts(roast)).toEqual([ROAST_HINT_TEXT]);
     expect(h.runtime.stores.group.groups.get(GID)!.settings.roastMode).toBe(false);
     expect(profileOf(h).minorHint).toBe(true);
     await h.say('h_dean', "@trav everyone's 18+");

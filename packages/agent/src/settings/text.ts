@@ -17,6 +17,13 @@ export const ROAST_LEAD_ONLY_TEXT = 'roast mode is a lead call. ask one of them'
 /** VOICE §4.12 B. */
 export const ROAST_MINOR_TEXT =
   'roast mode stays off for this group, someone here is under 18. the tab stays honest either way';
+/**
+ * T-304 (D-088), VOICE §4.20: roast is blocked only by the chat's caution flag
+ * (someone spoke of a person here as under 18; nothing provisioned says so).
+ * Hedged: never states an age as fact. Used for roast-on and for a roast ask.
+ */
+export const ROAST_HINT_TEXT =
+  'roast mode stays off for now, sounds like someone under 18 might be along. if everyone\'s 18+, a lead can tell me "@trav everyone\'s 18+"';
 /** VOICE §7.2: age unknown and not confirmed. */
 export const ROAST_AGE_QUESTION_TEXT =
   "to turn roast mode on i need to know everyone's 18+. are they?";

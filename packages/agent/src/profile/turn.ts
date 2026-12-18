@@ -132,7 +132,7 @@ export function parseProfileCommand(text: string): ProfileCommand | undefined {
 }
 
 export interface ProfileTurnInput {
-  readonly store: Pick<GroupStore, 'runtime'>;
+  readonly store: Pick<GroupStore, 'runtime' | 'groups'>;
   readonly group: Group;
   readonly members: readonly Member[];
   readonly me: Member;
@@ -168,7 +168,23 @@ export function observeGroupMessage(
     now: input.now,
   });
   if (after !== before) saveGroupProfile(input.store, input.group.groupId, after);
+  if (after.minorHint) mirrorAgeCaution(input.store, input.group.groupId, true);
   return observation;
+}
+
+/**
+ * The caution flag, mirrored into the group's settings so every roast gate
+ * reads it (`safety.groupRoastBlock` → `age_hint`). Never touches `roastMode`.
+ */
+function mirrorAgeCaution(
+  store: Pick<GroupStore, 'groups'>,
+  groupId: Group['groupId'],
+  on: boolean,
+): void {
+  const g = store.groups.get(groupId);
+  if (g === undefined || (g.settings.profileAgeCaution === true) === on) return;
+  const { profileAgeCaution: _old, ...settings } = g.settings;
+  store.groups.update({ ...g, settings: on ? { ...settings, profileAgeCaution: true } : settings });
 }
 
 function emptyObs(): ProfileObservation {
@@ -220,13 +236,14 @@ export function profileHintGates(
 
 /** A lead's "@trav everyone's 18+" went through: the caution flag goes too. */
 export function clearProfileMinorHint(
-  store: Pick<GroupStore, 'runtime'>,
+  store: Pick<GroupStore, 'runtime' | 'groups'>,
   groupId: Group['groupId'],
   now: IsoDateTime,
 ): void {
   const p = loadGroupProfile(store, groupId);
   const next = clearMinorHint(p, now);
   if (next !== p) saveGroupProfile(store, groupId, next);
+  mirrorAgeCaution(store, groupId, false);
 }
 
 export interface ProfileTurnOut {
