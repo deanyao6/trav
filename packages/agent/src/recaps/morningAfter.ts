@@ -528,7 +528,7 @@ export async function composeMorningAfter(
       )
       .map((a) => a.ts),
   });
-  const mode = core.decideRecapMode(signals, familyMode);
+  const tabMode = core.decideRecapMode(signals, familyMode);
 
   // --- what the recap lists
   const adultActivities = activities.filter(adultsOnly);
@@ -556,6 +556,12 @@ export async function composeMorningAfter(
     .filter((e) => core.inWindow(e.occurredAt, listWindow))
     .filter((e) => !familyMode || familySafe(e))
     .sort((a, b) => parseIso(a.occurredAt) - parseIso(b.occurredAt));
+  // T-299 (QA Q11): a family pot's "yesterday" is the whole day (06:00 to
+  // 06:00), so spend logged before the 10:00 morning the day before (outside
+  // the tab's 10:00 window) still gets its recap, once. A split tab keeps its
+  // window (its quiet morning is the tab, or a guardian's question).
+  const mode: core.RecapMode =
+    tabMode === 'silent' && familyPot && listed.length > 0 ? 'quiet' : tabMode;
   const photos = albumDay.filter((p) => core.inWindow(p.takenAt ?? p.addedAt, listWindow));
   const restrictedWindows = activities
     .filter((a) => adultsOnly(a) && a.startsAt !== undefined)

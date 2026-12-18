@@ -235,6 +235,7 @@ import {
   type ResponseSource,
 } from './model/client.js';
 import type { OutboundSendOptions, SendOutcome } from './outbound/send.js';
+import { voiceViolations } from './render/lint.js'; // T-274 r2
 import { checkFamilyDrafts, FAMILY_CHECK_TIMEOUT_MS } from './outbound/familyCheck.js';
 import type { FamilyVerdict } from './outbound/familyCheck.js';
 import { composeWrapped } from './recaps/wrapped.js';
@@ -259,14 +260,17 @@ import {
   adultsOnlyAsk,
   familyAnswerText,
   isConfirmedAdultForAsk,
+  minorNightlifeRefusal,
   nightlifeOrDrinkAsk,
   type AdultsOnlyAsk,
 } from './personality/refusals.js';
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
+  familyBlockedDestination,
+  markerPlaces, // T-294
   namesNightlifeVenue,
-  placeMessages,
+  placeMessagesWithPlaces,
   placeNameRestore,
   screenPlaceKinds,
   stripPlaceMarkers,
@@ -286,7 +290,8 @@ import {
 } from './places/alreadyDone.js';
 // T-254: a directions ask's place message ends in a code-built directions link.
 import { directionsLinkFor, isDirectionsAsk } from './places/directions.js';
-import { retargetGateText, type FollowUpAnchor } from './followUp.js';
+import { placeAnswerGateText, retargetGateText, type FollowUpAnchor } from './followUp.js';
+import { placeAskOwnedElsewhere, tripPlaceNames } from './websearch/placeAnswerOwner.js';
 import {
   detectMention,
   detectMentionRules,
@@ -304,6 +309,7 @@ import {
   detectRollCall,
   parseTicketForMe,
   rosterMembers as presentRoster,
+  saysAttendance,
   upcomingActivities,
 } from './roster/index.js';
 import { createInterpreter } from './interpret/interpreter.js';
@@ -444,9 +450,17 @@ import {
   isControlText,
   readsAsAsk,
 } from './websearch/index.js';
-import type { CompletionRequest, CompletionResponse, WebSearchReport } from './model/client.js';
+import type {
+  CompletionRequest,
+  CompletionResponse,
+  SpendAlertLevel,
+  WebSearchReport,
+} from './model/client.js';
 // T-271: local essentials (emergency number, tipping, plugs, nearest pharmacy or hospital).
 import { essentialsReply } from './essentials/index.js';
+// T-244: what Trav costs to run, for the operator (spend guard numbers, code-written lines).
+import * as spendMod from './spend/index.js';
+import { webSearchesToday } from './websearch/index.js';
 // T-260: weather (off unless the runtime is given a WeatherAdapter).
 import * as weatherMod from './weather/index.js';
 // T-262: public holidays (off unless the runtime is given `holidays`).
@@ -611,6 +625,36 @@ export interface AgentDeps {
 
   /** T-253: `'off'` turns off the rule-made ride lines (`rides/`); default on. */
   readonly rides?: 'off';
+
+  /**
+   * T-276: `'off'` reads an answer to Trav's own place question on its own,
+   * as before T-276 (no inherited search or place links); default on.
+   */
+  readonly placeAnswers?: 'off';
+  /** T-244: the spend guard's reader, for the operator's "spend" DM and the budget DMs. Absent ⇒ "can't read". */
+  readonly spend?: spendMod.SpendReader;
+  /** T-244: who runs Trav (groups-file operators and leads). Absent ⇒ adult leads, stores order. */
+  readonly spendPeople?: spendMod.SpendPeople;
+  /** T-244: one DM to the operator(s) at 80% and at 100% of the budget (apps/server turns it on). Default off. */
+  readonly spendAlerts?: boolean;
+  /** T-244: budget DM events for the runtime log (the level and a count only). */
+  readonly onSpendAlert?: (e: spendMod.SpendAlertEvent) => void;
+  /**
+   * T-274: `'off'` turns off the Lisbon and Barcelona ride answers (taxi
+   * estimates, the apps there, Uber links); every line is then the turn it
+   * was on main. Default on. `rides: 'off'` turns these off too.
+   */
+  readonly rideLinks?: 'off';
+  /** T-274: a held ride answer, for the runtime log (rule names only; never shown to members). */
+  readonly onRideEvent?: (e: RideEvent) => void;
+}
+
+/** T-274: a ride answer held by the voice check (the turn fell through to the one it was). */
+export interface RideEvent {
+  readonly type: 'rides.voice_held';
+  readonly groupId: GroupId;
+  /** Voice rule names only ("too_long"): no message text, no member data. */
+  readonly rules: readonly string[];
 }
 
 export interface TurnResult {
@@ -763,6 +807,28 @@ const ALL_AGES_CAUSES: ReadonlySet<string> = new Set([
 export const UNSENT_PROPOSAL_TEXT =
   "that card didn't go through, so i dropped it. nothing's booked, no charge. @ me to try again";
 const TRAV_ACTOR = { kind: 'trav', id: 'trav' } as const;
+
+// ---------- T-294 ----------
+/**
+ * A count opener with no colon: "for the two of you", "two good ones for you
+ * and Dad tonight", "a few spots near the hotel".
+ */
+const COUNT_OPENER =
+  /^(?:here (?:are|is|'s) |try )?(?:for (?:the (?:two|three|four|five|six|\d+) of you|you(?: and [\p{L}' ]+)?|both of you)|(?:two|three|four|a few|a couple(?: of)?|some|\d+) (?:good |great |nice |quiet |solid )?(?:ones?|spots?|places?|options?|picks?|ideas?)\b[^.!?]*)[.!]?$/iu;
+
+/**
+ * What is left of a reply once every place was dropped by kind is only an
+ * opener: every non-empty line ends in a colon or is a count opener. Prose
+ * ("about 15 min by taxi from the hotel.") is not.
+ */
+function openerOnly(text: string): boolean {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  return lines.every((l) => /[:：]$/u.test(l) || COUNT_OPENER.test(l));
+}
+// ---------- end T-294 ----------
 /** A second `request_settings_change` in one turn: the first one's question comes first. */
 export const ONE_SETTING_AT_A_TIME_TEXT =
   'one setting at a time. answer the first one, then ask again';
@@ -1514,7 +1580,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    */
   const travQuestionOf = (
     key: string,
-  ): { readonly at: IsoDateTime; readonly askedMemberId: MemberId | null } | undefined => {
+  ):
+    | {
+        readonly at: IsoDateTime;
+        readonly askedMemberId: MemberId | null;
+        /** T-276: the question's own text (only ever matched against, never an instruction). */
+        readonly text: string;
+        /** T-276: the question's message id (a quote-reply to it is an answer to it). */
+        readonly messageId: string;
+      }
+    | undefined => {
     const list = recent.get(key) ?? [];
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const m = list[i]!;
@@ -1528,7 +1603,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           break;
         }
       }
-      return { at: m.at, askedMemberId: asked };
+      return { at: m.at, askedMemberId: asked, text: m.text, messageId: m.messageId };
     }
     return undefined;
   };
@@ -1540,10 +1615,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * is that reply). Undefined otherwise. Read from the lane transcript, so a
    * pasted or guest line is its marker, never its text.
    */
-  const previousAskOf = (r: Resolved, memberId: MemberId): string | undefined => {
+  const previousAskOf = (
+    r: Resolved,
+    memberId: MemberId,
+    /**
+     * T-276: an answer to Trav's own question is still the asker's answer
+     * when someone else spoke in between (the reply window ignores that too).
+     */
+    opts: { readonly evenIfInterrupted?: boolean } = {},
+  ): string | undefined => {
     if (r.lane !== 'group') return undefined;
     const a = followUpAnchors.get(r.group.groupId);
-    if (a === undefined || a.interrupted || a.memberId !== memberId) return undefined;
+    if (a === undefined || a.memberId !== memberId) return undefined;
+    if (a.interrupted && opts.evenIfInterrupted !== true) return undefined;
     const delta = parseIso(r.now) - parseIso(a.at);
     if (delta < 0 || delta > FOLLOW_UP_WINDOW_MS) return undefined;
     const list = recent.get(laneKey(r.group.groupId, 'group', null)) ?? [];
@@ -1552,6 +1636,69 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (i < 0 || !a.replyIds.includes(list[i]!.messageId)) return undefined;
     while (i >= 0 && (list[i]!.fromTrav || list[i]!.senderMemberId !== memberId)) i -= 1;
     return i < 0 ? undefined : list[i]!.text;
+  };
+
+  /**
+   * T-276 (QA F8): the search gate's text for the asker's answer to Trav's
+   * own clarifying question about their place or current-info ask, or
+   * undefined. Carries no state of its own: the follow-up anchor says whose
+   * ask Trav's latest group reply answered (`previousAskOf`), the lane
+   * transcript says that reply asked something and when (`travQuestionOf`),
+   * and both expire on the reply window. Only the asker, only while Trav's
+   * question is its latest group line, never a forward or a quote-reply to
+   * anything but that question.
+   */
+  const placeAnswerGateTextFor = (
+    r: Resolved,
+    me: Member,
+    event: InboundMessage,
+    text: string,
+    memberNames: readonly string[],
+  ): string | undefined => {
+    if (deps.placeAnswers === 'off' || r.lane !== 'group' || event.forwarded === true)
+      return undefined;
+    const travQ = travQuestionOf(laneKey(r.group.groupId, 'group', null));
+    if (travQ === undefined || travQ.askedMemberId !== me.memberId) return undefined;
+    const delta = parseIso(r.now) - parseIso(travQ.at);
+    if (delta < 0 || delta > REPLY_WINDOW_MS) return undefined;
+    if (event.replyToMessageId !== undefined && event.replyToMessageId !== travQ.messageId)
+      return undefined;
+    const ask = previousAskOf(r, me.memberId, { evenIfInterrupted: true });
+    // r2 item 4: never an ask the ledger, a booking flow or a rule-made answer owns
+    if (
+      ask === undefined ||
+      placeAskOwnedElsewhere(ask, {
+        city: r.trip?.city ?? '',
+        ...(r.trip !== null ? { countryCode: r.trip.countryCode } : {}),
+        senderName: me.displayName,
+        memberNames,
+      })
+    )
+      return undefined;
+    // r3 (A1): a bare name answers only with place evidence, the trip's own names among it
+    const known = tripPlaceNames({
+      city: r.trip?.city ?? '',
+      ...(r.trip !== null ? { countryCode: r.trip.countryCode } : {}),
+      activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
+    });
+    const joined = placeAnswerGateText(text, ask, travQ.text, memberNames, known);
+    // In a family-mode group, the ask and the answer said in one message would
+    // get the rule-made family answer, never a search turn (SAFETY §2.7.1):
+    // the answer then keeps the reply-window turn it always had, screened as ever.
+    if (
+      joined !== undefined &&
+      minorNightlifeRefusal({
+        group: r.group,
+        members: r.members,
+        trip: r.trip,
+        activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
+        me,
+        text: joined,
+        now: r.now,
+      }) !== undefined
+    )
+      return undefined;
+    return joined;
   };
 
   /** T-254: the trip's lodging (names, venues, addresses): never a directions destination. */
@@ -1926,7 +2073,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     drafts: readonly Outbound[],
     pick: (o: OutboundMessage) => boolean,
     optionsFor?: TurnSendContext['optionsFor'],
-    /** T-243 r3 (S5): words the draft stands for (a ticket line's linked page), read with it. */
+    /**
+     * Words the draft stands for, read with it in brackets: T-243 r3 (S5) a
+     * ticket line's linked page ("the linked page: …"); SC-20 a place line's
+     * marked place ("the place: …").
+     */
     context?: (o: OutboundMessage) => string | undefined,
   ): Promise<TurnSendContext['optionsFor']> {
     if (!safety.isFamilyMode(r.group, r.members, r.now)) return optionsFor;
@@ -1947,10 +2098,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
       if (dry.outbound === null || isReaction(dry.outbound)) continue;
       checked.add(d.id);
-      const page = context?.(d); // T-243 r3 (S5)
-      texts.push(
-        page === undefined ? dry.outbound.text : `${dry.outbound.text}\n(the linked page: ${page})`,
-      );
+      const page = context?.(d); // T-243 r3 (S5), SC-20
+      texts.push(page === undefined ? dry.outbound.text : `${dry.outbound.text}\n(${page})`);
     }
     if (checked.size === 0) return optionsFor;
     const verdict = await familyVerdict(texts);
@@ -1997,14 +2146,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             draftIds.has(String(e.payload['messageDraftId'])),
         );
     if (!wasHeld) return [];
-    if (r.lane !== 'dm' && !safety.isFamilyMode(r.group, r.members, r.now)) return [];
+    const family = safety.isFamilyMode(r.group, r.members, r.now);
+    // T-294 / SC-20 r2: a forced fallback (every place dropped by kind or name) also answers in a
+    // group whose ages are only unconfirmed: never silence, the all-ages options line
+    if (r.lane !== 'dm' && !family && !force) return [];
     if (held.kind === 'journal') return send(r, [message(r, TRIP_LOG_HELD_TEXT)]);
     if (held.kind === 'tastes') return send(r, [message(r, TASTES_HELD_TEXT)]);
     if (r.lane === 'dm')
       return send(r, [
         message(
           r,
-          isConfirmedAdultForAsk(me, r.now) ? ALL_AGES_DM_ADULT_TEXT : ALL_AGES_DM_MINOR_TEXT,
+          // SC-20 r2: the adults-only way exists only in family mode; elsewhere the neutral line
+          family && isConfirmedAdultForAsk(me, r.now)
+            ? ALL_AGES_DM_ADULT_TEXT
+            : ALL_AGES_DM_MINOR_TEXT,
         ),
       ]);
     return send(r, [
@@ -2019,7 +2174,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             now: r.now,
             me,
           },
-          nightlifeOrDrinkAsk(held.text) ? {} : { optionsOnly: true },
+          // the adults line (DM routing) exists only in family mode
+          family && nightlifeOrDrinkAsk(held.text) ? {} : { optionsOnly: true },
         ),
       ),
     ]);
@@ -2961,7 +3117,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const routed = adults !== undefined && r.lane === 'group';
     /** Family mode or an age not confirmed (D-067 r2); never for an adult's own DM answer. */
     const ageRestricted =
-      !routed &&
+      adults === undefined && // T-294: routed, or asked in the adult's own DM (§2.7.1 C6)
       (safety.isFamilyMode(r.group, r.members, r.now) ||
         safety.groupAgeUnconfirmed(r.group, r.members, r.now));
     const key = laneKey(r.group.groupId, r.lane, me.memberId);
@@ -3150,17 +3306,48 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // rule on its own; the same for "trav what about belém?" as unnamed.
     // T-240: an adults-only ask passed every deny rule of the gate and is a
     // suggestion ask by its grammar (§2.7.1 B4); it never reads an earlier ask.
-    const ownKind =
-      webSearchAskKind(text, memberNames) ?? (adults !== undefined ? 'suggestion' : undefined);
+    // T-289 r2: "henry can't make it. how much are razzmatazz tickets?" also
+    // says who's in or out. Live, outside an adults-only ask, that keeps the
+    // normal turn and its write tools (`set_attendance`); no search, no
+    // retarget, no tickets lookup. The shared gate is unchanged, and offline
+    // the turn is main's (the can't-check line for the price part).
+    // r3: never in a family or ages-unconfirmed group: there the tickets turn's
+    // `restrictedEvent` hold and the place screens run exactly as on main.
+    const attendanceHere =
+      adults === undefined &&
+      !ageRestricted &&
+      model.mode === 'live' &&
+      saysAttendance(text, memberNames);
+    const ownKind = attendanceHere
+      ? undefined
+      : (webSearchAskKind(text, memberNames) ?? (adults !== undefined ? 'suggestion' : undefined));
     const retargetText =
-      ownKind === undefined
+      ownKind === undefined && !attendanceHere
         ? retargetGateText(text, previousAskOf(r, me.memberId), memberNames)
         : undefined;
+    // T-276 (QA F8): the asker's answer to Trav's own question about their
+    // place or current-info ask is read together with that ask, by the same
+    // gate, exactly as if it had been one message. Also when the answer is an
+    // open question on its own ("near the castle?"), which would otherwise be
+    // kept as an answer to Trav with no search (`answersTrav` below).
+    const placeAnswerText =
+      (ownKind === undefined || ownKind === 'question') &&
+      retargetText === undefined &&
+      turnOpts.rerun !== true
+        ? placeAnswerGateTextFor(r, me, event, text, memberNames)
+        : undefined;
+    const placeAnswerKind =
+      placeAnswerText === undefined ? undefined : webSearchAskKind(placeAnswerText, memberNames);
+    /** T-276: this turn answers Trav's question and inherits the ask's search and place treatment. */
+    const inherited = placeAnswerKind !== undefined;
     const askKind =
+      placeAnswerKind ??
       ownKind ??
       (retargetText === undefined ? undefined : webSearchAskKind(retargetText, memberNames));
-    /** r2: a search turn only the joined text made: it gets the rerun backstop too. */
-    const retargeted = ownKind === undefined && askKind !== undefined;
+    /** r2: a search turn only the joined text made: it gets the rerun backstop too (T-276: so does an inherited one). */
+    const retargeted = (ownKind === undefined && askKind !== undefined) || inherited;
+    /** T-276: what the place and directions rules read: the joined ask on an inherited turn. */
+    const placeAsk = inherited ? placeAnswerText! : text;
     // r2 flaw 2: a pending proposal in the group (quote-reply or not), a
     // quote-reply to any Trav card, or a card question still in the reply
     // window: whatever it asks, the message may be about that booking or card,
@@ -3175,6 +3362,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // window. Anyone else, or later, with a real question, still searches.
     const travQ = askKind === 'question' ? travQuestionOf(key) : undefined;
     const answersTrav =
+      !inherited && // T-276: answering Trav's place question is the point of this turn
       travQ !== undefined &&
       (isBareFragment(text) ||
         (travQ.askedMemberId === me.memberId &&
@@ -3185,7 +3373,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       webCfg.enabled &&
       model.mode === 'live' &&
       r.lane === 'group' &&
-      reason !== 'reply_window' &&
+      (reason !== 'reply_window' || inherited) && // T-276
       bookingReader === undefined &&
       searchAsk &&
       suggestionModelOptions(webCtx) !== undefined;
@@ -3214,7 +3402,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       (webTurn || !bookingsOn);
     const placeTurn =
       r.lane === 'group' &&
-      reason !== 'reply_window' &&
+      (reason !== 'reply_window' || inherited) && // T-276
       bookingReader === undefined &&
       searchAsk &&
       !ticketsTurn; // T-243: a tickets answer has its own messages
@@ -3229,7 +3417,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-240 (§2.7.1 E): in an age-restricted group each place carries a kind
     if (placeTurn) system = withPlaceLinksPrompt(system, webTurn, ageRestricted);
     // T-254: "how do we get there / how far / how long" on a place turn only
-    const directionsTurn = placeTurn && isDirectionsAsk(text);
+    const directionsTurn = placeTurn && isDirectionsAsk(placeAsk); // T-276: the joined ask
     if (directionsTurn) system = withDirectionsPrompt(system, ageRestricted); // T-254
     // T-238: "so far we've done alfama, belém, sintra… what should we do today?":
     // the list goes to the model as data, and a marked place that is one of
@@ -3239,7 +3427,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // into the member's own turn as data; the system prompt gets one fixed
     // line. Dropped items and injection hits are logged as counts and
     // pattern names, never their text.
-    const doneScan = placeTurn ? alreadyDoneScanForAsk(text, memberNames) : undefined;
+    // T-276: on an inherited turn the joined ask (the member's two lines) is scanned
+    const doneScan = placeTurn ? alreadyDoneScanForAsk(placeAsk, memberNames) : undefined;
     const alreadyDone = doneScan?.items ?? [];
     if (doneScan !== undefined && doneScan.dropped > 0)
       deps.onWebSearchEvent?.({
@@ -3573,12 +3762,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * else of the turn goes out, the fallback below still answers.
      */
     let placesDropped = (kinds?.dropped ?? 0) > 0;
-    const placeTexts =
+    /** SC-20: how many places the age rules dropped whole this turn (audited below). */
+    let placesDroppedCount = kinds?.dropped ?? 0;
+    const placeMsgs =
       terminal === undefined &&
       placeTurn &&
       toolCalls.every((n) => WEB_SEARCH_READ_ONLY_TOOLS.has(n)) &&
       !(webTurn && replyWithholdPattern(rawReply) !== undefined)
-        ? placeMessages(kinds?.text ?? stripMarkdown(rawReply), {
+        ? placeMessagesWithPlaces(kinds?.text ?? stripMarkdown(rawReply), {
             ...(r.trip !== null ? { city: r.trip.city } : {}),
             maxLines: REPLY_MAX_LINES,
             maxChars: REPLY_MAX_CHARS,
@@ -3586,7 +3777,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ageRestricted,
             ...(kinds !== undefined ? { linkable: kinds.linkable } : {}),
             privateLeak: (t) => laneText.leaks(r.group.groupId, t, 'strict').length > 0,
-            ask: text,
+            ask: placeAsk, // T-276: both member lines on an inherited turn
             ...(alreadyDone.length > 0
               ? { skipPlace: (p: string) => isAlreadyDone(p, alreadyDone) }
               : {}),
@@ -3606,6 +3797,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               : {}),
           })
         : undefined;
+    const placeTexts = placeMsgs?.map((m) => m.text);
 
     // T-243: a tickets answer is built by code: one message per verified seller, each
     // ending in a link from this turn's own results; a price only when the linked page states it.
@@ -3628,6 +3820,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     /** T-243 r3 (S5): per seller draft, its linked page's title and cited text (never sent). */
     const ticketPageText = new Map<string, string>();
 
+    /** T-294: the reply was only an opener once its places were dropped by kind. */
+    let openerDropped = false;
     /**
      * A reply that is not split: every marker out (T-247), a nightlife name
      * never put back in an age-restricted group, and (T-238 r2 flaw 5) no
@@ -3638,6 +3832,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // T-240 (§2.7.1 E): a place marked with a restricted kind never goes out
       const screened = ageRestricted ? screenPlaceKinds(given) : undefined;
       if ((screened?.dropped ?? 0) > 0) placesDropped = true;
+      // the same reply may be screened twice (the split, then this): counted once
+      placesDroppedCount = Math.max(placesDroppedCount, screened?.dropped ?? 0);
+      // T-294: every place dropped by kind and only an opener left ("for the two of
+      // you:"): it never goes out alone, the held-reply fallback answers instead.
+      // Prose that is left ("about 15 min by taxi.") still goes, as before.
+      if (
+        screened !== undefined &&
+        screened.dropped > 0 &&
+        !screened.text.split('\n').some((l) => markerPlaces(l).length > 0) &&
+        openerOnly(stripPlaceMarkers(screened.text, ageRule))
+      ) {
+        openerDropped = true;
+        return '';
+      }
       const reply = screened?.text ?? given;
       if (alreadyDone.length === 0) {
         const out = stripPlaceMarkers(reply, ageRule);
@@ -3660,6 +3868,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const drafts: Outbound[] = [];
     /** T-240 r2 #2: drafts the model wrote (place lines, the reply text). */
     const modelDraftIds = new Set<string>();
+    /**
+     * SC-20 (§2.7.1 I): the place a model draft is about, as the model marked
+     * it (name, area, kind). The marker is gone from the text, so the meaning
+     * check reads it beside the draft, inside the same untrusted block.
+     */
+    const placeNotes = new Map<string, string>();
     let note = 'model:text';
     if (terminal !== undefined) {
       note = `tool:${terminal.name}:${String((terminal.value as Record<string, unknown>)['kind'])}`;
@@ -3682,10 +3896,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         if (ticketAnswer.kind === 'held') ticketHeldIds.add(draft.id);
         drafts.push(draft);
       }
-    } else if (placeTexts !== undefined) {
+    } else if (placeMsgs !== undefined) {
       note = 'model:places';
-      for (const t of placeTexts) {
-        const draft = draftOf(t);
+      for (const m of placeMsgs) {
+        const draft = draftOf(m.text);
+        if (m.place !== undefined)
+          placeNotes.set(draft.id, `the place: ${kinds?.original(m.place) ?? m.place}`);
         // T-213: each is model-written, held to the strict private-wording check.
         if (draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (webTurn) webReplyIds.add(draft.id);
@@ -3712,12 +3928,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         (x) => x.name === 'get_balances' && !(isRecord(x.value) && 'error' in x.value),
       );
       const settleView = tabReads.some((x) => isRecord(x.input) && x.input['view'] === 'settle');
-      if (
-        tabReads.length > 0 &&
-        (text.length > 0 || settleView) &&
-        r.lane === 'group' &&
-        r.trip !== null
-      ) {
+      // T-294: an opener left alone once its places were dropped counts as the model
+      // having said something (as on main): a balances read still gets the code-rendered
+      // tab or position, but none of the empty-reply branches (the final settle, a
+      // tool's line, "nothing to add") stands in for it; the held-reply fallback answers
+      const said = text.length > 0 || openerDropped;
+      if (tabReads.length > 0 && (said || settleView) && r.lane === 'group' && r.trip !== null) {
         const rctx = {
           groupId: r.group.groupId,
           members: r.members,
@@ -3736,7 +3952,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         }
         text = '';
       } else if (
-        text.length === 0 &&
+        !said &&
         lastTool?.name === 'get_balances' &&
         r.lane === 'group' &&
         r.trip !== null &&
@@ -3758,10 +3974,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       } else if (
         r.lane === 'dm' &&
         r.trip !== null &&
-        ((text.length === 0 &&
+        ((!said &&
           lastTool?.name === 'get_balances' &&
           !(isRecord(lastTool.value) && 'error' in lastTool.value)) ||
-          (text.length > 0 && tabReads.length > 0))
+          (said && tabReads.length > 0))
       ) {
         // A DM is personal (T-101): the asker's own position, the same line
         // the rules path renders, never the group's transfer list.
@@ -3774,6 +3990,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           lane: 'dm',
         });
         note = 'tool:get_balances:mine';
+      } else if (openerDropped) {
+        note = 'model:places_dropped'; // T-294: the held-reply fallback answers below
       } else if (text.length === 0) {
         const fallback = [...results]
           .reverse()
@@ -3787,6 +4005,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // T-213: the model wrote this one; the group send guard holds it to the strict check.
         if (note === 'model:text' && draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (note === 'model:text') modelDraftIds.add(draft.id);
+        // SC-20: the places the reply marked (names and kinds), for the meaning check
+        if (note === 'model:text') {
+          const named = rawReply.split('\n').flatMap((l) => markerPlaces(l).map((p) => p.trim()));
+          if (named.length > 0) placeNotes.set(draft.id, `places it names: ${named.join('; ')}`);
+        }
         // T-233 r2: marked in later prompts as from a web search
         if (webTurn) webReplyIds.add(draft.id);
         drafts.push(draft);
@@ -3828,6 +4051,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // T-278 r2 (review r1 #4): a nightlife venue the inventories know, named
       // with no marker ("razzmatazz is about 20 min by metro"), is held too
       if (namesNightlifeVenue(o.text)) return { ...(base ?? {}), contentTags: ['nightlife'] };
+      // SC-20: the member's ask named a listed nightlife venue ("how far is danny buoys from
+      // the hotel?"): whatever the model wrote back is about that venue, named or not ("about a
+      // 10 minute walk, easy with the kids"), so it is held and the family answer goes instead.
+      // Never on a routed adults-only answer (its own DM, explicit and adults only).
+      if (!routed && namesNightlifeVenue(text))
+        return { ...(base ?? {}), contentTags: ['nightlife'] };
       return base;
     };
     // T-243 (§2.7.1 D2): a nightlife tickets answer in an age-restricted group is held;
@@ -3847,7 +4076,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       drafts,
       (o) => !routed && modelDraftIds.has(o.id),
       sendOptions,
-      (o) => ticketPageText.get(o.id), // T-243 r3 (S5)
+      (o) => {
+        // T-243 r3 (S5): a seller line's linked page; SC-20: a place line's marked place
+        const page = ticketPageText.get(o.id);
+        return page !== undefined ? `the linked page: ${page}` : placeNotes.get(o.id);
+      },
     );
     const sent: Outbound[] = [];
     if ((placeTexts !== undefined || ticketAnswer !== undefined) && terminal === undefined) {
@@ -3864,10 +4097,33 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-278 #4: a family-mode turn whose places were all dropped by kind (or
     // whose reply the age rule emptied) is never silence either: "@trav how
     // far is razzmatazz?" gets the family answer, not nothing.
-    const droppedWhole = placesDropped && familyGroup;
+    // SC-20 r2: an unconfirmed-age group too (ageRestricted), not only family mode
+    const droppedWhole = placesDropped && (familyGroup || ageRestricted); // T-294
+    // SC-20: a place dropped whole for its kind or name leaves a row (ids and a count only)
+    if (placesDroppedCount > 0 && ageRestricted)
+      audit(r, {
+        type: 'content.suppressed',
+        actor: TRAV_ACTOR,
+        visibility: r.lane === 'dm' ? 'owner' : 'group',
+        ...(r.lane === 'dm' ? { ownerId: me.memberId } : {}),
+        payload: {
+          cause: familyGroup ? 'minor_nightlife' : 'age_restricted',
+          detail: 'place_dropped',
+          places: placesDroppedCount,
+          messageId: event.messageId,
+        },
+      });
     if (!routed && sent.length === 0 && (drafts.length > 0 || droppedWhole))
       sent.push(
-        ...(await heldFallback(r, me, drafts, before, { kind: 'ask', text }, droppedWhole)),
+        // T-276: on an inherited turn the line fits the joined ask (the member's two lines)
+        ...(await heldFallback(
+          r,
+          me,
+          drafts,
+          before,
+          { kind: 'ask', text: placeAsk },
+          droppedWhole,
+        )),
       );
     settingsOutcome?.afterSend?.(sent);
     if (terminal !== undefined) noteRosterCheck(r, me, terminal, sent);
@@ -4845,6 +5101,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
     }
 
+    // ---- T-244: an unmistakable "spend" ask in the group or a non-operator's DM: one line,
+    // no numbers (an operator's DM was answered in `handleInbound`, before routing).
+    if (canRequest(r.identity) && event.forwarded !== true) {
+      const named = ['at_mention', 'leading_name', 'dm_lane'].includes(mention.reason);
+      const spent = spendTurnFor(r, me, text, named);
+      if (spent !== undefined) {
+        recordInbound();
+        return bookingsOffTurn(r, spent.text, spent.note);
+      }
+    }
+    // ---- end T-244 ----
+
     // 4·. settings, consent and roast-mode commands, roast requests, and the
     // rule-made refusals (someone else's card; nightlife with a minor)
     // (T-017, `settings/flow.ts`). Deterministic, never the model. Unaddressed
@@ -5370,6 +5638,53 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       pendingFor(r).length === 0 &&
       !chatExpenses.awaiting(r.group.groupId, me.memberId)
     ) {
+      // T-274: Lisbon and Barcelona: estimates, the apps there, an Uber link (adults only)
+      const city =
+        deps.rideLinks === 'off'
+          ? undefined
+          : ridesMod.cityRideFor(
+              text,
+              r.members.map((m) => m.displayName),
+              {
+                trip: r.trip,
+                now: r.now,
+                goingCount: () => goingNow({ stores, ...r, me, lane: 'group' }).length,
+                ageRestricted:
+                  safety.isFamilyMode(r.group, r.members, r.now) ||
+                  safety.groupAgeUnconfirmed(r.group, r.members, r.now),
+                askerAdult: isConfirmedAdultForAsk(me, r.now),
+                lane: r.lane,
+              },
+            );
+      // r2 #1: a line that fails the voice check is never sent (the turn is the one it was);
+      // the runtime log gets the rule names only (no text, no member data)
+      const held = (city?.messages ?? []).flatMap((t) =>
+        voiceViolations(message(r, t, {}, 'msg_t274_check' as MessageId), r.members, r.trip),
+      );
+      if (held.length > 0)
+        deps.onRideEvent?.({
+          type: 'rides.voice_held',
+          groupId: r.group.groupId,
+          rules: [...new Set(held.map((v) => v.split(':')[0]!.trim()))],
+        });
+      if (city !== undefined && held.length === 0) {
+        // the figures, then the link message: one send each (VOICE §3.7, as a place answer)
+        const sent: Outbound[] = [];
+        for (const t of city.messages) {
+          const out = await send(r, [message(r, t)]);
+          sent.push(...out);
+          if (out.length === 0) break; // a held figures line never leaves the link alone
+        }
+        return withEssentials({
+          outbound: sent,
+          toolCalls: [],
+          auditEventIds: [],
+          silent: sent.length === 0,
+          modelSources: [],
+          note: city.note,
+        });
+      }
+      // ---- end T-274 ----
       const rideAsk = ridesMod.rideAskFor(
         text,
         r.members.map((m) => m.displayName),
@@ -5385,6 +5700,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               going: goingNow({ stores, ...r, me, lane: 'group' }),
               now: r.now,
               lane: r.lane,
+              // SC-20: never a fare line to or from a bar in a group with a minor or an
+              // unconfirmed age ("how do we get to danny buoys"): the model turn holds it
+              ...(safety.isFamilyMode(r.group, r.members, r.now) ||
+              safety.groupAgeUnconfirmed(r.group, r.members, r.now)
+                ? { blockedPlace: familyBlockedDestination }
+                : {}),
+              stays: () => lodgingOf(r), // T-293: "from the airport to the villa"
               // r2 #2: mirrors `webTurn` in modelTurn (switch, live, group lane,
               // not the reply window, the T-238 gate, the day's cap)
               searchOffered: () =>
@@ -5732,6 +6054,49 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     return suggestionModelOptions({ ...ctx, trip: r.trip, now: r.now }) !== undefined;
   }
   // ---- end T-271 ----
+
+  // ---- T-244: the spend line for this sender and lane (`spend/`), or undefined.
+  const spendDirectory: spendMod.SpendDirectory = {
+    groups: () => stores.group.groups.list(),
+    membersOf: (groupId) => stores.group.members.listByGroup(groupId),
+    member: (memberId) => stores.group.members.get(memberId),
+  };
+  function spendTurnFor(
+    r: Resolved,
+    me: Member,
+    text: string,
+    named: boolean,
+  ): spendMod.SpendTurn | undefined {
+    if (!named || spendMod.parseSpendAsk(text) === undefined) return undefined; // the cheap check first
+    return spendMod.spendTurn({
+      text,
+      lane: r.lane,
+      named,
+      sees: spendMod.seesSpend(me, deps.spendPeople, spendDirectory, r.now),
+      trip: r.trip,
+      now: r.now,
+      reader: deps.spend,
+      searches: {
+        enabled: deps.webSearch?.enabled === true && model.mode === 'live',
+        usedToday: spendDirectory
+          .groups()
+          .reduce(
+            (n, g) =>
+              n +
+              webSearchesToday(
+                stores,
+                g.groupId,
+                stores.group.trips.current(g.groupId, r.now) ?? null,
+                r.now,
+              ),
+            0,
+          ),
+        maxPerDay: (deps.webSearch ?? WEB_SEARCH_OFF).maxPerDay,
+      },
+      offline: model.mode !== 'live',
+    });
+  }
+  // ---- end T-244 ----
 
   /** T-227: one honest line with bookings off; nothing else happens this turn. */
   async function bookingsOffTurn(r: Resolved, line: string, note: string): Promise<TurnResult> {
@@ -7461,6 +7826,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       r = resolve(event);
       if (r === undefined) return silent('unknown_conversation');
       before = snapshotAudit(r.group.groupId);
+      // ---- T-244: an operator's "spend" DM is machine-wide, so it never waits for
+      // "which chat?" (unambiguous DMs reach the same answer in `dispatch`).
+      if (
+        r.lane === 'dm' &&
+        r.ambiguous !== undefined &&
+        event.type === 'message' &&
+        event.forwarded !== true &&
+        r.me !== null
+      ) {
+        const spent = spendTurnFor(r, r.me, stripInvisible(event.text), true);
+        if (spent?.note === 'spend:answer' || spent?.note === 'spend:unavailable')
+          return await bookingsOffTurn(r, spent.text, spent.note);
+      }
+      // ---- end T-244 ----
       // T-170 r3: a DM that could answer open questions in two groups waits for "which chat?".
       if (r.lane === 'dm' && event.type === 'message') {
         whichAsks.delete(event.sender);
@@ -8070,7 +8449,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     withWeather = true, // T-280
   ): Promise<TurnResult> {
     const res = await safeMorningIdeasFor(group, trip, date, now, withWeather);
-    if (res.kind !== 'ok') return silent(`scheduled:morning_ideas:none:${res.reason}`);
     const members = stores.group.members.listByGroup(group.groupId);
     const holiday = await holidaysMod.morningHolidayNote(
       { source: holidaySource, stores },
@@ -8080,14 +8458,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       date,
       now,
     ); // T-262
-    const msg = ideasMod.ideasOnlyMessage(
-      { groupId: group.groupId, members, timeZone: trip.timeZone, now, ids },
-      res.ideas,
-      ideasMod.dayNumberOf(trip, date),
-      trip.city,
-      first,
-      holiday?.line, // T-262: a third idea gives way to the holiday line
-    );
     const r: Resolved = {
       group,
       members,
@@ -8097,10 +8467,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       lane: 'group',
       now,
     };
+    // T-299: no ideas left: the code-written facts (holiday, weather) still go
+    if (res.kind !== 'ok') return morningFactsTurn(r, date, before, first, holiday, res.reason);
+    const msg = ideasMod.ideasOnlyMessage(
+      { groupId: group.groupId, members, timeZone: trip.timeZone, now, ids },
+      res.ideas,
+      ideasMod.dayNumberOf(trip, date),
+      trip.city,
+      first,
+      holiday?.line, // T-262: a third idea gives way to the holiday line
+    );
     if (msg === undefined || !ideasPassScreen(r, msg, res, []))
-      return silent('scheduled:morning_ideas:none:unfit');
-    // T-277: held by the meaning check: no ideas-only message this morning
-    if (await ideasHeld(r, msg, res.ideas)) return silent('scheduled:morning_ideas:none:held');
+      return morningFactsTurn(r, date, before, first, holiday, 'unfit'); // T-299
+    // T-277: held by the meaning check: no ideas this morning (T-299: the facts still go)
+    if (await ideasHeld(r, msg, res.ideas))
+      return morningFactsTurn(r, date, before, first, holiday, 'held');
     sentIdeas.ideas = ideasMod.ideasIn(msg.text, res.ideas);
     // T-260: one weather clause on the header line (nothing when weather is off).
     const day = await morningWeatherFor(group, trip, date, now);
@@ -8116,6 +8497,51 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       first ? 'scheduled:morning_ideas:first_day' : 'scheduled:morning_ideas',
       before,
     );
+  }
+
+  /**
+   * T-299: a morning with nothing to recap and no ideas: the plain header with
+   * the code-written holiday line and weather clause, no ideas section and no
+   * word about them. Ideas the checks dropped (too few, unfit, held): either
+   * line is enough. Any other failure (budget, model, malformed, withheld):
+   * only with a holiday line. Nobody around, or nothing to say: silent.
+   */
+  async function morningFactsTurn(
+    r: Resolved,
+    date: string,
+    before: ReadonlySet<string>,
+    first: boolean,
+    holiday: holidaysMod.HolidayNote | undefined,
+    reason: string,
+  ): Promise<TurnResult> {
+    const quiet = silent(`scheduled:morning_ideas:none:${reason}`);
+    const checked = reason === 'too_few' || reason === 'unfit' || reason === 'held';
+    if (reason === 'nobody' || (!checked && holiday === undefined)) return quiet;
+    const trip = r.trip!;
+    const build = (withCity: boolean): OutboundMessage =>
+      ideasMod.factsOnlyMorning(
+        { groupId: r.group.groupId, members: r.members, timeZone: trip.timeZone, now: r.now, ids },
+        ideasMod.dayNumberOf(trip, date),
+        trip.city,
+        withCity,
+        holiday?.line,
+      );
+    // A city the screen would hold ("Rum Cay" with a minor): the header without it
+    let plain = build(first);
+    if (first) {
+      const dry = safety.screenOutbound(plain, screenCtxOf(r));
+      if (dry.outbound === null || isReaction(dry.outbound) || dry.outbound.text !== plain.text)
+        plain = build(false);
+    }
+    const day = await morningWeatherFor(r.group, trip, date, r.now);
+    const out = withMorningWeather(r, plain, day, []);
+    const lines = out.text.split('\n');
+    const hasHoliday = holiday !== undefined && lines.includes(holiday.line);
+    if (!hasHoliday && (!checked || out.text === plain.text)) return quiet;
+    const sent = await send(r, [out]);
+    holidaysMod.markHolidaySaid(stores, r.group.groupId, trip.tripId, holiday, sent);
+    const note = `scheduled:morning_ideas:none:${reason}+facts${sent.length > 0 ? '' : '_unsent'}`;
+    return turnOf(r, sent, note, before);
   }
 
   /**
@@ -8493,9 +8919,78 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       clearFollowUpAnchors(out.outbound);
       return out;
     };
+  // ---- T-244: after a turn or a job (where live calls are recorded), the operator's budget
+  // DM when the estimate has crossed 80% or 100% and it was not sent for this spend file yet.
+  // Machine-wide: never chosen by which chat's turn crossed the line.
+  let spendNoLaneTold: SpendAlertLevel | undefined;
+  let spendUnreadableTold = false; // r3 #2: once per process
+  const withSpendAlert =
+    <A extends unknown[]>(op: (...a: A) => Promise<TurnResult>) =>
+    async (...a: A): Promise<TurnResult> => {
+      const turn = await op(...a);
+      if (deps.spendAlerts !== true || deps.spend === undefined) return turn;
+      try {
+        return await spendAlertAfter(deps.spend, turn);
+      } catch {
+        return turn; // the turn already went out; a failed budget DM never turns it into an error
+      }
+    };
+  async function spendAlertAfter(
+    reader: spendMod.SpendReader,
+    turn: TurnResult,
+  ): Promise<TurnResult> {
+    const now = clock.now();
+    const due = spendMod.dueSpendAlert({
+      reader,
+      recipients: spendMod.alertRecipients(deps.spendPeople, spendDirectory, now),
+      hasLane: (m) => deps.dmHold?.(m.memberId) !== true && !isOnboardingPending(m),
+    });
+    if (due === undefined) return turn;
+    if (due.kind === 'unreadable') {
+      if (!spendUnreadableTold)
+        deps.onSpendAlert?.({ type: 'spend.alerts_unreadable', level: due.level, count: 0 });
+      spendUnreadableTold = true;
+      return turn;
+    }
+    if (due.kind === 'no_lane') {
+      if (spendNoLaneTold !== due.level)
+        deps.onSpendAlert?.({ type: 'spend.alert_no_lane', level: due.level, count: 0 });
+      spendNoLaneTold = due.level;
+      return turn;
+    }
+    const sent: Outbound[] = [];
+    for (const m of due.to) {
+      const group = stores.group.groups.get(m.groupId);
+      if (group === undefined) continue;
+      const r: Resolved = {
+        group,
+        members: stores.group.members.listByGroup(group.groupId),
+        trip: stores.group.trips.current(group.groupId, now) ?? null,
+        identity: { kind: 'member', member: m },
+        me: m,
+        lane: 'dm',
+        now,
+      };
+      try {
+        sent.push(...(await send(r, [message(r, due.text)])));
+      } catch {
+        // counted as not sent below; the claim stays, so it is never retried
+      }
+    }
+    deps.onSpendAlert?.({
+      type: sent.length > 0 ? 'spend.alert_sent' : 'spend.alert_not_sent',
+      level: due.level,
+      count: sent.length > 0 ? sent.length : due.to.length,
+    });
+    return sent.length === 0
+      ? turn
+      : { ...turn, outbound: [...turn.outbound, ...sent], silent: false };
+  }
+  // ---- end T-244 ----
+
   return {
-    handleInbound: anchored(notices.around(handleInbound)),
-    runScheduled: anchored(notices.around(runScheduled)),
+    handleInbound: anchored(notices.around(withSpendAlert(handleInbound))),
+    runScheduled: anchored(notices.around(withSpendAlert(runScheduled))),
     intakeDocument: anchored(notices.around(intakeDocument)),
     importCardTransactions: anchored(notices.around(importCardTransactions)),
     importEmailReceipts: anchored(notices.around(importEmailReceipts)),

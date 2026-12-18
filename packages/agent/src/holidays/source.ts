@@ -75,11 +75,12 @@ function holidayFrom(v: unknown): PublicHoliday | undefined {
 
 /**
  * T-282: a row is believed as it says, except that a fixed-date holiday name
- * on another date is not a nationwide holiday (it reads as one Trav can't
+ * on another date (its observed weekday aside, only in a country that moves
+ * it: T-289) is not a nationwide holiday (it reads as one Trav can't
  * vouch for: no line, no name, and never a "no" for that date).
  */
-export function believed(h: PublicHoliday): PublicHoliday {
-  return h.nationwide && fixedNameOffDate(h) ? { ...h, nationwide: false } : h;
+export function believed(h: PublicHoliday, countryCode: string): PublicHoliday {
+  return h.nationwide && fixedNameOffDate(h, countryCode) ? { ...h, nationwide: false } : h;
 }
 
 /**
@@ -136,7 +137,7 @@ export function createHolidaySource(deps: {
     const holidays = v['holidays']
       .map(holidayFrom)
       .filter((h): h is PublicHoliday => h !== undefined)
-      .map(believed);
+      .map((h) => believed(h, cc));
     if (holidays.length === 0) return 'miss';
     // T-282: a complete list kept before the check is checked again on the way out
     const complete = v['complete'] === true;
@@ -164,7 +165,7 @@ export function createHolidaySource(deps: {
             (h): h is PublicHoliday => h !== undefined && h.date.startsWith(`${String(year)}-`),
           )
           .map((h) => {
-            const b = believed(h);
+            const b = believed(h, cc);
             if (b !== h)
               deps.onEvent?.({
                 type: 'holidays.demoted',

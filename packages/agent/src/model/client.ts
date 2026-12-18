@@ -34,6 +34,8 @@ export {
   DEFAULT_LIVE_BUDGET_USD,
   DEFAULT_MODEL_PRICING,
   estimateCostUsd,
+  parseSpendAlertClaims,
+  SPEND_ALERTS_FILE,
   WEB_SEARCH_USD_PER_SEARCH,
 } from './spend.js';
 export {
@@ -357,6 +359,40 @@ export interface SpendRecord {
     >
   >;
   readonly updatedAt: IsoDateTime;
+  /**
+   * T-244: spend per UTC hour (`YYYY-MM-DDTHH`), the last `SPEND_HOURS_KEPT_DAYS`
+   * days, so "today" and "this trip" can be read from the file. Absent in files
+   * written before T-244.
+   */
+  readonly byHour?: Readonly<Record<string, SpendHour>>;
+  /**
+   * T-244: spend recorded before this instant is not in `byHour` (the file
+   * predates T-244, or older hours were dropped). Absent: `byHour` holds all of it.
+   */
+  readonly hourlyFrom?: IsoDateTime;
+}
+
+/** T-244: one UTC hour's live calls and their estimated USD (web search fees included). */
+export interface SpendHour {
+  readonly calls: number;
+  readonly estimatedUsd: number;
+}
+
+/** T-244: the budget share the operator's DM is sent at: 80% used, or 100% (live calls refused). */
+export type SpendAlertLevel = 80 | 100;
+
+/**
+ * T-244 r2: one claimed budget DM, kept in `spend-alerts.json` next to
+ * `spend.json` (a writer from before T-244 rewrites `spend.json` and would
+ * erase a mark kept there).
+ */
+export interface SpendAlertClaim {
+  readonly level: SpendAlertLevel;
+  /** The `TRAV_LIVE_BUDGET_USD` it was sent against: a new budget is a new period. */
+  readonly budgetUsd: number;
+  /** `spend.json`'s total when claimed: a total below it means a fresh spend file. */
+  readonly totalUsd: number;
+  readonly at: IsoDateTime;
 }
 
 /** USD per million tokens; unknown models use the 'default' row. */
@@ -370,6 +406,25 @@ export interface SpendGuard {
   /** False once `estimatedUsd >= budgetUsd`. */
   canSpend(): boolean;
   current(): SpendRecord;
+}
+
+/**
+ * T-244: the file guard also says its budget and claims the operator's
+ * budget DM once per spend file and budget, in `spend-alerts.json` under the
+ * same lock as `record`, so two processes never both send it.
+ */
+export interface FileSpendGuard extends SpendGuard {
+  readonly budgetUsd: number;
+  /**
+   * The levels whose claim stands (same budget, spend file not reset), or
+   * 'unreadable' (a damaged sidecar: counts as claimed, never repeats a DM).
+   * Drops claims that no longer stand on every call, whatever the level now,
+   * so a reset spend file re-arms before it reaches 80% again (r3 #3). Never
+   * read by `record` or `canSpend`.
+   */
+  alertClaims(): readonly SpendAlertLevel[] | 'unreadable';
+  /** True only for the call that claimed `level`. */
+  claimAlert(level: SpendAlertLevel): boolean;
 }
 
 // ---------- offline scripts ----------

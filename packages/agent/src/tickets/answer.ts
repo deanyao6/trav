@@ -235,15 +235,58 @@ const PAYMENT_PATH: readonly RegExp[] = [
   /\b(?:instagram|insta)\s+dms?\b|\bwhatsapp\s+(?:booking|bookings|order|orders|only)\b/i,
   /\b(?:enter|add|update)\s+(?:your\s+|ur\s+)?card\b|\bverify\s+(?:your\s+|ur\s+)?account\b|\blog ?in\b/i,
   /\b(?:crypto|bitcoin|btc|usdt|cash)\s+only\b/i,
+  // T-289: a coin's address or wallet, "pay in bitcoin", "btc accepted", "₿ only"
+  /\b(?:crypto|bitcoin|btc|usdt|eth|ethereum)\s+(?:address|addresses|wallet|wallets|payments?|transfers?|deposits?)\b|\bpay\s+in\s+(?:crypto|bitcoin|btc|usdt|cash)\b/i,
+  /(?:\b(?:btc|bitcoin|usdt|sats|xmr|monero)|₿)\s*(?:only|accepted)\b/i,
+  // T-289 r2: a coin in a payment position ("buy with btc", "btc checkout", "tickets btc")
+  /\b(?:pay|paying|buy|buying|checkout|with|via|by)\s+(?:with\s+|in\s+)?(?:btc|bitcoin|usdt|sats|xmr|monero|crypto)\b|\b(?:btc|bitcoin|usdt|sats|xmr|monero)\s+(?:pay|payment|checkout|tickets?|tix)\b|\b(?:checkout|tickets?|tix)\s+(?:btc|bitcoin|usdt|sats|xmr|monero)\b|₿/i,
+  // T-289: more payment apps: Skrill, Google / Apple Pay; Wise and Pix only as payment
+  // phrases (a wise man, a pix gallery are not), "chave pix" is the Pix key
+  /\b(?:skrill|google pay|googlepay|gpay|apple pay|applepay|transferwise)\b/i,
+  /\bwise\s+(?:transfers?|payments?|accounts?|only|links?)\b|\b(?:via|through|pay)\s+wise\b/i,
+  /\bpix\s+(?:key|keys|only|payments?|transfers?|codes?|copia)\b|\b(?:chave|pagamento|pague|pagar|via|por|com)\s+pix\b/i,
+  // T-289: "text us" (or sms) before a ticket, booking or price word, or at the path's end
+  /\b(?:text|sms|txt)\s+(?:me|us)\s+(?:\w+\s+){0,2}(?:tickets?|tix|book|booking|bookings|buy|order|orders|reserve|reservations?|prices?|info|details|number)\b|\b(?:sms|txt)\s+(?:me|us)\b/i,
   // a payment app or gift card, unless it names a venue ("PayPal Park")
   /\b(?:venmo|paypal|revolut|bizum|mbway|mb way|zelle|cashapp|cash app|western union|moneygram)\b(?!\s+(?:park|arena|stadium|center|centre|field|theat(?:er|re)|hall)\b)|\bgift ?cards?\b/i,
   /\breply\s+(?:yes|y|ok|with)\b|\bto confirm\b|\b(?:verify|confirm|update)\s+(?:your|ur)\b|\blog ?in to\b/i,
 ];
 
+/**
+ * T-289 r2: "bitcoin" right next to one of these is a topic ("bitcoin
+ * conference", "the bitcoin museum"); anywhere else a bare "bitcoin" in a
+ * path is refused, as on main ("bitcoin-tickets", "bitcoin-accepted").
+ */
+const BITCOIN_TOPIC =
+  /\bbitcoin\s+(?=(?:conference|show|museum|summit|meetup|expo|week|festival|documentary)\b)|(?<=\b(?:conference|show|museum|summit|meetup|expo|week|festival|documentary)\s+)bitcoin\b/gi;
+
+/** T-289 r3: a money word anywhere in the path: no "bitcoin" in it is a topic. */
+const BITCOIN_NOT_TOPIC =
+  /\b(?:wallets?|donat(?:e|es|ion|ions)|deposits?|send(?:ing)?|buy(?:ing)?|tickets?|tix|checkout|pay(?:ment|ments|ing)?|address(?:es)?|transfers?|cash)\b/i;
+
+/**
+ * T-289 r2: a coin wallet address in a path: bech32 (`bc1…`) or a legacy
+ * base58 address (`1…`/`3…`, 26 to 35 characters, mixed case, never a 0, O,
+ * I or l), so a hex ticket id or an all-lowercase order slug still links.
+ */
+function walletAddress(words: string): boolean {
+  return words
+    .split(/\s+/)
+    .some(
+      (w) =>
+        /^bc1[ac-hj-np-z02-9]{25,59}$/i.test(w) ||
+        (/^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(w) && /[A-Z]/.test(w) && /[a-z]/.test(w)),
+    );
+}
+
 /** Whether a link's path reads as an instruction or a payment ask (r3 S3). */
 export function pathRefused(url: string): boolean {
   const words = pathWords(url);
-  return PAYMENT_PATH.some((re) => re.test(words)) || replyWithholdPattern(words) !== undefined;
+  if (PAYMENT_PATH.some((re) => re.test(words)) || walletAddress(words)) return true;
+  // T-289 r2: only a topic "bitcoin" is spared the reply screen's payment_app hit
+  // r3: and only when no money word is anywhere in the path ("bitcoin-week-wallet")
+  const spared = BITCOIN_NOT_TOPIC.test(words) ? words : words.replace(BITCOIN_TOPIC, ' ');
+  return replyWithholdPattern(spared) !== undefined;
 }
 
 export interface VerifiedSeller {

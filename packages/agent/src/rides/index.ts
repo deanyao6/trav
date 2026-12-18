@@ -18,11 +18,17 @@ import { isControlText } from '../websearch/index.js';
 import { rideAskOf, type RideAsk } from './ask.js';
 import { fareTableFor } from './fares.js';
 import { countRiders, noTableText, rideReply, type RiderCount } from './say.js';
+import { cityRidesFor } from './cityFares.js';
+import { cityRideTurn, type CityRideInput, type CityRideTurn } from './cityRides.js';
 
 export * from './ask.js';
 export * from './fares.js';
 export * from './say.js';
 export { ridesPromptRules } from './prompt.js';
+// T-274: Lisbon and Barcelona (dated tariffs, the apps there, Uber links)
+export * from './cityFares.js';
+export * from './cityRides.js';
+export * from './uberLink.js';
 
 /**
  * The ride ask in an addressed line, or undefined. On top of the whole-line
@@ -48,6 +54,16 @@ export interface RideTurnInput {
    * grounded search answer is never replaced by "no figure".
    */
   readonly searchOffered?: () => boolean;
+  /**
+   * SC-20: in an age-restricted group, a place no ride line may name, quote
+   * a fare to or from, or link (`maps.ts` `familyBlockedDestination`: a
+   * listed nightlife venue or a bar-shaped name). A ride ask whose "to" or
+   * "from" is one gets no ride line: the turn goes on to the model turn,
+   * which holds it and sends the family answer.
+   */
+  readonly blockedPlace?: (place: string) => boolean;
+  /** T-293: the trip's lodging (names, venues, addresses), for "to the villa". */
+  readonly stays?: () => readonly string[];
 }
 
 export interface RideTurnText {
@@ -58,11 +74,17 @@ export interface RideTurnText {
 /**
  * Trav's line for a ride ask, or undefined (the turn goes on as before):
  * - a trip with a table: undefined when the ask names a place the table does
- *   not know (r2 #1);
+ *   not know (r2 #1), and for a way-there ask unless it names the airport as
+ *   the start of a listed leg (T-293: the directions answer, T-254);
  * - a trip with no table: only a fare ask, with no figure, and only when the
  *   turn would not search (r2 #2).
  */
 export function rideTurnText(ask: RideAsk, input: RideTurnInput): RideTurnText | undefined {
+  if (
+    input.blockedPlace !== undefined &&
+    [ask.to, ask.from].some((p) => p !== undefined && input.blockedPlace!(p))
+  )
+    return undefined;
   const table = fareTableFor(input.trip);
   if (table === undefined) {
     if (ask.kind !== 'fare' || input.searchOffered?.() === true) return undefined;
@@ -72,6 +94,28 @@ export function rideTurnText(ask: RideAsk, input: RideTurnInput): RideTurnText |
     ask.party?.kind === 'count'
       ? { paying: ask.party.riders, free: 0, kids: false, stated: true }
       : countRiders(input.going, localDate(input.now, input.trip.timeZone), table);
-  const text = rideReply(ask, riders, table, { lane: input.lane ?? 'group' });
+  const text = rideReply(ask, riders, table, {
+    lane: input.lane ?? 'group',
+    ...(input.stays !== undefined ? { stays: input.stays() } : {}),
+  });
   return text === undefined ? undefined : { text, note: `rides:${ask.kind}` };
+}
+
+/**
+ * T-274: the Lisbon or Barcelona answer to an addressed line, or undefined
+ * (the line goes on to the T-253 path exactly as before). The line is read
+ * with its accents folded ("sagrada família" is "sagrada familia"), so a
+ * place typed either way is found in the gazetteer; nothing typed reaches a
+ * URL (the link is built from the gazetteer's own name and coordinates).
+ */
+export function cityRideFor(
+  text: string,
+  memberNames: readonly string[],
+  input: CityRideInput,
+): CityRideTurn | undefined {
+  if (cityRidesFor(input.trip) === undefined) return undefined;
+  // accents only: line breaks and everything else stay as typed
+  const unaccent = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '');
+  const ask = rideAskFor(unaccent(text), memberNames.map(unaccent));
+  return ask === undefined ? undefined : cityRideTurn(ask, input);
 }

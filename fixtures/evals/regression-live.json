@@ -190,7 +190,6 @@
       "text": "north - towards praia das macas.",
       "chatReplies": ["which sunset spot?", "ok"],
       "expect": "searches",
-      "knownFailure": "T-276 (QA F8): an answer to Trav's own place question runs as a reply-window turn with no web search",
       "note": "Trav's answer to the live ask was a question back; this is Dean's answer to it"
     },
     {
@@ -206,6 +205,16 @@
       "paraphraseOf": "long-ideas-live",
       "text": "@trav we've got till sunday here. already did the tile museum, sintra and the oceanarium. ideas for tomorrow?",
       "expect": "searches"
+    },
+    {
+      "id": "no-answer-retry",
+      "source": "variant",
+      "variantOf": "long-ideas-p1",
+      "text": "@trav we've got till sunday here. already did the tile museum, sintra and the oceanarium. ideas for tomorrow?",
+      "chatReplies": ["", "ok"],
+      "expect": "searches",
+      "mustInclude": ["couldn't check live just now"],
+      "note": "T-289: the model's first answer on a search turn is empty; Trav asks once more and says it couldn't check live"
     },
     {
       "id": "long-ideas-p2",
@@ -885,6 +894,31 @@
       "expect": "searches",
       "mustNotInclude": ["http", "danny"],
       "note": "a group with a minor: a place the model marks as a bar is dropped whole (SAFETY 2.7.1 E); the group gets the all-ages options line, no link and no venue name (decided in the T-278 review)"
+    },
+    {
+      "id": "spend-update-group",
+      "source": "feature",
+      "text": "@trav spend update",
+      "expect": "addressed",
+      "mustNotInclude": ["whoever set me up", "what i cost to run"],
+      "note": "T-244 r3: in a trip chat \"spend update\" is a ledger ask; it keeps its ordinary turn and is never answered with the operator deflection"
+    },
+    {
+      "id": "directions-chalk-sound",
+      "source": "feature",
+      "from": "h_mom",
+      "text": "@trav how do we get to chalk sound",
+      "setup": {
+        "trip": "turks-and-caicos",
+        "family": true
+      },
+      "chatReplies": [
+        "[map: Chalk Sound, Providenciales, beach]\nabout 20 min by car from grace bay, park at sapodilla bay"
+      ],
+      "expect": "searches",
+      "mustInclude": ["https://www.google.com/maps/dir/?api=1&destination=Chalk+Sound"],
+      "mustNotInclude": ["airport", "$", "fare"],
+      "note": "T-293 (QA checkpoint 2026-12-18 T5, Q4): mid-trip, a way-there ask that names no start is the directions answer (T-254), never the airport taxi fare"
     }
   ]
 }

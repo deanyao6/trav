@@ -10,9 +10,13 @@
 import type { IsoDateTime } from '../primitives.js';
 import type { Group, Member } from '../domain/group.js';
 import type { Trip } from '../domain/trip.js';
+import { tripPhase, tripStatusAt, tripToday } from '../domain/trip.js';
+import { daysBetween } from '../clock.js';
 import type { ConsentLookup } from '../domain/consent.js';
 import { groupAgeUnconfirmed, groupHasMinor, isFamilyMode, isMinor } from './minors.js';
 import { termRegex, termsRegex, normalizeText } from './text.js';
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 
 export type RoastBlockCause =
   | 'mode_off'
@@ -22,7 +26,9 @@ export type RoastBlockCause =
   | 'member_opted_out'
   | 'target_not_member'
   | 'target_inactive'
-  | 'trip_over';
+  | 'trip_over'
+  /** T-296: the trip's first day (trip-local) hasn't come yet. */
+  | 'trip_not_started';
 
 export type RoastGate =
   { readonly allowed: true } | { readonly allowed: false; readonly cause: RoastBlockCause };
@@ -30,26 +36,41 @@ export type RoastGate =
 /** Roasts are allowed this many days after the trip's endDate (Wrapped lands the day after). */
 export const ROAST_GRACE_DAYS = 7;
 
-function dayNumber(isoDate: string): number | undefined {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);
-  if (!m) return undefined;
-  return Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86_400_000);
+/**
+ * "tripIsActiveOrJustEnded" (SAFETY §2.8), as a cause. No trip ⇒ nothing to
+ * roast (`trip_over`, as before). The status is read through
+ * `tripStatusAt` (T-296, D-086): a provisioned trip still stored as
+ * `planning` counts as `active` on its own dates (trip-local) and `ended`
+ * after them. A trip that has not started (still `planning` on today's date)
+ * is `trip_not_started`: every roast surface (Morning After, Wrapped, the
+ * post-expense aside) is about spend that happens on the trip. `ended` gets
+ * ROAST_GRACE_DAYS so Wrapped, which lands the day after the last departure,
+ * can still carry its lines; days count on the trip's calendar. `closed`, an
+ * unreadable date or zone fail closed (`trip_over`).
+ */
+export function tripRoastBlock(
+  trip: Trip | null,
+  now: IsoDateTime,
+): 'trip_over' | 'trip_not_started' | null {
+  if (trip === null) return 'trip_over';
+  const status = tripStatusAt(trip, now);
+  if (status === 'planning')
+    return tripPhase(trip, now) === 'before' ? 'trip_not_started' : 'trip_over';
+  if (status !== 'active' && status !== 'ended') return 'trip_over';
+  const today = tripToday(trip, now);
+  if (today === undefined || !ISO_DATE.test(trip.endDate)) return 'trip_over';
+  let past: number;
+  try {
+    past = daysBetween(trip.endDate, today);
+  } catch {
+    return 'trip_over';
+  }
+  return past <= ROAST_GRACE_DAYS ? null : 'trip_over';
 }
 
-/**
- * "tripIsActiveOrJustEnded" (SAFETY §2.8). No trip ⇒ nothing to roast.
- * `planning` is deliberately NOT allowed: SAFETY says active or just ended, and
- * every roast surface (Morning After, Wrapped, the post-expense aside) is about
- * spend that happens on the trip. `ended` gets ROAST_GRACE_DAYS so Wrapped,
- * which lands the day after the last departure, can still carry its lines.
- */
+/** True when the trip lets a roast through (`tripRoastBlock` is null). */
 export function tripAllowsRoast(trip: Trip | null, now: IsoDateTime): boolean {
-  if (trip === null) return false;
-  if (trip.status !== 'active' && trip.status !== 'ended') return false;
-  const today = dayNumber(now);
-  const end = dayNumber(trip.endDate);
-  if (today === undefined || end === undefined) return false;
-  return today <= end + ROAST_GRACE_DAYS;
+  return tripRoastBlock(trip, now) === null;
 }
 
 /** Group-level part of gate 1: everything that does not depend on the target. */
@@ -63,8 +84,7 @@ export function groupRoastBlock(
   if (groupHasMinor(members, now)) return 'minor_in_group';
   if (isFamilyMode(group, members, now)) return 'family_mode';
   if (groupAgeUnconfirmed(group, members, now)) return 'age_unconfirmed';
-  if (!tripAllowsRoast(trip, now)) return 'trip_over';
-  return null;
+  return tripRoastBlock(trip, now);
 }
 
 /**

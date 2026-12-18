@@ -174,7 +174,10 @@ describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
 
   it('how do we get to X, want an uber, the stated party size', async () => {
     const h = build();
-    expect((await h.say('h_mom', '@trav how do we get to grace bay')).texts).toEqual([GRACE_BAY_4]);
+    // T-293: a way-there ask gets the fare only when it names the airport (was "how do we get to grace bay")
+    expect(
+      (await h.say('h_mom', '@trav how do we get from the airport to grace bay')).texts,
+    ).toEqual([GRACE_BAY_4]);
     // r2 #7: no place, no figure
     expect((await h.say('h_dean', '@trav want an uber?')).texts).toEqual([
       "no Uber or Lyft on Provo. it's taxis, no meters, priced per person. call one or ask your hotel",
@@ -311,8 +314,10 @@ describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
 });
 
 describe('Barcelona (no fare table)', () => {
+  // T-274: Barcelona now has ride answers of its own (`cityRides.ts`); with them
+  // off (`rideLinks: 'off'`) every line here is exactly the T-253 turn.
   it('a fare ask gets no figure; other ride asks are the turn they were with rides off', async () => {
-    const on = harness({ runtime: {} });
+    const on = harness({ runtime: { rideLinks: 'off' } });
     const off = harness({ runtime: { rides: 'off' } });
     const fare = await on.say('h_chase', '@trav how much is a taxi to the beach?');
     expect(fare.note).toBe('rides:no_table');

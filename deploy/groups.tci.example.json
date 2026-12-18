@@ -1,5 +1,5 @@
 {
-  "_readme": "A second chat on the same server (docs/MACMINI.md, two groups on one server). Every name, number, email and the chat id here are made up: copy this group into your own groups file and put in the real ones. A member under 18 needs a birthDate, so Trav keeps the chat all-ages: no bars, wine or nightlife for the group, adults-only asks answered by DM, roast mode off. \"familyMode\": true keeps it all-ages even if a birth date is missing or wrong. Optional \"aliases\" are the words the group uses for someone besides their name (\"mom\", \"dad\"): an adults-only ask recognises a confirmed adult only by name or by a listed alias.",
+  "_readme": "A second chat on the same server (docs/MACMINI.md, two groups on one server). Every name, number, email and the chat id here are made up: copy this group into your own groups file and put in the real ones. A member under 18 needs a birthDate, so Trav keeps the chat all-ages: no bars, wine or nightlife for the group, adults-only asks answered by DM, roast mode off. \"familyMode\": true keeps it all-ages even if a birth date is missing or wrong. Optional \"aliases\" are the words the group uses for someone besides their name (\"mom\", \"dad\"): an adults-only ask recognises a confirmed adult only by name or by a listed alias. \"operator\": true marks the adult who runs this Mac (here Pat; if you already flag yourself in another group, drop it here): only operators get Trav's own running cost and the budget DMs. Never a minor: the server refuses the file.",
   "groups": [
     {
       "groupId": "grp_tci_example",
@@ -15,7 +15,8 @@
           "aliases": ["mom"],
           "addresses": ["+15555550101", "pat.example@example.com"],
           "birthDate": "1972-03-14",
-          "role": "lead"
+          "role": "lead",
+          "operator": true
         },
         {
           "memberId": "mem_tci_parent_b",
