@@ -468,6 +468,9 @@ export async function composeMorningAfter(
   const morning = core.recapTime(date, tz);
   const members = stores.group.members.listByGroup(groupId);
   const familyMode = safety.isFamilyMode(group, members, now);
+  // T-305: the journal line (stored member and model words) is left out where a
+  // group's ages are unconfirmed, as in family mode
+  const journalAllAges = familyMode || safety.groupAgeUnconfirmed(group, members, now);
   const consent: ConsentLookup = (memberId) => stores.private.getConsent(memberId, groupId);
   const night = core.lastNightWindow(morning, tz);
   // T-226 (D-060): a family pot's recap is the budget keeper's: yesterday's
@@ -634,7 +637,7 @@ export async function composeMorningAfter(
         tripId,
         date,
         now,
-        familyMode,
+        journalAllAges, // T-305
         [],
       ),
       roastLines: [],
@@ -741,7 +744,7 @@ export async function composeMorningAfter(
   return {
     kind: 'ok',
     mode,
-    message: withJournalLine(message, stores, tripId, date, now, familyMode, facts.expenseIds),
+    message: withJournalLine(message, stores, tripId, date, now, journalAllAges, facts.expenseIds), // T-305
     roastLines: kept,
     suppressedRoast: candidates
       .filter((l) => !kept.includes(l))

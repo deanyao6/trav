@@ -697,12 +697,17 @@ function tciNoKidBirthDate(settings: Partial<Group['settings']> = {}): GroupFixt
 }
 
 describe('T-277 r2 an under-18 member with no birth date', () => {
-  it('without familyMode the group is not family mode: no check runs (the doctor fails it on a live line)', async () => {
+  it('without familyMode the group is not family mode, but its ages are unconfirmed: the check runs and holds (T-305)', async () => {
     const fx = tciNoKidBirthDate();
     expect(safety.isFamilyMode(fx.group, fx.members, NOW)).toBe(false);
+    expect(safety.groupAgeUnconfirmed(fx.group, fx.members, NOW)).toBe(true);
     const w = world({ fx, reply: T240_R3_REPROS[0], answer: 'yes' });
-    await w.say('h_dean', ASK);
-    expect(w.check.calls).toHaveLength(0);
+    const turn = await w.say('h_dean', ASK);
+    // before T-305: no call, and the repro went to the group
+    expect(w.check.calls).toHaveLength(1);
+    expect(w.groupOut().join('\n')).not.toMatch(REPRO_WORDS);
+    expect(groupTexts(turn)).toHaveLength(1);
+    expect(meaningRows(w)).toHaveLength(1);
   });
 
   it('with familyMode (the groups file’s "familyMode": true): the repro is held', async () => {

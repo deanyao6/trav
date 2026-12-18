@@ -23,6 +23,7 @@ import { deniedForSearch } from '../websearch/index.js';
 import { askBlocksLinks } from '../places/maps.js';
 import {
   ADULT_PLAN_NO_DM_TEXT,
+  ALL_AGES_DM_MINOR_TEXT,
   keepMinorOffText,
   privateDataRefusalText,
 } from '../settings/text.js';
@@ -1098,7 +1099,10 @@ export function minorNightlifeRefusal(input: {
   readonly adultsOnly?: boolean;
 }): MinorNightlifeRefusal | undefined {
   const { group, members, now } = input;
-  if (!safety.isFamilyMode(group, members, now)) return undefined;
+  const family = safety.isFamilyMode(group, members, now);
+  // T-305: a group whose ages are unconfirmed gets the same refusal for a nightlife ask
+  const unconfirmed = !family && safety.groupAgeUnconfirmed(group, members, now);
+  if (!family && !unconfirmed) return undefined;
   const t = commandText(input.text);
   const tags = safety.detectContentTags(t);
   if (!safety.isRestrictedContent(tags)) return undefined;
@@ -1116,9 +1120,13 @@ export function minorNightlifeRefusal(input: {
   const roll = detectRollCall(input.text);
   if (roll !== undefined && rollCallOnPlan(roll, input)) return undefined;
   if (input.adultsOnly === true) return undefined;
+  // T-305: there, only a suggestion ask: a booking ("get the 5 of us razzmatazz
+  // tickets") or a ledger line goes on to its own flow (D9 decides a booking).
+  if (unconfirmed && deniedForSearch(t)) return undefined;
   const alcoholOnly = tags.includes('alcohol') && !tags.some((x) => x !== 'alcohol');
   return {
-    text: familyAnswerText(input),
+    // T-305: no minor is known, so the line never says there is one
+    text: unconfirmed ? ALL_AGES_DM_MINOR_TEXT : familyAnswerText(input),
     cause: alcoholOnly ? 'minor_alcohol' : 'minor_nightlife',
     tags,
   };

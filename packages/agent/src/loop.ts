@@ -2075,13 +2075,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     /** T-243 r3 (S5): words the draft stands for (a ticket line's linked page), read with it. */
     context?: (o: OutboundMessage) => string | undefined,
   ): Promise<TurnSendContext['optionsFor']> {
-    if (!safety.isFamilyMode(r.group, r.members, r.now)) return optionsFor;
+    // T-305: a group whose ages are unconfirmed is screened like family mode:
+    // the drafts picked here are marked `modelWritten`, so the send path's
+    // keyword screen reads them, and they take the meaning check.
+    const unconfirmed = ageUnconfirmedOnly(r);
+    if (!unconfirmed && !safety.isFamilyMode(r.group, r.members, r.now)) return optionsFor;
+    const marked = new Set<string>();
+    const withMark: TurnSendContext['optionsFor'] = unconfirmed
+      ? (o) => (marked.has(o.id) ? { ...(optionsFor?.(o) ?? {}), modelWritten: true } : optionsFor?.(o))
+      : optionsFor;
     const ctx = screenCtxOf(r);
     const checked = new Set<string>();
     const texts: string[] = [];
     for (const d of drafts) {
       if (isReaction(d) || !pick(d) || !familyCheckReader(r, d)) continue;
-      const o = optionsFor?.(d) ?? {};
+      if (unconfirmed) marked.add(d.id); // T-305
+      const o = withMark?.(d) ?? {};
       const dry = safety.screenOutbound(d, {
         ...ctx,
         ...(o.contentTags !== undefined ? { contentTags: o.contentTags } : {}),
@@ -2090,6 +2099,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           ? { explicitAdultRequest: o.explicitAdultRequest }
           : {}),
         ...(o.roastLines !== undefined ? { roastLines: o.roastLines } : {}),
+        ...(o.modelWritten === true ? { modelWritten: true } : {}), // T-305
       });
       if (dry.outbound === null || isReaction(dry.outbound)) continue;
       checked.add(d.id);
@@ -2098,12 +2108,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         page === undefined ? dry.outbound.text : `${dry.outbound.text}\n(the linked page: ${page})`,
       );
     }
-    if (checked.size === 0) return optionsFor;
+    if (checked.size === 0) return withMark;
     const verdict = await familyVerdict(texts);
-    if (!verdict.hold) return optionsFor;
+    if (!verdict.hold) return withMark;
     const reason = verdict.reason;
     return (o) =>
-      checked.has(o.id) ? { ...(optionsFor?.(o) ?? {}), meaningHold: reason } : optionsFor?.(o);
+      checked.has(o.id) ? { ...(withMark?.(o) ?? {}), meaningHold: reason } : withMark?.(o);
+  }
+
+  /**
+   * T-305: the group's ages are unconfirmed (`groupAgeUnconfirmed`) and it is
+   * not in family mode. Model-written text is then screened as in family
+   * mode (SAFETY §2.7.1, "unconfirmed = screened like family mode").
+   */
+  function ageUnconfirmedOnly(r: Resolved): boolean {
+    return (
+      !safety.isFamilyMode(r.group, r.members, r.now) &&
+      safety.groupAgeUnconfirmed(r.group, r.members, r.now)
+    );
   }
 
   /**
@@ -2145,7 +2167,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (!wasHeld) return [];
     const family = safety.isFamilyMode(r.group, r.members, r.now);
     // T-294: a forced fallback (places dropped by kind) also answers in a group whose ages are unconfirmed
-    if (r.lane !== 'dm' && !family && !force) return [];
+    // T-305: and so does any hold there (its model-written text is screened like family mode)
+    const unconfirmed = ageUnconfirmedOnly(r);
+    if (r.lane !== 'dm' && !family && !unconfirmed && !force) return [];
     if (held.kind === 'journal') return send(r, [message(r, TRIP_LOG_HELD_TEXT)]);
     if (held.kind === 'tastes') return send(r, [message(r, TASTES_HELD_TEXT)]);
     if (r.lane === 'dm')
@@ -2158,6 +2182,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             : ALL_AGES_DM_MINOR_TEXT,
         ),
       ]);
+    // T-305: no minor is known, so nothing that says there is one: a nightlife or
+    // drink ask gets the all-ages line, any other ask the options line alone (below)
+    if (!family && nightlifeOrDrinkAsk(held.text))
+      return send(r, [message(r, ALL_AGES_DM_MINOR_TEXT)]);
     return send(r, [
       message(
         r,
@@ -4016,6 +4044,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // held like a tagged word (the family answer goes instead). A routed
     // answer in the asker's own DM still passes (explicit, adults only).
     const familyGroup = safety.isFamilyMode(r.group, r.members, r.now);
+    // T-305: a group whose ages are unconfirmed is screened the same way
+    const shapeScreened = familyGroup || ageUnconfirmedOnly(r);
     const shapeNames = r.members.flatMap((m) => [
       m.displayName,
       m.displayName.split(/\s+/u)[0] ?? '',
@@ -4023,7 +4053,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     ]);
     const turnSendOptions = (o: Outbound): OutboundSendOptions | undefined => {
       const base = adultOptions?.(o);
-      if (!familyGroup || isReaction(o) || !modelDraftIds.has(o.id)) return base;
+      if (!shapeScreened || isReaction(o) || !modelDraftIds.has(o.id)) return base; // T-305
       if (safety.drinkShaped(o.text, { names: shapeNames }))
         return { ...(base ?? {}), contentTags: ['alcohol'] };
       // T-278 r2 (review r1 #4): a nightlife venue the inventories know, named
@@ -7477,11 +7507,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-277 r2: the group "got it: …" ack repeats the fast model's reading of
     // the member's words; in a family-mode group it goes through the meaning
     // check, and a held one becomes the neutral ack (none of their words).
+    /** T-305: in a group whose ages are unconfirmed the ack is screened like family mode. */
+    let ackOptions: TurnSendContext['optionsFor'];
     if (
       r.lane === 'group' &&
       (out.note === 'prefs:answered' || out.note === 'prefs:set' || out.note === 'prefs:edit')
     ) {
       const checked = await familyChecked(r, drafts, (o) => o.to.kind === 'group');
+      if (ageUnconfirmedOnly(r))
+        ackOptions = (o) => (checked?.(o)?.modelWritten === true ? { modelWritten: true } : undefined);
       drafts = drafts.map((d) => {
         const hold = isReaction(d) ? undefined : checked?.(d)?.meaningHold;
         if (hold === undefined || isReaction(d)) return d;
@@ -7503,7 +7537,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const sent =
       out.note === 'prefs:group_blend'
         ? await sendStoredWords(r, me, drafts, { kind: 'tastes' })
-        : await send(r, drafts);
+        : await send(r, drafts, ackOptions);
     const first = drafts[0];
     if (appsAsk !== undefined && first !== undefined && wentOut(sent, first.id)) appsAsk.commit();
     return { ...turnOf(r, sent, out.note, before), modelSources: [...out.modelSources] };
@@ -8209,6 +8243,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const blend = prefs.blendOf(group, going, now);
     const familySafe =
       safety.isFamilyMode(group, members, now) ||
+      safety.groupAgeUnconfirmed(group, members, now) || // T-305: the whole group reads it
       going.some(
         (m) =>
           safety.isMinor(m, now) ||
@@ -8364,7 +8399,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     msg: OutboundMessage,
     all: readonly ideasMod.Idea[],
   ): Promise<boolean> {
-    if (all.length === 0 || !safety.isFamilyMode(r.group, r.members, r.now)) return false;
+    // T-305: a group whose ages are unconfirmed takes the check too
+    if (all.length === 0) return false;
+    if (!safety.isFamilyMode(r.group, r.members, r.now) && !ageUnconfirmedOnly(r)) return false;
     // The ideas the message carries (fitting it may have dropped the last); all of them if unsure.
     const shown = ideasMod.ideasIn(msg.text, all);
     const ideas = shown.length > 0 ? shown : all;

@@ -321,7 +321,10 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
       }),
       now: clock.now(),
       // T-290 r2 #1: who's-in questions never name the item where a minor reads them
-      neutralItems: safety.isFamilyMode(input.group, input.members, clock.now()),
+      // T-305: and where the group's ages are unconfirmed
+      neutralItems:
+        safety.isFamilyMode(input.group, input.members, clock.now()) ||
+        safety.groupAgeUnconfirmed(input.group, input.members, clock.now()),
     };
   }
 
