@@ -1003,3 +1003,22 @@ describe('tickets and prices through the agent loop (T-243)', () => {
     expect(turn.outbound.length).toBeGreaterThan(0);
   });
 });
+
+describe('T-289: who is in or out, said with a price ask', () => {
+  it('is never a tickets turn: the normal turn runs, with the roster tool offered', async () => {
+    const l = live(() => text('noted'));
+    const h = setup(l.model, config(l.dir));
+    await h.say('h_dean', "@trav henry can't make it. how much are razzmatazz tickets?");
+    expect(l.chats.length).toBeGreaterThan(0);
+    for (const p of l.chats) {
+      expect(p.system).not.toContain(TICKETS_SECTION);
+      expect(toolNames(p)).toContain('set_attendance');
+    }
+    // the same ask without the roster line is the read-only lookup
+    const l2 = live(() => text('[tickets: Ticketmaster | none]'));
+    const h2 = setup(l2.model, config(l2.dir));
+    await h2.say('h_dean', '@trav how much are razzmatazz tickets?');
+    expect(l2.chats[0]?.system).toContain(TICKETS_SECTION);
+    expect(toolNames(l2.chats[0]!)).not.toContain('set_attendance');
+  });
+});

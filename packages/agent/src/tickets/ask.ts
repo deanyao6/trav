@@ -159,7 +159,7 @@ const GO_AHEAD =
  * Never inside the question ("the sounds good festival", "a deal on tickets").
  */
 const TRAILING_GO_AHEAD =
-  /(?:^|[?.!,]\s*)(?:ok(?:ay)? deal|deal|ok(?:ay)?(?: then)?|sure(?: thing)?|yes(?:,? all of them)?|yep|yeah|yup|confirm(?:ed)?|sounds (?:good|great)|perfect|great)[\s!.]*$|[?.!,]\s*deal\?\s*$|👍[\s!.]*$/u;
+  /(?:^|[?.!,]\s*)(?:ok(?:ay)? deal|deal|ok(?:ay)?(?: then)?|sure(?: thing)?|yes(?:,? all of them)?|yep|yeah|yup|confirm(?:ed)?|sounds (?:good|great)|perfect|great|sorted|k|kk|go(?: on| for it)?)[\s!.]*$|[?.!,]\s*deal\?\s*$|👍[\s!.]*$/u;
 
 /** A headcount: "6 tickets", "tickets for the 5 of us", "for all of us". */
 const HEADCOUNT =
@@ -240,6 +240,7 @@ export function ticketsInfoAsk(text: string): boolean {
     (named && PRICE_WORD.test(t)) ||
     (named && (NOUN_FRAGMENT.test(t) || NAMED_FRAGMENT.test(t)));
   // last pass: a message the gate reads as a state change keeps main's turn
+  // (T-289: that includes who's in or out said next to the ask, `saysAttendance`)
   return lookup && !ticketsAskChangesState(text);
 }
 

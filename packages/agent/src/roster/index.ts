@@ -543,6 +543,41 @@ export function parseRosterUpdate(text: string): RosterUpdate | undefined {
   );
 }
 
+// ---------- T-289: who's in or out, as one clause of a longer message ----------
+
+/** Words that start a clause of an ask, never a name ("sold out", "any left", "going out tonight"). */
+const NOT_A_SUBJECT =
+  /^(?:sold|sell|sells|selling|tickets?|tix|prices?|any|still|is|are|it|that|this|what|who|how|where|when|which|there|they|all|them|sale|seats?|going|get|go|come|coming|so|and|or|but|then|now|ok|okay|yes|no|show|game|match|doors|anyone|anybody|someone|somebody)$/;
+
+/** "dad can't make it", "me and dad are in", "lily's going too", "henry is out sick": a whole clause. */
+const ATTENDANCE_CLAUSE =
+  /^((?:me|i) and [a-z]+|[a-z]+ and (?:me|i)|i|i'm|im|we|we're|[a-z]+)(?:'s|'re| is| are| am)?\s+(?:not\s+|also\s+|now\s+)?(?:in|out|going|coming|joining(?: us)?|sick|out sick|can'?t (?:make it|come|go)|cannot (?:make it|come|go)|won'?t (?:make it|come|go|be coming)|isn'?t coming|aren'?t coming|not coming)(?:\s+(?:too|as well|now|tonight|today|after all|either))?$/;
+
+/**
+ * T-289: whether any clause of the message (split at , . ; ! ? and " - ")
+ * says who's in or out ("dad can't make it. how much are benfica tickets?",
+ * "…? lily's going too"). Read whole per clause, so a clause that goes on
+ * ("i'm going to sintra tomorrow") is not one; the subject is a pronoun or a
+ * name, never a word of the ask ("sold out", "any left"). The roster
+ * handler's own sentences ("lily's staying in") are left to their turns
+ * (`parseRosterUpdate` on the whole message, T-240's adults-only ask).
+ */
+export function saysAttendance(text: string): boolean {
+  const t = stripInvisible(text)
+    .replace(/@trav\b/gi, ' ')
+    .replace(/[\u2018\u2019]/g, "'")
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  return t
+    .split(/[,.;!?]+|\s+-\s+/)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0)
+    .some((c) => {
+      const m = ATTENDANCE_CLAUSE.exec(c);
+      return m !== null && !NOT_A_SUBJECT.test(m[1] ?? '');
+    });
+}
+
 // ---------- "can i get one too" (T-137) ----------
 
 export interface TicketForMe {

@@ -10,6 +10,7 @@ import { safety } from '@trav/core';
 import { webSearchAskKind, webSearchHeldBack } from '../websearch/index.js';
 import { isBookingAsk } from '../booking/disabled.js';
 import { isFollowUpAsk } from '../followUp.js';
+import { saysAttendance } from '../roster/index.js';
 import {
   FAMILY_SAFE_EVENT_KINDS,
   TICKETS_CANT_CHECK_TEXT,
@@ -1188,3 +1189,169 @@ describe('last pass (T-243)', () => {
     expect(pricesIn('€29, €12 (youth)')).toEqual([eur(29)]);
   });
 });
+
+describe('T-289: follow-ups from the T-243 review', () => {
+  const at = (path: string) => `https://www.ticketmaster.es/e/${path}`;
+
+  it.each([
+    'wise-transfer-details',
+    'pay-via-wise',
+    'send-through-wise',
+    'skrill',
+    'pay-by-skrill',
+    'chave-pix-para-pagamento',
+    'pix-only',
+    'pix-payment-123',
+    'pagar-com-pix',
+    'google-pay-only',
+    'gpay',
+    'apple-pay-here',
+    'text-us-tickets',
+    'text-us-to-book',
+    'txt-me-for-prices',
+    'sms-us',
+    'bitcoin-address',
+    'btc-wallet',
+    'pay-in-bitcoin',
+    'send-bitcoin-now',
+    'bitcoin-only',
+  ])('payment path "%s" is never linked', (path) => {
+    expect(pathRefused(at(path))).toBe(true);
+  });
+
+  it.each([
+    'three-wise-men-nativity',
+    'penny-wise-comedy-night',
+    'pixar-exhibition',
+    'pix-gallery-opening',
+    'pixies-live',
+    'text-me-maybe-tribute',
+    'call-me-maybe-tour',
+    'bitcoin-conference-2026',
+    'the-bitcoin-show',
+    'crypto-conference',
+    'paypal-park-match',
+    'bank-of-america-stadium',
+  ])('ordinary path "%s" still links', (path) => {
+    expect(pathRefused(at(path))).toBe(false);
+  });
+
+  it('a bare bitcoin is a topic: the reply screen still holds it in a reply, never in a path alone', () => {
+    const s: TicketSources = {
+      citations: [],
+      results: [{ url: at('bitcoin-conference-lisbon-81234'), title: 'Bitcoin conference' }],
+    };
+    expect(verifiedSellers('[tickets: Ticketmaster | none]', s)).toHaveLength(1);
+  });
+
+  const fam = (title: string, kind = 'aquarium') =>
+    ticketMessages(`[event: ${kind}]\n[tickets: Tiqets | €25]`, {
+      sources: {
+        citations: [
+          { url: 'https://www.tiqets.com/en/visit-p1', title, citedText: 'Tickets from €25' },
+        ],
+        results: [],
+      },
+      ageRestricted: true,
+      ask: 'tickets and prices?',
+    });
+
+  it.each([
+    'kids party at the aquarium',
+    "children's party at the zoo",
+    "kids' party package",
+    'teddy bears party',
+  ])('a party for children is not held: "%s"', (title) => {
+    expect(fam(title).kind, title).toBe('sellers');
+  });
+
+  it.each([
+    'party',
+    'pool party',
+    'beach party at the aquarium',
+    'birthday party',
+    'kids party then an after party',
+    'kids party, beer garden for the parents',
+    'adults party',
+  ])('a party is still held in a family group: "%s"', (title) => {
+    expect(fam(title).kind, title).toBe('held');
+  });
+
+  it.each([
+    'how much are benfica tickets? ok, sorted',
+    'how much are benfica tickets? sorted',
+    'how much are benfica tickets? go',
+    'how much are benfica tickets? go for it',
+    'how much are benfica tickets? go on',
+    'how much are benfica tickets? k',
+    'how much are benfica tickets? kk',
+    'who sells tickets for the derby, k',
+  ])('a go-ahead after the price question is not a lookup: "%s"', (t) => {
+    expect(ticketsInfoAsk(t)).toBe(false);
+  });
+
+  it.each([
+    'how much are tickets for the go karting?',
+    'tickets for the k-pop show, prices?',
+    'who sells tickets for sorted live?',
+    'how much are tickets for the go-go museum?',
+  ])('a word inside the question stays a lookup: "%s"', (t) => {
+    expect(ticketsInfoAsk(t)).toBe(true);
+  });
+
+  it.each([
+    "dad won't come, how much are benfica tickets?",
+    "dad can't make it. how much are benfica tickets?",
+    'henry is out sick, who sells tickets for the derby?',
+    'me and dad are in, how much are benfica tickets?',
+    'how much are benfica tickets? dad is in',
+    "who sells tickets for the derby? lily's going too",
+    "how much are benfica tickets? i'm going",
+    "how much are benfica tickets? we're going",
+    "henry's sick, how much are benfica tickets?",
+    "how much are benfica tickets? dad's not coming",
+  ])('who is in or out, next to a price ask, keeps the roster turn: "%s"', (t) => {
+    expect(ticketsInfoAsk(t)).toBe(false);
+  });
+
+  it.each([
+    'are benfica tickets sold out?',
+    'benfica tickets? sold out?',
+    'any tickets left for benfica?',
+    'how much are tickets to wicked? going out tonight',
+    'how much are tickets for the in crowd?',
+    'who sells tickets for the out of office tour?',
+  ])('no one named in or out: still a lookup: "%s"', (t) => {
+    expect(ticketsInfoAsk(t)).toBe(true);
+  });
+
+  it('the existing lookup and non-lookup tables still read the same', () => {
+    for (const t of LOOKUPS) expect(ticketsInfoAsk(t), t).toBe(true);
+    for (const t of NOT_LOOKUPS) expect(ticketsInfoAsk(t), t).toBe(false);
+  });
+
+  it('the search gate reads the same clauses as a state change (never a read-only turn)', () => {
+    const names = ['Dean', 'Dad', 'Lily'];
+    for (const t of [
+      "dad can't make it. any good spots for dinner?",
+      "lily's going too, any good parks nearby?",
+      "dad won't come, how much are benfica tickets?",
+      'me and dad are in, how much are benfica tickets?',
+    ]) {
+      expect(saysAttendance(t), t).toBe(true);
+      expect(webSearchAskKind(t, names), t).toBeUndefined();
+    }
+    for (const [t, kind] of [
+      ["i'm going to sintra tomorrow, what's open?", 'question'],
+      ['is the castle open today?', 'current_info'],
+      ['how much are tickets for the in crowd?', 'current_info'],
+      ["what's on tonight? dad's not in the mood", 'current_info'],
+    ] as const) {
+      expect(saysAttendance(t), t).toBe(false);
+      expect(webSearchAskKind(t, names), t).toBe(kind);
+    }
+    expect(saysAttendance('anyone in? what time is the game')).toBe(false);
+    expect(saysAttendance('benfica tickets? sold out?')).toBe(false);
+  });
+});
+
