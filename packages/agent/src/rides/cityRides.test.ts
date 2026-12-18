@@ -7,15 +7,20 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { IsoDateTime } from '@trav/core';
-import { safety } from '@trav/core';
+import type { OutboundMessage, Trip } from '@trav/core';
+import { voiceViolations } from '../render/lint.js';
 import {
   BARCELONA_RIDES,
   CITY_RIDES,
   LISBON_RIDES,
   ROAD_FACTOR_TENTHS,
   TAXI_SEATS,
+  CITY_WHERE_FROM_TEXT,
   UBER_LINK_LEAD,
   airportFixedEstimate,
+  cityEstimateLines,
+  easterSunday,
+  isTariffHoliday,
   centreOf,
   cityRideFor,
   cityRideTurn,
@@ -37,6 +42,20 @@ const SAT_NIGHT: IsoDateTime = '2026-03-14T21:40:00+01:00';
 /** Mon 16 Mar 2026, 10am: the day rate. */
 const MON_DAY: IsoDateTime = '2026-03-16T10:00:00+01:00';
 const LIS_NOV: IsoDateTime = '2026-11-02T10:00:00+00:00';
+const TRIP: Trip = {
+  tripId: 'trip_x',
+  groupId: 'grp_x',
+  name: 'trip',
+  city: 'Barcelona',
+  countryCode: 'ES',
+  timeZone: 'Europe/Madrid',
+  startDate: '2026-03-12',
+  endDate: '2026-03-17',
+  currency: 'EUR',
+  status: 'active',
+  createdBy: 'mem_x',
+  createdAt: '2026-01-01T00:00:00Z',
+} as Trip;
 
 function input(
   o: Partial<Omit<CityRideInput, 'goingCount'>> & { going?: number } = {},
@@ -47,6 +66,7 @@ function input(
     goingCount: () => o.going ?? 3,
     ageRestricted: o.ageRestricted ?? false,
     askerAdult: o.askerAdult ?? true,
+    ...(o.lane !== undefined ? { lane: o.lane } : {}),
   };
 }
 
@@ -144,15 +164,15 @@ describe('the Barcelona meter estimate (integer cents)', () => {
   it('the rate period: weekdays 8am to 8pm are day, other weekday hours night, the weekend weekend', () => {
     const m = BARCELONA_RIDES.meter!;
     const tz = BARCELONA_RIDES.timeZone;
-    expect(ratePeriodAt('2026-03-16T07:59:00+01:00', tz, m)).toBe('night');
-    expect(ratePeriodAt('2026-03-16T08:00:00+01:00', tz, m)).toBe('day');
-    expect(ratePeriodAt('2026-03-20T19:59:00+01:00', tz, m)).toBe('day');
-    expect(ratePeriodAt('2026-03-20T20:00:00+01:00', tz, m)).toBe('night');
-    expect(ratePeriodAt('2026-03-14T12:00:00+01:00', tz, m)).toBe('weekend'); // saturday
-    expect(ratePeriodAt('2026-03-15T12:00:00+01:00', tz, m)).toBe('weekend'); // sunday
+    expect(ratePeriodAt('2026-03-16T07:59:00+01:00', tz, m, 'ES')).toBe('night');
+    expect(ratePeriodAt('2026-03-16T08:00:00+01:00', tz, m, 'ES')).toBe('day');
+    expect(ratePeriodAt('2026-03-20T19:59:00+01:00', tz, m, 'ES')).toBe('day');
+    expect(ratePeriodAt('2026-03-20T20:00:00+01:00', tz, m, 'ES')).toBe('night');
+    expect(ratePeriodAt('2026-03-14T12:00:00+01:00', tz, m, 'ES')).toBe('weekend'); // saturday
+    expect(ratePeriodAt('2026-03-15T12:00:00+01:00', tz, m, 'ES')).toBe('weekend'); // sunday
     // the trip's own time zone, not the instant's offset: 23:30 UTC Sunday is 00:30 Monday
-    expect(ratePeriodAt('2026-03-15T23:30:00+00:00', tz, m)).toBe('night');
-    expect(ratePeriodAt('2026-03-16T07:30:00+00:00', tz, m)).toBe('day'); // 8:30 local
+    expect(ratePeriodAt('2026-03-15T23:30:00+00:00', tz, m, 'ES')).toBe('night');
+    expect(ratePeriodAt('2026-03-16T07:30:00+00:00', tz, m, 'ES')).toBe('day'); // 8:30 local
   });
 
   it('the fare is flag fall + road km × rate, low and high road factors, whole euros', () => {
@@ -294,7 +314,7 @@ describe('the answers (VOICE §4.16, T-274)', () => {
       input({ now: MON_DAY, going: 6 }),
     )!;
     expect(r.messages[0]).toBe(
-      `taxi from the airport to Sagrada Família: about €34 to €41 (day rate)\nan estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it, and it's per taxi (most take ${String(TAXI_SEATS)})`,
+      `taxi from the airport to Sagrada Família: about €34 to €41 (day rate)\nan estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it, per taxi (most take ${String(TAXI_SEATS)})`,
     );
     expect(r.messages[1]).toContain('dropoff%5Bnickname%5D=Sagrada%20Fam%C3%ADlia');
     // to the airport: the dropoff says which airport
@@ -339,7 +359,7 @@ describe('the answers (VOICE §4.16, T-274)', () => {
       input({ trip: LIS, now: LIS_NOV }),
     )!;
     expect(r.messages[0]).toBe(
-      "taxi from the airport to Alfama: about €16 to €23 if the driver offers the fixed fare\nfixed fares from Lisbon's airport (since oct 2026) vary by zone and time, not a quote",
+      'taxi from the airport to Alfama: about €16 to €23 at the fixed fare, if offered\nairport fixed fares (since oct 2026) vary by zone and time. not a quote',
     );
     const b = cityRideFor(
       '@trav how much is a taxi to belém',
@@ -423,42 +443,272 @@ describe('the answers (VOICE §4.16, T-274)', () => {
         }
   });
 
-  it('every line shape, every place pair, both rates and party sizes: the voice lint for a reply passes', () => {
+  it('r2 #1: EVERY message of every city, kind, place pair (airport start or none), party 1 to 6 and rate period passes the send path voice check', () => {
     const bad: string[] = [];
     let checked = 0;
-    for (const [city, trip, nows] of [
-      [BARCELONA_RIDES, BCN, [SAT_NIGHT, MON_DAY]],
-      [LISBON_RIDES, LIS, [LIS_NOV]],
-    ] as const) {
+    let longest = 0;
+    const NOWS: Record<string, readonly IsoDateTime[]> = {
+      barcelona: [MON_DAY, SAT_NIGHT, '2026-03-16T22:00:00+01:00', '2026-12-25T12:00:00+01:00'],
+      lisbon: [LIS_NOV, '2026-03-16T10:00:00+00:00'],
+    };
+    for (const city of CITY_RIDES) {
+      const trip: Trip = {
+        ...TRIP,
+        city: city.name,
+        countryCode: city.countryCode,
+        timeZone: city.timeZone,
+      };
       const names = city.places.map((p) => p.aliases[0]!);
-      const asks: string[] = ['how expensive are taxis here', 'want an uber', 'book an uber'];
+      const asks: string[] = [
+        'how expensive are taxis here',
+        'want an uber',
+        'book an uber',
+        'is there uber here',
+      ];
       for (const to of names) {
-        asks.push(
-          `how much is a taxi to ${to}`,
-          `get us an uber to ${to}`,
-          `should we get a taxi to ${to}`,
-        );
-        for (const from of names) asks.push(`how much is a taxi from ${from} to ${to}`);
+        for (const from of [undefined, ...names]) {
+          const f = from === undefined ? '' : ` from ${from}`;
+          asks.push(
+            `how much is a taxi${f} to ${to}`,
+            `get us an uber${f} to ${to}`,
+            `should we get a taxi${f} to ${to}`,
+            `how much is a taxi${f} to ${to} for 6`,
+          );
+        }
       }
-      for (const now of nows)
-        for (const going of [2, 6])
-          for (const askerAdult of [true, false])
-            for (const a of asks) {
-              const r = cityRideFor(`@trav ${a}`, [], input({ trip, now, going, askerAdult }));
-              for (const m of r?.messages ?? []) {
-                checked++;
-                const lint = safety.lintVoice(m, {
-                  kind: 'reply',
-                  properNouns: [city.name, 'Uber', 'FREENOW', 'Cabify', 'Bolt'],
-                });
-                if (!lint.ok) bad.push(`${a}: ${JSON.stringify(lint.violations)} :: ${m}`);
-                const links = m.match(/https:\/\/\S+/gu) ?? [];
-                expect(links.length).toBeLessThanOrEqual(1);
-                if (links.length === 1) expect(m.endsWith(links[0]!)).toBe(true);
+      for (const now of NOWS[city.id]!)
+        for (let going = 1; going <= 6; going++)
+          for (const a of asks)
+            for (const m of cityRideFor(`@trav ${a}`, [], input({ trip, now, going }))?.messages ??
+              []) {
+              checked++;
+              longest = Math.max(longest, m.length);
+              for (const to of [
+                { kind: 'group' } as const,
+                { kind: 'member', memberId: 'mem_x' } as const,
+              ]) {
+                const v = voiceViolations(
+                  { id: 'msg_x', groupId: 'grp_x', to, text: m } as OutboundMessage,
+                  [],
+                  trip,
+                );
+                if (v.length > 0) bad.push(`${city.id} ${now} ${a}: ${v.join('; ')} :: ${m}`);
               }
+              const links = m.match(/https:\/\/\S+/gu) ?? [];
+              expect(links.length).toBeLessThanOrEqual(1);
+              if (links.length === 1) expect(m.endsWith(links[0]!)).toBe(true);
             }
     }
-    expect(checked).toBeGreaterThan(1000);
+    expect(checked).toBeGreaterThan(20_000);
+    expect(bad.slice(0, 10)).toEqual([]);
+    expect(longest).toBeLessThanOrEqual(279);
+  }, 120_000);
+
+  it('every flag combination (lane, restricted, adult) on a sample of asks passes the voice check', () => {
+    const bad: string[] = [];
+    for (const city of CITY_RIDES) {
+      const trip: Trip = {
+        ...TRIP,
+        city: city.name,
+        countryCode: city.countryCode,
+        timeZone: city.timeZone,
+      };
+      for (const lane of ['group', 'dm'] as const)
+        for (const ageRestricted of [true, false])
+          for (const askerAdult of [true, false])
+            for (const p of city.places)
+              for (const a of [
+                `should we get a taxi from the airport to ${p.aliases[0]!}`,
+                `get us an uber from the airport to ${p.aliases[0]!}`,
+                'want an uber',
+              ])
+                for (const m of cityRideFor(`@trav ${a}`, [], {
+                  ...input({
+                    trip,
+                    now: city.id === 'lisbon' ? LIS_NOV : SAT_NIGHT,
+                    going: 6,
+                    lane,
+                    ageRestricted,
+                    askerAdult,
+                  }),
+                })?.messages ?? []) {
+                  const v = voiceViolations(
+                    {
+                      id: 'msg_x',
+                      groupId: 'grp_x',
+                      to: { kind: 'group' },
+                      text: m,
+                    } as OutboundMessage,
+                    [],
+                    trip,
+                  );
+                  if (v.length > 0) bad.push(`${a}: ${v.join('; ')} :: ${m}`);
+                }
+    }
     expect(bad).toEqual([]);
+  });
+
+  it('r2 #1 repro: Lisbon, airport to the castle, six going, an app question: within §3.1', () => {
+    const r = cityRideFor(
+      '@trav should we get a taxi from the airport to the castle',
+      [],
+      input({ trip: LIS, now: '2026-11-07T12:00:00+00:00', going: 6 }),
+    )!;
+    expect(r.messages[0]).toBe(
+      'taxi from the airport to Castelo de São Jorge: about €16 to €23 at the fixed fare, if offered\nairport fixed fares (since oct 2026) vary by zone and time. not a quote, per taxi (most take 4)',
+    );
+    expect(r.messages[0]!.length).toBeLessThanOrEqual(279);
+  });
+
+  it('r2 #2: the tariff in words only inside its dates (Europe/Madrid), else the turn it was', () => {
+    const ask = '@trav how much is a taxi?';
+    for (const now of [
+      '2026-01-18T23:59:00+01:00',
+      '2026-01-18T23:30:00+00:00', // 00:30 on 19 Jan in Madrid: valid
+      '2027-01-17T23:59:00+01:00',
+      '2027-01-17T23:30:00+00:00', // 00:30 on 18 Jan in Madrid: not valid
+      '2027-02-10T12:00:00+01:00',
+      '2026-01-10T12:00:00+01:00',
+    ] as const) {
+      const r = cityRideFor(ask, [], input({ now }));
+      const valid = now === '2026-01-18T23:30:00+00:00' || now === '2027-01-17T23:59:00+01:00';
+      if (valid) expect(r?.messages[0], now).toContain("Barcelona's 2026 tariff");
+      else expect(r, now).toBeUndefined();
+    }
+    // a leg outside the dates: no figure, said plainly
+    expect(
+      cityRideFor(
+        '@trav how much is a taxi to sants',
+        [],
+        input({ now: '2027-02-10T12:00:00+01:00' }),
+      )!.messages[0],
+    ).toBe("i don't have a taxi figure for that ride in Barcelona, so no estimate from me");
+  });
+
+  it('r2 #2: the Lisbon fixed fares from 15 Oct 2026 (Europe/Lisbon)', () => {
+    const ask = '@trav how much is a taxi from the airport to alfama';
+    const at = (now: IsoDateTime) => cityRideFor(ask, [], input({ trip: LIS, now }))!.messages[0]!;
+    expect(at('2026-10-14T23:59:00+01:00')).toContain('no estimate from me');
+    expect(at('2026-10-14T23:30:00+00:00')).toContain('€16 to €23'); // 00:30 on 15 Oct in Lisbon
+  });
+
+  it('r2 #3: a stated party is the party', () => {
+    const two = cityRideFor('@trav how much is a taxi to sants for 2', [], input({ going: 6 }))!;
+    expect(two.messages[0]).not.toContain('per taxi');
+    const six = cityRideFor('@trav how much is a taxi to sants for 6', [], input({ going: 3 }))!;
+    expect(six.messages[0]).toContain('per taxi (most take 4)');
+    const us = cityRideFor('@trav how much is a taxi to sants for us', [], input({ going: 6 }))!;
+    expect(us.messages[0]).toContain('per taxi');
+  });
+
+  it('r2 #5: in an age-restricted group no Uber link on the group lane; an adult in their DM gets it', () => {
+    const grp = cityRideFor(
+      '@trav how much is a taxi to sants',
+      [],
+      input({ ageRestricted: true }),
+    )!;
+    expect(grp.messages).toHaveLength(1);
+    expect(grp.messages[0]).not.toMatch(/uber|http/iu);
+    expect(
+      cityRideFor('@trav want an uber?', [], input({ ageRestricted: true }))!.messages,
+    ).toEqual(["in Barcelona it's metered taxis, or Uber, Cabify and FREENOW in the apps"]);
+    const dm = cityRideFor(
+      'how much is a taxi to sants',
+      [],
+      input({ ageRestricted: true, lane: 'dm' }),
+    )!;
+    expect(dm.messages[1]).toContain('m.uber.com');
+    // a minor in their own DM: never
+    expect(
+      cityRideFor(
+        'how much is a taxi to sants',
+        [],
+        input({ ageRestricted: true, lane: 'dm', askerAdult: false }),
+      )!.messages,
+    ).toHaveLength(1);
+  });
+
+  it('r2 #6: a public holiday is the holiday rate; an ordinary weekday the day rate', () => {
+    const m = BARCELONA_RIDES.meter!;
+    const tz = BARCELONA_RIDES.timeZone;
+    expect(ratePeriodAt('2026-12-25T12:00:00+01:00', tz, m, 'ES')).toBe('holiday'); // friday
+    expect(ratePeriodAt('2027-01-01T12:00:00+01:00', tz, m, 'ES')).toBe('holiday'); // friday
+    expect(ratePeriodAt('2026-12-22T12:00:00+01:00', tz, m, 'ES')).toBe('day'); // tuesday
+    expect(ratePeriodAt('2026-12-22T21:00:00+01:00', tz, m, 'ES')).toBe('night');
+    // Catalan and Barcelona days, and Easter: Good Friday 3 Apr, Easter Monday 6 Apr, Whit Monday 25 May 2026
+    for (const d of [
+      '2026-12-26',
+      '2026-06-24',
+      '2026-09-11',
+      '2026-09-24',
+      '2026-04-03',
+      '2026-04-06',
+      '2026-05-25',
+    ])
+      if (![0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay()))
+        expect(ratePeriodAt(`${d}T12:00:00+02:00`, tz, m, 'ES'), d).toBe('holiday');
+    expect(easterSunday(2026)).toBe('2026-04-05');
+    expect(easterSunday(2027)).toBe('2027-03-28');
+    expect(isTariffHoliday('2026-12-25', 'ES', m)).toBe(true);
+    expect(isTariffHoliday('2026-12-22', 'ES', m)).toBe(false);
+    // a year the offline table does not cover: Trav can't say, so no period is named
+    expect(isTariffHoliday('2028-03-15', 'ES', m)).toBeUndefined();
+    expect(ratePeriodAt('2028-03-15T12:00:00+01:00', tz, m, 'ES')).toBe('unknown');
+    const xmas = cityRideFor(
+      '@trav how much is a taxi to sagrada familia',
+      [],
+      input({ now: '2026-12-25T12:00:00+01:00' }),
+    )!;
+    expect(xmas.messages[0]!.split('\n')[0]).toBe(
+      'taxi from the centre to Sagrada Família: about €6 to €8 (holiday rate)',
+    );
+    const ord = cityRideFor(
+      '@trav how much is a taxi to sagrada familia',
+      [],
+      input({ now: '2026-12-22T12:00:00+01:00' }),
+    )!;
+    expect(ord.messages[0]!.split('\n')[0]).toBe(
+      'taxi from the centre to Sagrada Família: about €6 to €7 (day rate)',
+    );
+    // unknown: the range spans both rates and names none
+    const wide = meterEstimate(
+      centreOf(BARCELONA_RIDES),
+      place(BARCELONA_RIDES, 'bcn_airport'),
+      '2028-03-15T12:00:00+01:00',
+      { ...BARCELONA_RIDES, meter: { ...m, validTo: '2028-12-31' } },
+    )!;
+    const day = meterEstimate(
+      centreOf(BARCELONA_RIDES),
+      place(BARCELONA_RIDES, 'bcn_airport'),
+      MON_DAY,
+      BARCELONA_RIDES,
+    )!;
+    const night = meterEstimate(
+      centreOf(BARCELONA_RIDES),
+      place(BARCELONA_RIDES, 'bcn_airport'),
+      SAT_NIGHT,
+      BARCELONA_RIDES,
+    )!;
+    expect(wide).toMatchObject({
+      period: 'unknown',
+      lowMinor: day.lowMinor,
+      highMinor: night.highMinor,
+    });
+    expect(
+      cityEstimateLines(
+        centreOf(BARCELONA_RIDES),
+        place(BARCELONA_RIDES, 'bcn_airport'),
+        wide,
+        BARCELONA_RIDES,
+        2,
+        false,
+      )[0],
+    ).not.toMatch(/rate/u);
+  });
+
+  it('r2 #7: to the centre with no start: "where from?", no figure, no link', () => {
+    const r = cityRideFor('@trav how much is a taxi to the centre', [], input())!;
+    expect(r.messages).toEqual([CITY_WHERE_FROM_TEXT]);
+    expect(CITY_WHERE_FROM_TEXT).not.toMatch(/€|http/u);
   });
 });

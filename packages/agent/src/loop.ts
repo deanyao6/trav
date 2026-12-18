@@ -234,6 +234,7 @@ import {
   type ResponseSource,
 } from './model/client.js';
 import type { OutboundSendOptions, SendOutcome } from './outbound/send.js';
+import { voiceViolations } from './render/lint.js'; // T-274 r2
 import { checkFamilyDrafts, FAMILY_CHECK_TIMEOUT_MS } from './outbound/familyCheck.js';
 import type { FamilyVerdict } from './outbound/familyCheck.js';
 import { composeWrapped } from './recaps/wrapped.js';
@@ -5350,10 +5351,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 ageRestricted:
                   safety.isFamilyMode(r.group, r.members, r.now) ||
                   safety.groupAgeUnconfirmed(r.group, r.members, r.now),
-                askerAdult: safety.isConfirmedAdult(me, r.now),
+                askerAdult: isConfirmedAdultForAsk(me, r.now),
+                lane: r.lane,
               },
             );
-      if (city !== undefined) {
+      // r2 #1: a line that fails the voice check is never sent (the turn is the one it was)
+      const voiceOk = (t: string) =>
+        voiceViolations(message(r, t, {}, 'msg_t274_check' as MessageId), r.members, r.trip)
+          .length === 0;
+      if (city !== undefined && city.messages.every(voiceOk)) {
         // the figures, then the link message: one send each (VOICE §3.7, as a place answer)
         const sent: Outbound[] = [];
         for (const t of city.messages) {

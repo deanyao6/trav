@@ -25,6 +25,7 @@
  */
 import type { IsoDate, IsoDateTime, TimeZone } from '@trav/core';
 import { localDate, localHour } from '@trav/core';
+import { staticHolidaysFor } from '@trav/adapters';
 
 /** A point the Uber link may drop off at (code-written name and coordinates only). */
 export interface RidePlace {
@@ -61,6 +62,14 @@ export interface MeterTariff {
   readonly validTo: IsoDate;
   /** How Trav names it ("Barcelona's 2026 tariff"). */
   readonly label: string;
+  /**
+   * r2 #6: days charged at the night rate on top of the country's national
+   * fixed holidays (the repo's static table, `staticHolidaysFor`): regional
+   * and local fixed days ("MM-DD") and movable days as offsets from Easter
+   * Sunday. Only used in a year the national table covers.
+   */
+  readonly extraHolidays: readonly string[];
+  readonly easterOffsets: readonly number[];
 }
 
 export interface AirportFixedFares {
@@ -111,6 +120,10 @@ export const BARCELONA_RIDES: CityRides = {
     validFrom: '2026-01-19',
     validTo: '2027-01-17',
     label: "Barcelona's 2026 tariff",
+    // Catalonia: Sant Joan, the Diada, Sant Esteve; Barcelona: La Mercè
+    extraHolidays: ['06-24', '09-11', '09-24', '12-26'],
+    // Good Friday, Easter Monday, Whit Monday (Barcelona's local "segona Pasqua")
+    easterOffsets: [-2, 1, 50],
   },
   centreId: 'bcn_centre',
   places: [
@@ -410,8 +423,13 @@ export function straightMetres(
  */
 export const ROAD_FACTOR_TENTHS = { low: 13, high: 16 } as const;
 
-/** `night` and `weekend` are the same AMB rate; Trav names whichever it is. */
-export type RatePeriod = 'day' | 'night' | 'weekend';
+/**
+ * `night`, `weekend` and `holiday` share the AMB night rate; Trav names
+ * whichever it is. `unknown`: a weekday in day hours in a year the holiday
+ * table does not cover, so Trav can't say which rate applies (r2 #6): the
+ * range spans both and no period is named.
+ */
+export type RatePeriod = 'day' | 'night' | 'weekend' | 'holiday' | 'unknown';
 
 /** Day of the week for a local date: 0 Sunday … 6 Saturday. */
 function weekdayOfDate(d: IsoDate): number {
@@ -419,16 +437,67 @@ function weekdayOfDate(d: IsoDate): number {
   return new Date(Date.UTC(y, m - 1, day)).getUTCDay();
 }
 
+/** Easter Sunday (Gregorian, anonymous algorithm) as YYYY-MM-DD. */
+export function easterSunday(year: number): IsoDate {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${String(year)}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function addDays(d: IsoDate, n: number): IsoDate {
+  const [y, m, day] = d.split('-').map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, day + n)).toISOString().slice(0, 10);
+}
+
 /**
- * The AMB period at `now` (local): weekdays 8:00 to 20:00 are day, other
- * weekday hours night, Saturday and Sunday weekend (night and weekend share
- * a rate).
+ * Whether a local date is a holiday at the night rate: true, false, or
+ * undefined when the national table does not cover the year (offline only:
+ * the repo's static table, never a fetch).
  */
-export function ratePeriodAt(now: IsoDateTime, tz: TimeZone, meter: MeterTariff): RatePeriod {
-  const wd = weekdayOfDate(localDate(now, tz));
+export function isTariffHoliday(
+  date: IsoDate,
+  countryCode: string,
+  meter: Pick<MeterTariff, 'extraHolidays' | 'easterOffsets'>,
+): boolean | undefined {
+  const year = Number(date.slice(0, 4));
+  const national = staticHolidaysFor(countryCode, year);
+  if (national === undefined) return undefined;
+  if (national.some((h) => h.nationwide && h.date === date)) return true;
+  if (meter.extraHolidays.includes(date.slice(5))) return true;
+  const easter = easterSunday(year);
+  return meter.easterOffsets.some((o) => addDays(easter, o) === date);
+}
+
+/**
+ * The AMB period at `now` (local): Saturday and Sunday weekend; weekday hours
+ * outside 8:00 to 20:00 night; a holiday holiday; else day, or `unknown`
+ * when the holiday table cannot say.
+ */
+export function ratePeriodAt(
+  now: IsoDateTime,
+  tz: TimeZone,
+  meter: MeterTariff,
+  countryCode: string,
+): RatePeriod {
+  const today = localDate(now, tz);
+  const wd = weekdayOfDate(today);
   if (wd === 0 || wd === 6) return 'weekend';
   const h = localHour(now, tz);
-  return h >= meter.dayStartHour && h < meter.dayEndHour ? 'day' : 'night';
+  if (h < meter.dayStartHour || h >= meter.dayEndHour) return 'night';
+  const holiday = isTariffHoliday(today, countryCode, meter);
+  return holiday === undefined ? 'unknown' : holiday ? 'holiday' : 'day';
 }
 
 export interface TaxiEstimate {
@@ -456,13 +525,14 @@ export function meterEstimate(
 ): TaxiEstimate | undefined {
   const meter = city.meter;
   if (meter === undefined || from.id === to.id) return undefined;
-  const today = localDate(now, city.timeZone);
-  if (today < meter.validFrom || today > meter.validTo) return undefined;
-  const period = ratePeriodAt(now, city.timeZone, meter);
-  const perKm = period === 'day' ? meter.dayPerKmMinor : meter.nightPerKmMinor;
+  if (!meterValidAt(now, city)) return undefined;
+  const period = ratePeriodAt(now, city.timeZone, meter, city.countryCode);
+  const lowPerKm =
+    period === 'day' || period === 'unknown' ? meter.dayPerKmMinor : meter.nightPerKmMinor;
+  const highPerKm = period === 'day' ? meter.dayPerKmMinor : meter.nightPerKmMinor;
   const metres = straightMetres(from, to);
   const airport = from.kind === 'airport' || to.kind === 'airport';
-  const fare = (tenths: number): number => {
+  const fare = (tenths: number, perKm: number): number => {
     let c =
       meter.flagFallMinor +
       Math.round((metres * tenths * perKm) / 10_000) +
@@ -470,8 +540,8 @@ export function meterEstimate(
     if (from.kind === 'airport') c = Math.max(c, meter.airportMinimumMinor);
     return c;
   };
-  const low = Math.floor(fare(ROAD_FACTOR_TENTHS.low) / 100) * 100;
-  const high = Math.ceil(fare(ROAD_FACTOR_TENTHS.high) / 100) * 100;
+  const low = Math.floor(fare(ROAD_FACTOR_TENTHS.low, lowPerKm) / 100) * 100;
+  const high = Math.ceil(fare(ROAD_FACTOR_TENTHS.high, highPerKm) / 100) * 100;
   return {
     lowMinor: low,
     highMinor: Math.max(low, high),
@@ -511,6 +581,14 @@ export function taxiEstimate(
   city: CityRides,
 ): TaxiEstimate | undefined {
   return meterEstimate(from, to, now, city) ?? airportFixedEstimate(from, to, now, city);
+}
+
+/** Whether the city's meter tariff is valid on `now`'s local date (r2 #2). */
+export function meterValidAt(now: IsoDateTime, city: CityRides): boolean {
+  const m = city.meter;
+  if (m === undefined) return false;
+  const today = localDate(now, city.timeZone);
+  return today >= m.validFrom && today <= m.validTo;
 }
 
 /** The city's centre entry (where an estimate starts when no start is named). */

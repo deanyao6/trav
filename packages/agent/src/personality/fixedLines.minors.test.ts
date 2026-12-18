@@ -406,6 +406,12 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
 
   it('T-274: every Lisbon and Barcelona ride line, as a family group gets it, is never held', () => {
     expect(T274_LINES.length).toBeGreaterThan(300);
+    // r2 #7: the where-from line is swept and screened as a fixed line
+    expect(SWEPT.lines.map(([n]) => n).join('\n')).toContain(
+      'rides/cityRides.ts:CITY_WHERE_FROM_TEXT',
+    );
+    // r2 #5: no Uber link reaches a family group's lane
+    expect(T274_LINES.map(([, t]) => t).join('\n')).not.toMatch(/uber\.com/u);
     // a nightlife place is never answered in an age-restricted group
     expect(T274_LINES.map(([, t]) => t).join('\n')).not.toMatch(/razzmatazz|apolo/iu);
     for (const [name, text] of T274_LINES) expect(held(text), name).toEqual([]);

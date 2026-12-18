@@ -60,7 +60,7 @@ describe('T-274: rides in Barcelona (six adults, saturday night)', () => {
     const t = await h.say('h_chase', '@trav how much is a taxi to sagrada família?');
     expect(t.note).toBe('rides:links:fare');
     expect(texts(t)).toEqual([
-      "taxi from the centre to Sagrada Família: about €6 to €8 (weekend rate)\nan estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it, and it's per taxi (most take 4)",
+      "taxi from the centre to Sagrada Família: about €6 to €8 (weekend rate)\nan estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it, per taxi (most take 4)",
       `an Uber link with the dropoff set, you book it in the app:\n${SAGRADA_LINK}`,
     ]);
     expect(t.outbound.every((m) => !isReaction(m) && m.to.kind === 'group')).toBe(true);
@@ -112,10 +112,11 @@ describe('T-274: rides in Barcelona (six adults, saturday night)', () => {
         expect(texts(y).join('\n')).not.toContain('uber.com');
       }
       expect(on.model.completions.length).toBe(off.model.completions.length);
-      // a family-safe place still gets the answer and, for an adult asker, the link
+      // a family-safe place still gets the figures; r2 #5: no 18+ app link on this group lane
       const ok = await on.say('h_dean', '@trav how much is a taxi to park guell');
       expect(ok.note).toBe('rides:links:fare');
-      expect(texts(ok)[1]).toContain('m.uber.com');
+      expect(texts(ok)).toHaveLength(1);
+      expect(texts(ok)[0]).not.toMatch(/uber|http/iu);
     }
   });
 
@@ -189,6 +190,71 @@ describe('T-274: rides in Barcelona (six adults, saturday night)', () => {
       const z = await ridesOff.say('h_chase', line);
       expect(z.note ?? '').not.toMatch(/^rides:/u);
     }
+  });
+});
+
+describe('T-274 r2', () => {
+  it('#5: Crowley 15, Dean asks in the group: the estimate, no link; the same ask in his DM: the link', async () => {
+    const h = harness();
+    crowleyMinor(h);
+    const g = await h.say('h_dean', '@trav how much is a taxi to sants');
+    expect(g.note).toBe('rides:links:fare');
+    expect(texts(g)).toHaveLength(1);
+    expect(texts(g)[0]).toMatch(
+      /^taxi from the centre to Sants station: about €\d+ to €\d+ \(weekend rate\)/u,
+    );
+    expect(texts(g)[0]).not.toMatch(/uber|http/iu);
+    const d = await h.dm('h_dean', 'how much is a taxi to sants');
+    expect(d.note).toBe('rides:links:fare');
+    expect(d.outbound.every((m) => !isReaction(m) && m.to.kind === 'member')).toBe(true);
+    expect(texts(d)[1]).toContain('dropoff%5Bnickname%5D=Sants%20station');
+  });
+
+  it('#4: an age the member told Trav (self-attested, no birth date) gets no 18+ app link', async () => {
+    const h = harness();
+    const m = h.runtime.stores.group.members.get('mem_chase' as Member['memberId'])!;
+    const { birthDate: _b, ...rest } = m;
+    h.runtime.stores.group.members.upsert({ ...rest, ageBand: 'adult', ageSelfAttested: true });
+    const t = await h.say('h_chase', '@trav how much is a taxi to sants');
+    expect(t.note).toBe('rides:links:fare');
+    expect(texts(t).join('\n')).not.toMatch(/uber\.com|http/u);
+    expect(texts(await h.say('h_chase', '@trav want an uber?'))[0]).not.toContain(
+      "i'll send an Uber link",
+    );
+  });
+
+  it('#1: the reviewer repro and every place from the airport never throws or writes booking.failed (Lisbon, 7 nov, voice strict)', async () => {
+    const h = harness();
+    toLisbon(h);
+    h.clock.set('2026-11-07T12:00:00+00:00');
+    for (const place of [
+      'the castle',
+      'belem',
+      'time out market',
+      'estadio da luz',
+      'oriente',
+      'alfama',
+    ])
+      for (const ask of [
+        `@trav should we get a taxi from the airport to ${place}`,
+        `@trav get us an uber from the airport to ${place}`,
+        `@trav how much is a taxi from the airport to ${place} for 6`,
+      ]) {
+        const t = await h.say('h_chase', ask);
+        expect(t.note, ask).toMatch(/^rides:links:/u);
+        for (const x of texts(t)) expect(x.length, ask).toBeLessThanOrEqual(279);
+      }
+    expect(
+      h.runtime.stores.group.audit.listByGroup(G).filter((e) => /failed|booking/u.test(e.type)),
+    ).toEqual([]);
+  });
+
+  it('#7: to the centre with no start: where from, no figure, no link', async () => {
+    const h = harness();
+    const t = await h.say('h_chase', '@trav how much is a taxi to the centre?');
+    expect(texts(t)).toEqual([
+      'where from? ask me with a start, like a taxi from the airport to the centre',
+    ]);
   });
 });
 
