@@ -367,7 +367,7 @@ const INCLUSIVE =
   /\b(?:we|we're|we'll|we've|we'd|us|our|ours|let's|lets|everyone|everybody|all of us|the family|whole family|guys|y'?all|ya'?ll)\b|\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten) of us\b|\ball (?:\d+|two|three|four|five|six|seven|eight|nine|ten)\b/u;
 
 /**
- * T-294 (D-0xx, §2.7.1 B6): "find us a bar for tonight, just me and pat" or
+ * T-294 (D-087, §2.7.1 B6): "find us a bar for tonight, just me and pat" or
  * "a bar for the two of us, only dad and me". A closed party said outright
  * with "just / only", the sender in it ("just me and X", "just X and me"),
  * fixes who "us" / "we" are. Only then are "us", "we", "both of us" and "the

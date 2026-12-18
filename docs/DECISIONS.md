@@ -1247,7 +1247,7 @@ One entry per significant decision. Format: context, decision, alternatives, con
 - **Not changed:** `trips.current` still picks among `active` and `planning` rows by stored status (a provisioned trip after its end must still be found for Wrapped). Day numbering, Morning After, Wrapped, the family pot, weather, holidays and rides already read the trip's zone; `packages/agent/src/recaps/provisionedTripDates.test.ts` pins that for a provisioned Grand Turk trip.
 - **Number:** D-086, assigned at merge (written as D-080 on the branch; renumbered at integration).
 
-## D-0xx (T-294): "us" bound by "just me and X" is that party; an adult's own DM adults-only answer keeps its places; never an opener alone (2026-12-18, builder T-294)
+## D-087 (T-294): "us" bound by "just me and X" is that party; an adult's own DM adults-only answer keeps its places; never an opener alone (2026-12-18, builder T-294)
 
 **Context.** QA (checkpoint 2026-12-18, Q5 and the F4 remnant). In a family-mode group, an adult's own DM "find us a bar for tonight, just me and pat" got only "for the two of you:", and "find us a bar for the two of us tonight, just me and sarah" was refused in the group and the DM with "name only who's going". Two causes: (1) `adultsOnlyAsk` failed closed on every "us" (§2.7.1 B6), even when the same message named the party; (2) a DM-lane turn, adults-only or not, ran the place-kind drop (§2.7.1 E) because `ageRestricted` excluded only the routed group turn. The drop removed the bar block and left the opener, which went out alone and so suppressed the held-reply fallback.
 
@@ -1259,3 +1259,5 @@ One entry per significant decision. Format: context, decision, alternatives, con
 **Rejected.** Dropping the kind screen for every adult's DM (an unconfirmed or self-attested adult, or an ask naming the minor, would get the bar). Keeping the opener and appending a fixed line (two voices in one message).
 
 **Consequences.** Byte-identical requests and outbound for an adults-only group (checked on Lisbon, 15 chat requests). Tests: `personality/adultsOnly.loop.test.ts` (T-294 blocks), `personality/personality.test.ts` (the B6 table).
+
+**Number.** D-087, assigned at merge.
