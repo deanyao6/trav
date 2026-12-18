@@ -1163,7 +1163,7 @@ One entry per significant decision. Format: context, decision, alternatives, con
 **Decision.**
 1. B6 gains one bound exception: with a "just / only" party that includes the sender, "us", "we", "both of us" and "the N of us" are that party (count checked). Everything else in B6 is unchanged.
 2. `ageRestricted` in `modelTurn` is false for any turn carrying an `adultsOnlyAsk` result (routed or the asker's own DM, §2.7.1 C6). The screen still runs with `explicitAdultRequest` and the audience on drafts to the asker only.
-3. A reply whose places were all dropped by kind is never sent as its opener; the held-reply fallback answers (also in a group whose ages are only unconfirmed, with the options line alone).
+3. A reply whose places were all dropped by kind and whose remainder is only an opener (lines ending in a colon, or a count opener) is never sent; the held-reply fallback answers (also in a group whose ages are only unconfirmed, with the options line alone). Remaining prose is sent as before (review r1). The empty-reply branches (a tool's line, "nothing to add", the final settle on a bare balances read) never stand in for the dropped opener; a balances read keeps its tab card or DM position, as when text survives.
 
 **Rejected.** Dropping the kind screen for every adult's DM (an unconfirmed or self-attested adult, or an ask naming the minor, would get the bar). Keeping the opener and appending a fixed line (two voices in one message).
 

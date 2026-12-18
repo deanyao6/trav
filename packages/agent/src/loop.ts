@@ -763,6 +763,28 @@ const ALL_AGES_CAUSES: ReadonlySet<string> = new Set([
 export const UNSENT_PROPOSAL_TEXT =
   "that card didn't go through, so i dropped it. nothing's booked, no charge. @ me to try again";
 const TRAV_ACTOR = { kind: 'trav', id: 'trav' } as const;
+
+// ---------- T-294 ----------
+/**
+ * A count opener with no colon: "for the two of you", "two good ones for you
+ * and Dad tonight", "a few spots near the hotel".
+ */
+const COUNT_OPENER =
+  /^(?:here (?:are|is|'s) |try )?(?:for (?:the (?:two|three|four|five|six|\d+) of you|you(?: and [\p{L}' ]+)?|both of you)|(?:two|three|four|a few|a couple(?: of)?|some|\d+) (?:good |great |nice |quiet |solid )?(?:ones?|spots?|places?|options?|picks?|ideas?)\b[^.!?]*)[.!]?$/iu;
+
+/**
+ * What is left of a reply once every place was dropped by kind is only an
+ * opener: every non-empty line ends in a colon or is a count opener. Prose
+ * ("about 15 min by taxi from the hotel.") is not.
+ */
+function openerOnly(text: string): boolean {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  return lines.every((l) => /[:：]$/u.test(l) || COUNT_OPENER.test(l));
+}
+// ---------- end T-294 ----------
 /** A second `request_settings_change` in one turn: the first one's question comes first. */
 export const ONE_SETTING_AT_A_TIME_TEXT =
   'one setting at a time. answer the first one, then ask again';
@@ -3606,6 +3628,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     /** T-243 r3 (S5): per seller draft, its linked page's title and cited text (never sent). */
     const ticketPageText = new Map<string, string>();
 
+    /** T-294: the reply was only an opener once its places were dropped by kind. */
+    let openerDropped = false;
     /**
      * A reply that is not split: every marker out (T-247), a nightlife name
      * never put back in an age-restricted group, and (T-238 r2 flaw 5) no
@@ -3616,14 +3640,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // T-240 (§2.7.1 E): a place marked with a restricted kind never goes out
       const screened = ageRestricted ? screenPlaceKinds(given) : undefined;
       if ((screened?.dropped ?? 0) > 0) placesDropped = true;
-      // T-294: every place dropped by kind leaves only the opener ("for the two of you:"),
-      // which never goes out alone; the held-reply fallback answers instead
+      // T-294: every place dropped by kind and only an opener left ("for the two of
+      // you:"): it never goes out alone, the held-reply fallback answers instead.
+      // Prose that is left ("about 15 min by taxi.") still goes, as before.
       if (
         screened !== undefined &&
         screened.dropped > 0 &&
-        !screened.text.split('\n').some((l) => markerPlaces(l).length > 0)
-      )
+        !screened.text.split('\n').some((l) => markerPlaces(l).length > 0) &&
+        openerOnly(stripPlaceMarkers(screened.text, ageRule))
+      ) {
+        openerDropped = true;
         return '';
+      }
       const reply = screened?.text ?? given;
       if (alreadyDone.length === 0) {
         const out = stripPlaceMarkers(reply, ageRule);
@@ -3698,12 +3726,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         (x) => x.name === 'get_balances' && !(isRecord(x.value) && 'error' in x.value),
       );
       const settleView = tabReads.some((x) => isRecord(x.input) && x.input['view'] === 'settle');
-      if (
-        tabReads.length > 0 &&
-        (text.length > 0 || settleView) &&
-        r.lane === 'group' &&
-        r.trip !== null
-      ) {
+      // T-294: an opener left alone once its places were dropped counts as the model
+      // having said something (as on main): a balances read still gets the code-rendered
+      // tab or position, but none of the empty-reply branches (the final settle, a
+      // tool's line, "nothing to add") stands in for it; the held-reply fallback answers
+      const said = text.length > 0 || openerDropped;
+      if (tabReads.length > 0 && (said || settleView) && r.lane === 'group' && r.trip !== null) {
         const rctx = {
           groupId: r.group.groupId,
           members: r.members,
@@ -3722,7 +3750,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         }
         text = '';
       } else if (
-        text.length === 0 &&
+        !said &&
         lastTool?.name === 'get_balances' &&
         r.lane === 'group' &&
         r.trip !== null &&
@@ -3744,10 +3772,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       } else if (
         r.lane === 'dm' &&
         r.trip !== null &&
-        ((text.length === 0 &&
+        ((!said &&
           lastTool?.name === 'get_balances' &&
           !(isRecord(lastTool.value) && 'error' in lastTool.value)) ||
-          (text.length > 0 && tabReads.length > 0))
+          (said && tabReads.length > 0))
       ) {
         // A DM is personal (T-101): the asker's own position, the same line
         // the rules path renders, never the group's transfer list.
@@ -3760,6 +3788,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           lane: 'dm',
         });
         note = 'tool:get_balances:mine';
+      } else if (openerDropped) {
+        note = 'model:places_dropped'; // T-294: the held-reply fallback answers below
       } else if (text.length === 0) {
         const fallback = [...results]
           .reverse()

@@ -1498,3 +1498,96 @@ describe('T-294 controls: the same reply where a minor or an unconfirmed age can
     expect(routedRows(w)).toEqual([]);
   });
 });
+
+describe('T-294 r2: prose left after a dropped place still goes; an opener alone never does, tools or not', () => {
+  /** The reviewer's repro: prose, then a bar the age rules drop. */
+  const PROSE_THEN_BAR =
+    'about 15 min by taxi from the hotel.\n[map: Danny Buoys, Grace Bay, bar]\ndanny buoys: rum punch on the way back';
+  const PROSE = 'about 15 min by taxi from the hotel.';
+  const FOUR_OPTIONS =
+    'for the four of you: sunset cruise tomorrow 5:30pm, or Thursday fish fry thu jun 25 5:30pm';
+  const THREE_OPTIONS =
+    'for the three of you: sunset cruise tomorrow 5:30pm, or Thursday fish fry thu jun 25 5:30pm';
+  const TAB_CARD =
+    'nothing on the family tab yet\n$6,000 of the $6,000 budget left, about $1,000 a day for 6 days';
+  const unconfirmed = (): GroupFixture =>
+    withMember(
+      withMember(TCI, LILY, () => undefined),
+      DAD,
+      (m) => {
+        const { birthDate: _b, ...rest } = m;
+        return { ...rest, ageBand: 'unknown' };
+      },
+    );
+  /** Round 0 calls the tools, round 1 says `text`. */
+  const afterTools =
+    (calls: readonly { name: string; input: Record<string, unknown> }[], text: string): Reply =>
+    (_req, round) =>
+      round === 0 ? { text: '', calls } : text;
+  const READS = [
+    { name: 'get_roster', input: {} },
+    { name: 'get_settings', input: {} },
+    { name: 'get_group_memory', input: {} },
+  ];
+  const noLeak = (texts: readonly string[]): void => {
+    for (const t of texts) expect(t, t).not.toMatch(/danny|rum punch|infiniti|cocktail/iu);
+  };
+
+  it("(a) no tool call: the prose goes, in the group, in Lily's DM and in a group whose ages are unconfirmed", async () => {
+    const w = world({ reply: PROSE_THEN_BAR });
+    expect(groupTexts(await w.say('h_mom', '@trav how far is the airport?'))).toEqual([PROSE]);
+    expect(dmTexts(await w.dm('h_lily', 'how far is the airport?'), LILY)).toEqual([PROSE]);
+    const u = world({ fx: unconfirmed(), reply: PROSE_THEN_BAR });
+    expect(groupTexts(await u.say('h_mom', '@trav how far is the airport?'))).toEqual([PROSE]);
+    noLeak([...w.groupOut(), ...w.dmOut('h_lily'), ...u.groupOut()]);
+  });
+
+  it('(b) after read tools: the prose goes; an opener alone gets the fallback, never "nothing to add"', async () => {
+    const prose = world({ reply: afterTools(READS, PROSE_THEN_BAR) });
+    expect(groupTexts(await prose.say('h_mom', '@trav what should we do tonight?'))).toEqual([
+      PROSE,
+    ]);
+    const g = world({ reply: afterTools(READS, QA_BAR_REPLY) });
+    const turn = await g.say('h_mom', '@trav what should we do tonight?');
+    expect(turn.toolCalls).toEqual(['get_roster', 'get_settings', 'get_group_memory']);
+    expect(groupTexts(turn)).toEqual([FOUR_OPTIONS]);
+    const lily = await g.dm('h_lily', 'what should we do tonight?');
+    expect(dmTexts(lily, LILY)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    const u = world({ fx: unconfirmed(), reply: afterTools(READS, QA_BAR_REPLY) });
+    expect(groupTexts(await u.say('h_mom', '@trav what should we do tonight?'))).toEqual([
+      THREE_OPTIONS,
+    ]);
+    const all = [...g.groupOut(), ...g.dmOut('h_lily'), ...u.groupOut()];
+    noLeak(all);
+    noLoneOpener(all);
+    for (const t of all) expect(t).not.toMatch(/nothing to add/iu);
+  });
+
+  it('(c) after get_balances: the tab card answers as on main, never the final settle; the opener never goes alone', async () => {
+    const tab = [{ name: 'get_balances', input: { view: 'tab' } }];
+    const prose = world({ reply: afterTools(tab, PROSE_THEN_BAR) });
+    expect((await prose.say('h_mom', '@trav where do we stand?')).note).toBe(
+      'tool:get_balances:tab',
+    );
+    const g = world({ reply: afterTools(tab, QA_BAR_REPLY) });
+    const turn = await g.say('h_mom', '@trav where do we stand?');
+    expect(turn.note).toBe('tool:get_balances:tab');
+    expect(dmTexts(turn)).toEqual([]);
+    expect(groupTexts(turn)).toEqual([TAB_CARD]);
+    const lily = await g.dm('h_lily', 'where do we stand?');
+    expect(lily.note).toBe('tool:get_balances:mine');
+    const u = world({ fx: unconfirmed(), reply: afterTools(tab, QA_BAR_REPLY) });
+    const ut = await u.say('h_mom', '@trav where do we stand?');
+    expect(ut.note).toBe('tool:get_balances:tab');
+    expect(dmTexts(ut)).toEqual([]);
+    const all = [...g.groupOut(), ...g.dmOut('h_lily'), ...u.groupOut()];
+    noLeak(all);
+    noLoneOpener(all);
+    for (const t of all) expect(t).not.toMatch(/settle|pay /iu);
+    // a balances read the model ends with nothing at all (no places dropped) is unchanged
+    const quiet = world({ reply: afterTools(tab, '') });
+    expect((await quiet.say('h_mom', '@trav where do we stand?')).note).toBe(
+      'tool:get_balances:settle_up',
+    );
+  });
+});
