@@ -388,6 +388,36 @@ describe('T-261 r2: plausibility, provider label, redirects and the body cap', (
     expect(nearParityInverted([0.9, 3], 2.5)).toBe(false); // the inverse is outside the band
   });
 
+  it('T-281 r2: current real rates for common and near-parity pairs are all ok, both ways', () => {
+    const real: readonly [string, string, number][] = [
+      ['EUR', 'USD', 1.16],
+      ['USD', 'EUR', 0.86],
+      ['GBP', 'EUR', 1.14],
+      ['EUR', 'GBP', 0.875],
+      ['USD', 'CAD', 1.38],
+      ['GBP', 'CHF', 1.07],
+      ['CHF', 'GBP', 0.94],
+      ['EUR', 'CHF', 0.93],
+      ['SEK', 'NOK', 1.07],
+      ['NOK', 'SEK', 0.93],
+      // near the line: each way
+      ['RON', 'MYR', 0.96],
+      ['MYR', 'RON', 1 / 0.96],
+      ['MXN', 'ZAR', 0.94],
+      ['ZAR', 'MXN', 1 / 0.94],
+      ['CAD', 'SGD', 0.93],
+      ['SGD', 'CAD', 1 / 0.93],
+      ['DKK', 'CNY', 1.11],
+      ['CNY', 'DKK', 1 / 1.11],
+      ['ILS', 'PLN', 1.09],
+      ['PLN', 'ILS', 1 / 1.09],
+    ];
+    const refused = real
+      .map(([b, q, r]) => [b, q, r.toFixed(6), checkPlausible(b, q, r.toFixed(6))] as const)
+      .filter((x) => x[3] !== 'ok');
+    expect(refused).toEqual([]);
+  });
+
   it('T-281: a provider row giving USD→EUR above 1 is no rate (one request, an error result)', async () => {
     const path = '/v2/rate/usd/eur?date=2026-03-14&providers=ECB';
     const body = JSON.stringify({ date: '2026-03-13', base: 'USD', quote: 'EUR', rate: 1.05 });

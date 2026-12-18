@@ -22,7 +22,14 @@
  *
  * T-281 (the near-parity rule): when both `r` and `1/r` are inside the band,
  * `r` is used only if it lies on the same side of 1 as the band's centre
- * (the geometric mean of its ends, where the pair has sat for years). A rate
+ * (the geometric mean of its ends). The centre is only as good as the two
+ * table rows behind it: for most pairs it sits well clear of 1, but for some
+ * it is close to the line (RON/MYR, MXN/ZAR, CAD/SGD, DKK/CNY, ILS/PLN:
+ * centres between about 0.95 and 1.07), so a modest move in either currency
+ * can put the real rate on the refused side; and SEK/NOK passes only
+ * because the two rows are identical (centre exactly 1, so the rule cannot
+ * decide and keeps the rate, inverse included). The real-rates test in
+ * `frankfurter.test.ts` pins today's levels for these pairs. A rate
  * on the other side of parity is read as served the wrong way round:
  * `inverted`, no rate, and Trav asks for the amount in the trip currency. So
  * USD→EUR (band 0.69–1.06, centre 0.86) at 1.05 is refused, never booked as
