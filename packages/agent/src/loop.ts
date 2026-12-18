@@ -234,6 +234,7 @@ import {
   type ResponseSource,
 } from './model/client.js';
 import type { OutboundSendOptions, SendOutcome } from './outbound/send.js';
+import { voiceViolations } from './render/lint.js'; // T-274 r2
 import { checkFamilyDrafts, FAMILY_CHECK_TIMEOUT_MS } from './outbound/familyCheck.js';
 import type { FamilyVerdict } from './outbound/familyCheck.js';
 import { composeWrapped } from './recaps/wrapped.js';
@@ -634,6 +635,22 @@ export interface AgentDeps {
   readonly spendAlerts?: boolean;
   /** T-244: budget DM events for the runtime log (the level and a count only). */
   readonly onSpendAlert?: (e: spendMod.SpendAlertEvent) => void;
+  /**
+   * T-274: `'off'` turns off the Lisbon and Barcelona ride answers (taxi
+   * estimates, the apps there, Uber links); every line is then the turn it
+   * was on main. Default on. `rides: 'off'` turns these off too.
+   */
+  readonly rideLinks?: 'off';
+  /** T-274: a held ride answer, for the runtime log (rule names only; never shown to members). */
+  readonly onRideEvent?: (e: RideEvent) => void;
+}
+
+/** T-274: a ride answer held by the voice check (the turn fell through to the one it was). */
+export interface RideEvent {
+  readonly type: 'rides.voice_held';
+  readonly groupId: GroupId;
+  /** Voice rule names only ("too_long"): no message text, no member data. */
+  readonly rules: readonly string[];
 }
 
 export interface TurnResult {
@@ -5475,6 +5492,53 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       pendingFor(r).length === 0 &&
       !chatExpenses.awaiting(r.group.groupId, me.memberId)
     ) {
+      // T-274: Lisbon and Barcelona: estimates, the apps there, an Uber link (adults only)
+      const city =
+        deps.rideLinks === 'off'
+          ? undefined
+          : ridesMod.cityRideFor(
+              text,
+              r.members.map((m) => m.displayName),
+              {
+                trip: r.trip,
+                now: r.now,
+                goingCount: () => goingNow({ stores, ...r, me, lane: 'group' }).length,
+                ageRestricted:
+                  safety.isFamilyMode(r.group, r.members, r.now) ||
+                  safety.groupAgeUnconfirmed(r.group, r.members, r.now),
+                askerAdult: isConfirmedAdultForAsk(me, r.now),
+                lane: r.lane,
+              },
+            );
+      // r2 #1: a line that fails the voice check is never sent (the turn is the one it was);
+      // the runtime log gets the rule names only (no text, no member data)
+      const held = (city?.messages ?? []).flatMap((t) =>
+        voiceViolations(message(r, t, {}, 'msg_t274_check' as MessageId), r.members, r.trip),
+      );
+      if (held.length > 0)
+        deps.onRideEvent?.({
+          type: 'rides.voice_held',
+          groupId: r.group.groupId,
+          rules: [...new Set(held.map((v) => v.split(':')[0]!.trim()))],
+        });
+      if (city !== undefined && held.length === 0) {
+        // the figures, then the link message: one send each (VOICE §3.7, as a place answer)
+        const sent: Outbound[] = [];
+        for (const t of city.messages) {
+          const out = await send(r, [message(r, t)]);
+          sent.push(...out);
+          if (out.length === 0) break; // a held figures line never leaves the link alone
+        }
+        return withEssentials({
+          outbound: sent,
+          toolCalls: [],
+          auditEventIds: [],
+          silent: sent.length === 0,
+          modelSources: [],
+          note: city.note,
+        });
+      }
+      // ---- end T-274 ----
       const rideAsk = ridesMod.rideAskFor(
         text,
         r.members.map((m) => m.displayName),

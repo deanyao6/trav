@@ -311,8 +311,10 @@ describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
 });
 
 describe('Barcelona (no fare table)', () => {
+  // T-274: Barcelona now has ride answers of its own (`cityRides.ts`); with them
+  // off (`rideLinks: 'off'`) every line here is exactly the T-253 turn.
   it('a fare ask gets no figure; other ride asks are the turn they were with rides off', async () => {
-    const on = harness({ runtime: {} });
+    const on = harness({ runtime: { rideLinks: 'off' } });
     const off = harness({ runtime: { rides: 'off' } });
     const fare = await on.say('h_chase', '@trav how much is a taxi to the beach?');
     expect(fare.note).toBe('rides:no_table');
