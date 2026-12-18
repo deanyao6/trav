@@ -1246,3 +1246,16 @@ One entry per significant decision. Format: context, decision, alternatives, con
 - **Not loosened:** the trip gate runs after mode off, minor, family mode and unconfirmed age, so those still decide first; a target still needs `consent.roast`. Tests: `packages/core/src/safety/roast.test.ts`, `packages/core/src/domain/trip.test.ts`, `apps/server/src/tripDates.test.ts` (server path, UTC clock, the controls).
 - **Not changed:** `trips.current` still picks among `active` and `planning` rows by stored status (a provisioned trip after its end must still be found for Wrapped). Day numbering, Morning After, Wrapped, the family pot, weather, holidays and rides already read the trip's zone; `packages/agent/src/recaps/provisionedTripDates.test.ts` pins that for a provisioned Grand Turk trip.
 - **Number:** D-086, assigned at merge (written as D-080 on the branch; renumbered at integration).
+
+## D-0xx (T-294): "us" bound by "just me and X" is that party; an adult's own DM adults-only answer keeps its places; never an opener alone (2026-12-18, builder T-294)
+
+**Context.** QA (checkpoint 2026-12-18, Q5 and the F4 remnant). In a family-mode group, an adult's own DM "find us a bar for tonight, just me and pat" got only "for the two of you:", and "find us a bar for the two of us tonight, just me and sarah" was refused in the group and the DM with "name only who's going". Two causes: (1) `adultsOnlyAsk` failed closed on every "us" (§2.7.1 B6), even when the same message named the party; (2) a DM-lane turn, adults-only or not, ran the place-kind drop (§2.7.1 E) because `ageRestricted` excluded only the routed group turn. The drop removed the bar block and left the opener, which went out alone and so suppressed the held-reply fallback.
+
+**Decision.**
+1. B6 gains one bound exception: with a "just / only" party that includes the sender, "us", "we", "both of us" and "the N of us" are that party (count checked). Everything else in B6 is unchanged.
+2. `ageRestricted` in `modelTurn` is false for any turn carrying an `adultsOnlyAsk` result (routed or the asker's own DM, §2.7.1 C6). The screen still runs with `explicitAdultRequest` and the audience on drafts to the asker only.
+3. A reply whose places were all dropped by kind and whose remainder is only an opener (lines ending in a colon, or a count opener) is never sent; the held-reply fallback answers (also in a group whose ages are only unconfirmed, with the options line alone). Remaining prose is sent as before (review r1). The empty-reply branches (a tool's line, "nothing to add", the final settle on a bare balances read) never stand in for the dropped opener; a balances read keeps its tab card or DM position, as when text survives.
+
+**Rejected.** Dropping the kind screen for every adult's DM (an unconfirmed or self-attested adult, or an ask naming the minor, would get the bar). Keeping the opener and appending a fixed line (two voices in one message).
+
+**Consequences.** Byte-identical requests and outbound for an adults-only group (checked on Lisbon, 15 chat requests). Tests: `personality/adultsOnly.loop.test.ts` (T-294 blocks), `personality/personality.test.ts` (the B6 table).

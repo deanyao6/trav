@@ -267,6 +267,7 @@ import {
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
+  markerPlaces, // T-294
   namesNightlifeVenue,
   placeMessages,
   placeNameRestore,
@@ -805,6 +806,28 @@ const ALL_AGES_CAUSES: ReadonlySet<string> = new Set([
 export const UNSENT_PROPOSAL_TEXT =
   "that card didn't go through, so i dropped it. nothing's booked, no charge. @ me to try again";
 const TRAV_ACTOR = { kind: 'trav', id: 'trav' } as const;
+
+// ---------- T-294 ----------
+/**
+ * A count opener with no colon: "for the two of you", "two good ones for you
+ * and Dad tonight", "a few spots near the hotel".
+ */
+const COUNT_OPENER =
+  /^(?:here (?:are|is|'s) |try )?(?:for (?:the (?:two|three|four|five|six|\d+) of you|you(?: and [\p{L}' ]+)?|both of you)|(?:two|three|four|a few|a couple(?: of)?|some|\d+) (?:good |great |nice |quiet |solid )?(?:ones?|spots?|places?|options?|picks?|ideas?)\b[^.!?]*)[.!]?$/iu;
+
+/**
+ * What is left of a reply once every place was dropped by kind is only an
+ * opener: every non-empty line ends in a colon or is a count opener. Prose
+ * ("about 15 min by taxi from the hotel.") is not.
+ */
+function openerOnly(text: string): boolean {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  return lines.every((l) => /[:：]$/u.test(l) || COUNT_OPENER.test(l));
+}
+// ---------- end T-294 ----------
 /** A second `request_settings_change` in one turn: the first one's question comes first. */
 export const ONE_SETTING_AT_A_TIME_TEXT =
   'one setting at a time. answer the first one, then ask again';
@@ -2120,14 +2143,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             draftIds.has(String(e.payload['messageDraftId'])),
         );
     if (!wasHeld) return [];
-    if (r.lane !== 'dm' && !safety.isFamilyMode(r.group, r.members, r.now)) return [];
+    const family = safety.isFamilyMode(r.group, r.members, r.now);
+    // T-294: a forced fallback (places dropped by kind) also answers in a group whose ages are unconfirmed
+    if (r.lane !== 'dm' && !family && !force) return [];
     if (held.kind === 'journal') return send(r, [message(r, TRIP_LOG_HELD_TEXT)]);
     if (held.kind === 'tastes') return send(r, [message(r, TASTES_HELD_TEXT)]);
     if (r.lane === 'dm')
       return send(r, [
         message(
           r,
-          isConfirmedAdultForAsk(me, r.now) ? ALL_AGES_DM_ADULT_TEXT : ALL_AGES_DM_MINOR_TEXT,
+          // T-294: "name only who's going" only where that works (family mode, D-070)
+          family && isConfirmedAdultForAsk(me, r.now)
+            ? ALL_AGES_DM_ADULT_TEXT
+            : ALL_AGES_DM_MINOR_TEXT,
         ),
       ]);
     return send(r, [
@@ -2142,7 +2170,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             now: r.now,
             me,
           },
-          nightlifeOrDrinkAsk(held.text) ? {} : { optionsOnly: true },
+          // T-294: no minor, no adults line (an unconfirmed group's forced fallback)
+          family && nightlifeOrDrinkAsk(held.text) ? {} : { optionsOnly: true },
         ),
       ),
     ]);
@@ -3084,7 +3113,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const routed = adults !== undefined && r.lane === 'group';
     /** Family mode or an age not confirmed (D-067 r2); never for an adult's own DM answer. */
     const ageRestricted =
-      !routed &&
+      adults === undefined && // T-294: routed, or asked in the adult's own DM (§2.7.1 C6)
       (safety.isFamilyMode(r.group, r.members, r.now) ||
         safety.groupAgeUnconfirmed(r.group, r.members, r.now));
     const key = laneKey(r.group.groupId, r.lane, me.memberId);
@@ -3784,6 +3813,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     /** T-243 r3 (S5): per seller draft, its linked page's title and cited text (never sent). */
     const ticketPageText = new Map<string, string>();
 
+    /** T-294: the reply was only an opener once its places were dropped by kind. */
+    let openerDropped = false;
     /**
      * A reply that is not split: every marker out (T-247), a nightlife name
      * never put back in an age-restricted group, and (T-238 r2 flaw 5) no
@@ -3794,6 +3825,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // T-240 (§2.7.1 E): a place marked with a restricted kind never goes out
       const screened = ageRestricted ? screenPlaceKinds(given) : undefined;
       if ((screened?.dropped ?? 0) > 0) placesDropped = true;
+      // T-294: every place dropped by kind and only an opener left ("for the two of
+      // you:"): it never goes out alone, the held-reply fallback answers instead.
+      // Prose that is left ("about 15 min by taxi.") still goes, as before.
+      if (
+        screened !== undefined &&
+        screened.dropped > 0 &&
+        !screened.text.split('\n').some((l) => markerPlaces(l).length > 0) &&
+        openerOnly(stripPlaceMarkers(screened.text, ageRule))
+      ) {
+        openerDropped = true;
+        return '';
+      }
       const reply = screened?.text ?? given;
       if (alreadyDone.length === 0) {
         const out = stripPlaceMarkers(reply, ageRule);
@@ -3868,12 +3911,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         (x) => x.name === 'get_balances' && !(isRecord(x.value) && 'error' in x.value),
       );
       const settleView = tabReads.some((x) => isRecord(x.input) && x.input['view'] === 'settle');
-      if (
-        tabReads.length > 0 &&
-        (text.length > 0 || settleView) &&
-        r.lane === 'group' &&
-        r.trip !== null
-      ) {
+      // T-294: an opener left alone once its places were dropped counts as the model
+      // having said something (as on main): a balances read still gets the code-rendered
+      // tab or position, but none of the empty-reply branches (the final settle, a
+      // tool's line, "nothing to add") stands in for it; the held-reply fallback answers
+      const said = text.length > 0 || openerDropped;
+      if (tabReads.length > 0 && (said || settleView) && r.lane === 'group' && r.trip !== null) {
         const rctx = {
           groupId: r.group.groupId,
           members: r.members,
@@ -3892,7 +3935,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         }
         text = '';
       } else if (
-        text.length === 0 &&
+        !said &&
         lastTool?.name === 'get_balances' &&
         r.lane === 'group' &&
         r.trip !== null &&
@@ -3914,10 +3957,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       } else if (
         r.lane === 'dm' &&
         r.trip !== null &&
-        ((text.length === 0 &&
+        ((!said &&
           lastTool?.name === 'get_balances' &&
           !(isRecord(lastTool.value) && 'error' in lastTool.value)) ||
-          (text.length > 0 && tabReads.length > 0))
+          (said && tabReads.length > 0))
       ) {
         // A DM is personal (T-101): the asker's own position, the same line
         // the rules path renders, never the group's transfer list.
@@ -3930,6 +3973,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           lane: 'dm',
         });
         note = 'tool:get_balances:mine';
+      } else if (openerDropped) {
+        note = 'model:places_dropped'; // T-294: the held-reply fallback answers below
       } else if (text.length === 0) {
         const fallback = [...results]
           .reverse()
@@ -4020,7 +4065,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-278 #4: a family-mode turn whose places were all dropped by kind (or
     // whose reply the age rule emptied) is never silence either: "@trav how
     // far is razzmatazz?" gets the family answer, not nothing.
-    const droppedWhole = placesDropped && familyGroup;
+    const droppedWhole = placesDropped && (familyGroup || ageRestricted); // T-294: ages unconfirmed too
     if (!routed && sent.length === 0 && (drafts.length > 0 || droppedWhole))
       sent.push(
         // T-276: on an inherited turn the line fits the joined ask (the member's two lines)
