@@ -6,10 +6,16 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { OutboundMessage } from '@trav/core';
+import type { Trip } from '@trav/core';
 import { createDeterministicIdGenerator, createSimulatedClock, safety } from '@trav/core';
 import { createMemoryStores } from '@trav/core/storage';
 import type { HolidaysAdapter, PublicHoliday } from '@trav/adapters';
-import { createNagerHolidays, createStaticHolidays } from '@trav/adapters';
+import {
+  createNagerHolidays,
+  createStaticHolidays,
+  fixedNameOffDate,
+  observedDay,
+} from '@trav/adapters';
 import { withWeatherClause } from '../weather/morning.js';
 import { holidayAskFor, holidayAskOf } from './ask.js';
 import {
@@ -20,9 +26,9 @@ import {
   withHolidayLine,
 } from './morning.js';
 import { holidayAskReply, morningHolidayLine, sayableName } from './say.js';
-import { createHolidaySource, HOLIDAY_YEAR_NAMESPACE } from './source.js';
+import { believed, coversStatic, createHolidaySource, HOLIDAY_YEAR_NAMESPACE } from './source.js';
 import type { HolidayEvent } from './source.js';
-import { withMorningHoliday } from './turns.js';
+import { holidayAskAnswer, withMorningHoliday } from './turns.js';
 
 const h = (date: string, name: string, localName = '', nationwide = true): PublicHoliday => ({
   date,
@@ -78,14 +84,15 @@ describe("sayableName (r2 #3): only the table's name for that date, or a well-kn
   });
 
   it('a well-known name on the allowlist, as Trav writes it', () => {
-    for (const [n, said] of [
-      ['Good Friday', 'Good Friday'],
-      ['easter monday', 'Easter Monday'],
-      ['National Heroes Day', 'National Heroes Day'],
-      ["New Year's Day", "New Year's Day"],
-      ['St Stephens Day', "St Stephen's Day"],
+    // T-282: a fixed-date name (New Year's Day, St Stephen's Day) on its own date
+    for (const [n, said, date] of [
+      ['Good Friday', 'Good Friday', '2026-04-03'],
+      ['easter monday', 'Easter Monday', '2026-04-03'],
+      ['National Heroes Day', 'National Heroes Day', '2026-04-03'],
+      ["New Year's Day", "New Year's Day", '2027-01-01'],
+      ['St Stephens Day', "St Stephen's Day", '2026-12-26'],
     ] as const)
-      expect(sayableName(h('2026-04-03', n), 'TC'), n).toBe(said);
+      expect(sayableName(h(date, n), 'GB'), n).toBe(said);
   });
 
   it('anything else is not said: provider text never reaches the chat', () => {
@@ -294,15 +301,23 @@ describe('the per-year source', () => {
         complete: true,
         sourceLabel: 'Nager.Date',
         holidays: [
+          // T-282: a complete list must still cover the table's dates (01-01, 12-25, 12-26)
+          { date: '2026-01-01', name: "New Year's Day", localName: '', nationwide: true },
           { date: '2026-12-25', name: 'Christmas <b>Day</b>!', localName: '', nationwide: true },
           { date: '2026-13-01', name: 'Bad Date Day', localName: '', nationwide: true },
           { date: '2026-12-26', name: 42, localName: null, nationwide: true },
+          { date: '2026-12-26', name: 'Boxing Day', localName: '', nationwide: true },
         ],
       },
     });
     const src = createHolidaySource({ adapter: failing('not_found'), fallback: false, stores: s });
     const y = await src.year('TC', 2026, '2026-12-20T12:00:00+00:00');
-    expect(y?.holidays).toEqual([h('2026-12-25', 'Christmas b Day b')]);
+    expect(y?.holidays).toEqual([
+      h('2026-01-01', "New Year's Day"),
+      h('2026-12-25', 'Christmas b Day b'),
+      h('2026-12-26', 'Boxing Day'),
+    ]);
+    expect(y?.complete).toBe(true);
   });
 
   it('a bad country code is never asked', async () => {
@@ -468,5 +483,219 @@ describe('r2 #1: a live list Trav cannot read is never cached as complete', () =
       '2026-12-24T15:00:00+00:00',
     );
     expect(note?.line).toMatch(/^heads up: tomorrow's Christmas Day/u);
+  });
+});
+
+describe('T-282: wrong provider data (live mode)', () => {
+  const NY = h('2026-01-01', "New Year's Day", "New Year's Day");
+  const live = (rows: readonly PublicHoliday[]): HolidaysAdapter => ({
+    info: { provider: 'nager-date', mode: 'live' },
+    sourceLabel: 'Nager.Date',
+    complete: true,
+    holidaysFor: () => Promise.resolve({ ok: true, value: [...rows] }),
+  });
+  const TRIP = {
+    tripId: 'trip_tc',
+    groupId: 'grp',
+    name: 'tc',
+    city: 'Providenciales',
+    countryCode: 'TC',
+    timeZone: 'America/Grand_Turk',
+    startDate: '2026-12-20',
+    endDate: '2026-12-30',
+    currency: 'USD',
+    status: 'active',
+    createdBy: 'mem_dean',
+    createdAt: '2026-12-01T10:00:00+00:00',
+  } as unknown as Trip;
+  const ASK = '@trav is tomorrow a public holiday?';
+  // 15:00 in Grand Turk (UTC-5)
+  const on = (date: string) => `${date}T20:00:00+00:00`;
+
+  it('a truncated live list (Boxing Day missing) is not complete: the static table answers, never a "no"', async () => {
+    const s = stores();
+    const events: HolidayEvent[] = [];
+    const src = createHolidaySource({
+      adapter: live([NY, XMAS]),
+      fallback: true,
+      stores: s,
+      onEvent: (e) => events.push(e),
+    });
+    const y = await src.year('TC', 2026, on('2026-12-25'));
+    expect(y?.complete).toBe(false);
+    expect(y?.sourceLabel).toBe("Trav's built-in holiday list");
+    expect(events).toEqual([
+      { type: 'holidays.failed', countryCode: 'TC', year: 2026, reason: 'incomplete' },
+    ]);
+    expect(s.group.runtime.get(HOLIDAY_YEAR_NAMESPACE, null, 'TC|2026')?.value).toMatchObject({
+      status: 'failed',
+    });
+    // christmas day: "is tomorrow a public holiday?" is a yes (Boxing Day from the table),
+    // where the cut list would have said "no, tomorrow's not a nationwide public holiday"
+    const got = await holidayAskAnswer(src, TRIP, ASK, on('2026-12-25'));
+    expect(got?.reply).toMatch(/^yes, tomorrow's Boxing Day, a public holiday here/u);
+    expect(got?.reply).not.toMatch(/^no/u);
+    // a day the table has nothing for: nothing said (the table can't say no)
+    expect(await holidayAskAnswer(src, TRIP, ASK, on('2026-12-27'))).toBeUndefined();
+    // and the morning of the 25th still gets tomorrow's heads-up from the table
+    const note = await holidayNoteFor(src, s, 'grp', TRIP, '2026-12-25', on('2026-12-25'));
+    expect(note?.line).toMatch(/tomorrow's Boxing Day/u);
+  });
+
+  it('the full live list is complete, and says "no" for a day with nothing', async () => {
+    const s = stores();
+    const src = createHolidaySource({
+      adapter: live([NY, XMAS, BOXING]),
+      fallback: true,
+      stores: s,
+    });
+    const y = await src.year('TC', 2026, on('2026-12-26'));
+    expect(y?.complete).toBe(true);
+    expect(y?.sourceLabel).toBe('Nager.Date');
+    expect((await holidayAskAnswer(src, TRIP, ASK, on('2026-12-27')))?.reply).toBe(
+      "no, tomorrow's not a nationwide public holiday here\nvia Nager.Date",
+    );
+  });
+
+  it('a complete list kept before T-282 that misses a table date is fetched again, not trusted', async () => {
+    const s = stores();
+    s.group.runtime.put({
+      namespace: HOLIDAY_YEAR_NAMESPACE,
+      groupId: null,
+      key: 'TC|2026',
+      value: { status: 'ok', complete: true, sourceLabel: 'Nager.Date', holidays: [XMAS] },
+    });
+    const c = counting(live([NY, XMAS, BOXING]));
+    const src = createHolidaySource({ adapter: c.adapter, fallback: true, stores: s });
+    expect((await src.year('TC', 2026, on('2026-12-26')))?.holidays).toHaveLength(3);
+    expect(c.calls).toEqual(['TC|2026']);
+  });
+
+  it('a country or year the table does not cover is taken as the provider gives it', async () => {
+    expect(coversStatic('FR', 2026, [])).toBe(true);
+    expect(coversStatic('TC', 2031, [])).toBe(true);
+    expect(coversStatic('TC', 2026, [NY, XMAS, BOXING])).toBe(true);
+    expect(coversStatic('TC', 2026, [NY, XMAS])).toBe(false);
+    // a table date present only as a regional row does not count
+    expect(coversStatic('TC', 2026, [NY, XMAS, h('2026-12-26', 'Boxing Day', '', false)])).toBe(
+      false,
+    );
+    const src = createHolidaySource({
+      adapter: live([h('2026-07-14', 'Bastille Day')]),
+      fallback: true,
+      stores: stores(),
+    });
+    expect((await src.year('FR', 2026, on('2026-07-10')))?.complete).toBe(true);
+  });
+
+  it('"Christmas Day" on Dec 24 (with the 25th too): the 24th is not a holiday Trav names or flags', async () => {
+    const s = stores();
+    const src = createHolidaySource({
+      adapter: live([NY, h('2026-12-24', 'Christmas Day', 'Christmas Day'), XMAS, BOXING]),
+      fallback: true,
+      stores: s,
+    });
+    const y = await src.year('TC', 2026, on('2026-12-23'));
+    expect(y?.complete).toBe(true);
+    expect(y?.holidays.find((x) => x.date === '2026-12-24')?.nationwide).toBe(false);
+    // the morning of the 23rd: no eve line for the 24th
+    expect(
+      await holidayNoteFor(src, s, 'grp', TRIP, '2026-12-23', on('2026-12-23')),
+    ).toBeUndefined();
+    // "is tomorrow a public holiday?" on the 23rd: neither a yes nor a no (the normal turn)
+    expect(await holidayAskAnswer(src, TRIP, ASK, on('2026-12-23'))).toBeUndefined();
+    // the real christmas is still said, on the 24th, by name
+    const note = await holidayNoteFor(src, s, 'grp', TRIP, '2026-12-24', on('2026-12-24'));
+    expect(note?.line).toMatch(/^heads up: tomorrow's Christmas Day/u);
+  });
+
+  it('"Christmas Day" on Dec 24 instead of the 25th: the list is not complete, the table answers', async () => {
+    const s = stores();
+    const src = createHolidaySource({
+      adapter: live([NY, h('2026-12-24', 'Christmas Day', 'Christmas Day'), BOXING]),
+      fallback: true,
+      stores: s,
+    });
+    const y = await src.year('TC', 2026, on('2026-12-23'));
+    expect(y?.complete).toBe(false);
+    expect(y?.holidays.map((x) => x.date)).toEqual(['2026-01-01', '2026-12-25', '2026-12-26']);
+    expect(
+      await holidayNoteFor(src, s, 'grp', TRIP, '2026-12-23', on('2026-12-23')),
+    ).toBeUndefined();
+    expect(await holidayAskAnswer(src, TRIP, ASK, on('2026-12-23'))).toBeUndefined();
+  });
+
+  it('a fixed-date name is said only on its own date', () => {
+    expect(sayableName(h('2026-12-24', 'Christmas Day'), 'TC')).toBeUndefined();
+    expect(sayableName(h('2026-12-24', '', 'Christmas Day'), 'TC')).toBeUndefined();
+    expect(sayableName(h('2026-12-31', "New Year's Day"), 'PT')).toBeUndefined();
+    // r2: Boxing Day 2026 is a Saturday, observed Mon 28; Tue 29 is not it
+    expect(sayableName(h('2026-12-28', 'Boxing Day'), 'GB')).toBe('Boxing Day');
+    expect(sayableName(h('2026-12-29', 'Boxing Day'), 'GB')).toBeUndefined();
+    // another calendar's Christmas (Jan 7) stays out
+    expect(sayableName(h('2027-01-07', 'Christmas Day'), 'GB')).toBeUndefined();
+    expect(sayableName(h('2026-12-25', 'Christmas Day'), 'TC')).toBe('Christmas Day');
+    expect(sayableName(h('2026-01-01', "New Year's Day"), 'PT')).toBe("New Year's Day");
+    // a name whose date moves by country is not checked here
+    expect(sayableName(h('2026-09-07', 'Labor Day'), 'US')).toBe('Labor Day');
+    expect(believed(h('2026-12-24', 'Christmas Day')).nationwide).toBe(false);
+    expect(believed(XMAS)).toBe(XMAS);
+  });
+
+  it('r2: observed days after a weekend are accepted; anything else is demoted and logged', () => {
+    // GB substitute days: 2021 Sat 25 / Sun 26 → Mon 27 / Tue 28; 2022 Sun 25 → Tue 27
+    expect(observedDay('12-25', 2021)).toBe('2021-12-27');
+    expect(observedDay('12-26', 2021)).toBe('2021-12-28');
+    expect(observedDay('12-25', 2022)).toBe('2022-12-27');
+    expect(observedDay('12-26', 2026)).toBe('2026-12-28');
+    expect(observedDay('01-01', 2022)).toBe('2022-01-03');
+    expect(observedDay('12-25', 2026)).toBeUndefined(); // a friday
+    expect(fixedNameOffDate(h('2021-12-27', 'Christmas Day'))).toBe(false);
+    expect(fixedNameOffDate(h('2021-12-28', 'Boxing Day'))).toBe(false);
+    expect(fixedNameOffDate(h('2022-01-03', "New Year's Day"))).toBe(false);
+    // never a day before, never on a weekday christmas's next day, never Jan 7
+    expect(fixedNameOffDate(h('2026-12-24', 'Christmas Day'))).toBe(true);
+    expect(fixedNameOffDate(h('2026-12-28', 'Christmas Day'))).toBe(true);
+    expect(fixedNameOffDate(h('2027-01-07', 'Christmas Day'))).toBe(true);
+  });
+
+  it('r2: London, Sun 27 Dec 2026: "yes, tomorrow\'s Boxing Day" (observed Mon 28)', async () => {
+    const s = stores();
+    const events: HolidayEvent[] = [];
+    const gb = live([
+      h('2026-01-01', "New Year's Day"),
+      h('2026-12-25', 'Christmas Day'),
+      h('2026-12-28', 'Boxing Day'),
+      // another calendar's Christmas, wrongly listed: demoted, and logged
+      h('2026-01-07', 'Christmas Day'),
+    ]);
+    const src = createHolidaySource({
+      adapter: gb,
+      fallback: true,
+      stores: s,
+      onEvent: (e) => events.push(e),
+    });
+    const london = {
+      ...TRIP,
+      city: 'London',
+      countryCode: 'GB',
+      timeZone: 'Europe/London',
+    } as unknown as Trip;
+    const at27 = '2026-12-27T15:00:00+00:00';
+    expect((await holidayAskAnswer(src, london, ASK, at27))?.reply).toMatch(
+      /^yes, tomorrow's Boxing Day, a public holiday here/u,
+    );
+    const y = await src.year('GB', 2026, at27);
+    expect(y?.holidays.find((x) => x.date === '2026-01-07')?.nationwide).toBe(false);
+    expect(y?.holidays.find((x) => x.date === '2026-12-28')?.nationwide).toBe(true);
+    expect(events.filter((e) => e.type === 'holidays.demoted')).toEqual([
+      {
+        type: 'holidays.demoted',
+        countryCode: 'GB',
+        year: 2026,
+        count: 1,
+        reason: 'fixed_name_off_date',
+      },
+    ]);
   });
 });

@@ -33,6 +33,7 @@ export {
 } from './minors.js';
 export type { BirthDateIssue, RestrictedContentInput } from './minors.js';
 export { drinkShaped } from './drinkShapes.js';
+export { DRINK_FLAVOUR_PHRASES, drinkFlavoured } from './drinkFlavour.js';
 export type { DrinkShapeOptions } from './drinkShapes.js';
 
 export {

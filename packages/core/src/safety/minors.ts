@@ -13,6 +13,7 @@ import type { Group, Member } from '../domain/group.js';
 import { isOnboardingPending } from '../domain/group.js';
 import type { ContentTag } from '../domain/trip.js';
 import { TravError } from '../errors.js';
+import { drinkFlavoured } from './drinkFlavour.js';
 import { normalizeText, termRegex, termsRegex } from './text.js';
 
 export const ADULT_AGE = 18;
@@ -315,6 +316,14 @@ export const CONTENT_TERMS: readonly {
       'shots',
       'jello shots',
       'wine tasting',
+      // T-278 r2 (review r1 #1): where and how wine and spirits are poured
+      'irish coffee',
+      'vineyard',
+      'sommelier',
+      // T-278 r3 (review r2 #3)
+      'shandy',
+      'shandies',
+      'radler',
       'open bar',
       'drinking',
       'drinks tonight',
@@ -443,6 +452,70 @@ const COMPILED_CONTENT_TERMS = CONTENT_TERMS.map((g) => ({
 }));
 
 /**
+ * T-278: what a photo "shot of the …" may be of. Closed: anything else after
+ * "shots of the" ("the good stuff", "the house rum") reads as a drink.
+ * Shared with `drinkShaped`'s "a shot of the …" exemption.
+ */
+export const PHOTO_SUBJECTS: readonly string[] = [
+  'sunset',
+  'sunrise',
+  'view',
+  'beach',
+  'kids',
+  'family',
+  'group',
+  'water',
+  'reef',
+  'ocean',
+  'sea',
+  'bay',
+  'island',
+  'cay',
+  'dock',
+  'boat',
+  'lighthouse',
+  'coast',
+  'cliffs',
+  'sky',
+  'stars',
+  'moon',
+  'turtles',
+  'fish',
+  'dolphins',
+  'whales',
+  'birds',
+  'flamingos',
+  'iguanas',
+  'pool',
+  'villa',
+  'cake',
+  'fireworks',
+  'sandcastle',
+  'waves',
+  'lagoon',
+];
+
+/**
+ * Words that make a "fruit punch" something else ("boozy fruit punch"). The
+ * safe phrase is not blanked after one of them (T-278).
+ */
+const PUNCH_SPIKED =
+  '(?:boozy|spiked|hard|adult|adults|grown[\\s-]?ups?|grownup|strong|leaded|potent|loaded|tipsy)';
+
+/**
+ * T-278 (T-240 r3 #3): "fruit punch" is a kids' drink, so it is a safe
+ * phrase as a whole, never after a word that spikes it. Like every safe
+ * phrase it is blanked only when it is the message's only restricted
+ * wording ("fruit punch for lily and rum punch for dad" stays tagged).
+ */
+const GUARDED_BENIGN: readonly RegExp[] = [
+  new RegExp(
+    `(?<![\\p{L}\\p{N}])(?<!${PUNCH_SPIKED}[\\s-]+)fruit[\\s-]+punch(?:es)?(?![\\p{L}\\p{N}])`,
+    'giu',
+  ),
+];
+
+/**
  * Family-safe phrases that contain a restricted word. They are blanked before
  * tagging so "kids' club" or "non-alcoholic" do not suppress a family suggestion.
  */
@@ -476,7 +549,9 @@ export const BENIGN_PHRASES: readonly string[] = [
   'sake of',
   'for goodness sake',
   'for pete sake',
-  'shots of the',
+  // T-278 (T-240 r3 #2): "shots of the good stuff" is a drink. Only a photo
+  // of something on this closed list is exempt ("shots of the sunset").
+  ...PHOTO_SUBJECTS.flatMap((s) => [`shots of the ${s}`, `shot of the ${s}`]),
   'photo shots',
   // T-240 (r2 #1): no "virgin <drink>" here. It names the drink an adult is
   // served next to it ("virgin coladas for lily, the real ones for us").
@@ -524,6 +599,8 @@ export function detectContentTags(text: string): ContentTag[] {
   if (tags.length === 0) return tags;
   let cleaned = full;
   for (const re of COMPILED_BENIGN) cleaned = cleaned.replace(re, ' ');
+  // T-278 r2: the "fruit punch" safe phrase never applies in a drink-flavoured line
+  if (!drinkFlavoured(full)) for (const re of GUARDED_BENIGN) cleaned = cleaned.replace(re, ' ');
   if (cleaned === full) return tags;
   return tagsIn(normalizeText(cleaned), rose).length === 0 ? [] : tags;
 }

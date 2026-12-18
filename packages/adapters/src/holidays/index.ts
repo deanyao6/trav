@@ -22,3 +22,4 @@ export {
   parseNagerHolidays,
 } from './parse.js';
 export { createStaticHolidays, STATIC_HOLIDAY_YEARS, staticHolidaysFor } from './static.js';
+export { acceptedOn, fixedDateOf, fixedNameOffDate, observedDay } from './fixed.js';

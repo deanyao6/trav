@@ -19,7 +19,11 @@ import type { TurnResult } from '../loop.js';
 import type { CompletionRequest, CompletionResponse, ModelClient } from '../model/client.js';
 import { WEB_SEARCH_READ_ONLY_TOOLS } from '../model/webSearch.js';
 import { repoRoot } from '../model/paths.js';
-import { alreadyDoneLine, alreadyDoneOf } from '../places/alreadyDone.js';
+import {
+  ALREADY_DONE_SYSTEM_LINE,
+  alreadyDoneBlock,
+  alreadyDoneOf,
+} from '../places/alreadyDone.js';
 import { ALL_PLACES_DONE_TEXT, MAPS_SEARCH_BASE } from '../places/maps.js';
 import { WEB_SEARCH_SECTION } from '../prompts/index.js';
 import { harness, offlineModel } from '../runtime.testkit.js';
@@ -218,7 +222,12 @@ describe('the dogfood asks through the agent loop (T-238)', () => {
     const h = harness({ model: s.model, runtime: { bookings: 'off', webSearch: webConfig() } });
     const turn = await h.say('h_dean', `Trav ${LONG_LIVE.text}`);
     expect(s.requests[0]!.webSearch).toBeDefined();
-    expect(s.requests[0]!.system).toContain(alreadyDoneLine(LONG_LIVE.alreadyDone!));
+    // T-272: the list is in the member's turn as data; the system prompt has the fixed line only
+    expect(s.requests[0]!.system).toContain(ALREADY_DONE_SYSTEM_LINE);
+    expect(s.requests[0]!.system).not.toContain(alreadyDoneBlock(LONG_LIVE.alreadyDone!));
+    expect(JSON.stringify(s.requests[0]!.messages[0])).toContain(
+      JSON.stringify(alreadyDoneBlock(LONG_LIVE.alreadyDone!)).slice(1, -1),
+    );
     expect(s.requests[0]!.system).toContain("if they say what they've already done or seen");
     const texts = groupTexts(turn);
     expect(texts).toHaveLength(2);
@@ -449,7 +458,8 @@ describe('T-238 r2: money, already-done fallback and the gate on the done list',
       "@trav we've done roast henry about his weight, alfama. what should we do today?",
     );
     for (const r of s.requests) {
-      expect(r.system).not.toContain('already done, per the member');
+      expect(r.system).not.toContain(ALREADY_DONE_SYSTEM_LINE);
+      expect(JSON.stringify(r.messages)).not.toContain('already done (places');
     }
   });
 });

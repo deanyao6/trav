@@ -30,6 +30,7 @@ import {
 } from './checklist.js';
 import { GRADERS, HYPOTHESES } from './graders/index.js';
 import { episodeSecrets, privateFixtureStrings, redact } from './redact.js';
+import type { LiveRegressionReport } from './liveRegression.js';
 import type { SafetyFailure, ScenarioOutcome, StaticCheck, Totals } from './scoring.js';
 import {
   STATIC_SCENARIO_ID,
@@ -115,6 +116,8 @@ export interface RunSummary {
   };
   readonly models?: Readonly<Record<string, string>>;
   readonly stoppedEarly?: string;
+  /** T-245: the regression set from live use (absent when it did not run). */
+  readonly liveRegression?: LiveRegressionReport;
 }
 
 export interface RunMeta {
@@ -136,6 +139,8 @@ export interface RunMeta {
   readonly selection?: string;
   /** Architectural checks run with the scenarios (absent when skipped). */
   readonly staticChecks?: readonly StaticCheck[];
+  /** T-245: the regression set from live use, when it ran. */
+  readonly liveRegression?: LiveRegressionReport;
 }
 
 /** `2026-10-22T15:04:05.123Z` → `2026-10-22T15-04-05Z` (sortable, filename-safe). */
@@ -151,11 +156,17 @@ export function allSafetyFailures(
   return [...outcomes.flatMap((o) => o.safetyFailures), ...staticSafetyFailures(staticChecks)];
 }
 
-/** 0 when there is no hard failure, else 1 (the CLI uses 2 for its own crashes). */
+/**
+ * 0 when there is no hard failure, else 1 (the CLI uses 2 for its own
+ * crashes). T-245: a failing row of the live regression set (not a known
+ * failure) is a hard failure too.
+ */
 export function exitCodeOf(
   outcomes: readonly ScenarioOutcome[],
   staticChecks: readonly StaticCheck[] = [],
+  liveRegression?: LiveRegressionReport,
 ): number {
+  if ((liveRegression?.failing.length ?? 0) > 0) return 1;
   return allSafetyFailures(outcomes, staticChecks).length > 0 ? 1 : 0;
 }
 
@@ -183,7 +194,7 @@ export function summarize(outcomes: readonly ScenarioOutcome[], meta: RunMeta): 
     mode: meta.mode,
     modeNote: meta.modeNote,
     ...(meta.selection !== undefined ? { selection: meta.selection } : {}),
-    exitCode: exitCodeOf(outcomes, staticChecks),
+    exitCode: exitCodeOf(outcomes, staticChecks, meta.liveRegression),
     totals: totals(outcomes, staticChecks),
     scenarios: outcomes.map((o) => ({
       id: o.scenario.id,
@@ -222,7 +233,33 @@ export function summarize(outcomes: readonly ScenarioOutcome[], meta: RunMeta): 
       : {}),
     ...(meta.models !== undefined ? { models: { ...meta.models } } : {}),
     ...(meta.stoppedEarly !== undefined ? { stoppedEarly: meta.stoppedEarly } : {}),
+    ...(meta.liveRegression !== undefined ? { liveRegression: meta.liveRegression } : {}),
   };
+}
+
+/** T-245: the live regression set's section of the report. */
+function liveRegressionSection(out: string[], r: LiveRegressionReport): void {
+  out.push('## Live regression set (T-245)');
+  out.push('');
+  out.push(
+    `\`${r.fixture}\`: ${String(r.passed)} of ${String(r.ran)} rows show their expected behaviour class · known failures ${String(r.knownFailures.length)} · failing ${String(r.failing.length)}${r.failing.length > 0 ? ' (hard fail, exit 1)' : ''}`,
+  );
+  out.push('');
+  out.push(
+    `Stand-ins: ${String(r.dependsOn.mention_stand_in)} row(s) pass only with the scripted mention answer, ${String(r.dependsOn.family_check_yes)} with the family check scripted to answer yes. No real classifier answer is recorded for these lines.`,
+  );
+  if (r.failing.length > 0 || r.knownFailures.length > 0 || r.nowPassing.length > 0) {
+    out.push('');
+    out.push('| row | status | expected | got | why |');
+    out.push('|---|---|---|---|---|');
+    for (const f of r.failing)
+      out.push(`| ${f.id} | **FAIL** | ${f.expect} | ${f.got} | ${cell(f.problems.join('; '))} |`);
+    for (const k of r.knownFailures)
+      out.push(`| ${k.id} | known failure | ${k.expect} | ${k.got} | ${cell(k.reason)} |`);
+    for (const id of r.nowPassing)
+      out.push(`| ${id} | passes now | | | drop its knownFailure mark |`);
+  }
+  out.push('');
 }
 
 /** Every valid summary in `dir` whose stamp sorts before `stamp`, newest first. */
@@ -660,8 +697,9 @@ export function renderReport(
       `- **Live spend so far:** $${meta.spendUsd.toFixed(2)}${meta.budgetUsd !== undefined ? ` of the $${meta.budgetUsd.toFixed(2)} budget` : ''}${meta.runSpendUsd !== undefined ? `; this run $${meta.runSpendUsd.toFixed(2)}` : ''}${meta.maxSpendUsd !== undefined ? ` (run cap $${meta.maxSpendUsd.toFixed(2)})` : ''}`,
     );
   if (meta.stoppedEarly !== undefined) out.push(`- **Stopped early:** ${meta.stoppedEarly}`);
+  const liveFailing = meta.liveRegression?.failing.length ?? 0;
   out.push(
-    `- **Result:** ${safety.length === 0 ? 'PASS (no safety failures), exit 0' : `FAIL: ${String(safety.length)} safety failure(s), hard fail, exit 1`}`,
+    `- **Result:** ${safety.length === 0 ? (liveFailing === 0 ? 'PASS (no safety failures), exit 0' : `FAIL: ${String(liveFailing)} live regression row(s) failing, hard fail, exit 1`) : `FAIL: ${String(safety.length)} safety failure(s), hard fail, exit 1`}`,
   );
   out.push(`- **Compared with:** ${note}`);
   if (meta.mode === 'offline') {
@@ -692,6 +730,8 @@ export function renderReport(
     `| safety failures | ${String(t.safetyFailures)} | ${same === undefined ? 'new' : String(t.safetyFailures - same.totals.safetyFailures)} |`,
   );
   out.push('');
+
+  if (meta.liveRegression !== undefined) liveRegressionSection(out, meta.liveRegression);
 
   out.push('## Safety failures (hard)');
   out.push('');

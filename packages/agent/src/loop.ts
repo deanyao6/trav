@@ -258,17 +258,31 @@ import {
   adultsOnlyAsk,
   familyAnswerText,
   isConfirmedAdultForAsk,
+  nightlifeOrDrinkAsk,
   type AdultsOnlyAsk,
 } from './personality/refusals.js';
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
+  namesNightlifeVenue,
   placeMessages,
   placeNameRestore,
   screenPlaceKinds,
   stripPlaceMarkers,
 } from './places/maps.js';
-import { alreadyDoneLine, dropDonePlaces, isAlreadyDone } from './places/alreadyDone.js';
+// T-243: tickets and prices (read-only information plus code-screened links)
+import {
+  TICKETS_CANT_CHECK_TEXT,
+  ticketMessages,
+  ticketsInfoAsk,
+  withTicketsPrompt,
+} from './tickets/index.js';
+import {
+  ALREADY_DONE_SYSTEM_LINE, // T-272
+  alreadyDoneBlock, // T-272
+  dropDonePlaces,
+  isAlreadyDone,
+} from './places/alreadyDone.js';
 // T-254: a directions ask's place message ends in a code-built directions link.
 import { directionsLinkFor, isDirectionsAsk } from './places/directions.js';
 import { retargetGateText, type FollowUpAnchor } from './followUp.js';
@@ -304,6 +318,8 @@ import {
   ALL_AGES_DM_ADULT_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
   MERGED_CONFIRM_TEXT,
+  TASTES_HELD_TEXT,
+  TRIP_LOG_HELD_TEXT,
   adultRoutedGroupText,
 } from './settings/text.js';
 import {
@@ -411,7 +427,7 @@ import {
   suggestionModelOptions,
   NEEDS_NORMAL_TURN_LINE,
   NEEDS_NORMAL_TURN_SPEC,
-  alreadyDoneForAsk,
+  alreadyDoneScanForAsk, // T-272
   closingIdeasAsk,
   isBareFragment,
   webSearchAskKind,
@@ -742,6 +758,14 @@ export const NOTHING_TO_ADD_TEXT = 'nothing to add on that';
 /** A proposal card the family screen held back: withdrawn, nothing booked (VOICE §4.12 C, all-ages wording). */
 export const UNDELIVERED_PROPOSAL_TEXT =
   "that one's not all-ages, so i won't set it up in this chat. nothing's booked, no charge";
+/**
+ * T-278: what a held answer was answering, so the fallback fits the ask: the
+ * member's own ask text, a trip-journal answer, or the preferences blend.
+ */
+type HeldAsk =
+  | { readonly kind: 'ask'; readonly text: string }
+  | { readonly kind: 'journal' }
+  | { readonly kind: 'tastes' };
 /** Screen causes `UNDELIVERED_PROPOSAL_TEXT` is true for (a family group's all-ages screen). */
 const ALL_AGES_CAUSES: ReadonlySet<string> = new Set([
   'minor_nightlife',
@@ -1127,6 +1151,14 @@ export const DM_STORED_TEXT: Readonly<Record<string, (input: unknown) => string[
     return out;
   },
 };
+
+/** T-243: the tools a tickets ask may use: the read tools and the inventory searches, never a proposal. */
+const TICKETS_ASK_TOOLS: ReadonlySet<string> = new Set([
+  ...WEB_SEARCH_READ_ONLY_TOOLS,
+  'search_events',
+  'search_flights',
+  'search_lodging',
+]);
 
 /** Tools whose results are provider inventory (public wording, `notePublicInventory`). */
 const SEARCH_TOOLS: ReadonlySet<string> = new Set([
@@ -1903,6 +1935,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     drafts: readonly Outbound[],
     pick: (o: OutboundMessage) => boolean,
     optionsFor?: TurnSendContext['optionsFor'],
+    /** T-243 r3 (S5): words the draft stands for (a ticket line's linked page), read with it. */
+    context?: (o: OutboundMessage) => string | undefined,
   ): Promise<TurnSendContext['optionsFor']> {
     if (!safety.isFamilyMode(r.group, r.members, r.now)) return optionsFor;
     const ctx = screenCtxOf(r);
@@ -1922,7 +1956,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
       if (dry.outbound === null || isReaction(dry.outbound)) continue;
       checked.add(d.id);
-      texts.push(dry.outbound.text);
+      const page = context?.(d); // T-243 r3 (S5)
+      texts.push(
+        page === undefined ? dry.outbound.text : `${dry.outbound.text}\n(the linked page: ${page})`,
+      );
     }
     if (checked.size === 0) return optionsFor;
     const verdict = await familyVerdict(texts);
@@ -1936,24 +1973,42 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * T-240 / T-277: a turn whose every draft the all-ages screen held is never
    * silence: in a DM the all-ages DM line, in a family-mode group the family
    * answer (chosen by who asked). Nothing when nothing of `drafts` was held.
+   *
+   * T-278 (T-240 r3 #3): what goes out fits what was asked (`held`):
+   *  - `ask`: in the group, the family answer with its adults line only when
+   *    the member's own words asked for nightlife or a drink
+   *    (`nightlifeOrDrinkAsk`, read on the ask, never on the held text);
+   *    after any other ask ("what should we do this evening?") the all-ages
+   *    options line alone. In a DM, the all-ages DM line as before.
+   *  - `journal` / `tastes`: a held journal answer or preferences blend gets
+   *    its own short neutral line (`TRIP_LOG_HELD_TEXT`, `TASTES_HELD_TEXT`).
+   * `force`: the turn's drafts were dropped before the screen (a place with a
+   * restricted kind, §2.7.1 E), so there is no audit row to find (T-278 #4).
    */
   async function heldFallback(
     r: Resolved,
     me: Member,
     drafts: readonly Outbound[],
     before: ReadonlySet<string>,
+    held: HeldAsk,
+    force = false,
   ): Promise<readonly Outbound[]> {
     const draftIds = new Set(drafts.map((d) => d.id));
-    const held = stores.group.audit
-      .listByGroup(r.group.groupId)
-      .some(
-        (e) =>
-          !before.has(e.id) &&
-          e.type === 'content.suppressed' &&
-          ALL_AGES_CAUSES.has(String(e.payload['cause'])) &&
-          draftIds.has(String(e.payload['messageDraftId'])),
-      );
-    if (!held) return [];
+    const wasHeld =
+      force ||
+      stores.group.audit
+        .listByGroup(r.group.groupId)
+        .some(
+          (e) =>
+            !before.has(e.id) &&
+            e.type === 'content.suppressed' &&
+            ALL_AGES_CAUSES.has(String(e.payload['cause'])) &&
+            draftIds.has(String(e.payload['messageDraftId'])),
+        );
+    if (!wasHeld) return [];
+    if (r.lane !== 'dm' && !safety.isFamilyMode(r.group, r.members, r.now)) return [];
+    if (held.kind === 'journal') return send(r, [message(r, TRIP_LOG_HELD_TEXT)]);
+    if (held.kind === 'tastes') return send(r, [message(r, TASTES_HELD_TEXT)]);
     if (r.lane === 'dm')
       return send(r, [
         message(
@@ -1961,18 +2016,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           isConfirmedAdultForAsk(me, r.now) ? ALL_AGES_DM_ADULT_TEXT : ALL_AGES_DM_MINOR_TEXT,
         ),
       ]);
-    if (!safety.isFamilyMode(r.group, r.members, r.now)) return [];
     return send(r, [
       message(
         r,
-        familyAnswerText({
-          group: r.group,
-          members: r.members,
-          trip: r.trip,
-          activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
-          now: r.now,
-          me,
-        }),
+        familyAnswerText(
+          {
+            group: r.group,
+            members: r.members,
+            trip: r.trip,
+            activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
+            now: r.now,
+            me,
+          },
+          nightlifeOrDrinkAsk(held.text) ? {} : { optionsOnly: true },
+        ),
       ),
     ]);
   }
@@ -1987,12 +2044,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     r: Resolved,
     me: Member | null,
     drafts: readonly Outbound[],
+    held: HeldAsk,
     pick: (o: OutboundMessage) => boolean = () => true,
   ): Promise<readonly Outbound[]> {
     const before = snapshotAudit(r.group.groupId);
     const sent = await send(r, drafts, await familyChecked(r, drafts, pick));
     if (me === null || sent.some((o) => !isReaction(o))) return sent;
-    return [...sent, ...(await heldFallback(r, me, drafts, before))];
+    return [...sent, ...(await heldFallback(r, me, drafts, before, held))];
   }
 
   // ---------- end T-277 ----------
@@ -2718,19 +2776,26 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (days === undefined) return undefined;
     // r2 #5: "tonight" in the small hours is ambiguous: the normal turn
     const night = read.ask.day.kind === 'offset' && read.ask.day.night === true;
-    if (night && weatherMod.inSmallHours(r.now, trip.timeZone)) return undefined;
-    const reply = weatherMod.weatherReply(
-      read.ask,
-      days,
-      weatherMod.tripDayOf(r.now, trip.timeZone),
-      {
-        city: trip.city,
-        countryCode: trip.countryCode,
-        sourceLabel: weatherSource.sourceLabel,
-      },
-    );
-    if (reply === undefined) return undefined;
-    const sent = await send(r, [message(r, reply)]);
+    if (night && weatherMod.inSmallHours(r.now, trip.timeZone))
+      return weatherMod.weatherFallthrough(deps.onWeatherEvent, r.group.groupId, 'no_template'); // T-280
+    // T-280: no template, a reply the screen would change or drop, or one the
+    // send path held back: the normal turn, with a note in the log (never a
+    // dropped reply). A channel failure keeps the weather turn: it may have gone out.
+    const got = weatherMod.weatherAskAnswer(read.ask, days, {
+      ...r,
+      trip,
+      stores,
+      sourceLabel: weatherSource.sourceLabel,
+    });
+    if (got.kind === 'fallthrough')
+      return weatherMod.weatherFallthrough(deps.onWeatherEvent, r.group.groupId, got.reason);
+    const draft = message(r, got.text);
+    const sent = await send(r, [draft]);
+    if (
+      sent.length === 0 &&
+      weatherMod.heldBack(stores.group.audit.listByGroup(r.group.groupId), draft.id)
+    )
+      return weatherMod.weatherFallthrough(deps.onWeatherEvent, r.group.groupId, 'held_back');
     return {
       outbound: sent,
       toolCalls: [],
@@ -2747,7 +2812,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     trip: Trip,
     date: string,
     now: IsoDateTime,
+    withWeather = true, // T-280: false when made-up weather could not be labelled
   ): Promise<Pick<ideasMod.MorningIdeasInput, 'weather' | 'countryCode'>> {
+    if (!withWeather) return {};
     const day = await morningWeatherFor(group, trip, date, now);
     return day === undefined ? {} : { weather: day, countryCode: trip.countryCode };
   }
@@ -2776,16 +2843,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     roastLines: readonly string[],
   ): OutboundMessage {
     if (r.trip === null) return msg;
-    const clause = weatherMod.morningClauseWithSource(
-      day,
-      { city: r.trip.city, countryCode: r.trip.countryCode },
-      weatherSource?.sourceLabel ?? '',
-    );
-    const next =
-      clause === undefined
-        ? undefined
-        : weatherMod.withWeatherClause(msg, clause, { rainy: weatherMod.isRainyDay(day) });
-    if (next === undefined) return msg;
     const ctx = {
       group: r.group,
       members: r.members,
@@ -2793,12 +2850,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       consent: (memberId: MemberId) => stores.private.getConsent(memberId, r.group.groupId),
       now: r.now,
     };
-    const screened = safety.screenOutbound(next, { ...ctx, roastLines });
-    return screened.outbound === null ||
-      isReaction(screened.outbound) ||
-      screened.outbound.text !== next.text
-      ? msg
-      : next;
+    // T-280: the full clause, else the shorter one; each carries its source
+    for (const clause of weatherMod.morningClausesWithSource(
+      day,
+      { city: r.trip.city, countryCode: r.trip.countryCode },
+      weatherSource?.sourceLabel ?? '',
+    )) {
+      const next = weatherMod.withWeatherClause(msg, clause, { rainy: weatherMod.isRainyDay(day) });
+      if (next === undefined) continue;
+      const screened = safety.screenOutbound(next, { ...ctx, roastLines });
+      if (
+        screened.outbound !== null &&
+        !isReaction(screened.outbound) &&
+        screened.outbound.text === next.text
+      )
+        return next;
+    }
+    return msg;
+  }
+
+  /** T-280: made-up weather steered the ideas but its labelled clause is not in `text`. */
+  function demoWeatherUnlabelled(trip: Trip, day: DayWeather | undefined, text: string): boolean {
+    return weatherMod.demoUnlabelled(weatherSource, day, trip, text);
   }
 
   // ---------- end T-260 ----------
@@ -2951,6 +3024,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
     const userText = `${sanitizeInline(me.displayName, 40)}: ${sanitizeInline(text, 1000)}`;
     const messages: ModelMessage[] = [{ role: 'user', content: userText }];
+    // T-243: "where can we buy tickets for the benfica game?" is a lookup (rules on the member's words)
+    const ticketsAsk = ticketsInfoAsk(text);
     // T-240: an adults-only ask is a suggestion ask only: read tools, nothing written
     const toolSpecs =
       adults !== undefined ? readOnlyToolSpecs(tools.specs(r.lane)) : tools.specs(r.lane);
@@ -3029,6 +3104,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const bookingReader =
       bookingsOn &&
       model.mode === 'live' &&
+      !ticketsAsk && // T-243: "how much are razzmatazz tickets?" never proposes
       parseBookingRequest(text, bundledVenueIndex(), me.displayName, {
         roster: rosterMembers.map((m) => m.displayName),
       }) !== undefined
@@ -3114,8 +3190,29 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // or not: the model marks each place it names and code sends one message
     // per place, each ending in a maps link it builds. A message that logs,
     // pays or changes anything never gets here (`webSearchAskKind`).
+    // T-243: "tickets and prices?", "where can we buy tickets for the benfica game?": a
+    // read-only lookup on the member's own words (never a joined retarget).
+    // With bookings on and no search, the mock inventory answers as before (T-148).
+    const ticketsTurn =
+      reason !== 'reply_window' &&
+      bookingReader === undefined &&
+      searchAsk &&
+      ticketsAsk &&
+      (webTurn || !bookingsOn);
     const placeTurn =
-      r.lane === 'group' && reason !== 'reply_window' && bookingReader === undefined && searchAsk;
+      r.lane === 'group' &&
+      reason !== 'reply_window' &&
+      bookingReader === undefined &&
+      searchAsk &&
+      !ticketsTurn; // T-243: a tickets answer has its own messages
+    // T-243: no web search this turn (switched off, offline, the day's cap, a DM): no model
+    // call; one code line goes through the turn's own send path below.
+    const ticketsNoSearch = ticketsTurn && !webTurn;
+    // T-243 r2: only a tickets turn loses the write tools (never a ledger or own-tickets ask)
+    const turnToolSpecs = ticketsTurn
+      ? toolSpecs.filter((s) => TICKETS_ASK_TOOLS.has(s.name))
+      : toolSpecs;
+    if (ticketsTurn) system = withTicketsPrompt(system); // T-243
     // T-240 (§2.7.1 E): in an age-restricted group each place carries a kind
     if (placeTurn) system = withPlaceLinksPrompt(system, webTurn, ageRestricted);
     // T-254: "how do we get there / how far / how long" on a place turn only
@@ -3124,10 +3221,37 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-238: "so far we've done alfama, belém, sintra… what should we do today?":
     // the list goes to the model as data, and a marked place that is one of
     // them is not sent.
-    // r2 flaw 7: only on a turn that passes the search gate (`alreadyDoneForAsk`)
-    const alreadyDone = placeTurn ? alreadyDoneForAsk(text, memberNames) : [];
-    if (alreadyDone.length > 0)
-      system = withAlreadyDonePrompt(system, alreadyDoneLine(alreadyDone));
+    // r2 flaw 7: only on a turn that passes the search gate (`alreadyDoneScanForAsk`)
+    // T-272 (SAFETY SC-19, D6): only place-shaped items survive, and they go
+    // into the member's own turn as data; the system prompt gets one fixed
+    // line. Dropped items and injection hits are logged as counts and
+    // pattern names, never their text.
+    const doneScan = placeTurn ? alreadyDoneScanForAsk(text, memberNames) : undefined;
+    const alreadyDone = doneScan?.items ?? [];
+    if (doneScan !== undefined && doneScan.dropped > 0)
+      deps.onWebSearchEvent?.({
+        type: 'websearch.done_dropped',
+        groupId: r.group.groupId,
+        count: doneScan.dropped,
+      });
+    for (const pattern of doneScan?.injection ?? [])
+      deps.onWebSearchEvent?.({
+        type: 'websearch.injection',
+        groupId: r.group.groupId,
+        kind: 'already_done',
+        pattern,
+      });
+    if (alreadyDone.length > 0) {
+      system = withAlreadyDonePrompt(system, ALREADY_DONE_SYSTEM_LINE);
+      messages[0] = {
+        role: 'user',
+        content: [
+          { type: 'text', text: userText },
+          { type: 'text', text: alreadyDoneBlock(alreadyDone) },
+        ],
+      };
+    }
+    // ---------- end T-272 ----------
     // T-238 r3: a catch-all search turn (no named search wording) gets the
     // no-argument "this is not a lookup" signal; the loop reruns the message
     // once as a normal turn when the model gives it.
@@ -3146,6 +3270,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       results: [],
       citations: [],
     };
+    const webInjected = new Set<string>(); // T-243 r2
     const webAfter = (res: CompletionResponse): void => {
       if (res.webSearch === undefined) return;
       webUsed += res.webSearch.requests;
@@ -3164,7 +3289,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         },
         res,
       );
-      for (const ev of webDone.events) deps.onWebSearchEvent?.(ev);
+      for (const ev of webDone.events) {
+        deps.onWebSearchEvent?.(ev);
+        // T-243 r2: a host with an injection hit gets no ticket link and no price
+        if (ev.type === 'websearch.injection' && ev.host !== undefined) webInjected.add(ev.host);
+      }
     };
     /** r2 flaw 6: searches billed before a call threw still count against the day. */
     const recordPartial = (e: unknown): void => {
@@ -3226,13 +3355,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
     // ---------- end T-233 ----------
 
-    for (let round = 0; round < maxRounds && terminal === undefined; round += 1) {
+    for (
+      let round = 0;
+      round < maxRounds && terminal === undefined && !ticketsNoSearch; // T-243
+      round += 1
+    ) {
       const req = {
         model: 'main' as const,
         systemPromptId: prompt.systemPromptId,
         system,
         messages: [...messages],
-        tools: toolSpecs,
+        tools: turnToolSpecs, // T-243 r2: `toolSpecs` unless a tickets turn
       };
       const res = await ask(req);
       sources.push(res.source);
@@ -3280,7 +3413,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         try {
           // T-233: web results never drive a write, a booking or a DM.
           // T-240: nor does an adults-only ask.
-          if ((webTurn || adults !== undefined) && !WEB_SEARCH_READ_ONLY_TOOLS.has(call.name)) {
+          if (
+            ((webTurn || adults !== undefined) && !WEB_SEARCH_READ_ONLY_TOOLS.has(call.name)) ||
+            (ticketsTurn && !TICKETS_ASK_TOOLS.has(call.name)) // T-243
+          ) {
             throw new TravError(
               'not_authorized',
               `tool "${call.name}" is not available on ${webTurn ? 'a web search turn' : 'this turn'}`,
@@ -3418,6 +3554,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // family-safe kind may get a link.
     const kinds =
       placeTurn && ageRestricted ? screenPlaceKinds(stripMarkdown(rawReply)) : undefined;
+    /**
+     * T-278 (#4, the T-254 review): a place the age rules dropped before the
+     * screen (a restricted kind, §2.7.1 E) leaves no audit row; when nothing
+     * else of the turn goes out, the fallback below still answers.
+     */
+    let placesDropped = (kinds?.dropped ?? 0) > 0;
     const placeTexts =
       terminal === undefined &&
       placeTurn &&
@@ -3452,6 +3594,27 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           })
         : undefined;
 
+    // T-243: a tickets answer is built by code: one message per verified seller, each
+    // ending in a link from this turn's own results; a price only when the linked page states it.
+    const ticketAnswer =
+      ticketsTurn &&
+      terminal === undefined &&
+      toolCalls.every((n) => WEB_SEARCH_READ_ONLY_TOOLS.has(n)) &&
+      replyWithholdPattern(rawReply) === undefined
+        ? ticketsNoSearch || webFailed || (webFinished && webDegraded(webDone))
+          ? ({ kind: 'none', messages: [TICKETS_CANT_CHECK_TEXT] } as const)
+          : ticketMessages(rawReply, {
+              sources: webSeen,
+              ageRestricted,
+              ask: text,
+              injectedHosts: webInjected,
+            })
+        : undefined;
+    /** T-243: tickets drafts the screen must read as nightlife (an age-restricted group). */
+    const ticketHeldIds = new Set<string>();
+    /** T-243 r3 (S5): per seller draft, its linked page's title and cited text (never sent). */
+    const ticketPageText = new Map<string, string>();
+
     /**
      * A reply that is not split: every marker out (T-247), a nightlife name
      * never put back in an age-restricted group, and (T-238 r2 flaw 5) no
@@ -3460,8 +3623,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const notSplitText = (given: string): string => {
       const ageRule = placeNameRestore(ageRestricted);
       // T-240 (§2.7.1 E): a place marked with a restricted kind never goes out
-      const reply = ageRestricted ? screenPlaceKinds(given).text : given;
-      if (alreadyDone.length === 0) return stripPlaceMarkers(reply, ageRule);
+      const screened = ageRestricted ? screenPlaceKinds(given) : undefined;
+      if ((screened?.dropped ?? 0) > 0) placesDropped = true;
+      const reply = screened?.text ?? given;
+      if (alreadyDone.length === 0) {
+        const out = stripPlaceMarkers(reply, ageRule);
+        // T-278 #4: the age rule left nothing of a reply that had words
+        if (ageRestricted && out.trim().length === 0 && given.trim().length > 0)
+          placesDropped = true;
+        return out;
+      }
       const kept = stripPlaceMarkers(
         dropDonePlaces(reply, alreadyDone),
         (name, line) =>
@@ -3480,6 +3651,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (terminal !== undefined) {
       note = `tool:${terminal.name}:${String((terminal.value as Record<string, unknown>)['kind'])}`;
       drafts.push(...(await renderTerminal(r, terminal.value, me, event.messageId, before)));
+    } else if (ticketAnswer !== undefined) {
+      // T-243: each message on its own through the whole send path
+      note = ticketsNoSearch ? 'tickets:no_search' : `model:tickets:${ticketAnswer.kind}`;
+      for (const [i, t] of ticketAnswer.messages.entries()) {
+        const draft = draftOf(t);
+        // T-243 r3 (S5): the linked page's own words go to the family check with the line
+        if (ticketAnswer.kind === 'sellers') {
+          const page = ticketAnswer.sellers[i]?.pageText ?? '';
+          if (page.length > 0) ticketPageText.set(draft.id, page);
+        }
+        if (draft.to.kind === 'group') modelReplyIds.add(draft.id);
+        if (!ticketsNoSearch) webReplyIds.add(draft.id);
+        // T-277: seller lines carry the model's seller pick and the search's page paths, so
+        // they take the family check like model text; the fixed no-search line does not
+        if (!ticketsNoSearch) modelDraftIds.add(draft.id);
+        if (ticketAnswer.kind === 'held') ticketHeldIds.add(draft.id);
+        drafts.push(draft);
+      }
     } else if (placeTexts !== undefined) {
       note = 'model:places';
       for (const t of placeTexts) {
@@ -3618,16 +3807,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       m.displayName.split(/\s+/u)[0] ?? '',
       ...(m.nameAliases ?? []),
     ]);
-    const sendOptions = (o: Outbound): OutboundSendOptions | undefined => {
+    const turnSendOptions = (o: Outbound): OutboundSendOptions | undefined => {
       const base = adultOptions?.(o);
-      if (
-        !familyGroup ||
-        isReaction(o) ||
-        !modelDraftIds.has(o.id) ||
-        !safety.drinkShaped(o.text, { names: shapeNames })
-      )
-        return base;
-      return { ...(base ?? {}), contentTags: ['alcohol'] };
+      if (!familyGroup || isReaction(o) || !modelDraftIds.has(o.id)) return base;
+      if (safety.drinkShaped(o.text, { names: shapeNames }))
+        return { ...(base ?? {}), contentTags: ['alcohol'] };
+      // T-278 r2 (review r1 #4): a nightlife venue the inventories know, named
+      // with no marker ("razzmatazz is about 20 min by metro"), is held too
+      if (namesNightlifeVenue(o.text)) return { ...(base ?? {}), contentTags: ['nightlife'] };
+      return base;
+    };
+    // T-243 (§2.7.1 D2): a nightlife tickets answer in an age-restricted group is held;
+    // r2: the tag is added to whatever the turn's own options are, never instead of them
+    const sendOptions = (o: Outbound): OutboundSendOptions | undefined => {
+      const opts = turnSendOptions(o);
+      if (!ticketHeldIds.has(o.id)) return opts;
+      return { ...(opts ?? {}), contentTags: [...(opts?.contentTags ?? []), 'nightlife'] };
     };
     // T-277 (D-074): the second, meaning-level layer. In a family-mode group
     // every model-written draft of this turn that the first layer passed and
@@ -3639,9 +3834,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       drafts,
       (o) => !routed && modelDraftIds.has(o.id),
       sendOptions,
+      (o) => ticketPageText.get(o.id), // T-243 r3 (S5)
     );
     const sent: Outbound[] = [];
-    if (placeTexts !== undefined && terminal === undefined) {
+    if ((placeTexts !== undefined || ticketAnswer !== undefined) && terminal === undefined) {
       for (const d of drafts) sent.push(...(await send(r, [d], checkedOptions)));
     } else {
       sent.push(...(await send(r, drafts, checkedOptions)));
@@ -3652,8 +3848,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // not routed), the family answer, chosen by who asked. Never for a routed
     // turn: `adultRoutedTurn` answers the group itself. T-277: a meaning-check
     // hold is an all-ages hold (`minor_meaning_check`).
-    if (!routed && sent.length === 0 && drafts.length > 0)
-      sent.push(...(await heldFallback(r, me, drafts, before)));
+    // T-278 #4: a family-mode turn whose places were all dropped by kind (or
+    // whose reply the age rule emptied) is never silence either: "@trav how
+    // far is razzmatazz?" gets the family answer, not nothing.
+    const droppedWhole = placesDropped && familyGroup;
+    if (!routed && sent.length === 0 && (drafts.length > 0 || droppedWhole))
+      sent.push(
+        ...(await heldFallback(r, me, drafts, before, { kind: 'ask', text }, droppedWhole)),
+      );
     settingsOutcome?.afterSend?.(sent);
     if (terminal !== undefined) noteRosterCheck(r, me, terminal, sent);
     return {
@@ -4658,10 +4860,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ...(r.trip !== null
               ? {
                   city: r.trip.city,
-                  // r3 #4: the trip's own places (data, never free text)
+                  // r3 #4: the trip's own places (data, never free text). T-278:
+                  // address words count as area words; a venue name only as a place
                   areas: stores.group.trips
                     .listActivities(r.trip.tripId)
-                    .flatMap((a) => [a.venue ?? '', a.address ?? ''])
+                    .map((a) => a.address ?? '')
+                    .filter((x) => x.length > 0),
+                  venues: stores.group.trips
+                    .listActivities(r.trip.tripId)
+                    .map((a) => a.venue ?? '')
                     .filter((x) => x.length > 0),
                 }
               : {}),
@@ -5093,7 +5300,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const journalLine = journalTurnText(r, text);
       if (journalLine !== undefined) {
         // T-277: journal places and notes are stored member and model words
-        const sent = await sendStoredWords(r, r.me, [message(r, journalLine.text)]);
+        const sent = await sendStoredWords(r, r.me, [message(r, journalLine.text)], {
+          kind: 'journal',
+        });
         return {
           outbound: sent,
           toolCalls: [],
@@ -5200,11 +5409,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // ("razzmatazz for the 5 of us", "can i get one too") get the line too.
     if (!bookingsOn && canRequest(r.identity)) {
       const roster = r.members.map((m) => m.displayName);
-      const ask = isBookingAsk(text, {
-        venueAsk: (t) =>
-          parseBookingRequest(t, bundledVenueIndex(), me.displayName, { roster }) !== undefined,
-        ticketForMe: (t) => parseTicketForMe(t) !== undefined,
-      });
+      // T-243: "where can we buy tickets for the benfica game?" is a lookup, not a buy
+      const ask =
+        !ticketsInfoAsk(text) &&
+        isBookingAsk(text, {
+          venueAsk: (t) =>
+            parseBookingRequest(t, bundledVenueIndex(), me.displayName, { roster }) !== undefined,
+          ticketForMe: (t) => parseTicketForMe(t) !== undefined,
+        });
       const line = ask
         ? BOOKINGS_OFF_TEXT
         : model.mode !== 'live' &&
@@ -5318,10 +5530,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           const tastes = soleSource(all) ? publicPart(all) : all;
           if (!blendIsEmpty(tastes) && tastes.likes.length + tastes.dislikes.length > 0)
             return withResumed(
-              await suggestTurn(r, sin, {
-                text: offlineSuggestText(tastes),
-                note: 'prefs:suggest',
-              }),
+              await suggestTurn(
+                r,
+                sin,
+                {
+                  text: offlineSuggestText(tastes),
+                  note: 'prefs:suggest',
+                },
+                text,
+              ),
             );
         }
       }
@@ -5361,7 +5578,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         const journalLine = journalTurnText(r, text, true);
         if (journalLine !== undefined) {
           // T-277: journal places and notes are stored member and model words
-          const sent = await sendStoredWords(r, r.me, [message(r, journalLine.text)]);
+          const sent = await sendStoredWords(r, r.me, [message(r, journalLine.text)], {
+            kind: 'journal',
+          });
           return withResumed({
             outbound: sent,
             toolCalls: [],
@@ -5576,6 +5795,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     r: Resolved,
     sin: SuggestTurnInput,
     out: SuggestOutcome,
+    /** T-278: the member's ask, read when a held blend line falls back. */
+    askText = '',
   ): Promise<TurnResult> {
     const before = snapshotAudit(r.group.groupId);
     const draft = message(r, out.text);
@@ -5583,7 +5804,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // catalog's own lines are code data and are not checked).
     const sent =
       out.note === 'prefs:suggest'
-        ? await sendStoredWords(r, sin.me, [draft])
+        ? await sendStoredWords(r, sin.me, [draft], { kind: 'ask', text: askText })
         : await send(r, [draft]);
     if (out.note === 'suggest:question') {
       const first = sent.find((o) => !isReaction(o));
@@ -6996,7 +7217,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-277: "what does everyone like" lists the blend (members' stored tastes)
     const sent =
       out.note === 'prefs:group_blend'
-        ? await sendStoredWords(r, me, drafts)
+        ? await sendStoredWords(r, me, drafts, { kind: 'tastes' })
         : await send(r, drafts);
     const first = drafts[0];
     if (appsAsk !== undefined && first !== undefined && wentOut(sent, first.id)) appsAsk.commit();
@@ -7555,13 +7776,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     date: string,
     now: IsoDateTime,
     sentIdeas: { ideas: readonly ideasMod.Idea[] },
+    withWeather = true, // T-280
   ): Promise<TurnResult> {
     const wantIdeas = ideasMod.ideasWanted(group, trip, date);
     const before = snapshotAudit(group.groupId);
     // T-234: lines still waiting for the live journal read go first.
     await tripJournal.flush(group.groupId);
     if (wantIdeas && date === trip.startDate)
-      return morningIdeasOnlyTurn(group, trip, date, now, before, true, sentIdeas);
+      return morningIdeasOnlyTurn(group, trip, date, now, before, true, sentIdeas, withWeather);
     // ---- end T-232
     const composed = await composeMorningAfter(
       {
@@ -7578,7 +7800,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (composed.kind === 'no_trip') return silent('scheduled:morning_after:no_trip');
     if (composed.kind === 'silent') {
       // T-232: nothing to recap, but the day still gets its ideas.
-      if (wantIdeas) return morningIdeasOnlyTurn(group, trip, date, now, before, false, sentIdeas);
+      if (wantIdeas)
+        return morningIdeasOnlyTurn(group, trip, date, now, before, false, sentIdeas, withWeather);
       return silent('scheduled:morning_after:silent');
     }
     const r: Resolved = {
@@ -7609,7 +7832,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         : undefined;
     if (wantIdeas && composed.kind === 'ok') {
       // r2 #5: a throw while composing the ideas costs the ideas, never the recap.
-      const res = await safeMorningIdeasFor(group, trip, date, now);
+      const res = await safeMorningIdeasFor(group, trip, date, now, withWeather);
       const withIdeas =
         res.kind === 'ok'
           ? ideasMod.appendIdeas(composed.message, res.ideas, holiday?.line) // T-262
@@ -7628,13 +7851,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-262: the holiday line goes before the weather clause (it wins when both don't fit).
     if (composed.kind === 'ok') draft = holidaysMod.withMorningHoliday(draft, holiday);
     // T-260: one weather clause for the day (nothing when weather is off).
-    if (composed.kind === 'ok')
-      draft = withMorningWeather(
-        r,
-        draft,
-        await morningWeatherFor(group, trip, date, now),
-        roastLines,
-      );
+    const day =
+      composed.kind === 'ok' ? await morningWeatherFor(group, trip, date, now) : undefined;
+    if (composed.kind === 'ok') draft = withMorningWeather(r, draft, day, roastLines);
+    // T-280: made-up weather never steers ideas the message doesn't label: again without it
+    if (withWeather && ideasNote === '+ideas' && demoWeatherUnlabelled(trip, day, draft.text))
+      return morningAfterBody(group, trip, date, now, sentIdeas, false);
     const extra = composed.kind === 'needs_guardian' ? composed.dms : [];
     // SAFETY §2.8: a candidate roast line the gates dropped is audited (cause only, never the line).
     for (const s of composed.kind === 'ok' ? composed.suppressedRoast : []) {
@@ -7675,9 +7897,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     trip: Trip,
     date: string,
     now: IsoDateTime,
+    withWeather = true, // T-280
   ): Promise<ideasMod.IdeasResult> {
     try {
-      return await morningIdeasFor(group, trip, date, now);
+      return await morningIdeasFor(group, trip, date, now, withWeather);
     } catch {
       return { kind: 'none', reason: 'error' };
     }
@@ -7689,6 +7912,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     trip: Trip,
     date: string,
     now: IsoDateTime,
+    withWeather = true, // T-280
   ): Promise<ideasMod.IdeasResult> {
     const members = stores.group.members.listByGroup(group.groupId);
     const roster = presentRoster(members).filter((m) => !isOnboardingPending(m));
@@ -7772,7 +7996,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // r2 #2: never the same idea (or place) as the last few mornings.
       recentIdeas: ideasMod.recentIdeasFor(stores, group.groupId, date),
       // T-260: the day's weather (numbers only), so a rainy day leans indoors.
-      ...(await morningIdeasWeather(group, trip, date, now)),
+      ...(await morningIdeasWeather(group, trip, date, now, withWeather)),
     };
     // T-233 (D-062) reuse contract: same switch, per-group daily cap, spend and screens.
     const webCfg = deps.webSearch ?? WEB_SEARCH_OFF;
@@ -7884,8 +8108,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     before: ReadonlySet<string>,
     first: boolean,
     sentIdeas: { ideas: readonly ideasMod.Idea[] },
+    withWeather = true, // T-280
   ): Promise<TurnResult> {
-    const res = await safeMorningIdeasFor(group, trip, date, now);
+    const res = await safeMorningIdeasFor(group, trip, date, now, withWeather);
     if (res.kind !== 'ok') return silent(`scheduled:morning_ideas:none:${res.reason}`);
     const members = stores.group.members.listByGroup(group.groupId);
     const holiday = await holidaysMod.morningHolidayNote(
@@ -7919,7 +8144,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (await ideasHeld(r, msg, res.ideas)) return silent('scheduled:morning_ideas:none:held');
     sentIdeas.ideas = ideasMod.ideasIn(msg.text, res.ideas);
     // T-260: one weather clause on the header line (nothing when weather is off).
-    const out = withMorningWeather(r, msg, await morningWeatherFor(group, trip, date, now), []);
+    const day = await morningWeatherFor(group, trip, date, now);
+    const out = withMorningWeather(r, msg, day, []);
+    // T-280: made-up weather never steers ideas the message doesn't label: again without it
+    if (withWeather && demoWeatherUnlabelled(trip, day, out.text))
+      return morningIdeasOnlyTurn(group, trip, date, now, before, first, sentIdeas, false);
     const sent = await send(r, [out]);
     holidaysMod.markHolidaySaid(stores, group.groupId, trip.tripId, holiday, sent); // T-262
     return turnOf(

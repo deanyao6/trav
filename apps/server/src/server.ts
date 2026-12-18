@@ -446,7 +446,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
           }) =>
             e.type === 'weather.failed'
               ? log.warn(e.type, { groupId: e.groupId, reason: e.reason })
-              : log.info(e.type, { groupId: e.groupId, count: e.count }),
+              : log.info(e.type, { groupId: e.groupId, count: e.count, reason: e.reason }), // T-280
         }
       : {}),
     // T-262: public holidays only from TRAV_HOLIDAYS (static table or Nager.Date).

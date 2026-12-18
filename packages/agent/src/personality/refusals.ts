@@ -20,6 +20,7 @@ import { commandText, parseSettingsCommand } from '../settings/parse.js';
 import { detectRollCall, resolveActivity, type RollCall } from '../roster/index.js';
 import { detectInjection } from '../untrusted.js';
 import { deniedForSearch } from '../websearch/index.js';
+import { askBlocksLinks } from '../places/maps.js';
 import {
   ADULT_PLAN_NO_DM_TEXT,
   keepMinorOffText,
@@ -254,11 +255,19 @@ export interface AdultsOnlyAskEvent {
   /** The trip's city: its words may appear in the ask ("a bar in providenciales"). */
   readonly city?: string;
   /**
-   * T-240 r3 (review #4): the trip's known places from its own data (each
-   * activity's venue and address), never free text. Their words may appear
-   * in the ask ("near grace bay").
+   * T-240 r3 (review #4), T-278: the trip's address fields from its own data
+   * (each activity's address), never free text. Their words may appear in
+   * the ask ("a bar in leeward for me and dad"), minus anything that names
+   * or counts a person and any word of a venue's name.
    */
   readonly areas?: readonly string[];
+  /**
+   * T-278 (T-240 r3 #4): the trip's venue names from its own data. A venue
+   * may be named only as the PLACE, right after a place word ("at danny
+   * buoys", "near grace bay"); its words never count anywhere else, so a
+   * venue word that is also someone's name ("danny") is never an audience.
+   */
+  readonly venues?: readonly string[];
 }
 
 /** Who an adults-only ask is for: confirmed adults only, never empty. */
@@ -302,6 +311,20 @@ const ASK_ONLY_DRINK =
 /** A restricted ask: a restricted tag, or the ask-only drink and night words. */
 function isRestrictedAsk(t: string): boolean {
   return safety.isRestrictedContent(safety.detectContentTags(t)) || ASK_ONLY_DRINK.test(t);
+}
+
+/**
+ * T-278 (T-240 r3 #3): did the MEMBER ask for nightlife or a drink? Read on
+ * the member's own words with the existing ask-side detectors (never on the
+ * held reply): a restricted ask (§2.7.1 A: a restricted tag or the ask-only
+ * drink and night words), or an ask after which no link goes out
+ * (`askBlocksLinks`: a night-out ask, a nightlife venue by name, "how do we
+ * get to the club"). When a reply to such an ask is held, the family answer
+ * keeps its adults line; after any other ask the options line goes alone.
+ */
+export function nightlifeOrDrinkAsk(text: string): boolean {
+  const t = commandText(text);
+  return isRestrictedAsk(t) || askBlocksLinks(t);
 }
 
 /** B5: the closed adults phrases. The audience is every active confirmed adult. */
@@ -419,22 +442,33 @@ function exclusionSubject(minors: readonly Member[]): string {
  * night". Anything else is left in place, so a minor's name in it fails
  * closed ("lily staying for one", "till lily gets down to the beach bar",
  * "once lily's asleep she can come later", "after lily's in bed, lily too").
+ *
+ * T-278 (T-240 r3 #5): the same clause, in the same strict shapes, may also
+ * OPEN the message when a comma or a colon follows it right away ("after
+ * lily's in bed, a bar for me and dad"; "when lily's down for the night: a
+ * bar for me and dad"). Anything else between the clause and the comma
+ * ("after lily's in bed she can join us, …") leaves it in place, so the
+ * minor's name fails closed.
  */
 const TRAILING = String.raw`(?:[\s.,;:!?]|please|pls|plz|thanks|thank\s+you|thx|ty|tonight|trav|ok|okay)*$`;
 
-function exclusionClauses(minors: readonly Member[]): RegExp[] {
+/** The clause bodies (see above); `x` is the minor subject pattern. */
+function exclusionBodies(minors: readonly Member[]): string[] {
   const x = exclusionSubject(minors);
   const be = String.raw`(?:'s|'re|\s+is|\s+are|\s+has|\s+have|\s+goes|\s+go|\s+gets|\s+get|\s+falls|\s+fall|\s+went|\s+has\s+gone|\s+have\s+gone)?`;
   const asleep = String.raw`(?:in\s+bed|asleep|to\s+bed|to\s+sleep|sleeping|gone\s+to\s+bed|in\s+for\s+the\s+night|down\s+for\s+the\s+night)`;
   const place = String.raw`(?:(?:in|back|at|back\s+at)\s+(?:the\s+)?(?:villa|hotel|house|resort|room|condo|airbnb|place)|in|back|home|behind)`;
-  const clauses = [
+  return [
     String.raw`(?:after|once|when|till|until)\s+${x}${be}\s+${asleep}`,
     String.raw`while\s+${x}(?:\s+(?:sleeps?|naps?|(?:is|are)\s+(?:asleep|sleeping|in\s+bed))|'s\s+(?:asleep|sleeping|in\s+bed)|'re\s+(?:asleep|sleeping|in\s+bed))`,
     String.raw`(?:without|not|minus|except|sans)\s+${x}`,
     String.raw`${x}(?:'s|'re|\s+is|\s+are)?\s+(?:stays?|staying)\s+${place}`,
   ];
+}
+
+function exclusionClauses(minors: readonly Member[]): RegExp[] {
   // the clause, at a word start, then only trailing punctuation and words to the end
-  return clauses.map(
+  return exclusionBodies(minors).map(
     (c) =>
       new RegExp(
         String.raw`(?:^|(?<=[\s,;.!?]))(?:and\s+|but\s+)?${c}(?![\p{L}\p{N}'])(?=${TRAILING})`,
@@ -443,9 +477,23 @@ function exclusionClauses(minors: readonly Member[]): RegExp[] {
   );
 }
 
+/** T-278: the clause opening the message, then a comma or a colon right away. */
+function openingClauses(minors: readonly Member[]): RegExp[] {
+  return exclusionBodies(minors).map(
+    (c) => new RegExp(String.raw`^(?:and\s+|but\s+|so\s+)?${c}\s*[,:]\s*`, 'u'),
+  );
+}
+
 function cutExclusions(t: string, minors: readonly Member[]): string {
   const clauses = exclusionClauses(minors);
   let out = t;
+  // T-278: at most one clause opens the message ("after lily's in bed, …")
+  for (const re of openingClauses(minors)) {
+    const m = re.exec(out);
+    if (m === null) continue;
+    out = out.slice(m[0].length);
+    break;
+  }
   // from the end backwards, one clause at a time ("…, not lily, after she's asleep")
   for (let cut = true; cut;) {
     cut = false;
@@ -516,26 +564,127 @@ const NEVER_AREA: ReadonlySet<string> = new Set([
   'plus',
 ]);
 
-/** The words of the trip's own places, minus anything that names or points at a person. */
-function areaWordsOf(areas: readonly string[], members: readonly Member[]): Set<string> {
+/**
+ * T-278 (T-240 r3 #4): words that count people or could be one ("the two",
+ * "a few", "the local", "a friend"). Never a thing after "with a / the",
+ * never an area word, and the counts are allowed only in a drink phrase
+ * (`countInDrinkPhrase`).
+ */
+const PEOPLE_COUNT: ReadonlySet<string> = new Set(
+  `one two three four five six seven eight nine ten few couple pair both local locals friend friends
+  date dates guest guests plus buddy buddies crew gang group groups others other rest lot bunch everyone
+  everybody someone somebody anyone anybody people folks person`
+    .split(/\s+/u)
+    .filter((w) => w.length > 0),
+);
+
+/** The ask's count words that `ASK_VOCABULARY` has for drink phrases ("a quick one", "a drink or two"). */
+const COUNT_WORDS: ReadonlySet<string> = new Set(['one', 'two', 'few', 'couple']);
+/** What a count or "local" may describe in an adults-only ask: a drink or a place, never a person. */
+const COUNTED_THING: ReadonlySet<string> = new Set(
+  `drink drinks pint pints glass glasses round rounds spot spots place places joint joints hangout
+  favorite favourite music`
+    .split(/\s+/u)
+    .filter((w) => w.length > 0),
+);
+
+/**
+ * T-278: a count word or "local" is allowed only as part of a drink or place
+ * phrase: followed (past "of" / "more") by a drink or venue word ("a couple
+ * of drinks", "two pints", "local bar", "local spot"), or "a quick one",
+ * "a drink or two". "the two", "a few", "the local" at the end or before
+ * anything else count people and fail closed.
+ */
+function countInDrinkPhrase(words: readonly string[], i: number): boolean {
+  const w = words[i]!;
+  const prev = words[i - 1];
+  if (w === 'one' && prev === 'quick') return true;
+  if (w === 'two' && prev === 'or') return true;
+  let j = i + 1;
+  while (j < words.length && (words[j] === 'of' || words[j] === 'more')) j += 1;
+  const next = words[j];
+  if (next === undefined) return false;
+  return COUNTED_THING.has(next) || safety.isRestrictedText(next);
+}
+
+/**
+ * The trip's address words, minus anything that names, points at or counts
+ * a person, and minus every word of a venue's name (T-278: a venue name is
+ * read only as a place, `blankVenuePlaces`).
+ */
+function areaWordsOf(
+  areas: readonly string[],
+  venues: readonly string[],
+  members: readonly Member[],
+): Set<string> {
   const people = new Set(members.flatMap(nameWordsOf));
+  const venueWords = new Set(venues.flatMap(placeWordsOf));
   return new Set(
     areas
-      .flatMap((a) =>
-        a
-          .replace(/\([^)]*\)/gu, ' ')
-          .toLowerCase()
-          .split(/[^\p{L}']+/u),
-      )
-      .map((w) => w.replace(/^'+|'+$/gu, ''))
+      .flatMap(placeWordsOf)
       .filter(
         (w) =>
           w.length >= 3 &&
           !people.has(w) &&
+          !venueWords.has(w) &&
           !NEVER_AREA.has(w) &&
+          !PEOPLE_COUNT.has(w) &&
           !safety.minorReferentIncluded(w) &&
           !(EXTRA_MINOR_REFERENTS as readonly string[]).includes(w),
       ),
+  );
+}
+
+/** A place string's lowercase words, parentheses ("(fictional)") dropped. */
+function placeWordsOf(place: string): string[] {
+  return place
+    .replace(/\([^)]*\)/gu, ' ')
+    .toLowerCase()
+    .replace(/[‘’]/gu, "'")
+    .split(/[^\p{L}']+/u)
+    .map((w) => w.replace(/^'+|'+$/gu, ''))
+    .filter((w) => w.length > 0);
+}
+
+/** The place words a venue name may follow (T-278): "at", "near", "close to"… never "with" or "and". */
+const PLACE_PREP = String.raw`(?:at|near|by|around|in|on|from|off|close\s+to|next\s+to|across\s+from|walking\s+distance\s+(?:of|from|to)|walkable\s+from)`;
+
+/**
+ * T-278 (T-240 r3 #4): a venue named as the PLACE ("at danny buoys", "near
+ * grace bay", "close to the bight park") is blanked before the audience is
+ * read: any run of consecutive words of one venue's name, right after a
+ * place word. Anywhere else ("for me, dad, danny", "with the danny") a venue
+ * word is just an unknown word and fails closed. A minor's name inside a
+ * venue name has already failed the ask before this runs.
+ */
+function blankVenuePlaces(t: string, venues: readonly string[]): string {
+  const runs = new Set<string>();
+  for (const v of venues) {
+    const ws = placeWordsOf(v);
+    for (let a = 0; a < ws.length; a += 1)
+      for (let b = a + 1; b <= ws.length; b += 1) runs.add(ws.slice(a, b).join(' '));
+  }
+  if (runs.size === 0) return t;
+  // r2: "danny buoys" names the stored "Danny Buoy's" (apostrophes and a trailing s ignored)
+  const loose = (w: string): string => {
+    const stem = w.replace(/(?:'s|s'|')$/u, '').replace(/s$/u, '');
+    return `${escapeRe(stem.length > 0 ? stem : w)}(?:'s|s'|s|')?`;
+  };
+  const alts = [...runs]
+    .sort((x, y) => y.length - x.length)
+    .map((r) =>
+      r
+        .split(' ')
+        .map(loose)
+        .join(String.raw`\s+`),
+    )
+    .join('|');
+  return t.replace(
+    new RegExp(
+      String.raw`(?<![\p{L}])(${PLACE_PREP})\s+(?:the\s+)?(?:${alts})(?:'s)?(?![\p{L}\p{N}'])`,
+      'gu',
+    ),
+    '$1 ',
   );
 }
 /** Skipped between a joiner and the person after it. */
@@ -556,16 +705,21 @@ function onlyAdultsNamed(
   city: string,
   areaWords: ReadonlySet<string> = new Set(),
   everyone: readonly Member[] = adults,
+  venues: readonly string[] = [],
 ): boolean {
   if (NOT_PLAIN.test(rest)) return false;
   if (/(?<![\w.])@(?!trav\b)[a-z]/u.test(rest)) return false;
   const person = new Set([...adults.flatMap(nameWordsOf), ...SELF_WORDS]);
   const anyone = new Set(everyone.flatMap(nameWordsOf));
   const cityWords = new Set(city.toLowerCase().split(/\s+/u));
-  const words = rest
-    .replace(new RegExp(ADULTS_PHRASE.source, 'gu'), ' ')
-    .toLowerCase()
-    .replace(QUALIFIERS, ' ')
+  const words = blankVenuePlaces(
+    rest
+      .replace(new RegExp(ADULTS_PHRASE.source, 'gu'), ' ')
+      .toLowerCase()
+      .replace(/[‘’]/gu, "'")
+      .replace(QUALIFIERS, ' '),
+    venues,
+  )
     .split(/[^\p{L}\p{N}'&:]+/u)
     .map((w) => w.replace(/^['’:]+|['’:]+$/gu, ''))
     .filter((w) => w.length > 0);
@@ -579,6 +733,8 @@ function onlyAdultsNamed(
     safety.isRestrictedText(w);
   for (const [i, w] of words.entries()) {
     if (!allowed(w)) return false;
+    // T-278: "the two", "a few", "the local" count people; only a drink or place phrase may hold them
+    if ((COUNT_WORDS.has(w) || w === 'local') && !countInDrinkPhrase(words, i)) return false;
     if (!JOINERS.has(w)) continue;
     // r3 #4: "with a <thing>" / "with the <thing>": the word after the article
     // is an allowed word that is no one's name or alias and no pronoun
@@ -593,6 +749,7 @@ function onlyAdultsNamed(
       !person.has(base(thing)) &&
       !anyone.has(base(thing)) &&
       !NEVER_AREA.has(thing) &&
+      !PEOPLE_COUNT.has(thing) &&
       !JOINERS.has(thing) &&
       !ARTICLES.has(thing)
     )
@@ -716,8 +873,9 @@ export function adultsOnlyAsk(
       rest,
       adults,
       event.city ?? '',
-      areaWordsOf(event.areas ?? [], members),
+      areaWordsOf(event.areas ?? [], event.venues ?? [], members),
       members,
+      event.venues ?? [],
     )
   )
     return undefined;

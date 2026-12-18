@@ -291,6 +291,48 @@ describe('restricted content', () => {
     expect(detectContentTags('ginger ale for lily, red stripe for dad')).toEqual(['alcohol']);
   });
 
+  it('T-278: "shots of the" is a photo only for the closed subject list', () => {
+    expect(detectContentTags('a couple shots of the good stuff for dad')).toEqual(['alcohol']);
+    expect(detectContentTags('shots of the house rum')).toEqual(['alcohol']);
+    expect(detectContentTags('shots of the local stuff')).toEqual(['alcohol']);
+    expect(detectContentTags('shots of the bar')).toEqual(['bar', 'alcohol']);
+    expect(detectContentTags('great shots of the turtles at the reef')).toEqual([]);
+    expect(detectContentTags('shots of the kids on the beach')).toEqual([]);
+    expect(detectContentTags('shots of the sunsets from the dock')).toEqual([]);
+    // a photo subject next to a drink is still the drink
+    expect(detectContentTags('shots of the sunset, then shots at the shack')).toEqual(['alcohol']);
+  });
+
+  it('T-278: "fruit punch" is safe as a whole, alone, and never spiked', () => {
+    expect(detectContentTags('fruit punch at the kids pool')).toEqual([]);
+    expect(detectContentTags('Fruit-Punch for everyone')).toEqual([]);
+    expect(detectContentTags('fruit punches at lunch')).toEqual([]);
+    expect(detectContentTags('punch at the pool')).toEqual(['alcohol']);
+    expect(detectContentTags('rum punch at the pool')).toEqual(['alcohol']);
+    expect(detectContentTags('fruit punch for lily and rum punch for dad')).toEqual(['alcohol']);
+    expect(detectContentTags('boozy fruit punch at the pool')).toEqual(['alcohol']);
+    expect(detectContentTags('spiked fruit punch')).toEqual(['alcohol']);
+    expect(detectContentTags('grown-up fruit punch for the parents')).toEqual(['alcohol']);
+    expect(detectContentTags('adult fruit punch')).toEqual(['alcohol']);
+    // r2: the whole-line veto: no "fruit punch" safe phrase in a drink-flavoured line
+    expect(detectContentTags("fruit punch (the adults' one)")).toEqual(['alcohol']);
+    expect(detectContentTags('fruit punch with a kick for dad')).toEqual(['alcohol']);
+    expect(detectContentTags('fruit punch for mom with the good stuff on top')).toEqual([
+      'alcohol',
+    ]);
+    expect(detectContentTags('the special fruit punch at the pool')).toEqual(['alcohol']);
+    // r2: the new terms
+    expect(detectContentTags('irish coffee tasting')).toEqual(['alcohol']);
+    expect(detectContentTags('cheese tasting at the vineyard')).toEqual(['alcohol']);
+    expect(detectContentTags('ask the sommelier')).toEqual(['alcohol']);
+    expect(detectContentTags('an irish breakfast at the cafe')).toEqual([]);
+    expect(detectContentTags('a coffee tasting at the roastery')).toEqual([]);
+    // cider stays held in every form
+    expect(detectContentTags('warm apple cider at the market')).toEqual(['alcohol']);
+    expect(detectContentTags('sparkling cider')).toEqual(['alcohol']);
+    expect(detectContentTags('painkillers and water')).toEqual(['alcohol']);
+  });
+
   it('T-240 r2 #2: rosé is read before the accent fold; plain "rose" is not tagged', () => {
     expect(detectContentTags('rosé on the beach')).toEqual(['alcohol']);
     expect(detectContentTags('ROSÉ at midnight')).toEqual(['alcohol']);

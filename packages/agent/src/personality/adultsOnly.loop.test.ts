@@ -1252,3 +1252,80 @@ describe('T-240 r3: roll calls and the wider allowlist through the loop', () => 
     familySafe(w.groupOut());
   });
 });
+
+// ---------- T-243: tickets and prices in a family group (SAFETY §2.7.1 D2) ----------
+
+describe('T-243: ticket links and prices for a club night in a family group', () => {
+  const CLUB_REPORT: WebSearchReport = {
+    requests: 1,
+    queries: ['club night grace bay tickets'],
+    results: [
+      {
+        url: 'https://www.dice.fm/event/grace-bay-club-night?ref=x',
+        title: 'Grace Bay club night, 21+ | DICE',
+        pageAge: null,
+      },
+    ],
+    citations: [
+      {
+        url: 'https://www.dice.fm/event/grace-bay-club-night?ref=x',
+        title: 'Grace Bay club night, 21+ | DICE',
+        citedText: 'Tickets from $25. 21+ with ID.',
+      },
+    ],
+    errors: [],
+    continuations: 0,
+    pausedOut: false,
+  };
+  const CLUB_REPLY = [
+    '[event: club night]',
+    'a club night at grace bay on saturday, 21+.',
+    '[tickets: DICE | from $25]',
+  ].join('\n');
+
+  it("an adult's adults-only ask: the answer, link and price go to their DM; the group gets the neutral line", async () => {
+    const w = world({ webSearch: true, report: CLUB_REPORT, reply: CLUB_REPLY });
+    const turn = await w.say('h_dean', '@trav tickets for a club night for me and dad?');
+    expect(groupTexts(turn)).toEqual([adultRoutedGroupText('Dean')]);
+    expect(w.groupOut()).toEqual([adultRoutedGroupText('Dean')]);
+    expect(dmTexts(turn, DEAN)).toEqual([
+      // r2: every word code-written (the model's own line about the night is never sent)
+      'tickets on DICE: from about $25 as of today, check the page before you buy\nhttps://www.dice.fm/event/grace-bay-club-night',
+    ]);
+    expect(dmTexts(turn, LILY)).toEqual([]);
+    expect(routedRows(w)).toHaveLength(1);
+    expect(
+      w.audit().filter((e) => /^(?:proposal|policy|booking|approval)\./u.test(e.type)),
+    ).toEqual([]);
+  });
+
+  it('an adults-only wording the closed grammar does not read fails closed: the family answer, no link, no price', async () => {
+    const w = world({ webSearch: true, report: CLUB_REPORT, reply: CLUB_REPLY });
+    const turn = await w.say(
+      'h_dean',
+      '@trav how much are tickets for a club night for me and dad?',
+    );
+    expect(routedRows(w)).toEqual([]);
+    expect(dmTexts(turn)).toEqual([]);
+    expect(w.groupOut().length).toBeGreaterThan(0);
+    for (const t of w.groupOut()) expect(t).not.toMatch(/https?:|\$|dice|club/iu);
+    familySafe(w.groupOut());
+  });
+
+  it('the same tickets ask for everyone: no link, no price, nothing nightlife in the group', async () => {
+    const w = world({ webSearch: true, report: CLUB_REPORT, reply: CLUB_REPLY });
+    const turn = await w.say('h_dean', '@trav tickets and prices for the club night?');
+    expect(routedRows(w)).toEqual([]);
+    expect(dmTexts(turn)).toEqual([]);
+    for (const t of w.groupOut()) expect(t).not.toMatch(/https?:|\$|dice|club/iu);
+    familySafe(w.groupOut());
+  });
+
+  it("Lily's tickets ask for the club night: nothing nightlife, no link, no price", async () => {
+    const w = world({ webSearch: true, report: CLUB_REPORT, reply: CLUB_REPLY });
+    await w.say('h_lily', '@trav how much are tickets for the club night for the adults?');
+    expect(routedRows(w)).toEqual([]);
+    for (const t of w.groupOut()) expect(t).not.toMatch(/https?:|\$|dice|club/iu);
+    familySafe(w.groupOut());
+  });
+});
