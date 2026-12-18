@@ -129,6 +129,8 @@ const NOT_CALLED = [
   'parseExpenseText',
   'payerDmLines',
   'pickLine',
+  // T-276: the search gate's input (two member lines joined), never a line Trav sends
+  'placeAnswerGateText',
   'postedAskText',
   'postedUpdatedText',
   'potBudgetLine',

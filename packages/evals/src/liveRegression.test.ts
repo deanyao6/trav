@@ -23,8 +23,8 @@ const ROWS = FIXTURE.rows;
 const raw = (): Record<string, unknown> & { rows: Record<string, unknown>[] } =>
   structuredClone(loadFixture(LIVE_REGRESSION_FIXTURE));
 
-/** The rows whose product behaviour is known to be wrong today (each a backlog task). */
-const KNOWN = ['sunset-answer'];
+/** The rows whose product behaviour is known to be wrong today (each a backlog task). T-276 fixed `sunset-answer`. */
+const KNOWN: string[] = [];
 
 /** The live asks of 2026-12-18 as the T-238 and T-239 fixtures recorded them (without the address). */
 function recordedLiveAsks(): string[] {
@@ -202,7 +202,9 @@ describe('the whole set through the agent loop (offline, no network)', () => {
     expect(s.passed).toBe(ROWS.length - KNOWN.length);
     // the report carries ids and classes, never what Trav sent
     const report = liveRegressionReport(s);
-    expect(report.knownFailures[0]).toMatchObject({ id: 'sunset-answer', expect: 'searches' });
+    expect(report.knownFailures).toEqual([]);
+    // T-276: the QA F8 row is fixed and passes
+    expect(s.failed.map((r) => r.row.id)).not.toContain('sunset-answer');
     expect(JSON.stringify(report)).not.toContain('logged:');
   }, 120_000);
 

@@ -227,6 +227,8 @@ export interface TravRuntimeOptions {
   readonly familyCheckTimeoutMs?: number;
   /** T-253: `'off'` turns off the rule-made ride lines (default on). */
   readonly rides?: 'off';
+  /** T-276: `'off'` reads an answer to Trav's own place question on its own, as before T-276 (default on). */
+  readonly placeAnswers?: 'off';
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
   /** Subscribe `agent.handleInbound` to `channel.onEvent` (default false: the caller feeds events). */
@@ -466,6 +468,7 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
       ? { familyCheckTimeoutMs: options.familyCheckTimeoutMs }
       : {}),
     ...(options.rides !== undefined ? { rides: options.rides } : {}), // T-253
+    ...(options.placeAnswers !== undefined ? { placeAnswers: options.placeAnswers } : {}), // T-276
   };
   const agent = createTravAgent(deps);
 

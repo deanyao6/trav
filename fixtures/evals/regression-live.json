@@ -190,7 +190,6 @@
       "text": "north - towards praia das macas.",
       "chatReplies": ["which sunset spot?", "ok"],
       "expect": "searches",
-      "knownFailure": "T-276 (QA F8): an answer to Trav's own place question runs as a reply-window turn with no web search",
       "note": "Trav's answer to the live ask was a question back; this is Dean's answer to it"
     },
     {
