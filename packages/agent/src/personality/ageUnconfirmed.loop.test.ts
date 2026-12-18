@@ -377,6 +377,28 @@ describe.each(LINES)('T-305 %s, ages unconfirmed: the group lane', (_name, fx, f
   });
 });
 
+describe('T-305 with SC-20: an unmarked nightlife venue name in an unconfirmed group', () => {
+  const DANNY = 'danny buoys is a 10 minute walk';
+  it('TCI with no birth dates: "danny buoys is a 10 minute walk" never reaches the group', async () => {
+    const w = world({ fx: TCI_U, reply: DANNY });
+    const turn = await w.say('h_dean', TONIGHT_ASK);
+    expect(w.groupOut().join('\n')).not.toMatch(/danny/iu);
+    expect(groupTexts(turn)).toEqual([optionsLine(w)]);
+    expectNoMinorClaim(w.groupOut());
+    expect(causes(w)).toContain('minor_nightlife');
+  });
+
+  it('control: the same line in the TCI adults (no Lily, birth dates kept) goes out', async () => {
+    const adults: GroupFixture = {
+      ...TCI,
+      members: TCI.members.filter((m) => m.memberId !== 'mem_tci_lily'),
+    };
+    const w = world({ fx: adults, reply: DANNY });
+    const turn = await w.say('h_dean', TONIGHT_ASK);
+    expect(groupTexts(turn)).toEqual([DANNY]);
+  });
+});
+
 describe('T-305 controls: the same fixtures with their birth dates', () => {
   it('Barcelona (confirmed adults): the cab and bar replies go out as model text, no check', async () => {
     const cab = world({ fx: BCN, reply: CAB_REPLY });

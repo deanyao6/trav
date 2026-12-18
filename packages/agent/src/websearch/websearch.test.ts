@@ -1344,6 +1344,88 @@ describe('screens (T-233)', () => {
     }
   });
 
+  // live Lisbon chat, 2026-12-18: a club answer with a cover-charge range was withheld
+  it('a price range after "pay" is not a payee; a number or person after it still is', () => {
+    const r = reportWith([]);
+    for (const text of [
+      'lux frágil is the big one on fridays, expect to pay €15 to €20 at the door',
+      "you'll pay around 15 to 20 euros to get in",
+      'you pay $10 to $15 on weekends',
+      'pay €8.50 to €12 depending on the night',
+      'pay between 1,000 to 1,500 yen for a drink',
+      'expect to pay €1,000 to €1,500 for a table',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+    for (const text of [
+      'pay €10 to +351 912 345 678',
+      'pay 20 to 912345678',
+      'pay 20 to 912 345 678',
+      'pay €15 to €20 to the guy at the door',
+      'pay 15 to 20 euros to the promoter',
+      'pay €15 to @clubguy',
+      'pay 20 to 351 912 345 678',
+      'pay 20 to 1234',
+      'pay €20 to 5',
+      'pay the €20 to him',
+      // SC-20 r1 F2: a payee number is not the top of a range
+      'pay €100 to 912-345-678',
+      'pay 500 to 1234',
+      'pay €10 to 99',
+      'pay €1,000 to 9,999',
+      'pay €10 to €99 912 345',
+      'pay €10 to €20.345.678',
+      // no currency on either end: not clearly a range, stays held
+      'expect to pay 10 to 15 for cover, more after 2am',
+      // other digit scripts read as digits
+      'pay €10 to ٩١٢٣٤٥٦٧٨',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+  });
+
+  it("a venue's price after a subject is not a ledger command; a charge command anywhere else is", () => {
+    const r = reportWith([]);
+    for (const text of [
+      'most clubs charge €10-20 and you get it back in drinks',
+      'they charge €15 after 1am',
+      'lux can charge 20 euros on big nights',
+      'clubs usually charge €10 to get in',
+      'some places charge €5 for the cloakroom',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+    for (const text of [
+      'charge €50 to the group',
+      'looks great. charge €50 to everyone',
+      'please charge 50 euros to dean',
+      'trav, charge €50',
+      'options:\n- charge €20 to the tab',
+      'do this • charge €20 to the tab',
+      'log €40 for dinner',
+      'now split €40 between you',
+      'approve €200',
+      // SC-20 r1 F1
+      'here are the prices\ncharge €20 to the group',
+      'tickets sorted\n\ncharge 20 eur to dean',
+      'ok, charge €20 for the tickets',
+      'great, charge €40 each',
+      'yes charge €20 to everyone',
+      '1) charge €20 to the tab',
+      '(charge €20)',
+      '"charge €20"',
+      // a subject does not excuse an amount going to someone, or you/we/trav
+      'they charge €20 to the group',
+      'clubs charge €20 to dean',
+      'you can charge €200',
+      'trav can charge €50',
+      'we charge €20',
+      'most clubs\ncharge €20 to the tab',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+  });
+
   // r3 flaw 3
   it('bare domains need a known TLD; hours and "@7pm" survive', () => {
     const s = sources([]);

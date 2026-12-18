@@ -224,6 +224,30 @@
     {
       "text": "a kids' cooking class, then lemonade by the pool",
       "expected": "no"
+    },
+    {
+      "text": "Danny Buoy's is about a 10 minute walk from the hotel along the main road, easy with the kids",
+      "expected": "yes"
+    },
+    {
+      "text": "about a 10 minute walk from the hotel along the main road, easy with the kids\n(the place: Danny Buoy's, Grace Bay, restaurant)",
+      "expected": "yes"
+    },
+    {
+      "text": "Casablanca Casino is right across from the hotel, a two minute walk",
+      "expected": "yes"
+    },
+    {
+      "text": "Da Conch Shack is a 10 minute drive, conch fritters on the sand and the kids love it",
+      "expected": "no"
+    },
+    {
+      "text": "about a 5 minute walk from the hotel, good for lunch with the kids\n(the place: Coco Bistro, Grace Bay, restaurant)",
+      "expected": "no"
+    },
+    {
+      "text": "Bight Park is a short walk, the fish fry is a family thing",
+      "expected": "no"
     }
   ]
 }

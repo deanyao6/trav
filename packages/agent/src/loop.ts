@@ -267,9 +267,10 @@ import {
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
-  markerPlaces, // T-294
+  familyBlockedDestination,
+  markerPlaces,
   namesNightlifeVenue,
-  placeMessages,
+  placeMessagesWithPlaces,
   placeNameRestore,
   screenPlaceKinds,
   stripPlaceMarkers,
@@ -2075,7 +2076,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     drafts: readonly Outbound[],
     pick: (o: OutboundMessage) => boolean,
     optionsFor?: TurnSendContext['optionsFor'],
-    /** T-243 r3 (S5): words the draft stands for (a ticket line's linked page), read with it. */
+    /**
+     * Words the draft stands for, read with it in brackets: T-243 r3 (S5) a
+     * ticket line's linked page ("the linked page: …"); SC-20 a place line's
+     * marked place ("the place: …").
+     */
     context?: (o: OutboundMessage) => string | undefined,
   ): Promise<TurnSendContext['optionsFor']> {
     // T-305: a group whose ages are unconfirmed is screened like family mode:
@@ -2107,10 +2112,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
       if (dry.outbound === null || isReaction(dry.outbound)) continue;
       checked.add(d.id);
-      const page = context?.(d); // T-243 r3 (S5)
-      texts.push(
-        page === undefined ? dry.outbound.text : `${dry.outbound.text}\n(the linked page: ${page})`,
-      );
+      const page = context?.(d); // T-243 r3 (S5), SC-20
+      texts.push(page === undefined ? dry.outbound.text : `${dry.outbound.text}\n(${page})`);
     }
     if (checked.size === 0) return withMark;
     const verdict = await familyVerdict(texts);
@@ -3790,12 +3793,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * else of the turn goes out, the fallback below still answers.
      */
     let placesDropped = (kinds?.dropped ?? 0) > 0;
-    const placeTexts =
+    /** SC-20: how many places the age rules dropped whole this turn (audited below). */
+    let placesDroppedCount = kinds?.dropped ?? 0;
+    const placeMsgs =
       terminal === undefined &&
       placeTurn &&
       toolCalls.every((n) => WEB_SEARCH_READ_ONLY_TOOLS.has(n)) &&
       !(webTurn && replyWithholdPattern(rawReply) !== undefined)
-        ? placeMessages(kinds?.text ?? stripMarkdown(rawReply), {
+        ? placeMessagesWithPlaces(kinds?.text ?? stripMarkdown(rawReply), {
             ...(r.trip !== null ? { city: r.trip.city } : {}),
             maxLines: REPLY_MAX_LINES,
             maxChars: REPLY_MAX_CHARS,
@@ -3823,6 +3828,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               : {}),
           })
         : undefined;
+    const placeTexts = placeMsgs?.map((m) => m.text);
 
     // T-243: a tickets answer is built by code: one message per verified seller, each
     // ending in a link from this turn's own results; a price only when the linked page states it.
@@ -3857,6 +3863,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // T-240 (§2.7.1 E): a place marked with a restricted kind never goes out
       const screened = ageRestricted ? screenPlaceKinds(given) : undefined;
       if ((screened?.dropped ?? 0) > 0) placesDropped = true;
+      // the same reply may be screened twice (the split, then this): counted once
+      placesDroppedCount = Math.max(placesDroppedCount, screened?.dropped ?? 0);
       // T-294: every place dropped by kind and only an opener left ("for the two of
       // you:"): it never goes out alone, the held-reply fallback answers instead.
       // Prose that is left ("about 15 min by taxi.") still goes, as before.
@@ -3891,6 +3899,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const drafts: Outbound[] = [];
     /** T-240 r2 #2: drafts the model wrote (place lines, the reply text). */
     const modelDraftIds = new Set<string>();
+    /**
+     * SC-20 (§2.7.1 I): the place a model draft is about, as the model marked
+     * it (name, area, kind). The marker is gone from the text, so the meaning
+     * check reads it beside the draft, inside the same untrusted block.
+     */
+    const placeNotes = new Map<string, string>();
     let note = 'model:text';
     if (terminal !== undefined) {
       note = `tool:${terminal.name}:${String((terminal.value as Record<string, unknown>)['kind'])}`;
@@ -3913,10 +3927,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         if (ticketAnswer.kind === 'held') ticketHeldIds.add(draft.id);
         drafts.push(draft);
       }
-    } else if (placeTexts !== undefined) {
+    } else if (placeMsgs !== undefined) {
       note = 'model:places';
-      for (const t of placeTexts) {
-        const draft = draftOf(t);
+      for (const m of placeMsgs) {
+        const draft = draftOf(m.text);
+        if (m.place !== undefined)
+          placeNotes.set(draft.id, `the place: ${kinds?.original(m.place) ?? m.place}`);
         // T-213: each is model-written, held to the strict private-wording check.
         if (draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (webTurn) webReplyIds.add(draft.id);
@@ -4020,6 +4036,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // T-213: the model wrote this one; the group send guard holds it to the strict check.
         if (note === 'model:text' && draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (note === 'model:text') modelDraftIds.add(draft.id);
+        // SC-20: the places the reply marked (names and kinds), for the meaning check
+        if (note === 'model:text') {
+          const named = rawReply.split('\n').flatMap((l) => markerPlaces(l).map((p) => p.trim()));
+          if (named.length > 0) placeNotes.set(draft.id, `places it names: ${named.join('; ')}`);
+        }
         // T-233 r2: marked in later prompts as from a web search
         if (webTurn) webReplyIds.add(draft.id);
         drafts.push(draft);
@@ -4063,6 +4084,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // T-278 r2 (review r1 #4): a nightlife venue the inventories know, named
       // with no marker ("razzmatazz is about 20 min by metro"), is held too
       if (namesNightlifeVenue(o.text)) return { ...(base ?? {}), contentTags: ['nightlife'] };
+      // SC-20: the member's ask named a listed nightlife venue ("how far is danny buoys from
+      // the hotel?"): whatever the model wrote back is about that venue, named or not ("about a
+      // 10 minute walk, easy with the kids"), so it is held and the family answer goes instead.
+      // Never on a routed adults-only answer (its own DM, explicit and adults only).
+      if (!routed && namesNightlifeVenue(text))
+        return { ...(base ?? {}), contentTags: ['nightlife'] };
       return base;
     };
     // T-243 (§2.7.1 D2): a nightlife tickets answer in an age-restricted group is held;
@@ -4082,7 +4109,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       drafts,
       (o) => !routed && modelDraftIds.has(o.id),
       sendOptions,
-      (o) => ticketPageText.get(o.id), // T-243 r3 (S5)
+      (o) => {
+        // T-243 r3 (S5): a seller line's linked page; SC-20: a place line's marked place
+        const page = ticketPageText.get(o.id);
+        return page !== undefined ? `the linked page: ${page}` : placeNotes.get(o.id);
+      },
     );
     const sent: Outbound[] = [];
     if ((placeTexts !== undefined || ticketAnswer !== undefined) && terminal === undefined) {
@@ -4099,7 +4130,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-278 #4: a family-mode turn whose places were all dropped by kind (or
     // whose reply the age rule emptied) is never silence either: "@trav how
     // far is razzmatazz?" gets the family answer, not nothing.
-    const droppedWhole = placesDropped && (familyGroup || ageRestricted); // T-294: ages unconfirmed too
+    // SC-20 r2: an unconfirmed-age group too (ageRestricted), not only family mode
+    const droppedWhole = placesDropped && ageRestricted;
+    // SC-20: a place dropped whole for its kind or name leaves a row (ids and a count only)
+    if (placesDroppedCount > 0 && ageRestricted)
+      audit(r, {
+        type: 'content.suppressed',
+        actor: TRAV_ACTOR,
+        visibility: r.lane === 'dm' ? 'owner' : 'group',
+        ...(r.lane === 'dm' ? { ownerId: me.memberId } : {}),
+        payload: {
+          cause: familyGroup ? 'minor_nightlife' : 'age_restricted',
+          detail: 'place_dropped',
+          places: placesDroppedCount,
+          messageId: event.messageId,
+        },
+      });
     if (!routed && sent.length === 0 && (drafts.length > 0 || droppedWhole))
       sent.push(
         // T-276: on an inherited turn the line fits the joined ask (the member's two lines)
@@ -5688,6 +5734,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               now: r.now,
               lane: r.lane,
               stays: () => lodgingOf(r), // T-293: "from the airport to the villa"
+              // SC-20: never a fare line to or from a bar in a group with a minor or an
+              // unconfirmed age ("how do we get to danny buoys"): the model turn holds it
+              ...(safety.isFamilyMode(r.group, r.members, r.now) ||
+              safety.groupAgeUnconfirmed(r.group, r.members, r.now)
+                ? { blockedPlace: familyBlockedDestination }
+                : {}),
               // r2 #2: mirrors `webTurn` in modelTurn (switch, live, group lane,
               // not the reply window, the T-238 gate, the day's cap)
               searchOffered: () =>

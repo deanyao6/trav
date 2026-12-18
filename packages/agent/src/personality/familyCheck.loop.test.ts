@@ -350,7 +350,10 @@ describe('T-277 "no": the text goes out unchanged', () => {
     const turn = await w.say('h_dean', LUNCH);
     expect(groupTexts(turn)).toEqual([CLEAN_OUT]);
     expect(w.check.calls).toHaveLength(1);
-    expect(familyCheckBody(w.check.calls[0]!.input)).toBe(CLEAN_OUT);
+    // SC-20: the place's name and kind, as the model marked them, are read with the line
+    expect(familyCheckBody(w.check.calls[0]!.input)).toBe(
+      `${CLEAN_OUT}\n(the place: Da Conch Shack, Blue Hills, restaurant)`,
+    );
     expect(suppressed(w)).toEqual([]);
   });
 
@@ -413,7 +416,8 @@ describe('T-277 no call when it is not needed', () => {
     expect(w.check.calls).toHaveLength(0);
     expect(groupTexts(turn)).toEqual([familyAnswerFor(w, DEAN)]);
     expect(meaningRows(w)).toEqual([]);
-    expect(suppressed(w).map((e) => e.payload['cause'])).toEqual(['minor_alcohol']);
+    // SC-20: Danny Buoy's is a listed pub now, so the nightlife tag (which outranks alcohol) is the cause
+    expect(suppressed(w).map((e) => e.payload['cause'])).toEqual(['minor_nightlife']);
   });
 
   it('a drink shape (drinkShaped) is the first layer too: no call', async () => {

@@ -202,7 +202,10 @@ describe('place answers through the agent loop (T-237)', () => {
     const h = harness({ model: s.model, runtime: { bookings: 'off' } });
     familyMode(h);
     const turn = await h.say('h_dean', '@trav a couple of spots near the beach tonight');
-    expect(turn.note).toBe('model:text');
+    // SC-20: Razzmatazz (an inventory nightlife venue) is now dropped whole by its name even with
+    // no kind; the bakery goes alone, with no link (its marker has no family-safe kind)
+    expect(turn.note).toBe('model:places');
+    expect(outboundGroup(h)).toContain('forn baluard: the custard tarts sell out early');
     expect(outboundGroup(h)).not.toMatch(/razzmatazz|club/i);
     expect(outboundGroup(h)).not.toContain(MAPS_SEARCH_BASE);
   });
