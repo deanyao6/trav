@@ -17,7 +17,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MockRelay } from '@trav/adapters';
 import {
   ECB_REFERENCE_SOURCE,
@@ -114,6 +114,8 @@ async function boot(
   splitStyle: 'family' | 'friends' = 'family',
   recorded: Parameters<typeof createRecordedFrankfurter>[0] = [],
   extra: ProvisionedGroup['members'] = [],
+  /** T-281: false = no `fxFetch` seam; the server builds its live adapter on the global `fetch`. */
+  seam = true,
 ): Promise<Booted> {
   const dir = mkdtempSync(join(tmpdir(), 'trav-t261-'));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -157,7 +159,7 @@ async function boot(
     timers: false,
     sleep: async () => undefined,
     voice: 'strict',
-    fxFetch: rec.fetch,
+    ...(seam ? { fxFetch: rec.fetch } : {}),
   });
   cleanup.push(() => server.close());
   const { port } = await server.listen();
@@ -344,6 +346,9 @@ describe('T-261 r2 #1: a well-formed but wrong rate is never booked', () => {
     ['0.000000000001', '0.000000000001'],
     ['999999999999', 999999999999],
     ['the inverse pair (0.92234 for EUR→USD)', 0.92234],
+    // T-281: near parity, 0.97 and its inverse are both inside the EUR→USD band;
+    // under 1 is the wrong side of parity for it (bands.ts), so no rate
+    ['the near-parity inverse (0.97 for EUR→USD)', 0.97],
   ])(
     'rate %s: the T-235 ask on a friends trip, nothing on the tab',
     async (_label, rate) => {
@@ -434,6 +439,51 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     await say(b, DEAN, '@trav I paid €40 for dinner, split with everyone');
     const out = await say(b, DEAN, '@trav actually dinner was €46');
     expect(out.join('\n')).not.toMatch(/^fixed:/);
+  }, 30_000);
+});
+
+describe("T-281: a live-rate expense end to end on the server's own wiring", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('no fetch seam: the global fetch (faked, never the network) answers; the group sees the rate line', async () => {
+    const rec = createRecordedFrankfurter();
+    const elsewhere: string[] = [];
+    vi.stubGlobal('fetch', async (input: unknown) => {
+      const url = String(input);
+      if (!url.startsWith('https://api.frankfurter.dev/')) {
+        elsewhere.push(url);
+        throw new Error('network access attempted in a T-281 test');
+      }
+      const r = await rec.fetch(url, {
+        method: 'GET',
+        signal: AbortSignal.timeout(1000),
+        headers: {},
+        redirect: 'error',
+      });
+      return new Response(await r.text(), { status: r.status });
+    });
+    // the simulator line (no relay transport over the network), TRAV_FX=live, no seam
+    const b = await boot(false, LIVE, 'family', [], [], false);
+    expect(b.server.sources.fx).toBe('live');
+    const out = await say(b, DEAN, '@trav $40 for the museum');
+    expect(out).toEqual([
+      // the simulator line reacts, so its undo is the 👎 (the live line's is "reply undo")
+      `logged: $40 museum (≈€36.89) on Dean · €36.89 so far\n${POT_RATE_LINE}\n👎 to undo`,
+    ]);
+    const [e] = expenses(b);
+    expect(e!.amount).toEqual({ amountMinor: 3689, currency: 'EUR' });
+    expect(e!.original).toEqual({
+      amount: { amountMinor: 4000, currency: 'USD' },
+      rate: '1.0842',
+      rateDate: '2026-03-13',
+      source: ECB_REFERENCE_SOURCE,
+    });
+    // the one request went to Frankfurter through the global fetch; nothing else was asked
+    expect(rec.requests()).toEqual([`https://api.frankfurter.dev${SAT_USD}`]);
+    expect(b.rec.requests()).toEqual([]);
+    expect(elsewhere).toEqual([]);
   }, 30_000);
 });
 

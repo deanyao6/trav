@@ -16,11 +16,20 @@
  *
  * Direction: when a rate is outside the band but its inverse is inside, the
  * service answered the pair the wrong way round. That is also no rate (never
- * silently inverted). Near parity (EUR/USD around 1.0–1.06, EUR/CHF) a rate
- * and its inverse are both plausible and the two cannot be told apart by any
- * static band; the answer's own base and quote labels must match (checked in
- * the parser), and the error is then small (|r − 1/r| at most about 13% inside the
- * USD band's overlap).
+ * silently inverted). Near parity (EUR/USD, EUR/CHF, CAD/SGD) a rate and
+ * its inverse can both lie inside the band; the answer's own base and quote
+ * labels must match (checked in the parser), and then:
+ *
+ * T-281 (the near-parity rule): when both `r` and `1/r` are inside the band,
+ * `r` is used only if it lies on the same side of 1 as the band's centre
+ * (the geometric mean of its ends, where the pair has sat for years). A rate
+ * on the other side of parity is read as served the wrong way round:
+ * `inverted`, no rate, and Trav asks for the amount in the trip currency. So
+ * USD→EUR (band 0.69–1.06, centre 0.86) at 1.05 is refused, never booked as
+ * €105 for $100. Exactly 1 is its own inverse and is kept. The cost: if a
+ * pair really crosses parity (EUR/USD under 1 as in 2022, EUR/CHF over 1),
+ * its live rate is refused and Trav asks until the band here is moved. That
+ * fails safe, like a band that is too narrow.
  */
 import type { CurrencyCode } from '@trav/core';
 
@@ -83,8 +92,23 @@ export function checkPlausible(
   const r = Number(rate);
   if (!Number.isFinite(r) || r <= 0) return 'implausible';
   const inside = (x: number): boolean => x >= band[0] && x <= band[1];
-  if (inside(r)) return 'ok';
+  if (inside(r)) return nearParityInverted(band, r) ? 'inverted' : 'ok';
   return inside(1 / r) ? 'inverted' : 'implausible';
+}
+
+/**
+ * T-281: a rate inside a band that also holds its inverse, on the other side
+ * of 1 from the band's centre (the near-parity rule above). False when the
+ * band can tell a rate from its inverse on its own, at exactly 1, or when
+ * the centre is 1 itself.
+ */
+export function nearParityInverted(band: readonly [number, number], r: number): boolean {
+  if (r === 1 || !(r >= band[0] && r <= band[1])) return false;
+  const inv = 1 / r;
+  if (!(inv >= band[0] && inv <= band[1])) return false;
+  const centre = Math.sqrt(band[0] * band[1]);
+  if (centre === 1) return false;
+  return r > 1 !== centre > 1;
 }
 
 /** Both currencies are in the table (worth asking the service about). */
