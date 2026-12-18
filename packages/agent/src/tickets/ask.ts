@@ -38,7 +38,8 @@ const NOUN_FRAGMENT =
   /^(?:and |so |ok |also )?(?:the )?(?:tickets?|tix|ticket prices?|ticket info)(?: (?:and|&|\+) (?:prices?|costs?|price info))?(?: (?:for|to) [^?.!\n]{1,60})?\?+$/;
 
 /** Verbs that ask Trav to act on inventory. */
-const BUY_VERB = '(?:get|grab|snag|buy|purchase|order|score|secure|sort(?: out)?|book|reserve|hold|nab|pick up)';
+const BUY_VERB =
+  '(?:get|grab|snag|buy|purchase|order|score|secure|sort(?: out)?|book|reserve|hold|nab|pick up)';
 
 /** An ask to act, not a lookup. Any one of these and the message is not a tickets ask. */
 const ACT: readonly RegExp[] = [
@@ -47,9 +48,7 @@ const ACT: readonly RegExp[] = [
     `^(?:(?:hey|ok|okay|yo|so|pls|please|plz|just|go ahead and|can you|could you|can u|would you|will you)[\\s,]+)*${BUY_VERB}\\b`,
   ),
   // "can you get us tickets", "could trav book them", "would you grab some"
-  new RegExp(
-    `\\b(?:can|could|would|will) (?:you|u|trav) (?:please |pls |just )?${BUY_VERB}\\b`,
-  ),
+  new RegExp(`\\b(?:can|could|would|will) (?:you|u|trav) (?:please |pls |just )?${BUY_VERB}\\b`),
   // "get us 4", "buy me one", "book the 6 of us", "grab everyone tickets"
   new RegExp(
     `\\b${BUY_VERB} (?:us|me|them|him|her|everyone|everybody|all of us|the \\w+ of us|\\w+ of us|for us|for me|for everyone)\\b`,

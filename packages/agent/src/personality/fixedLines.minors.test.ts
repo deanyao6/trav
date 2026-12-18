@@ -35,6 +35,7 @@ import * as prefsText from '../prefs/text.js';
 import { readPrefsRules } from '../prefs/read.js';
 import * as settingsText from '../settings/text.js';
 import { familyAnswerText } from './refusals.js';
+import * as ticketsText from '../tickets/index.js';
 
 interface GroupFixture {
   readonly group: Group;
@@ -258,6 +259,27 @@ const T240_LINES: [string, string][] = [
   ],
 ];
 
+/**
+ * T-243: the tickets lines with their real inputs (the sweep also calls
+ * `ticketSellerLine` with the sample arguments). Seller labels are the
+ * allowlist's own names plus the official-site label; prices come from
+ * `formatMoney`.
+ */
+const T243_LINES: [string, string][] = [
+  ['TICKETS_CANT_CHECK_TEXT', ticketsText.TICKETS_CANT_CHECK_TEXT],
+  ['TICKETS_NOT_FOUND_TEXT', ticketsText.TICKETS_NOT_FOUND_TEXT],
+  ['TICKETS_NO_LINKS_TEXT', ticketsText.TICKETS_NO_LINKS_TEXT],
+  ...[ticketsText.OFFICIAL_SITE_LABEL, ...ticketsText.TICKET_SELLERS.map((s) => s.name)].flatMap(
+    (label): [string, string][] => [
+      [`ticketSellerLine(${label})`, ticketsText.ticketSellerLine(label)],
+      [
+        `ticketSellerLine(${label}, $25)`,
+        ticketsText.ticketSellerLine(label, { amountMinor: 2500, currency: 'USD' }),
+      ],
+    ],
+  ),
+];
+
 describe('T-240: every fixed Trav line in the agent package passes the minors screen in a family group', () => {
   it('the family group is in family mode (Lily, 14)', () => {
     expect(safety.isFamilyMode(TCI.group, TCI.members, NOW)).toBe(true);
@@ -288,6 +310,11 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
 
   it('the T-240 lines, with their real inputs, are never held', () => {
     for (const [name, text] of T240_LINES) expect(held(text), name).toEqual([]);
+  });
+
+  it('T-243: the tickets lines, with their real inputs, are never held', () => {
+    expect(T243_LINES.length).toBeGreaterThan(30);
+    for (const [name, text] of T243_LINES) expect(held(text), name).toEqual([]);
   });
 
   it('a line builder the sample arguments cannot call is pinned and reviewed (NOT_CALLED)', () => {

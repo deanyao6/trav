@@ -28,6 +28,7 @@
 import type { IsoDateTime, MemberId } from '@trav/core';
 import { stripInvisible } from './untrusted.js';
 import { askEvidence, deniedForSearch, namesPlace } from './websearch/index.js';
+import { ticketsInfoAsk } from './tickets/ask.js'; // T-243
 
 /** The loop's per-group record of who Trav's latest group reply was answering. */
 export interface FollowUpAnchor {
@@ -267,12 +268,25 @@ function namesSomeone(text: string, otherNames: readonly string[]): boolean {
   return false;
 }
 
+/**
+ * T-243: "tickets and prices?", "where can we get tickets for it?" right after
+ * a match answer ask where tickets are sold and what they cost, so "tickets"
+ * there is no belonging. A bare "tickets?" ("got the tickets?") still is.
+ */
+const TICKET_PRICE_CUE =
+  /\b(?:prices?|pricing|costs?|how much|where|who(?:'s| is)? sell(?:s|ing)?|on sale|sold)\b/i;
+function belongingsIn(phrase: string): string {
+  return ticketsInfoAsk(phrase) && TICKET_PRICE_CUE.test(phrase)
+    ? phrase.replace(/\b(?:tickets?|tix)\b/gi, ' ')
+    : phrase;
+}
+
 /** People, belongings, possessed things, everyday locations, pronouns: never for Trav. */
 function blocked(phrase: string, otherNames: readonly string[]): boolean {
   return (
     namesSomeone(phrase, otherNames) ||
     PEOPLE.test(phrase) ||
-    BELONGINGS.test(phrase) ||
+    BELONGINGS.test(belongingsIn(phrase)) || // T-243
     POSSESSED.test(phrase) ||
     EVERYDAY_PLACE.test(phrase) ||
     PREP_IDIOM.test(phrase)

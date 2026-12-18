@@ -145,6 +145,8 @@ export function sellerForName(name: string): TicketSeller | undefined {
  */
 export function safeTicketUrl(raw: string): string | undefined {
   if (raw.length > 2000) return undefined;
+  // characters a URL parser would quietly percent-encode are refused, not cleaned
+  if (/[\s<>"'`\\{}|^]/.test(raw.trim())) return undefined;
   let u: URL;
   try {
     u = new URL(raw.trim());
@@ -239,10 +241,11 @@ export function officialNameTokens(name: string): string[] {
 /**
  * The official-site pattern (T-243): a host this turn's search returned that
  * is no marketplace on the allowlist and no host on the never list, whose own
- * labels carry a word of the seller name the model gave ("Benfica" →
- * `slbenfica.pt`, `ticketing.slbenfica.pt`; "Museu Picasso" →
- * `museupicasso.bcn.cat`), and whose registrable label has no resale or lure
- * word ("benfica-tickets-official.com" fails) and at most one hyphen.
+ * registrable label carries a word of the seller name the model gave
+ * ("Benfica" → `slbenfica.pt`, `ticketing.slbenfica.pt`), has no resale or
+ * lure word ("benfica-tickets-official.com" fails) and at most one hyphen. A
+ * name only on a subdomain never passes ("benfica.blogspot.com"; also the
+ * real `museupicasso.bcn.cat`, which then gets no official link: fail closed).
  * Residual, accepted and documented: a look-alike domain with a clean name
  * ("benficaclub.com") that the search returned and the model called official.
  */
@@ -257,5 +260,7 @@ export function officialHostMatches(host: string, name: string): boolean {
   if ((registrable.match(/-/g) ?? []).length > 1) return false;
   const tokens = officialNameTokens(name);
   if (tokens.length === 0) return false;
-  return labels.some((l) => tokens.some((t) => l.replace(/-/g, '').includes(t)));
+  // the name is in the registrable label itself: "benfica.blogspot.com" or
+  // "benfica-tickets.example.com" never pass on a subdomain alone
+  return tokens.some((t) => registrable.replace(/-/g, '').includes(t));
 }

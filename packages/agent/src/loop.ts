@@ -1098,7 +1098,6 @@ export const DM_STORED_TEXT: Readonly<Record<string, (input: unknown) => string[
   },
 };
 
-/** Tools whose results are provider inventory (public wording, `notePublicInventory`). */
 /** T-243: the tools a tickets ask may use: the read tools and the inventory searches, never a proposal. */
 const TICKETS_ASK_TOOLS: ReadonlySet<string> = new Set([
   ...WEB_SEARCH_READ_ONLY_TOOLS,
@@ -1107,6 +1106,7 @@ const TICKETS_ASK_TOOLS: ReadonlySet<string> = new Set([
   'search_lodging',
 ]);
 
+/** Tools whose results are provider inventory (public wording, `notePublicInventory`). */
 const SEARCH_TOOLS: ReadonlySet<string> = new Set([
   'search_events',
   'search_flights',
@@ -2964,7 +2964,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // line and no model call, so no price or link can be made up.
     if (ticketsTurn && !webTurn) {
       const line = message(r, TICKETS_CANT_CHECK_TEXT);
-      const draft = routed ? { ...line, to: { kind: 'member' as const, memberId: me.memberId } } : line;
+      const draft = routed
+        ? { ...line, to: { kind: 'member' as const, memberId: me.memberId } }
+        : line;
       const sent = await send(r, [draft]);
       return {
         outbound: sent,
@@ -5009,11 +5011,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // ("razzmatazz for the 5 of us", "can i get one too") get the line too.
     if (!bookingsOn && canRequest(r.identity)) {
       const roster = r.members.map((m) => m.displayName);
-      const ask = isBookingAsk(text, {
-        venueAsk: (t) =>
-          parseBookingRequest(t, bundledVenueIndex(), me.displayName, { roster }) !== undefined,
-        ticketForMe: (t) => parseTicketForMe(t) !== undefined,
-      });
+      // T-243: "where can we buy tickets for the benfica game?" is a lookup, not a buy
+      const ask =
+        !ticketsInfoAsk(text) &&
+        isBookingAsk(text, {
+          venueAsk: (t) =>
+            parseBookingRequest(t, bundledVenueIndex(), me.displayName, { roster }) !== undefined,
+          ticketForMe: (t) => parseTicketForMe(t) !== undefined,
+        });
       const line = ask
         ? BOOKINGS_OFF_TEXT
         : model.mode !== 'live' &&

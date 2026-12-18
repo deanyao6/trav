@@ -735,6 +735,36 @@ Several at once: `Crowley took Uber €23.40 and ride €9 off the tab · Arjun 
 
 Card: none. Notes: header plus up to 3 lines, under 280 characters; each line opens on the place's kind, then name and area, then `€N each`. "a step up" marks the one option above the target when the group leans higher. The question is asked once per day per thread; the answer is kept in group memory (a DM answer in that member's own memory) and never asked again that day. Nothing is ever dropped or refused for being over a budget: it is ordered after what fits and, in the member's own DM only, marked "over your …". The group thread never says a member's figure, never a tier ("cheap", "high-end") about a person, only about the night ("casual it is"). A bar ask with anyone under 18 (or of unknown age) going, in a family-mode group (the thread or any member's DM, even with the minor out tonight), or from a minor becomes `food for everyone tonight:` with nothing alcohol-led on it. It names nobody and doesn't mention bars, and this is decided before any "fancy or casual?" question. Plain bar or nightlife asks with a minor going ("any good bars tonight") still get the existing minors nightlife reply first; this food list is for the drinks-style asks that reach suggestions. Only a line said to Trav or clearly about spending ("can we keep it cheap tonight") counts as a stated want; a question about something ("is the dress code casual?", even said to Trav), a look back ("we spent a fortune at that fancy place last night") or a suggestion ask itself doesn't.
 
+### 4.15 Tickets and prices (T-243, D-0xx)
+
+**Trigger:** an ask about where tickets are sold or what they cost ("tickets and prices?" right after a match answer, "where can we buy tickets for the benfica game?", "how much are razzmatazz tickets?"), never an ask to buy ("get us 4 tickets", "book it"; those keep the bookings-off line on a live line ("i can't book from this chat yet, so nothing's held or bought. …", D-058), and the booking flow with bookings on). Trav cannot buy, hold or book from a live line and never says it can.
+
+**Example A (live search found sellers):** one message per seller, at most 3, the official seller first, each ending in its link. The event line rides with the first.
+
+> **trav:**
+> benfica v porto is sat dec 20 at the Estádio da Luz, kick-off 8:30pm.
+> tickets on the official site: from about €35 as of today, check the page before you buy
+> https://www.slbenfica.pt/en-us/bilhetes/benfica-porto
+
+> **trav:**
+> tickets on StubHub: from about €62 as of today, check the page before you buy
+> https://www.stubhub.com/benfica-tickets/performer/40123
+
+> **trav:**
+> tickets on SeatGeek. no price i could check, so look on the page before you buy
+> https://seatgeek.com/sl-benfica-tickets
+
+**Example B (no live search this turn: switched off, offline, the day's search cap, a DM):**
+
+> **trav:**
+> can't check tickets or prices from here right now. the event's official site is the safest place to look
+
+**Example C (searched, but no seller page Trav can link to):** `couldn't find a ticket page i trust for that. the event's official site is the safest place to look`
+
+**Example D (a group with anyone under 18 or not confirmed 18+, and the event's kind is not on the family-safe list):** `the event's official site is the safest place to look for tickets and prices`, with no link and no price. A club night, a bar crawl or an 18+/21+ event gets nothing in the group: the screen holds it and the family answer goes instead; an adult's adults-only ask ("tickets for a club night for me and dad?") is answered in their DM (SAFETY §2.7.1).
+
+Card: none. Notes: every seller line and link is written by code, never by the model. The seller is named the way the seller spells it (`StubHub`, `SeatGeek`) or as "the official site"; the link is the page this turn's own search returned, with no query string, tracking or affiliate code. A price is said only when this turn's results show that same amount on that seller's page, always as "from about €35 as of today, check the page before you buy" (`formatMoney`); otherwise "no price i could check". Never "available", "held", "sold out", "i can book" or "want me to", and never a request for card or payment details. The event line is at most two of the model's own lines about who, when and where, with any price, link, claim or payment ask removed.
+
 ---
 
 ## 5. Rich cards: machine-readable shapes

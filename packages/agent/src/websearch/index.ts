@@ -819,7 +819,7 @@ export function webSearchHeldBack(text: string, memberNames?: readonly string[])
     !CONTROL.test(t) &&
     !SELF.test(t) &&
     !TRAV_DOMAIN.test(t) &&
-    changesState(text, t) &&
+    changesState(text, gateFold(text, t)) && // T-243
     askKindOf(text, t, nameWords(memberNames)) !== undefined
   );
 }

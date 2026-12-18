@@ -26,11 +26,11 @@ function currencyOfWord(w: string): PriceCurrency | undefined {
 }
 
 /**
- * "45", "45.50", "45,50", "1,250", "1.250,00", "1 250": to minor units, or
+ * "45", "45.50", "45,50", "1,250", "1.250,00": to minor units, or
  * undefined when it does not read as a price.
  */
 function minorOf(raw: string): number | undefined {
-  const s = raw.replace(/[\s ]/g, '');
+  const s = raw.replace(/[\s\u00A0]/g, '');
   let whole: string;
   let frac = '';
   const m = /^(\d{1,3}(?:[.,]\d{3})+|\d+)(?:([.,])(\d{1,2}))?$/.exec(s);

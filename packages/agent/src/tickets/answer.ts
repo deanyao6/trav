@@ -140,13 +140,21 @@ export function ticketLead(raw: string): string[] {
   const kept: string[] = [];
   for (const line of raw.split('\n')) {
     if (/\[(?:tickets|event)\s*:/i.test(line)) continue;
-    const l = cleanLinks(line.replace(ANY_MARKER, ' '), { maxLines: 1, maxChars: 400 })
+    const unmarked = line.replace(ANY_MARKER, ' ').replace(/\s+/g, ' ').trim();
+    // a line that carried a link, a domain, an email, a handle or a phone number is dropped whole
+    const cleaned = cleanLinks(unmarked, { maxLines: 1, maxChars: 400 });
+    if (cleaned !== unmarked) continue;
+    const l = cleaned
       .replace(MARKDOWN, '')
       .replace(/^\s*(?:[-•]|\d+[.)])\s+/, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (l.length === 0 || l.length > 160) continue;
-    if (pricesIn(l).length > 0 || /[€$£]/.test(l) || /\d\s?(?:eur|euros?|usd|dollars?|gbp|pounds?)\b/i.test(l))
+    if (
+      pricesIn(l).length > 0 ||
+      /[€$£]/.test(l) ||
+      /\d\s?(?:eur|euros?|usd|dollars?|gbp|pounds?)\b/i.test(l)
+    )
       continue;
     if (CLAIM.test(l)) continue;
     kept.push(l);
@@ -261,7 +269,11 @@ export interface TicketAnswerOptions {
 
 export type TicketAnswer =
   /** One message per verified seller, each ending in its link. */
-  | { readonly kind: 'sellers'; readonly messages: readonly string[]; readonly sellers: readonly VerifiedSeller[] }
+  | {
+      readonly kind: 'sellers';
+      readonly messages: readonly string[];
+      readonly sellers: readonly VerifiedSeller[];
+    }
   /** Nothing verified: the lead and `TICKETS_NOT_FOUND_TEXT`. */
   | { readonly kind: 'none'; readonly messages: readonly string[] }
   /** Age-restricted group, an event kind not on the family-safe list: the lead and `TICKETS_NO_LINKS_TEXT`. */
@@ -292,8 +304,7 @@ export function ticketMessages(raw: string, opts: TicketAnswerOptions): TicketAn
       readsAsNightOut(raw.replace(ANY_MARKER, ' ')) ||
       (kind !== undefined && readsAsNightOut(kind)) ||
       sellerTexts.some((t) => readsAsNightOut(t));
-    if (night)
-      return { kind: 'held', messages: [[...lead, TICKETS_NOT_FOUND_TEXT].join('\n')] };
+    if (night) return { kind: 'held', messages: [[...lead, TICKETS_NOT_FOUND_TEXT].join('\n')] };
     if (kind === undefined || !FAMILY_SAFE_EVENT_KINDS.includes(kind))
       return { kind: 'no_links', messages: [[...lead, TICKETS_NO_LINKS_TEXT].join('\n')] };
   }

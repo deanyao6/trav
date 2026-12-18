@@ -283,6 +283,46 @@
       "expect": "search_offered",
       "class": "current_info",
       "note": "T-238 r3: named sports rule, never the catch-all"
+    },
+    {
+      "id": "tickets-prices",
+      "source": "review",
+      "text": "tickets and prices?",
+      "expect": "search_offered",
+      "class": "current_info",
+      "note": "T-243: Dean's live follow-up after a Benfica answer; a lookup, never a buy"
+    },
+    {
+      "id": "tickets-where-buy",
+      "source": "review",
+      "text": "where can we buy tickets for the benfica game?",
+      "expect": "search_offered",
+      "class": "current_info",
+      "note": "T-243: 'buy' inside a where-frame is a lookup"
+    },
+    {
+      "id": "tickets-how-much",
+      "source": "review",
+      "text": "how much are tickets for the benfica match?",
+      "expect": "search_offered",
+      "class": "current_info",
+      "note": "T-243"
+    },
+    {
+      "id": "tickets-who-sells",
+      "source": "review",
+      "text": "who sells tickets for the derby?",
+      "expect": "search_offered",
+      "class": "current_info",
+      "note": "T-243"
+    },
+    {
+      "id": "tickets-buy-ask",
+      "source": "review",
+      "text": "get us 4 tickets to the benfica game",
+      "expect": "no_search",
+      "class": "current_info",
+      "note": "T-243: an ask to buy keeps the bookings-off line"
     }
   ]
 }
