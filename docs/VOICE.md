@@ -130,6 +130,7 @@ Trav **sends** tapbacks instead of messages when a message would add nothing: �
 ### 3.8 Links and images
 - Max one link per message, bare URL, on its own last line (both platforms auto-preview it). Never "click here".
 - Place answers (T-237, D-067): when Trav names specific places to go in the group thread (an ideas ask, a "what are people saying" ask, with or without live search), each place is its own message, at most 3, and ends with a Google Maps link for that place, bare on its own last line, so the preview card is tappable. An opener line rides with the first place; a "couldn't check live" note rides with the last, above its link. Each message keeps the §3.1 limits with the link counted. The link is built by code from the place's name and street or neighbourhood plus the trip's city (`https://www.google.com/maps/search/<place>`, no query string), never written by the model or taken from a page; any other link in a place message is cut. A link is a way to find the place, not a booking or an availability claim. No link for a place that names a member or anything from a private thread. In a group with anyone under 18 or not confirmed 18+, a reply or ask that reads as a night out (bars, clubs, drinks, late hours) is never split and carries no links: it goes out as one message and the usual screen decides. A 4th place onward rides with the 3rd message, with no link of its own. When a place answer is not split (a DM, a state-change turn, a marker written mid-sentence), it goes out as one message with every word the model wrote and the place's name in the sentence, never a "[map:" marker; in an age-restricted group a nightlife name is left out (T-247). When the member says what they've already done ("so far we've done alfama, belém, sintra…"), none of it is suggested again (T-238); when everything Trav had in mind is already done, it says so in one line and names none of it: "everything i had in mind, you've already done. want ideas a bit further out?"
+- Directions answers (T-254, §4.15): the same one-link-per-message shape, ending in a code-built Google Maps directions link (`https://www.google.com/maps/dir/?api=1&destination=…`) in place of the search link, never with a starting point.
 - Receipts and QR codes are **images** in text-only channels, **cards** in the simulator. The text above the image stands alone if the image fails to load.
 - Photos pulled from the shared album (opt-in only) attach to recaps as images, max 3 per recap, 6 in Wrapped.
 
@@ -835,6 +836,26 @@ With a listed leg named ("call us a taxi to grace bay"), the figure lines follow
 > i don't have taxi fares for Barcelona, so no figure from me. the taxi rank or your hotel can give you a rough total
 
 Card: none. Notes: every number is a table figure or computed from one (`rides/say.ts`): the listed fare covers two, each extra rider pays half of it, children 2 and up pay the full fare, under 2s ride free. The count is the people going (the roster minus anyone out of the plan in play) unless the line says "for 5". Figures only for a fare ask or a named listed leg; a fare ask with no place gets the airport to Grace Bay leg as the example. Every figure says it is Provo's and dated. Always "typically" and "confirm the total with the driver"; never a quote, never an app or maps link, never "booked" or "on its way". The extra-rider price is written "per extra rider", never "$14 each" after another amount (the family pot screen reads that as a share). No drink or nightlife words, so the line is the same in a family-mode group. On a trip with no table, only a fare ask is answered (G), and only when the turn would not offer live web search; a search turn is left alone so a grounded answer is never replaced. Every other ride ask there is the turn it was.
+
+### 4.17 Directions (T-254, D-077)
+
+**Trigger:** an @trav ask in the group thread for how to get somewhere, how far or how long ("how do we get to grace bay?", "how far is chalk sound", "how long to walk to the sagrada familia", "best way to get to the airport"), on a turn that already takes a place answer (§3.8: nothing that logs, pays, books or changes anything; not a DM; not a reply-window answer).
+
+**Example A (one destination):**
+
+> **Dean:** @trav how do we get to taylor bay?
+
+> **trav:**
+> taylor bay is about 20 min west by car, roughly. the road along chalk sound is narrow, take it slow
+> https://www.google.com/maps/dir/?api=1&destination=Taylor+Bay,+Chalk+Sound,+Providenciales&travelmode=driving
+
+**Example B (by metro):**
+
+> **trav:**
+> park güell: about 25 min on the metro, L3 to lesseps, then a steep walk up
+> https://www.google.com/maps/dir/?api=1&destination=Park+G%C3%BCell,+Gr%C3%A0cia,+Barcelona&travelmode=transit
+
+Card: none. Notes: the place answer's shape (§3.8): one or two short lines on the way to go, roughly how far and how long, said as rough; then the directions link, bare on its own last line, one per message (two destinations are two messages, each with its own link). Code builds the link from the destination's name and street or neighbourhood plus the trip's city, sanitised as for the search link; the model never writes it. No `origin`: Maps starts from the phone's own location, so nobody's hotel, villa, home or address is ever in a link. The travel mode comes from the answer's own words (walk → `walking`; drive, car, taxi, cab → `driving`; bus, metro, train, tram, ferry → `transit`; bike → `bicycling`), and only when the answer names exactly one of those, with no "not", "no", "isn't", "if", "too far", "long walk", "better to", "bad idea" or the like anywhere, and not from a name ("the ferry building", "bus stop café"); with two places in one answer, each place's mode comes only from its own lines. Otherwise no `travelmode`, and Maps picks. No link when the destination is where the group is staying ("the villa", "our hotel", the trip's lodging) or someone's home ("mom's", "grandma's house", a member's place; a venue like "Mom's Kitchen" still gets one) or names a member, a handle, a phone or an email: the words still go. In a group with anyone under 18 or not confirmed 18+, the same rules as a place link (§3.8, SAFETY §2.7.1 E): only a family-safe kind gets a link, a nightlife venue never does, and a night-out ask or answer is never split and carries no link. An ask that names a nightlife venue or drinks, a bar or a club at all ("how do we get to razzmatazz?", "the sunset drinks cruise", "the tasting", "a pint") counts as a night-out ask, for place links too; a golf or yacht club, a coffee bar or a birthday party does not. With no destination marked, the answer is one ordinary message with no link.
 
 ---
 

@@ -205,6 +205,30 @@ export function withPlaceLinksPrompt(system: string, search = false, kinds = fal
   return `${system}\n\n${placeLinksSection(search, kinds)}`;
 }
 
+// ---------- T-254: directions links ----------
+
+function directionsSection(kinds: boolean): string {
+  const marker = kinds
+    ? '[map: its name, its street or neighbourhood, its kind]'
+    : '[map: its name, its street or neighbourhood]';
+  return [
+    'directions, this turn:',
+    `- they asked how to get somewhere, how far or how long. start with ${marker} for where they're going, on its own line, then one or two short lines: the way to go (walk, drive, taxi, bus, ferry), roughly how far and how long, said as rough.`,
+    "- code adds a directions link from their phone's location. never put a starting point, where the group is staying, anyone's home or an address someone gave in the [map: …] line.",
+    "- if you don't know where they mean, ask in one line, with no [map: …] line.",
+  ].join('\n');
+}
+
+/** T-254: added after the place section on a directions ask. */
+export const DIRECTIONS_SECTION = directionsSection(false);
+/** T-254: the same in an age-restricted group (each place carries a kind). */
+export const DIRECTIONS_SECTION_KINDS = directionsSection(true);
+
+/** T-254: the system prompt of a directions ask (on a place turn only). */
+export function withDirectionsPrompt(system: string, kinds = false): string {
+  return `${system}\n${directionsSection(kinds)}`;
+}
+
 /**
  * T-240 (D-070, SAFETY §2.7.1 C2/C6): the one line an adults-only ask adds to
  * the system prompt. Names are roster labels (sanitised, capped), never member

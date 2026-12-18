@@ -44,6 +44,8 @@ export const PLACE_TEXT_MAX = 80;
 /** A built link longer than this is not sent (it would crowd out the place's own lines). */
 export const MAPS_LINK_MAX = 160;
 export const MAPS_SEARCH_BASE = 'https://www.google.com/maps/search/';
+/** T-254: the directions link's base (`places/directions.ts` builds it). */
+export const MAPS_DIRECTIONS_BASE = 'https://www.google.com/maps/dir/';
 
 /**
  * `[map: Manteigaria, Rua do Loreto]` (or `[[map: …]]`) anywhere in a line.
@@ -620,6 +622,40 @@ export function askIsNightOut(ask: string): boolean {
 }
 
 /**
+ * T-254 r2 #2: in an age-restricted group, an ask after which no reply is
+ * split or linked: a night-out ask (`askIsNightOut`), one that reads as a
+ * night out by the reply's strong signals or names a nightlife venue from the
+ * bundled inventories (`readsAsNightOut`: "how do we get to razzmatazz?"), or
+ * one that names drinks, a bar, a club or a party at all, tonight or not
+ * ("how do we get to the sunset drinks cruise?"). Fails closed: the text
+ * still goes as one message and the screen judges it.
+ */
+export function askBlocksLinks(ask: string): boolean {
+  // T-254 r3 #3: everyday clubs, bars and parties that are not a night out
+  const t = ask.replace(BENIGN_ASK_PHRASES, ' ');
+  if (askIsNightOut(t) || readsAsNightOut(t)) return true;
+  const u = t.replace(DAYTIME_PHRASES, ' ').replace(BENIGN_BAR_CLUB, ' ');
+  return NIGHT_ASK.test(u) || ASK_ONLY_DRINK.test(u);
+}
+
+/**
+ * T-254 r3 #3 (SAFETY §2.7.1 A): the ask-only drink and night words the
+ * tagger lacks: "a drink", "nightcap", "a pint", "glass of", "cocktail
+ * hour", "lounge", "tasting", "go out" / "going out".
+ */
+const ASK_ONLY_DRINK =
+  /\b(?:a drink|nightcaps?|pints?|glass(?:es)? of|cocktail hour|lounges?|tastings?|go out|going out)\b/i;
+
+/**
+ * T-254 r3 #3: blanked before `askBlocksLinks` reads an ask: golf, yacht,
+ * boat, country and tennis clubs, a coffee or raw bar, a birthday party, a
+ * kids' or a pool party for kids. A beach club stays blocked (a beach bar is
+ * a restricted kind, SAFETY §2.7.1 E).
+ */
+const BENIGN_ASK_PHRASES =
+  /\b(?:golf|yacht|boat|sailing|country|tennis) clubs?\b|\b(?:coffee|espresso|raw) bars?\b|\bbirthday part(?:y|ies)\b|\bkids'? part(?:y|ies)\b|\bkid's part(?:y|ies)\b|\bpool part(?:y|ies) for (?:the )?kids\b/gi;
+
+/**
  * The first `maxLines` lines, under `maxChars`, cut at a sentence when one is
  * in reach (the same cut as the loop's `clampReply`).
  */
@@ -675,6 +711,12 @@ export interface PlaceMessageOptions {
    * False: no link.
    */
   readonly linkable?: (place: string) => boolean;
+  /**
+   * T-254: builds the place's link in place of the search link (a directions
+   * turn, `places/directions.ts`). Called only after every check in
+   * `placeLink` passed; undefined: no link. Absent: `mapsLink`.
+   */
+  readonly buildLink?: (place: string, body: string) => string | undefined;
 }
 
 /** Why a place gets no link (tests and the runtime note). */
@@ -687,7 +729,7 @@ export function placeLink(
   body: string,
   opts: Pick<
     PlaceMessageOptions,
-    'city' | 'members' | 'ageRestricted' | 'privateLeak' | 'linkable'
+    'city' | 'members' | 'ageRestricted' | 'privateLeak' | 'linkable' | 'buildLink'
   >,
 ): { readonly link: string } | { readonly reason: NoLinkReason } {
   if (sanitizePlaceText(place).length === 0) return { reason: 'empty' };
@@ -700,7 +742,9 @@ export function placeLink(
     return { reason: 'age_restricted' };
   // T-240 (§2.7.1 E): only a family-safe kind is the positive condition for a link
   if (opts.linkable !== undefined && !opts.linkable(place)) return { reason: 'kind' };
-  const link = mapsLink(place, opts.city);
+  // T-254: a directions turn builds its own link, after every check above
+  const link =
+    opts.buildLink !== undefined ? opts.buildLink(place, body) : mapsLink(place, opts.city);
   return link === undefined ? { reason: 'too_long' } : { link };
 }
 
@@ -732,7 +776,11 @@ export function placeMessages(text: string, opts: PlaceMessageOptions): string[]
     opts.ageRestricted &&
     (readsAsNightOut(text, { bareLateHour: false }) ||
       bareLate ||
-      (opts.ask !== undefined && askIsNightOut(opts.ask)))
+      // T-254 r2 #2: an ask that names a nightlife venue ("how do we get to
+      // razzmatazz?", "is razzmatazz open late?") or reads as a night out by
+      // the same strong signals as a reply, or names drinks, a bar or a club
+      // at all ("the sunset drinks cruise"): no split, no links
+      (opts.ask !== undefined && askBlocksLinks(opts.ask)))
   )
     return undefined;
   // r2 flaw 7: a 4th place onward is never dropped silently; its lines ride
@@ -831,7 +879,12 @@ function wordsOf(s: string): string {
 /** `note` as the last line of an earlier place message, before its link, if it fits. */
 function appendNote(msg: string, note: string, opts: PlaceMessageOptions): string {
   const lines = msg.split('\n');
-  const link = lines.at(-1)?.startsWith(MAPS_SEARCH_BASE) === true ? lines.pop()! : undefined;
+  const tail = lines.at(-1) ?? '';
+  // T-254: a directions link is a link line too
+  const link =
+    tail.startsWith(MAPS_SEARCH_BASE) || tail.startsWith(MAPS_DIRECTIONS_BASE)
+      ? lines.pop()!
+      : undefined;
   const room = opts.maxChars - note.length - 1 - (link === undefined ? 0 : link.length + 1);
   const body = clampLines(lines.join('\n'), opts.maxLines - 1 - (link === undefined ? 0 : 1), room);
   return [body, note, link ?? ''].filter((p) => p.length > 0).join('\n');

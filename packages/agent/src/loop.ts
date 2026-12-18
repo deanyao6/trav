@@ -250,6 +250,7 @@ import {
   adultsOnlyAnswerLine,
   withAlreadyDonePrompt,
   withPlaceLinksPrompt,
+  withDirectionsPrompt, // T-254
   type PromptTemplate,
 } from './prompts/index.js';
 // T-240 (D-070): adults-only asks in a family-mode group go to the asker's DM.
@@ -268,6 +269,8 @@ import {
   stripPlaceMarkers,
 } from './places/maps.js';
 import { alreadyDoneLine, dropDonePlaces, isAlreadyDone } from './places/alreadyDone.js';
+// T-254: a directions ask's place message ends in a code-built directions link.
+import { directionsLinkFor, isDirectionsAsk } from './places/directions.js';
 import { retargetGateText, type FollowUpAnchor } from './followUp.js';
 import {
   detectMention,
@@ -1510,6 +1513,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     while (i >= 0 && (list[i]!.fromTrav || list[i]!.senderMemberId !== memberId)) i -= 1;
     return i < 0 ? undefined : list[i]!.text;
   };
+
+  /** T-254: the trip's lodging (names, venues, addresses): never a directions destination. */
+  const lodgingOf = (r: Resolved): string[] =>
+    r.trip === null
+      ? []
+      : stores.group.trips
+          .listActivities(r.trip.tripId)
+          .filter((a) => a.kind === 'lodging')
+          .flatMap((a) => [a.name, a.venue ?? '', a.address ?? ''])
+          .filter((s) => s.length > 0);
 
   const pushRecent = (key: string, summary: GroupMessageSummary): void => {
     const list = recent.get(key) ?? [];
@@ -3088,6 +3101,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       r.lane === 'group' && reason !== 'reply_window' && bookingReader === undefined && searchAsk;
     // T-240 (§2.7.1 E): in an age-restricted group each place carries a kind
     if (placeTurn) system = withPlaceLinksPrompt(system, webTurn, ageRestricted);
+    // T-254: "how do we get there / how far / how long" on a place turn only
+    const directionsTurn = placeTurn && isDirectionsAsk(text);
+    if (directionsTurn) system = withDirectionsPrompt(system, ageRestricted); // T-254
     // T-238: "so far we've done alfama, belém, sintra… what should we do today?":
     // the list goes to the model as data, and a marked place that is one of
     // them is not sent.
@@ -3404,6 +3420,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               : {}),
             ...(webTurn && (webFailed || (webFinished && webDegraded(webDone)))
               ? { note: COULDNT_CHECK_LIVE_TEXT }
+              : {}),
+            // T-254: a directions link in place of the search link, after every place check
+            ...(directionsTurn
+              ? {
+                  buildLink: directionsLinkFor({
+                    ...(r.trip !== null ? { city: r.trip.city } : {}),
+                    stays: lodgingOf(r),
+                    reply: rawReply,
+                    memberNames: r.members.map((m) => m.displayName), // T-254 r3
+                  }),
+                }
               : {}),
           })
         : undefined;
