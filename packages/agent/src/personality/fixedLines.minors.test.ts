@@ -350,7 +350,12 @@ const T304_PROFILE = [
   return profileMod.applyObservation(
     p,
     profileMod.readProfileMessage({ text: text!, sender: me, members: TCI.members }),
-    { fromMemberId: me.memberId, messageId: `msg_${String(i)}` as never, now: NOW, coupleOk: false },
+    {
+      fromMemberId: me.memberId,
+      messageId: `msg_${String(i)}` as never,
+      now: NOW,
+      coupleOk: false,
+    },
   );
 }, profileMod.parseGroupProfile(undefined));
 const T304_VIEW = profileMod.profileView(T304_PROFILE, {

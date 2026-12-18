@@ -115,7 +115,16 @@ const LOOK_ALIKES =
 // ---------- group kind ----------
 
 /** After a kind word: not "family-friendly", not "a couple of hours". */
-const KIND_END = String.raw`(?![-\w])(?!\s+of\b(?!\s+(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b))`;
+const KIND_END = String.raw`(?![-\w])(?!\s+with\b)(?!\s+of\b(?!\s+(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b))`;
+
+/**
+ * What may follow a stated kind: nothing (the command), or the occasion
+ * ("we're college friends here for a birthday"). Anything else ("we're all
+ * friends here", "we're mates from uni") is evidence, as the command parser
+ * does not take it either.
+ */
+const STATED_TAIL =
+  /^(?:[,;]?\s*(?:here\s+for|in\s+town\s+for|celebrating|for\s+(?:a|an|my|our|his|her|their|the)\b|on\s+(?:a|an|our|my)\s+(?:honeymoon|babymoon|bachelor|bachelorette|anniversary|birthday|reunion|work|team|company|family|friends'?|girls'?|guys'?|boys'?|bro)\b)|of\s+(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b|(?:actually|lol|haha|btw|fyi|now)\b|,?\s*(?:and|but|so)\b|[.!]*$)/u;
 
 /**
  * The only shape that states the group's kind: a line that starts with
@@ -136,6 +145,9 @@ function statedKindWord(w: string): StatedGroupKind | undefined {
   return undefined;
 }
 
+const ELSEWHERE =
+  /\b(?:back\s+home|at\s+home|next\s+table|other\s+table|next\s+door|over\s+there|behind\s+us|in\s+front\s+of\s+us)\b/u;
+
 /** Evidence only (never a statement): ordinary chat that sounds like a kind of group. */
 const KIND_PATTERNS: readonly (readonly [RegExp, StatedGroupKind])[] = [
   [
@@ -144,7 +156,7 @@ const KIND_PATTERNS: readonly (readonly [RegExp, StatedGroupKind])[] = [
   ],
   [
     new RegExp(
-      String.raw`\bwe(?:'re| are)\s+(?:a\s+|one\s+|all\s+)?(?:big\s+|whole\s+|small\s+)?family${KIND_END}|\bfamily\s+(?:trip|holiday|vacation|reunion|getaway|dinner|photo|pic|picture|game)\b|\b(?:with|and)\s+(?:my|the)\s+(?:family|fam)${KIND_END}|\b(?:the|our)\s+(?:kids|grandkids)\b|\b(?:grandma|grandpa|granny|nana)\b|\bnap ?time\b|\b(?:hi|hey|thanks|thank you|love you|ok|okay|sure|yes|no)\s+(?:mom|dad|mum)\b`,
+      String.raw`\bwe(?:'re| are)\s+(?:a\s+|one\s+|all\s+)?(?:big\s+|whole\s+|small\s+)?family${KIND_END}|\bfamily\s+(?:trip|holiday|vacation|reunion|getaway|dinner|photo|pic|picture|game)\b|\b(?:with|and)\s+(?:my|the)\s+(?:family|fam)${KIND_END}|\bour\s+(?:kids|grandkids)\b(?!\s+(?:are|were|stayed|stay)\s+(?:back\s+)?(?:at\s+)?home)|\bnap ?time\b|\b(?:hi|hey|thanks|thank you|love you|ok|okay|sure|yes|no)\s+(?:mom|dad|mum)\b`,
       'u',
     ),
     'family',
@@ -499,7 +511,7 @@ const AGE_NOUN = new RegExp(
  */
 const DAYS = String.raw`(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|the weekend)`;
 const MONTHS = String.raw`(?:january|february|march|april|may|june|july|august|september|october|november|december)`;
-const AGE_AFTER = String.raw`(?=\s*(?:$|[,.!?;)]|(?:years?|yrs?)\b|yo\b|y\/o|now\b|and\b|so\b|but\b|too\b|btw\b|lol\b|haha\b|tomorrow\b|today\b|soon\b|on\s+${DAYS}\b|in\s+${MONTHS}\b|next\s+(?:week|month|year|${DAYS})\b|this\s+(?:week|month|year|${DAYS})\b))`;
+const AGE_AFTER = String.raw`(?=\s*(?:$|[,.!?;)]|(?:years?|yrs?)\b|yo\b|y\/o|now\b|and\b(?!\s+\d)(?!\s+a\s+half\s+(?:hours?|hrs?|minutes?|mins?|days?|weeks?|months?|miles?|km|kilometers?))|so\b|but\b|too\b|btw\b|lol\b|haha\b|tomorrow\b|today\b|soon\b|on\s+${DAYS}\b|in\s+${MONTHS}\b|next\s+(?:week|month|year|${DAYS})\b|this\s+(?:week|month|year|${DAYS})\b))`;
 
 /** Ages said as words: only ten to seventeen are read (smaller numbers are too often counts). */
 const AGE_WORDS: Readonly<Record<string, number>> = {
@@ -581,7 +593,11 @@ const AGE_ASIDE = /\b(\p{L}[\p{L}'-]*)\s*(?:\((\d{1,2})\)|,\s*(\d{1,2})\s*,)/gu;
 const MINOR_WORDS =
   /\b(?:is|'s|are|'re)\s+(?:still\s+)?(?:a\s+)?minors?\b(?!\s+(?:issue|issues|problem|problems|thing|things|detail|details|change|changes|inconvenience|injury|injuries|delay|delays|fix|fixes|note|key|league|road|role|chord|scratch))|\bunder-?age\b|\bunder\s+18\b/u;
 
+/** An explicit joke marker: "we're in high school lol jk". */
+const JOKING = /\b(?:jk|j\/k|just\s+kidding|kidding)\b/u;
+
 function minorHint(t: string, msg: ProfileMessage): boolean {
+  if (JOKING.test(t)) return false;
   if (CHILD_HERE.test(t)) return true;
   if (MINOR_WORDS.test(t)) return true;
   const school = SCHOOL.exec(t);
@@ -659,10 +675,13 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
           : said[3] !== undefined
             ? 'work'
             : undefined;
+  const tailOk = said !== null && STATED_TAIL.test(t.slice(said.index + said[0].length).trim());
   if (saidKind !== undefined && !notKinds.has(saidKind))
-    kinds.push({ value: saidKind, stated: true });
+    kinds.push({ value: saidKind, stated: tailOk });
   for (const [re, kind] of KIND_PATTERNS) {
     if (notKinds.has(kind) || !re.test(t)) continue;
+    // people who are not on this trip ("the kids at the next table", "back home") say nothing
+    if (kind === 'family' && ELSEWHERE.test(t)) continue;
     if (kinds.some((k) => k.value === kind)) continue;
     kinds.push({ value: kind, stated: mention });
     // "a mix of family and friends" is not also a family

@@ -6135,6 +6135,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       now: r.now,
       messageId: event.messageId,
       ...(adultsOnly ? { adultsOnly: true } : {}),
+      ...(groupProfile.profileMinorHint(stores.group, r.group) ? { ageCaution: true } : {}), // T-304
     };
   }
 

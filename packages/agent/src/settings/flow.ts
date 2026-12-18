@@ -84,6 +84,11 @@ export interface SettingsTurnContext {
    * (`adultsOnlyAsk`); the family refusal does not run, the loop routes it.
    */
   readonly adultsOnly?: boolean;
+  /**
+   * T-304 (D-xxx): the learned profile's caution flag (someone spoke of a
+   * person here as under 18). Only ever adds caution: roast mode stays off.
+   */
+  readonly ageCaution?: boolean;
 }
 
 export interface SettingsOutcome {
@@ -436,7 +441,9 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
   function familyOrMinor(ctx: SettingsTurnContext): boolean {
     const group = groupNow(ctx);
     return (
-      safety.groupHasMinor(ctx.members, ctx.now) || safety.isFamilyMode(group, ctx.members, ctx.now)
+      ctx.ageCaution === true || // T-304: the profile's caution flag only adds caution
+      safety.groupHasMinor(ctx.members, ctx.now) ||
+      safety.isFamilyMode(group, ctx.members, ctx.now)
     );
   }
 

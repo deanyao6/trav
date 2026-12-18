@@ -513,11 +513,16 @@ describe('T-304 r2: ordinary adult chatter never makes an adult group age-restri
     await h.say('h_henry', 'my little sister is 12 and she is coming tomorrow');
     expect(profileOf(h).minorHint).toBe(true);
     const roast = await h.say('h_dean', '@trav roast mode on');
-    // the note the earlier code cleared the flag on
-    expect(roast.note).toBe('settings:roast_on');
+    // while the flag is set roast mode is refused with the minors line, and the flag stays
+    expect(roast.note).toBe('settings:roast_on:minor');
+    expect(h.runtime.stores.group.groups.get(GID)!.settings.roastMode).toBe(false);
     expect(profileOf(h).minorHint).toBe(true);
     await h.say('h_dean', "@trav everyone's 18+");
     expect(profileOf(h).minorHint).toBe(false);
+    // control: with the flag cleared the same lead's ask turns roast mode on
+    const again = await h.say('h_dean', '@trav roast mode on');
+    expect(again.note).toBe('settings:roast_on');
+    expect(h.runtime.stores.group.groups.get(GID)!.settings.roastMode).toBe(true);
   });
 });
 
@@ -574,5 +579,38 @@ describe('T-304 r2 safety: an age-restricted group is never told it is friends o
     await h.say('h_dean', "@trav we're here for a honeymoon");
     await h.say('h_dean', '@trav any ideas for this afternoon?');
     expect(userBlocks(chats.at(-1)!).slice(1).join('\n')).toMatch(/friends[\s\S]*honeymoon/u);
+  });
+});
+
+describe('T-304 r3: "what do you know" with nothing it would print says "nothing yet"', () => {
+  const shorts = ['@trav hey', '@trav ok cool', '@trav nice', '@trav sounds good', '@trav got it'];
+
+  it('Barcelona: only a talk style learned (control: a stated kind is printed)', async () => {
+    const { h } = barcelona();
+    for (const line of shorts) await h.say('h_dean', line);
+    expect(profileOf(h).talk.messages).toBeGreaterThanOrEqual(5);
+    const turn = await h.say('h_chase', '@trav what do you know about us?');
+    expect(groupTexts(turn)).toEqual([PROFILE_NOTHING_YET_TEXT]);
+    const control = barcelona();
+    await control.h.say('h_dean', "@trav we're just friends");
+    const shown = await control.h.say('h_chase', '@trav what do you know about us?');
+    expect(groupTexts(shown).join('\n')).toMatch(/^you're friends/u);
+  });
+
+  it('family group: talk only gives "nothing yet"', async () => {
+    const t = tci();
+    for (const line of shorts) await t.say('h_mom', line);
+    const turn = await t.say('h_dad', '@trav what do you know about us?');
+    expect(groupTexts(turn)).toEqual([PROFILE_NOTHING_YET_TEXT]);
+  });
+
+  it('unconfirmed-age group: a hidden kind and talk give "nothing yet"', async () => {
+    const { h } = barcelona();
+    unconfirmed(h);
+    await h.say('h_dean', "@trav we're just friends");
+    for (const line of shorts) await h.say('h_dean', line);
+    expect(profileOf(h).statedKind?.value).toBe('friends');
+    const turn = await h.say('h_chase', '@trav what do you know about us?');
+    expect(groupTexts(turn)).toEqual([PROFILE_NOTHING_YET_TEXT]);
   });
 });

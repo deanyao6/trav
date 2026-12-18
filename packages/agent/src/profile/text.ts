@@ -9,7 +9,7 @@
  */
 import type { StatedGroupKind } from '@trav/core';
 import type { ProfileView } from './profile.js';
-import { isEmptyView } from './profile.js';
+import { isEmptySummary } from './profile.js';
 import {
   BUDGET_LABEL,
   INTEREST_LABEL,
@@ -55,7 +55,7 @@ export const PROFILE_SUMMARY_MAX_CHARS = 279;
  *   to drop any of it, "@trav forget that …"
  */
 export function profileSummaryText(v: ProfileView): string {
-  if (isEmptyView(v)) return PROFILE_NOTHING_YET_TEXT;
+  if (isEmptySummary(v)) return PROFILE_NOTHING_YET_TEXT;
   const build = (rels: number, interests: number, pace: number): string => {
     const lines = [kindPhrase(v) ?? "here's what i've picked up"];
     if (v.relationships.length > 0 && rels > 0) {

@@ -542,6 +542,22 @@ export function profileView(p: GroupProfile, ctx: ViewContext): ProfileView {
 }
 
 /** Nothing to show (the caution flag is never shown, so it does not count). */
+/**
+ * Nothing the "what do you know about us?" answer would print: talk style is
+ * never printed, and a hidden kind or occasion is already left out of the
+ * view (unknown / undefined), so a group with only those gets "nothing yet".
+ */
+export function isEmptySummary(v: ProfileView): boolean {
+  return (
+    v.kind.kind === 'unknown' &&
+    v.occasion === undefined &&
+    v.relationships.length === 0 &&
+    v.interests.length === 0 &&
+    v.pace.length === 0 &&
+    v.budget === undefined
+  );
+}
+
 export function isEmptyView(v: ProfileView): boolean {
   return (
     v.kind.kind === 'unknown' &&

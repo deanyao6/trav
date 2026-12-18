@@ -255,6 +255,42 @@ describe('T-304 r2: a stated kind needs the "we\'re …" shape', () => {
     expect(readGroupKind(p)).toMatchObject({ kind: 'friends', source: 'stated' });
   });
 
+  it.each(["@trav we're friends with the owner, can you get us a table"])(
+    '"with" after the kind word is not a kind at all: %s',
+    (text) => {
+      const p = feed(r, [[a, text]]);
+      expect(p.statedKind).toBeUndefined();
+      expect(p.kindEvidence.friends ?? 0).toBe(0);
+    },
+  );
+
+  it.each(["@trav we're all friends here", "@trav we're mates from uni"])(
+    'a line the command parser does not take is evidence, not stated: %s',
+    (text) => {
+      expect(parseProfileCommand(text)).toBeUndefined();
+      const p = feed(r, [[a, text]]);
+      expect(p.statedKind).toBeUndefined();
+      expect(p.kindEvidence.friends).toBe(1);
+    },
+  );
+
+  it('the nothing-yet example is a statement (kind and occasion)', () => {
+    const p = feed(r, [[a, "@trav we're college friends here for a birthday"]]);
+    expect(p.statedKind?.value).toBe('friends');
+    expect(p.occasion).toMatchObject({ value: 'birthday', source: 'stated' });
+  });
+
+  it('family evidence never comes from people who are not on the trip', () => {
+    const p = feed(r, [
+      [a, 'the kids at the next table are so loud'],
+      [b, 'my kids are back home with grandma'],
+    ]);
+    expect(p.kindEvidence.family ?? 0).toBe(0);
+    // control
+    const q = feed(r, [[a, 'such a good family trip so far']]);
+    expect(q.kindEvidence.family).toBe(1);
+  });
+
   it('a kind in the middle of a line is evidence, not a statement', () => {
     const p = feed(r, [[a, '@trav honestly i think we are friends more than anything']]);
     expect(p.statedKind).toBeUndefined();
@@ -386,6 +422,9 @@ describe('T-304 r2: the caution flag', () => {
     'he is 21, she is 30',
     'a minor issue with the booking',
     'rooms 3, 12, 14 are ours',
+    "he's 2 and 0 at pool lol",
+    "ben's 12 and a half hours into this flight",
+    "we're in high school lol jk",
   ])('ordinary adult chatter never sets it: %s', (text) => {
     expect(hint(text)).toBe(false);
   });
@@ -410,6 +449,11 @@ describe('T-304 r2: the caution flag', () => {
     'chris, 13, is joining us',
     'she is a minor',
     "he's underage",
+    'our son turns 12 tomorrow',
+    "he's 17 and a half",
+    'my daughter is 16',
+    'bringing my 2 kids',
+    'my nephew is coming with us',
   ])('an age shape or a child here on this trip sets it: %s', (text) => {
     expect(hint(text)).toBe(true);
   });
