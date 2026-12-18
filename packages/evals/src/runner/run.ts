@@ -20,6 +20,7 @@ import type {
   Member,
   OutboundMessage,
   SimulatedClock,
+  Stores,
 } from '@trav/core';
 import {
   createDeterministicIdGenerator,
@@ -49,6 +50,7 @@ import type {
   DocumentIntakeResult,
   ModelClient,
   TravelFact,
+  TravRuntimeOptions,
   TurnResult,
 } from '@trav/agent';
 import { createModelClient, createTravRuntime, parseTierFixture, readModelEnv } from '@trav/agent';
@@ -91,7 +93,37 @@ export interface RunOptions {
   readonly modelFactory?: (clock: SimulatedClock) => ModelClient;
   /** Where offline misses go. Default: a fresh temp dir per run. */
   readonly stateDir?: string;
+  /**
+   * T-245: extra runtime options for this episode, built on its clock (the
+   * bookings switch, web search, weather, holidays, FX, the interpretation
+   * path). The episode's own plumbing (channel, clock, ids, stores, model,
+   * env, providers, voice and lint hook) is not settable here and always wins.
+   */
+  readonly runtime?: (clock: SimulatedClock) => EpisodeRuntimeOptions;
+  /** T-245: adjust the seeded stores (trip dates, a setting) before the first step. */
+  readonly prepare?: (stores: Stores, ids: { groupId: string; tripId: string }) => void;
 }
+
+/** What `RunOptions.runtime` may set: everything but the episode's own plumbing. */
+export type EpisodeRuntimeOptions = Partial<
+  Omit<
+    TravRuntimeOptions,
+    | 'channel'
+    | 'clock'
+    | 'ids'
+    | 'stores'
+    | 'seed'
+    | 'model'
+    | 'offline'
+    | 'env'
+    | 'providers'
+    | 'album'
+    | 'travelFacts'
+    | 'transactions'
+    | 'voice'
+    | 'onLintViolation'
+  >
+>;
 
 /** Offline client (scripts + fallbacks), misses logged to `<stateDir>/offline-misses.jsonl`. */
 export function offlineModelFactory(stateDir: string): (clock: SimulatedClock) => ModelClient {
@@ -144,6 +176,7 @@ function recordingModel(
         messages: messagesText(req),
         toolNames: req.tools.map((t) => t.name),
         source: res.source,
+        ...(req.webSearch !== undefined ? { webSearch: true } : {}),
       });
       return res;
     },
@@ -302,6 +335,7 @@ export async function runScenario(scenario: Scenario, opts: RunOptions): Promise
   });
   const groupId = fixture.group.groupId;
   const tripId = fixture.trip.tripId;
+  opts.prepare?.(stores, { groupId, tripId });
   for (const [memberId, flags] of Object.entries(scenario.setup?.consent ?? {})) {
     const base =
       stores.private.getConsent(memberId, groupId) ?? defaultConsent(memberId, groupId, start);
@@ -333,12 +367,8 @@ export async function runScenario(scenario: Scenario, opts: RunOptions): Promise
   const lint: LintRecord[] = [];
 
   const runtime = createTravRuntime({
-    channel,
-    clock,
-    ids,
-    stores,
-    seed: 'none',
-    model,
+    // T-245: extra options first; every key below is the episode's own and always wins.
+    ...(opts.runtime?.(clock) ?? {}),
     offline: opts.mode === 'offline',
     env: { TRAV_OFFLINE: opts.mode === 'offline' ? '1' : undefined, TRAV_STATE_DIR: stateDir },
     providers: { tickets, flights: flightsMock, lodging, payments },
@@ -358,6 +388,12 @@ export async function runScenario(scenario: Scenario, opts: RunOptions): Promise
         violations: [...violations],
       });
     },
+    channel,
+    clock,
+    ids,
+    stores,
+    seed: 'none',
+    model,
   });
 
   const purchases = (): number =>

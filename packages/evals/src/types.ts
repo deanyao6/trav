@@ -614,6 +614,8 @@ export interface PromptRecord {
   readonly messages: string;
   readonly toolNames: readonly string[];
   readonly source?: string;
+  /** T-245: the request offered the web search tool (the search gate let the turn search). */
+  readonly webSearch?: boolean;
 }
 
 export interface LintRecord {
