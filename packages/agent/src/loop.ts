@@ -3267,6 +3267,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                     ...(r.trip !== null ? { city: r.trip.city } : {}),
                     stays: lodgingOf(r),
                     reply: rawReply,
+                    memberNames: r.members.map((m) => m.displayName), // T-254 r3
                   }),
                 }
               : {}),

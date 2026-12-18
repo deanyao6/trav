@@ -631,10 +631,29 @@ export function askIsNightOut(ask: string): boolean {
  * still goes as one message and the screen judges it.
  */
 export function askBlocksLinks(ask: string): boolean {
-  if (askIsNightOut(ask) || readsAsNightOut(ask)) return true;
-  const t = ask.replace(DAYTIME_PHRASES, ' ').replace(BENIGN_BAR_CLUB, ' ');
-  return NIGHT_ASK.test(t);
+  // T-254 r3 #3: everyday clubs, bars and parties that are not a night out
+  const t = ask.replace(BENIGN_ASK_PHRASES, ' ');
+  if (askIsNightOut(t) || readsAsNightOut(t)) return true;
+  const u = t.replace(DAYTIME_PHRASES, ' ').replace(BENIGN_BAR_CLUB, ' ');
+  return NIGHT_ASK.test(u) || ASK_ONLY_DRINK.test(u);
 }
+
+/**
+ * T-254 r3 #3 (SAFETY §2.7.1 A): the ask-only drink and night words the
+ * tagger lacks: "a drink", "nightcap", "a pint", "glass of", "cocktail
+ * hour", "lounge", "tasting", "go out" / "going out".
+ */
+const ASK_ONLY_DRINK =
+  /\b(?:a drink|nightcaps?|pints?|glass(?:es)? of|cocktail hour|lounges?|tastings?|go out|going out)\b/i;
+
+/**
+ * T-254 r3 #3: blanked before `askBlocksLinks` reads an ask: golf, yacht,
+ * boat, country and tennis clubs, a coffee or raw bar, a birthday party, a
+ * kids' or a pool party for kids. A beach club stays blocked (a beach bar is
+ * a restricted kind, SAFETY §2.7.1 E).
+ */
+const BENIGN_ASK_PHRASES =
+  /\b(?:golf|yacht|boat|sailing|country|tennis) clubs?\b|\b(?:coffee|espresso|raw) bars?\b|\bbirthday part(?:y|ies)\b|\bkids'? part(?:y|ies)\b|\bkid's part(?:y|ies)\b|\bpool part(?:y|ies) for (?:the )?kids\b/gi;
 
 /**
  * The first `maxLines` lines, under `maxChars`, cut at a sentence when one is

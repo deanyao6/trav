@@ -380,3 +380,93 @@ describe('askBlocksLinks (r2 #2)', () => {
     expect(askBlocksLinks(a)).toBe(false);
   });
 });
+
+describe('T-254 r3', () => {
+  it('#1: with two places marked, each takes a mode only from its own lines', () => {
+    const tci = dirMessages(
+      [
+        '[map: Grace Bay Beach, Grace Bay]',
+        'a 5 min walk from the villa',
+        '[map: Chalk Sound, Chalk Sound]',
+        "25 min out west, the road's twisty",
+      ].join('\n'),
+    )!;
+    expect(tci.map((m) => m.split('\n').at(-1))).toEqual([
+      `${DIR}Grace+Bay+Beach,+Grace+Bay,+Providenciales&travelmode=walking`,
+      `${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales`,
+    ]);
+    // a single marker still falls back to the whole answer
+    expect(
+      dirMessages(
+        'grab a taxi for this one:\n[map: Chalk Sound, Chalk Sound]\nabout 25 min west',
+      )![0]!
+        .split('\n')
+        .at(-1),
+    ).toBe(`${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales&travelmode=driving`);
+  });
+
+  it.each([
+    "Mom's Kitchen",
+    "Grandma's Kitchen",
+    "Sister's Bakery",
+    "Brother's Pizza",
+    'Two Sisters Restaurant',
+    'Cousins Café',
+    "Granny's Diner",
+    "Dad's Burgers",
+    "Bob's Place",
+    "Carmen's Place, Gràcia",
+  ])('#2: %s is a venue: not a stay', (p) => {
+    expect(isStayDestination(p, [], ['Dean', 'Lily'])).toBe(false);
+  });
+
+  it.each([
+    "mom's",
+    "at grandma's",
+    "grandma's house",
+    "auntie's place",
+    "dean's place",
+    "Dean's place, Leeward",
+    "lily's flat",
+  ])('#2: %s is a stay', (p) => {
+    expect(isStayDestination(p, [], ['Dean', 'Lily'])).toBe(true);
+  });
+
+  it("#2: a venue named for family gets its link; a member's place does not", () => {
+    expect(dirMessages("[map: Mom's Kitchen, Grace Bay]\n10 min by taxi")![0]).toContain(
+      `${DIR}Mom%27s+Kitchen,+Grace+Bay,+Providenciales&travelmode=driving`,
+    );
+    expect(dirMessages("[map: Dean's place, Leeward]\n10 min by taxi")).toEqual(['10 min by taxi']);
+  });
+
+  it.each([
+    '@trav how do we get to the tasting?',
+    'how far to grab a pint?',
+    'how far is the place for a nightcap',
+    'how do we get there for cocktail hour',
+    'is there a glass of wine near the beach',
+    'how do we get to the lounge',
+    'how far is the beach club',
+  ])('#3: %s blocks links in an age-restricted group', (a) => {
+    expect(askBlocksLinks(a)).toBe(true);
+  });
+
+  it.each([
+    'how do we get to the golf club?',
+    'how far is the yacht club',
+    'how do we get to the coffee bar',
+    'how far is the raw bar from the marina',
+    'how do we get to the birthday party?',
+    "how do we get to the kids' party",
+    'how far is the pool party for kids',
+    'how do we get to the country club',
+  ])('#3: %s is not a night out', (a) => {
+    expect(askBlocksLinks(a)).toBe(false);
+  });
+
+  it('#4: a conditional means no mode', () => {
+    expect(travelModeOf('walk it only if you like sunburn')).toBeUndefined();
+    expect(travelModeOf("walk if you don't mind the heat")).toBeUndefined();
+    expect(travelModeOf('a cab if you want to save your legs')).toBeUndefined();
+  });
+});

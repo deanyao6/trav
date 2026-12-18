@@ -245,6 +245,42 @@ describe('directions answers through the agent loop (T-254)', () => {
     ]);
   });
 
+  it('r3 #1: two places: the second takes no mode from the first', async () => {
+    const s = stand(
+      [
+        '[map: Park Güell, Gràcia]',
+        'park güell: metro L3 to lesseps, about 25 min',
+        '[map: Bunkers del Carmel, El Carmel]',
+        'the bunkers: up the hill from there, about 20 min',
+      ].join('\n'),
+    );
+    const h = harness({ model: s.model, runtime: { bookings: 'off' } });
+    const turn = await h.say('h_dean', '@trav how do we get to park güell and the bunkers?');
+    expect(groupTexts(turn).map((t) => t.split('\n').at(-1))).toEqual([
+      PARK_GUELL_LINK,
+      `${DIR}Bunkers+del+Carmel,+El+Carmel,+Barcelona`,
+    ]);
+  });
+
+  it('r3 #3: a family group: a tasting or a pint ask gets no link', async () => {
+    for (const [ask, reply] of [
+      [
+        '@trav how do we get to the tasting?',
+        '[map: Codorníu, Sant Sadurní, tour]\nabout 50 min by train',
+      ],
+      ['@trav how far to grab a pint?', '[map: Forn Baluard, Barceloneta, bakery]\n10 min walk'],
+    ] as const) {
+      const s = stand(reply);
+      const h = harness({ model: s.model, runtime: { bookings: 'off' } });
+      familyMode(h);
+      await h.say('h_dean', ask);
+      const all = outboundAll(h);
+      expect(all, ask).not.toContain(MAPS_DIRECTIONS_BASE);
+      expect(all, ask).not.toContain(MAPS_SEARCH_BASE);
+      expect(all, ask).not.toContain('[map:');
+    }
+  });
+
   it('a group with a minor: a family-safe destination gets its directions link', async () => {
     const s = stand('[map: Park Güell, Gràcia, park]\nabout 25 min on the metro: L3 to lesseps');
     const h = harness({ model: s.model, runtime: { bookings: 'off' } });

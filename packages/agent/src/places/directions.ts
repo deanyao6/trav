@@ -108,12 +108,15 @@ const MODE_WORDS: readonly (readonly [TravelMode, RegExp])[] = [
 ];
 
 /**
+ * T-254 r3 #4: a conditional ("walk it only if you like sunburn", "if you
+ * want", "if you don't mind the heat") is doubt too: any "if" means no mode.
+ *
  * T-254 r2 #1: any negation or caution in the answer ("isn't walkable",
  * "walking there at night is a bad idea", "shouldn't walk", "long walk,
  * better to drive", "walk? no") means no mode: Maps picks.
  */
 const CAUTION =
-  /\b(?:not|no|nope|never|skip|skipping|avoid|avoiding|unsafe|dangerous|instead|rather|unless|without)\b|n't\b|\bcannot\b|\bbad idea\b|\btoo (?:far|hot|long|steep|dark|busy|late)\b|\blong walk\b|\bbetter (?:to|off)\b|\?/;
+  /\b(?:not|no|nope|never|skip|skipping|avoid|avoiding|unsafe|dangerous|instead|rather|unless|without|if)\b|n't\b|\bcannot\b|\bbad idea\b|\btoo (?:far|hot|long|steep|dark|busy|late)\b|\blong walk\b|\bbetter (?:to|off)\b|\?/;
 
 /**
  * A mode word that is part of a place's name or a thing, not the way to go:
@@ -157,14 +160,53 @@ export function travelModeOf(answer: string, place?: string): TravelMode | undef
 
 /** Where someone is staying or lives, by word: never a directions destination. */
 const STAY_WORDS =
-  /\b(?:the|our|my|your|his|her|their|ur|us) (?:hotel|villa|airbnb|air bnb|house|home(?! (?:depot|goods|sense|store|bargains))|flat|apartment|apt|condo|rental|resort|place|room|hostel|cabin|cottage|lodge|digs|accommodation|accomodation|stay|bnb|b&b|vrbo)\b|\bhome\b(?! (?:depot|goods|sense|store|bargains))|\bwhere (?:we|i|you|they|he|she)(?:'re|'m|'s| are| am| is| were| re)? (?:staying|sleeping|living|stay|live|sleep)\b|\bback to base\b|\b(?:mum|mom|mommy|mummy|dad|daddy|grandma|grandpa|granny|grandad|nan|nana|nanna|gran|auntie|aunty|aunt|uncle|sister|sis|brother|bro|cousin|friend|mate|boyfriend|girlfriend|wife|husband|son|daughter|parents|folks|in-laws|neighbour|neighbor)'?s\b|\b[\p{L}-]+'s (?:place|house|flat|apartment|home|villa|condo|room|digs)\b/iu;
+  /\b(?:the|our|my|your|his|her|their|ur|us) (?:hotel|villa|airbnb|air bnb|house|home(?! (?:depot|goods|sense|store|bargains))|flat|apartment|apt|condo|rental|resort|place|room|hostel|cabin|cottage|lodge|digs|accommodation|accomodation|stay|bnb|b&b|vrbo)\b|\bhome\b(?! (?:depot|goods|sense|store|bargains))|\bwhere (?:we|i|you|they|he|she)(?:'re|'m|'s| are| am| is| were| re)? (?:staying|sleeping|living|stay|live|sleep)\b|\bback to base\b/iu;
+
+/** Family words (T-254 r3 #2). */
+const FAMILY =
+  '(?:mum|mom|mommy|mummy|mam|dad|daddy|grandma|grandpa|granny|grandad|grandmother|grandfather|nan|nana|nanna|gran|auntie|aunty|aunt|uncle|sister|sis|brother|bro|cousin|friend|mate|boyfriend|girlfriend|wife|husband|son|daughter|parents|folks|in-laws|neighbour|neighbor)';
+/** Words for someone's home, after a possessive. */
+const HOME_WORDS = 'house|home|flat|apartment|apt|villa|condo|room|digs';
+const HOME_NOUN = `(?:${HOME_WORDS})`;
+/** "mom's", "at grandma's", "nana's": a family possessive standing alone (T-254 r3 #2). */
+const FAMILY_ALONE = new RegExp(
+  `^(?:at |to |back to )?(?:my |our |your |his |her |their |the )?${FAMILY}'?s$`,
+  'iu',
+);
+/** "auntie's place", "sister's flat", "grandma's house" (T-254 r3 #2). */
+const FAMILY_HOME = new RegExp(`\\b${FAMILY}'?s (?:${HOME_WORDS}|place)\\b`, 'iu');
+/** "Bob's house": anyone's home. Not "Bob's Place" (a venue name, r3 #2). */
+const ANYONE_HOME = new RegExp(`\\b[\\p{L}-]+'s ${HOME_NOUN}\\b`, 'iu');
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 /**
  * The destination is where the group is staying (one of `stays`: the trip's
  * lodging names, venues and addresses) or reads as anyone's stay or home.
  */
-export function isStayDestination(place: string, stays: readonly string[]): boolean {
-  if (STAY_WORDS.test(place.normalize('NFKC').replace(/[‘’ʼ]/g, "'"))) return true;
+export function isStayDestination(
+  place: string,
+  stays: readonly string[],
+  /** T-254 r3 #2: the group's member names: "dean's place" is a stay. */
+  memberNames: readonly string[] = [],
+): boolean {
+  const n = place.normalize('NFKC').replace(/[‘’ʼ]/g, "'").replace(/\s+/g, ' ').trim();
+  if (STAY_WORDS.test(n) || FAMILY_HOME.test(n) || ANYONE_HOME.test(n)) return true;
+  if (FAMILY_ALONE.test((n.split(',')[0] ?? '').trim())) return true;
+  for (const full of memberNames) {
+    for (const name of new Set([full, full.split(/\s+/u)[0] ?? ''])) {
+      if (name.trim().length < 2) continue;
+      if (
+        new RegExp(
+          `(?:^|[^\\p{L}])${escapeRe(name.trim())}'?s (?:place|${HOME_WORDS})\\b`,
+          'iu',
+        ).test(n)
+      )
+        return true;
+    }
+  }
   const p = ` ${fold(place)} `;
   if (p.trim().length === 0) return false;
   return stays.some((s) => {
@@ -227,8 +269,13 @@ export interface DirectionsLinkOptions {
   readonly city?: string;
   /** The group's lodging (names, venues, addresses): never a destination. */
   readonly stays: readonly string[];
-  /** The whole answer: its mode is used when a place's own lines name none. */
+  /**
+   * The whole answer: its mode is used when a place's own lines name none,
+   * and only when it marks a single place (T-254 r3 #1).
+   */
   readonly reply: string;
+  /** T-254 r3 #2: the group's member names ("dean's place" is a stay). */
+  readonly memberNames?: readonly string[];
 }
 
 /**
@@ -237,15 +284,21 @@ export interface DirectionsLinkOptions {
  * link. Every other check (members, private wording, minors, kinds) has
  * already run in `placeLink` before this is called.
  */
+/** Every place marker opener in a reply (`[map:`, `[[map:`). */
+const MARKER_OPENERS = /\[\[?[ \t]*map[ \t]*:/gi;
+
 export function directionsLinkFor(
   opts: DirectionsLinkOptions,
 ): (place: string, body: string) => string | undefined {
+  // r3 #1: with two or more places marked, each takes a mode only from its own lines
+  const singlePlace = (opts.reply.match(MARKER_OPENERS) ?? []).length === 1;
   return (place, body) => {
-    if (isStayDestination(place, opts.stays)) return undefined;
+    if (isStayDestination(place, opts.stays, opts.memberNames)) return undefined;
+    const own = travelModeOf(body, place);
     return directionsLink(
       place,
       opts.city,
-      travelModeOf(body, place) ?? travelModeOf(opts.reply, place),
+      own ?? (singlePlace ? travelModeOf(opts.reply, place) : undefined),
     );
   };
 }
