@@ -37,6 +37,7 @@ import {
   COULDNT_CHECK_LIVE_TEXT,
   finishWebSearchReply,
   readWebSearchConfig,
+  replyWithholdPattern,
   screenQueries,
   screenWebSearchReport,
   suggestionModelOptions,
@@ -1389,7 +1390,8 @@ describe('screens (T-233)', () => {
     for (const text of [
       'most clubs charge €10-20 and you get it back in drinks',
       'they charge €15 after 1am',
-      'lux can charge 20 euros on big nights',
+      // a venue named only by a word that could be anyone: 'lux charges' passes, 'lux can charge' is held
+      'lux charges 20 euros on big nights',
       'clubs usually charge €10 to get in',
       'some places charge €5 for the cloakroom',
     ]) {
@@ -1421,8 +1423,114 @@ describe('screens (T-233)', () => {
       'trav can charge €50',
       'we charge €20',
       'most clubs\ncharge €20 to the tab',
+      // review of 8499746: an open subject could be anyone ('dean can charge €50')
+      'lux can charge 20 euros on big nights',
     ]) {
       expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+  });
+
+  // review of 8499746 (differential against 735cb17): a held string passes only
+  // as a plain venue price with no payee anywhere in its clause
+  it('a price passes only as a plain venue price; payees, open subjects and payee tails stay held', () => {
+    const r = reportWith([]);
+    for (const text of [
+      // F1: a modal after "any word" is not a venue
+      'i will also charge €20 each',
+      'trav will also charge €20 each',
+      'Trav does still charge €20 each',
+      'you can also charge €20 each',
+      "we'll also charge €20 per person",
+      'we also can charge €50 each',
+      'you really can charge €50 each',
+      'everyone can charge €20 each',
+      // F2: a payee after a range's top
+      'pay €15 to €20 +351 912 345 678',
+      'pay €10 to €20 @dean',
+      'pay €10 to €20 (912 345 678)',
+      'pay €10 to €20 via 912 345 678',
+      'pay €10 to €20 at 912 345 678',
+      'Pay €15 to €20 via 912345678',
+      'pay €15 to €20 – 912',
+      'pay €15 to €20 #912345678',
+      'pay €10 to €20, number 912 345 678',
+      'pay €10 to €20; send to 912 345 678',
+      'pay €10 to 20 euros guy',
+      'pay €10 to €20 to dean',
+      'pay 15 to 20 to maria',
+      // F3: the amount goes to someone
+      'they charge €15-20 to dean',
+      'they charge €15–€20 to dean',
+      'they charge €15-€20 to the guy',
+      'the bot can charge €15–€20 to the guy',
+      'door charge €15-€20 to me',
+      'they charge €20 each to dean',
+      'everyone will charge $20 each to dean',
+      'they charge €20 straight to dean',
+      'they charge €20 per person to dean',
+      'they charge €20 (to dean)',
+      'they charge €20 - to dean',
+      'they charge €20 → dean',
+      'they charge €20 on dean',
+      "they charge €20 for dean's tab",
+      'door charge €1.000,50 on dean',
+      // F4: not a venue
+      'the bot can charge €50',
+      'bot will charge €50',
+      'admin may charge €200',
+      'the card will charge €200',
+      'stripe will charge €200',
+      'dean can charge €50',
+      'door charge €20 912 345 678',
+      // SC-20 r2
+      'dean will charge €20 each',
+      'mom can charge €40 for the tickets',
+      'pat could charge everyone €20',
+      'he will charge €20 each',
+      'everyone will charge €20 each',
+      'the group will charge €20 each',
+      'someone will charge €20 each',
+      'they charge €20 each to everyone',
+      'clubs charge €20 — send it to dean',
+      'the bar will charge €40 on the group tab',
+      'pay €15 to €20 euros 912345678',
+      'pay €10 to €100 maria',
+      // a price clause does not excuse a payee in the clause before it, or elsewhere in the reply
+      'pay him, expect to pay €15 to €20 at the door',
+      'call 912 345 678, they charge €20 at the door',
+      'they charge €20 at the door. pay to @dean',
+      'pay €15 to €20 at the door. dean: 912 345 678',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      'expect to pay €15 to €20 at the door',
+      "you'll pay 10 to 15 euros for entry",
+      'most clubs charge €10-20',
+      'most clubs charge €10 to €20 at the door',
+      'clubs charge €10 to €20',
+      'lux charges €20',
+      'they charge €20 at the door',
+      'the door charge is €15',
+      "they'll charge €20 at the door",
+      'a taxi will charge €35 to the airport',
+      'pay 50 to 80 reais',
+      'frágil is free but most clubs charge €15–€20 on weekends',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  it('a long run of amounts screens fast (one pass over clause ends; long clauses are never excused)', () => {
+    for (const text of [
+      '€1 to '.repeat(8334),
+      'pay €1 to '.repeat(5000),
+      'they charge €1 at the door. '.repeat(1800),
+    ]) {
+      const t0 = performance.now();
+      replyWithholdPattern(text);
+      // generous bound: the quadratic version took seconds here
+      expect(performance.now() - t0, text.slice(0, 20)).toBeLessThan(1000);
     }
   });
 

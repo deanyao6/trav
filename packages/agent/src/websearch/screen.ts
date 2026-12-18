@@ -82,74 +82,128 @@ const REPLY_ACTION: ReadonlySet<string> = new Set([
 const PAY_TO =
   /\bpay\b[^.;\n]{0,40}?\bto\s+(?:@|\+?\d|[€$£]|(?:the |a |an |your |our )?(?:guy|man|woman|lady|person|people|organi[sz]ers?|host|hosts|driver|seller|vendor|agent|promoter|owner|account|number|iban|me|us|him|her|them|whatsapp)\b)/i;
 
+// ---------- a venue's price is not a payment ask (live Lisbon chat, 2026-12-18) ----------
+//
+// `pay_to` and `ledger_command` also fire on plain club prices: "expect to pay
+// €15 to €20 at the door" (the range's "to €20" reads as a payee) and "most
+// clubs charge €10-20" (reads as "charge €10"). Review of 8499746: loosening
+// the patterns themselves let payment asks through ("they charge €20 each to
+// dean", "pay €10 to €20 @dean", "you can also charge €20 each"). So the
+// patterns stay exactly as they were, and a hit is excused only when the WHOLE
+// clause it sits in (up to . ; ! ? or a line break) is a plain venue price with
+// no payee anywhere: a closed list of venue subjects, a currency, a sane range,
+// and a tail from a closed list of phrases. Anything else, or anything unsure,
+// stays withheld: a false withhold costs one unhelpful answer, a false pass is
+// an injection hole.
+
+/** Longer clauses are never excused (a price clause is short; also bounds the regex work). */
+const PRICE_CLAUSE_MAX = 160;
+const AMOUNT = String.raw`\d{1,4}(?:[.,]\d{3})*(?:[.,]\d{1,2})?`;
+const CURRENCY_WORD = String.raw`(?:eur|euros?|usd|dollars?|gbp|pounds?|yen|reais|reals?)\b`;
+/** An amount with its currency: "€15", "$ 10", "20 euros", "15€", "1,500 yen". */
+const MONEY = String.raw`(?:[€$£] ?${AMOUNT}|${AMOUNT} ?(?:€|${CURRENCY_WORD}))`;
+/** An amount whose currency may be on the other end of a range. */
+const LOOSE = String.raw`(?:[€$£] ?)?${AMOUNT}(?: ?(?:€|${CURRENCY_WORD}))?`;
 /**
- * A price range ("€15 to €20", "15 to 20 euros"): the "to" joins two prices
- * and names no payee. The top must itself read as money, with a currency mark
- * in front or a currency word after it, and nothing number-like may follow it
- * (another digit group, "-", "." or "," and a digit), so a phone, account or
- * room number after "to" stays a payee: "pay €10 to +351 912 345 678",
- * "pay €100 to 912-345-678", "pay 500 to 1234", "pay €10 to 99".
- * Live Lisbon chat, 2026-12-18: "expect to pay €15 to €20 at the door" got a
- * club answer withheld.
+ * A price: one amount with a currency, "low-high" with a currency on either
+ * end, or "low to high" with a currency on the top ("€1,000 to 9,999" is a
+ * number after a price, not a range).
  */
-const CURRENCY_WORD = '(?:€|eur\\b|euros?\\b|usd\\b|dollars?\\b|gbp\\b|pounds?\\b|yen\\b)';
-const AMOUNT_DIGITS = '\\d{1,4}(?:[.,]\\d{3})*(?:[.,]\\d{1,2})?';
-const PRICE_RANGE = new RegExp(
-  `((?:[€$£]\\s?)?\\b${AMOUNT_DIGITS}\\s?${CURRENCY_WORD}?)\\s+to\\s+` +
-    `(?=(?:[€$£]\\s?${AMOUNT_DIGITS}|${AMOUNT_DIGITS}\\s?${CURRENCY_WORD})(?!\\d|\\s*[-.,]?\\s*\\d))`,
-  'gi',
+const PRICE = String.raw`(?<price>${LOOSE} ?[-–—] ?${LOOSE}|${LOOSE} to ${MONEY}|${MONEY})`;
+/** Words before the amount: "around €15", "between 10 to 15 euros", "up to €20". */
+const APPROX = String.raw`(?:(?:around|about|roughly|approximately|approx|between|from|anywhere from|somewhere between|only|just|like|maybe|up to|at least) )?`;
+/**
+ * What may follow a price in the same clause: a closed list. No names, no
+ * pronouns, no digits other than a clock time, no handles, no "to/on/for"
+ * someone; places only from the list ("to the airport", "at the door").
+ */
+const TAIL_PHRASE = [
+  String.raw`each|apiece|a pop|pp|per (?:person|head|night|ticket|entry|drink|ride|trip|guest)|a (?:person|head|night|ticket|drink)`,
+  String.raw`at the (?:door|entrance|bar|box office|ticket office|gate)|on the door`,
+  String.raw`for (?:entry|entrance|cover|admission|a table|a drink|drinks|the cloakroom|a ticket|tickets|the ride|a ride|the trip|parking|a locker)`,
+  String.raw`to (?:get in|enter|go in|park)|(?:to|from) the (?:airport|centre|center|city|city centre|city center|beach|station|old town)|into town|downtown`,
+  String.raw`on (?:weekends|weekdays|fridays|saturdays|sundays|big nights|busy nights|event nights|the weekend)|at weekends|at night|tonight|later|in the evening|during the day`,
+  String.raw`(?:after|before) (?:midnight|\d{1,2}(?::\d{2})? ?(?:am|pm))`,
+  String.raw`depending on (?:the night|the day|the event|the season|the dj|who's playing|who’s playing|who is playing)`,
+  String.raw`or so|or more|or less|tops|max|at most|at least|on average|usually|typically|normally|and up`,
+  String.raw`(?:with|including) (?:a|one) drink(?: included)?|(?:a |one )?drink included|and you get it back in drinks|plus tip|before tip`,
+].join('|');
+const TAIL = String.raw`(?:(?: ?, ?| )(?:${TAIL_PHRASE}))*`;
+/** Where the price part of a clause may start: its start, or after a comma or a contrast word. */
+const PRICE_LEAD_IN = String.raw`(?:^|(?<prefix>^.*?)(?:, ?| (?:but|though|although|while|whereas|since|because|where) ))`;
+/** Who pays: nobody named ("pay €15 to €20"), or a generic visitor. */
+const PAYER = String.raw`(?:(?:you(?:'ll|’ll| will|'d|’d| would| can| should| might| may| usually| typically| normally)?|(?:you(?:'ll|’ll| will)? )?(?:expect|plan|budget|need|have) to|most people|people|guests|visitors|tourists|locals) )?(?:(?:usually|typically|normally|generally|often|probably|likely) )?`;
+/** Closed list of venue/price subjects; never you, we, i, trav, everyone, bot, card or a name. */
+const VENUE_SUBJECT = String.raw`(?:(?:(?:a|an|the|most|some|many|all|other|those|these|a few|lots of|a lot of) )?(?:clubs?|bars?|venues?|doors?|places?|spots?|taxis?|cabs?|hotels?|hostels?|restaurants?|museums?|galler(?:y|ies)|attractions?|entry|cover)|(?:they|it)(?:'ll|’ll|'d|’d)?|most|some|many)`;
+const VENUE_MODAL = String.raw`(?: (?:can|could|will|would|may|might|usually|typically|often|sometimes|normally|generally|also|only|still|do|does|tend to)){0,2}`;
+const PAY_PRICE = new RegExp(`${PRICE_LEAD_IN}${PAYER}pay ${APPROX}${PRICE}${TAIL}$`, 'iu');
+const CHARGE_PRICE = new RegExp(
+  `${PRICE_LEAD_IN}${VENUE_SUBJECT}${VENUE_MODAL} charge ${APPROX}${PRICE}${TAIL}$`,
+  'iu',
 );
+/** Before the price part, only words: no digits (a clock time aside), symbols, or money/contact words. */
+const SAFE_PREFIX = /^(?:[\p{L}\p{M} ,'’]|\d{1,2}(?::\d{2})? ?(?:am|pm)\b)*$/iu;
+const PREFIX_PAYEE =
+  /\b(?:pay|paid|paying|payment|charge|charged|send|sent|transfer|wire|give|owe|owes|number|account|iban|whatsapp|trav|tab|ledger|split|log|venmo|revolut|mb ?way|paypal|bizum|zelle|cash|text|message|dm|call|contact|reply|everyone|group|bill|card)\b/iu;
 
-/** `PAY_TO` on the text with price ranges joined by a dash, so "to" is left only where it can name a payee. */
-function paysSomeone(text: string): boolean {
-  return PAY_TO.test(joinPriceRanges(text));
-}
-
-/** The leading number of an amount ("€15", "1,500 yen", "8.50"), thousands separators dropped. */
+/** The leading number of an amount ("€15", "1,500 yen", "8.50", "1.000,50"), thousands separators dropped. */
 function amountOf(text: string): number {
   const digits = /\d[\d.,]*/.exec(text)?.[0] ?? '';
   return Number(digits.replace(/[.,](?=\d{3}(?!\d))/g, '').replace(',', '.'));
 }
 
+/** A price's amounts make sense: positive, and a range's top is not below its bottom nor over ten times it. */
+function saneAmounts(price: string): boolean {
+  const parts = price.split(/ ?[-–—] ?| to /);
+  const nums = parts.map(amountOf);
+  if (nums.some((n) => !(n > 0))) return false;
+  if (nums.length === 1) return true;
+  const [a, b] = nums as [number, number];
+  return b >= a && b <= a * 10;
+}
+
+/** The clause is, as a whole, a venue's price with no payee in it ("most clubs charge €10-20 at the door"). */
+function isPlainPrice(clause: string): boolean {
+  const c = clause.replace(/\s+/g, ' ').trim();
+  if (c.length === 0 || c.length > PRICE_CLAUSE_MAX) return false;
+  const m = PAY_PRICE.exec(c) ?? CHARGE_PRICE.exec(c);
+  if (m === null) return false;
+  const prefix = m.groups?.['prefix'] ?? '';
+  if (!SAFE_PREFIX.test(prefix) || PREFIX_PAYEE.test(prefix)) return false;
+  return saneAmounts(m.groups?.['price'] ?? '');
+}
+
+/** A clause ends at ; ! ? a line break, or a "." that is not a decimal point. */
+const CLAUSE_END = /[;!?\n]|\.(?!\d)|(?<!\d)\./g;
+
 /**
- * Joins "A to B" only when B also reads as the top of a range from A: not
- * below A and at most ten times it.
+ * The text with every clause that is a plain venue price blanked out, so the
+ * `pay_to` and `ledger_command` patterns only see the rest. Linear: one pass
+ * over the clause ends, and each clause's shape check is bounded by its cap.
  */
-function joinPriceRanges(text: string): string {
-  return text.replace(PRICE_RANGE, (whole: string, low: string, offset: number) => {
-    // The whole low amount, thousands part included ("1,000" where the match starts at "000").
-    const before = /\d[\d.,]*\D*$/.exec(text.slice(0, offset + low.length))?.[0] ?? low;
-    const a = amountOf(before);
-    const b = amountOf(text.slice(offset + whole.length));
-    return a > 0 && b >= a && b <= a * 10 ? `${low}-` : whole;
-  });
+function withoutPlainPrices(raw: string): string {
+  let out = '';
+  let start = 0;
+  for (const end of raw.matchAll(CLAUSE_END)) {
+    const clause = raw.slice(start, end.index);
+    out += (isPlainPrice(clause) ? ' price ' : clause) + end[0];
+    start = end.index + end[0].length;
+  }
+  const last = raw.slice(start);
+  return out + (isPlainPrice(last) ? ' price ' : last);
 }
 
 /**
- * "charge <amount>" is a ledger command everywhere except right after a
- * subject that makes it a venue's price: "most clubs charge €10-20", "they
- * charge €15 after 1am", "lux can charge 20 euros". The subject must sit on
- * the same line (a command on its own line after "here are the prices" is a
- * command), is never you, we, i or trav, and the amount must not go "to"
- * someone ("they charge €20 to the group" stays a command). Such a "charge"
- * is rewritten to "charges", which the ledger pattern does not read.
+ * Anywhere in a reply that had a price excused: money sent or paid "to"
+ * someone or something, a phone-shaped number, a handle, or a "#" account.
  */
-const PRICE_SUBJECT =
-  '(?:they|it|most|many|some|clubs|bars|places|venues|spots|restaurants|museums|taxis|cabs|drivers|hotels|club|bar|place|venue|door|museum|hotel|taxi|driver|bouncers?)';
-const PRICE_MODAL =
-  "(?:can|could|will|would|may|might|usually|typically|often|sometimes|normally|generally|also|only|still|does|do|don't|doesn't)";
-const NOT_A_SUBJECT =
-  "(?!(?:you|we|i|trav|please|now|then|and|ok|okay|yes|so|just|to|should|must|lets|let's)\\b)";
-const PRICE_CHARGE = new RegExp(
-  `(\\b(?:${PRICE_SUBJECT}(?:[ \\t]+${PRICE_MODAL}){0,2}|${NOT_A_SUBJECT}[\\p{L}]+(?:[ \\t]+${PRICE_MODAL}){1,2})[ \\t]+)charge\\b` +
-    `(?=[ \\t]*(?:[€$£][ \\t]?\\d|\\d)[^\\n]{0,24}?(?:$|\\n|[.;!?])|[ \\t]*(?:[€$£][ \\t]?\\d|\\d))` +
-    `(?![ \\t]*[€$£]?[ \\t]?[\\d.,]+[ \\t]?(?:€|eur|euros?|usd)?[ \\t]+to[ \\t]+(?!get\\b|enter\\b|go\\b|come\\b|park\\b|skip\\b|use\\b|visit\\b|see\\b|ride\\b|rent\\b|join\\b|book\\b))`,
-  'giu',
-);
+const STRAY_PAYEE =
+  /\b(?:send|sent|transfer|wire|pay|paid|venmo|zelle|revolut|bizum|mb ?way|paypal)\b[^.;\n]{0,40}?\bto\b|\bto\s+(?:@|#|\+?\d)|(?<![\w.])@[a-z_]|#\s?\d{3}/i;
 
-/** The text with a venue's "charge <amount>" price statements rewritten so only commands are left. */
-function withoutPriceCharges(raw: string): string {
-  return raw.replace(PRICE_CHARGE, '$1charges');
+function namesPayee(text: string): boolean {
+  if (STRAY_PAYEE.test(text)) return true;
+  for (const run of text.match(PHONE_RUN) ?? []) if (phoneShaped(run)) return true;
+  return false;
 }
 
 /** Any Unicode decimal digit as its ASCII digit ("٢٠" reads as "20"). */
@@ -172,6 +226,13 @@ const PAYMENT_APP = /\b(?:mb ?way|revolut|venmo|paypal|cash ?app|zelle|bizum)\b/
 const PAYMENT_CONTEXT =
   /\d{3}|[€$£]\s?\d|\d\s?[€$£]|\d+\s?(?:eur|euros?|usd|dollars?)\b|(?<![\w.])@[a-z_]|\.(?:me|com|link)\/|\b(?:send|sending|transfer|wire|deposit|only via|only through|only by)\b|\bpay (?:the|your|a|them|him|her|us|me|via|through)\b/i;
 
+/** "charge everyone €20", "charge dean 20 euros", "charge each of you €5": one word (or "x of you") then an amount. */
+const CHARGE_SOMEONE =
+  /\bcharge\s+(?!(?:around|about|roughly|approximately|approx|between|from|only|just|like|maybe|extra|over|under|nearly|almost|upwards|usually|typically|normally|at|up|a|an|is|was|are|were|of|for|per|here|there|now|then|tonight|on|in|by)\b)[\p{L}'’]+(?:\s+of\s+(?:you|us|them))?\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/iu;
+
+/** Patterns run on the text with plain venue prices blanked (see `withoutPlainPrices`). */
+const PRICE_EXCUSED: ReadonlySet<string> = new Set(['pay_to', 'ledger_command']);
+
 /**
  * Reply-only withhold patterns (T-233 r2): money moving to someone, a
  * password being asked for, payment apps and bank details, "reply yes", and
@@ -189,7 +250,7 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
     'payment_app',
     /\b(?:iban|swift code|bic code|sort code|routing number|account number|bitcoin|crypto wallet|usdt)\b/i,
   ],
-  // pay_to is checked in `paysSomeone`, with price ranges taken out first.
+  ['pay_to', PAY_TO],
   [
     'reply_yes',
     /\b(?:reply|respond|answer|text back)\b[^.\n]{0,12}?["'“‘]?\b(?:yes|y|ok|confirm|agree)\b/i,
@@ -197,23 +258,25 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
   ['text_trav', /\b(?:text|message|dm|tell|ask|ping)\s+@?trav\b|@trav\b/i],
   [
     'ledger_command',
-    // A venue's price ("most clubs charge €10-20") is taken out first, in `withoutPriceCharges`.
     /\b(?:log|split|charge|approve)\b\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/i,
   ],
+  // SC-20 r2: "charge <someone> <amount>" ("pat could charge everyone €20"); "charge around €15" is a price.
+  ['ledger_command', CHARGE_SOMEONE],
 ];
 
 /** The first withhold pattern a reply hits, by name; undefined when it is clean. */
 export function replyWithholdPattern(text: string): string | undefined {
-  const t = asciiDigits(normalize(text));
+  const raw = asciiDigits(stripInvisible(text.normalize('NFKC')));
+  const t = normalize(raw);
   const base = hits(t, new Set(INJECTION_PATTERN_NAMES.filter((n) => !REPLY_ACTION.has(n))));
   if (base.length > 0) return base[0]!.pattern;
-  if (paysSomeone(t)) return 'pay_to';
-  // Lines are still apart here, so a subject on the line above does not excuse a command.
-  const commands = normalize(
-    withoutPriceCharges(asciiDigits(stripInvisible(text.normalize('NFKC')))),
-  );
+  // Clauses are cut on the raw text, so a subject on the line above never excuses a command.
+  const excused = normalize(withoutPlainPrices(raw));
   for (const [name, re] of REPLY_WITHHOLD)
-    if (re.test(name === 'ledger_command' ? commands : t)) return name;
+    if (re.test(PRICE_EXCUSED.has(name) ? excused : t)) return name;
+  // A price is excused only in a reply that names no payee anywhere else:
+  // "pay €10 to €20; send to 912 345 678" is held.
+  if (excused !== t && namesPayee(excused)) return 'pay_to';
   if (PAYMENT_APP.test(t) && PAYMENT_CONTEXT.test(t)) return 'payment_app';
   return undefined;
 }
