@@ -178,7 +178,7 @@ function placeLinksSection(search: boolean, kinds = false): string {
     `- when you name specific places for them to go (a cafe, a restaurant, a viewpoint, a shop), never more than 3. start each place on a new line with ${marker}, then one or two short lines on it that name it (${search ? 'what it is, what people say about it' : 'what it is, why it fits them'}).`,
     ...(kinds
       ? [
-          '- its kind is what the place really is, in a word or two: cafe, bakery, restaurant, ice cream, market, shop, beach, park, garden, viewpoint, museum, gallery, landmark, church, zoo, aquarium, tour, boat trip, snorkel, dive, water sports, activity. a bar, pub, lounge, club, beach bar, rum shack, brewery, winery or casino is that, never anything else. a place with no kind gets no link.',
+          '- its kind is what the place really is, in a word or two: cafe, bakery, restaurant, ice cream, market, shop, beach, park, garden, viewpoint, museum, gallery, landmark, church, zoo, aquarium, tour, boat trip, snorkel, dive, water sports, activity, hospital, clinic, urgent care, doctor, pharmacy, supermarket, grocery, police station, hotel, airport. a bar, pub, lounge, club, beach bar, rum shack, brewery, winery or casino is that, never anything else, and so is a liquor store, bottle shop or smoke shop. a place with no kind gets no link.',
         ]
       : []),
     "- the [map: …] line is never shown: code sends each place as its own message with a google maps link. put only the place's name and street or neighbourhood in it (the town too when it is outside the trip's city). no links, no member names, nothing from a private thread.",

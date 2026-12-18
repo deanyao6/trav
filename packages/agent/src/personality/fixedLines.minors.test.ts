@@ -30,7 +30,7 @@ import type {
   OutboundMessage,
   Trip,
 } from '@trav/core';
-import { safety } from '@trav/core';
+import { createDeterministicIdGenerator, safety } from '@trav/core';
 import * as prefsText from '../prefs/text.js';
 import { readPrefsRules } from '../prefs/read.js';
 import * as settingsText from '../settings/text.js';
@@ -39,6 +39,9 @@ import * as ticketsText from '../tickets/index.js';
 import { ESSENTIALS, essentialsLine, urgentLine } from '../essentials/index.js';
 import type { EssentialsAsk } from '../essentials/index.js';
 import { rideAskFor, rideTurnText } from '../rides/index.js'; // T-253
+import { spendAlertText, spendAnswerText } from '../spend/index.js'; // T-244
+import { CITY_RIDES, cityRideFor } from '../rides/index.js'; // T-274
+import { factsOnlyMorning, plainMorningHeader } from '../recaps/morningIdeas.js'; // T-299
 
 interface GroupFixture {
   readonly group: Group;
@@ -131,6 +134,8 @@ const NOT_CALLED = [
   'parseExpenseText',
   'payerDmLines',
   'pickLine',
+  // T-276: the search gate's input (two member lines joined), never a line Trav sends
+  'placeAnswerGateText',
   'postedAskText',
   'postedUpdatedText',
   'potBudgetLine',
@@ -150,10 +155,17 @@ const NOT_CALLED = [
   'retargetGateText',
   // T-253: needs a parsed ride ask and a trip; every line it makes is screened in T253_LINES below
   'rideTurnText',
+  // T-274: need a city entry (and places); every line they make is screened in T274_LINES below
+  'cityAppsLine',
+  'cityEstimateLines',
+  'cityTariffLines',
   'saidHereThenPrivateText',
   'savedText',
   'settingsText',
   'showText',
+  // T-244: need spend figures or a level; every shape is screened in T244_LINES below
+  'spendAlertText',
+  'spendAnswerText',
   // T-271: needs a country entry; called with real inputs in T271_LINES below
   'urgentLine',
   'withHolidayLine',
@@ -316,9 +328,11 @@ const T253_LINES: [string, string][] = [
   '@trav how much is a taxi to grace bay',
   '@trav how much is a taxi to blue haven for me',
   '@trav how expensive are taxis here',
-  '@trav how do we get to chalk sound',
-  '@trav how do we get to the airport',
-  '@trav how do we get to long bay',
+  // T-293: a way-there ask gets a ride line only from the airport (these three were
+  // "how do we get to chalk sound / the airport / long bay", now directions answers)
+  '@trav how do we get from the airport to chalk sound',
+  '@trav how much is a cab to the airport',
+  '@trav how much is a taxi to long bay',
   '@trav how do we get around',
   '@trav want an uber?',
   '@trav book an uber',
@@ -334,6 +348,77 @@ const T253_LINES: [string, string][] = [
     })?.text ?? '',
   ]),
 );
+
+// T-244: every spend line shape (they go only to an operator's DM, but are screened like any line).
+const T244_FIGURES = [
+  { todayUsd: 0.42, tripUsd: 3.1, totalUsd: 8.1, budgetUsd: 45 },
+  { todayUsd: undefined, tripUsd: undefined, totalUsd: 45.2, budgetUsd: 45 },
+];
+const T244_LINES: [string, string][] = [
+  ...T244_FIGURES.flatMap((f) =>
+    [true, false].flatMap((enabled) =>
+      [true, false].map((offline): [string, string] => [
+        `spendAnswerText(${JSON.stringify(f)}, search ${String(enabled)}, offline ${String(offline)})`,
+        spendAnswerText(f, { enabled, usedToday: 3, maxPerDay: 40 }, { offline }),
+      ]),
+    ),
+  ),
+  ['spendAlertText(80)', spendAlertText(80, 37, 45)],
+  ['spendAlertText(100)', spendAlertText(100, 45.5, 45)],
+];
+// T-274: every Lisbon and Barcelona ride line shape, as a family group would get it (age
+// restricted; an adult and a minor asking), for every place in each city's gazetteer.
+const T274_LINES: [string, string][] = CITY_RIDES.flatMap((city) => {
+  const trip = { city: city.name, countryCode: city.countryCode };
+  const asks = ['how expensive are taxis here', 'want an uber', 'book an uber'];
+  for (const p of city.places)
+    asks.push(
+      `how much is a taxi to ${p.aliases[0]!}`,
+      `get us an uber to ${p.aliases[0]!}`,
+      `should we get a taxi to ${p.aliases[0]!}`,
+      `how much is a taxi from the airport to ${p.aliases[0]!}`,
+    );
+  const out: [string, string][] = [];
+  for (const now of [
+    '2026-03-14T21:40:00+01:00',
+    '2026-03-16T10:00:00+01:00',
+    '2026-11-02T10:00:00+00:00',
+  ])
+    for (const askerAdult of [true, false])
+      for (const a of asks)
+        for (const m of cityRideFor(`@trav ${a}`, [], {
+          trip,
+          now,
+          goingCount: () => 5,
+          ageRestricted: true,
+          askerAdult,
+        })?.messages ?? [])
+          out.push([`cityRideFor(${city.id}, ${a}, ${now}, adult=${String(askerAdult)})`, m]);
+  return out;
+});
+/**
+ * T-299: the facts-only morning's header and message (not named like a line
+ * builder, so pinned here), with the real family trip's city, without it,
+ * and with a holiday line from the T-262 builder's own wording.
+ */
+const T299_HOLIDAY =
+  "heads up: tomorrow's New Year's Day, a public holiday here, so lots of places close. stock up or book today";
+const T299_CTX: Parameters<typeof factsOnlyMorning>[0] = {
+  groupId: TCI.group.groupId,
+  members: TCI.members,
+  timeZone: TCI.trip.timeZone,
+  now: NOW,
+  ids: createDeterministicIdGenerator('t299'),
+};
+const T299_LINES: [string, string][] = [
+  ['plainMorningHeader(first)', plainMorningHeader(1, TCI.trip.city, true)],
+  ['plainMorningHeader', plainMorningHeader(6, TCI.trip.city, false)],
+  ['factsOnlyMorning(first)', factsOnlyMorning(T299_CTX, 1, TCI.trip.city, true).text],
+  [
+    'factsOnlyMorning(holiday)',
+    factsOnlyMorning(T299_CTX, 6, TCI.trip.city, false, T299_HOLIDAY).text,
+  ],
+];
 
 describe('T-240: every fixed Trav line in the agent package passes the minors screen in a family group', () => {
   it('the family group is in family mode (Lily, 14)', () => {
@@ -351,6 +436,7 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       'render/receiptRead.ts:RECEIPT_CONFIRM_LINE',
       'ingest/receiptClaims.ts:GENERIC_QUESTION',
       'settings/text.ts:ADULT_PLAN_NO_DM_TEXT',
+      'model/offline/asks.ts:DIRECTIONS_OFFLINE_TEXT', // T-293 r2
     ])
       expect(names).toContain(n);
   });
@@ -368,6 +454,24 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       expect(text, name).not.toBe('');
       expect(held(text), name).toEqual([]);
     }
+  });
+
+  it('T-244: every spend line, with real inputs, is never held', () => {
+    expect(T244_LINES).toHaveLength(10);
+    for (const [name, text] of T244_LINES) expect(held(text), name).toEqual([]);
+  });
+
+  it('T-274: every Lisbon and Barcelona ride line, as a family group gets it, is never held', () => {
+    expect(T274_LINES.length).toBeGreaterThan(300);
+    // r2 #7: the where-from line is swept and screened as a fixed line
+    expect(SWEPT.lines.map(([n]) => n).join('\n')).toContain(
+      'rides/cityRides.ts:CITY_WHERE_FROM_TEXT',
+    );
+    // r2 #5: no Uber link reaches a family group's lane
+    expect(T274_LINES.map(([, t]) => t).join('\n')).not.toMatch(/uber\.com/u);
+    // a nightlife place is never answered in an age-restricted group
+    expect(T274_LINES.map(([, t]) => t).join('\n')).not.toMatch(/razzmatazz|apolo/iu);
+    for (const [name, text] of T274_LINES) expect(held(text), name).toEqual([]);
   });
 
   it('the T-240 lines, with their real inputs, are never held', () => {
@@ -392,6 +496,12 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
   it('T-271: every essentials line and the emergency number line, with real inputs, are never held', () => {
     expect(T271_LINES.length).toBe(4 * T271_ASKS.length + 3);
     for (const [name, text] of T271_LINES) expect(held(text), name).toEqual([]);
+  });
+
+  it('T-299: the facts-only morning header and message are never held', () => {
+    expect(T299_LINES[0]![1]).toBe(`morning, day 1 in ${TCI.trip.city} ☀️`);
+    expect(T299_LINES[1]![1]).toBe('morning, day 6 ☀️');
+    for (const [name, text] of T299_LINES) expect(held(text), name).toEqual([]);
   });
 
   it('a line builder the sample arguments cannot call is pinned and reviewed (NOT_CALLED)', () => {

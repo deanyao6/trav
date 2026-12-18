@@ -543,6 +543,56 @@ export function parseRosterUpdate(text: string): RosterUpdate | undefined {
   );
 }
 
+// ---------- T-289: who's in or out, as one clause of a longer message ----------
+
+/** T-289 r2: subjects that are always a person ("me and dad", "we", "i'm"). */
+const PRONOUN_SUBJECT =
+  /^(?:(?:me|i) and [a-z]+|[a-z]+ and (?:me|i)|i|i'm|im|we|we're|he|he's|she|she's)$/;
+
+/** T-289 r2: words for people in a group chat, besides the roster's names. */
+const PERSON_WORDS: ReadonlySet<string> = new Set(
+  (
+    'dad mum mom mother father mama papa grandma grandpa granny gran nan nana grandad ' +
+    'brother sister bro sis wife husband son daughter uncle aunt auntie cousin kids kid ' +
+    'boys girls everyone everybody parents baby partner hubby'
+  ).split(' '),
+);
+
+/** "dad can't make it", "me and dad are in", "lily's going too", "henry is out sick": a whole clause. */
+const ATTENDANCE_CLAUSE =
+  /^((?:me|i) and [a-z]+|[a-z]+ and (?:me|i)|i'm|we're|he's|she's|(?:the |my |our )?[a-z]+)(?:'s|'re| is| are| am)?\s+(?:not\s+|also\s+|now\s+)?(?:in|out|going|coming|joining(?: us)?|sick|out sick|can'?t (?:make it|come|go)|cannot (?:make it|come|go)|won'?t (?:make it|come|go|be coming)|isn'?t coming|aren'?t coming|not coming)(?:\s+(?:too|as well|now|tonight|today|after all|either))?$/;
+
+/**
+ * T-289: whether any clause of the message (split at , . ; ! ? and " - ")
+ * says who's in or out ("dad can't make it. how much are benfica tickets?",
+ * "…? lily's going too"). Read whole per clause, so a clause that goes on
+ * ("i'm going to sintra tomorrow") is not one. r2: the subject must be a
+ * person: a pronoun, "me and X", a word for a person (dad, mum, the kids,
+ * everyone) or a word of a roster name, so "results are in", "sun is out",
+ * "tide is out" and "lol sick" are not attendance.
+ */
+export function saysAttendance(text: string, memberNames: readonly string[] = []): boolean {
+  const names = new Set(
+    memberNames.flatMap((n) => n.toLowerCase().split(/[^a-z']+/u)).filter((w) => w.length >= 2),
+  );
+  const t = stripInvisible(text)
+    .replace(/@trav\b/gi, ' ')
+    .replace(/[\u2018\u2019]/g, "'")
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  return t
+    .split(/[,.;!?]+|\s+-\s+/)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0)
+    .some((c) => {
+      const subject = ATTENDANCE_CLAUSE.exec(c)?.[1];
+      if (subject === undefined) return false;
+      if (PRONOUN_SUBJECT.test(subject)) return true;
+      const word = subject.replace(/^(?:the|my|our) /, '');
+      return PERSON_WORDS.has(word) || names.has(word);
+    });
+}
+
 // ---------- "can i get one too" (T-137) ----------
 
 export interface TicketForMe {

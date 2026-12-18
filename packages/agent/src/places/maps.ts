@@ -615,6 +615,26 @@ export const FAMILY_SAFE_KINDS: readonly string[] = [
   'dive',
   'water sports',
   'activity',
+  // T-292 (SAFETY §2.7.1 E): the essentials a family on a trip needs a link
+  // to (T-271's nearest-place words, a grocery run, the hotel, the airport)
+  'hospital',
+  'emergency room',
+  'clinic',
+  'medical clinic',
+  'medical centre',
+  'medical center',
+  'urgent care',
+  'doctor',
+  'pharmacy',
+  'chemist',
+  'drugstore',
+  'drug store',
+  'supermarket',
+  'grocery',
+  'grocery store',
+  'police station',
+  'hotel',
+  'airport',
 ];
 
 /** Kinds that drop the whole place block in an age-restricted group (§2.7.1 E). */
@@ -632,6 +652,17 @@ export const RESTRICTED_KINDS: readonly string[] = [
 ];
 
 const SAFE_KIND_SET: ReadonlySet<string> = new Set(FAMILY_SAFE_KINDS);
+
+/**
+ * T-292 r2 (SAFETY §2.7.1 E): family-safe kinds that can still be an
+ * adults-only stay or a drinks deal. In an age-restricted group a place of
+ * one of these kinds gets no link when its name or its own lines say
+ * `STAY_DENY`.
+ */
+const STAY_KINDS: ReadonlySet<string> = new Set(['hotel', 'airport']);
+/** Couples or adults only, an age marker, a bar or drinks deal, a casino's slots, shisha. */
+const STAY_DENY =
+  /\bcouples?[- ]only\b|\badults?[- ]only\b|(?<!\d)(?:18|21) ?\+|\bswim[- ]up bars?\b|\bunlimited (?:drinks|alcohol|booze|cocktails|beer|wine)\b|\bfree (?:drinks|alcohol|cocktails|beer|wine)\b|\bopen bars?\b|\bslots\b|\bslot machines?\b|\bshisha\b|\bhookahs?\b/i;
 /** A restricted kind word anywhere in the kind ("rooftop bar", "cocktail lounge", "beach club"). */
 const RESTRICTED_KIND_WORD =
   /\b(?:bars?|pubs?|lounges?|clubs?|nightclubs?|shacks?|brewer(?:y|ies)|winer(?:y|ies)|distiller(?:y|ies)|casinos?|taverns?|speakeas(?:y|ies)|taprooms?|saloons?|cantinas?|discos?)\b/;
@@ -708,18 +739,30 @@ export function screenPlaceKinds(text: string): {
 } {
   const safe = new Set<string>();
   const originals = new Map<string, string>();
+  /** T-292 r2: a hotel or airport whose name or lines read as adults-only or a drinks deal. */
+  const denied = new Set<string>();
+  /** The current block's hotels and airports, and its lines so far. */
+  let stays: string[] = [];
+  let blockText = '';
+  const closeBlock = (): void => {
+    for (const key of stays) if (STAY_DENY.test(blockText)) denied.add(key);
+    stays = [];
+    blockText = '';
+  };
   const out: string[] = [];
   let dropping = false;
   let dropped = 0;
-  /** SC-20: a marker line was kept (some place is left to send). */
-  let keptPlace = false;
   for (const line of text.split('\n')) {
     const spans = markerSpans(line);
     if (spans.length === 0) {
-      if (!dropping) out.push(line);
+      if (!dropping) {
+        out.push(line);
+        blockText += `\n${line}`;
+      }
       continue;
     }
     // a marker line starts a new block
+    closeBlock();
     const read = spans.map((s) => (s.place === undefined ? undefined : placeKindOf(s.place)));
     if (read.some((v) => v?.verdict === 'restricted')) {
       dropping = true;
@@ -727,23 +770,31 @@ export function screenPlaceKinds(text: string): {
       continue;
     }
     dropping = false;
-    keptPlace = true;
     let rewritten = line;
     for (let i = spans.length - 1; i >= 0; i -= 1) {
       const s = spans[i]!;
       const v = read[i];
       if (v === undefined) continue;
-      if (v.verdict === 'safe') safe.add(fold(sanitizePlaceText(v.place)));
+      if (v.verdict === 'safe') {
+        const key = fold(sanitizePlaceText(v.place));
+        safe.add(key);
+        if (STAY_KINDS.has(foldKind(s.place?.split(',').at(-1) ?? ''))) stays.push(key);
+      }
       if (s.place !== undefined) originals.set(fold(sanitizePlaceText(v.place)), s.place.trim());
       rewritten = `${rewritten.slice(0, s.start)}[map: ${v.place.replace(/[[\]]/g, ' ')}]${rewritten.slice(s.end)}`;
     }
     out.push(rewritten);
+    blockText = line;
   }
+  closeBlock();
   return {
-    // SC-20: every place was dropped: the opener and any other words were about them ("two good
-    // ones for you and Dad tonight:"), so nothing of the reply is left (the caller's fallback goes)
-    text: dropped > 0 && !keptPlace ? '' : out.join('\n'),
-    linkable: (place) => safe.has(fold(sanitizePlaceText(place))),
+    // Merge of SC-20 with T-294: prose left after a dropped place still goes ("about 15 min by
+    // taxi."); an opener left alone never does (the loop's `openerOnly` check sends the fallback)
+    text: out.join('\n'),
+    linkable: (place) => {
+      const key = fold(sanitizePlaceText(place));
+      return safe.has(key) && !denied.has(key);
+    },
     dropped,
     original: (place) => originals.get(fold(sanitizePlaceText(place))),
   };
@@ -860,6 +911,17 @@ export interface PlaceMessageOptions {
   readonly buildLink?: (place: string, body: string) => string | undefined;
 }
 
+/**
+ * T-292 (SAFETY §2.7.1 E): shop words the keyword tagger may not read as
+ * alcohol or 18+ ("bottle shop", "smoke shop", "vape shop", "off-licence"),
+ * and (r2) the standalone words vape(s), vaping, vaper(s), bottle-o,
+ * cigar(s), cigarette(s), cbd, shisha and hookah, in a place's name or
+ * lines. In an age-restricted group such a place gets no link, whatever its
+ * kind ("Bottle Shop, …, supermarket", "Cloud Nine Vapes, …, pharmacy").
+ */
+const ADULT_SHOP =
+  /\b(?:bottle|smoke|vape|tobacco|cannabis|weed|head|liquor|package) (?:shops?|stores?)\b|\boff[- ]?licen[cs]es?\b|\btobacconists?\b|\bvap(?:es?|ing|ers?)\b|\bbottle[- ]?o\b|\bcigars?\b|\bcigarettes?\b|\bcbd\b|\bshisha\b|\bhookahs?\b/i;
+
 /** Why a place gets no link (tests and the runtime note). */
 export type NoLinkReason =
   'empty' | 'personal' | 'private' | 'age_restricted' | 'kind' | 'too_long';
@@ -880,6 +942,9 @@ export function placeLink(
   if (opts.privateLeak?.(place) === true) return { reason: 'private' };
   const safeKind = opts.linkable?.(place) === true;
   if (opts.ageRestricted && readsAsNightOut(`${place}\n${body}`, { bareLateHour: !safeKind }))
+    return { reason: 'age_restricted' };
+  // T-292: a shop that sells what a child can't buy, whatever kind it was given
+  if (opts.ageRestricted && ADULT_SHOP.test(`${place}\n${body}`))
     return { reason: 'age_restricted' };
   // T-240 (§2.7.1 E): only a family-safe kind is the positive condition for a link
   if (opts.linkable !== undefined && !opts.linkable(place)) return { reason: 'kind' };

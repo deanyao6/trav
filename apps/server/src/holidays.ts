@@ -19,6 +19,7 @@
 import type { HolidaysAdapter } from '@trav/adapters';
 import { checkHolidaysBaseUrl, createNagerHolidays, createStaticHolidays } from '@trav/adapters';
 import type { holidays as holidaysMod } from '@trav/agent';
+import type { Logger } from './log.js';
 
 export type HolidaysSourceKind = 'live' | 'static' | 'none';
 
@@ -48,6 +49,27 @@ export function resolveHolidaysSource(env: Readonly<Record<string, string | unde
   if (!url.ok) throw new Error(url.error);
   if (offlineFlag(env)) return { kind: 'static' };
   return { kind, baseUrl: url.url };
+}
+
+/**
+ * T-289: the server's log line for a holiday event: a failed fetch is a
+ * warning with its reason; fetched and demoted rows are info lines that keep
+ * their count and (for `holidays.demoted`) their reason code. Country, year,
+ * counts and codes only, never provider text.
+ */
+export function logHolidayEvent(
+  log: Pick<Logger, 'info' | 'warn'>,
+  e: {
+    readonly type: string;
+    readonly countryCode: string;
+    readonly year: number;
+    readonly count?: number;
+    readonly reason?: string;
+  },
+): void {
+  const note = `${e.countryCode} ${String(e.year)}`;
+  if (e.type === 'holidays.failed') log.warn(e.type, { note, reason: e.reason });
+  else log.info(e.type, { note, count: e.count, reason: e.reason });
 }
 
 /** The runtime's `holidays` option for a source, or undefined (off). */

@@ -184,10 +184,10 @@ describe('Turks and Caicos family chat (a 15-year-old in the group)', () => {
         'plugs in Turks and Caicos: type A and B (the US kind), 120V. chargers marked 100-240V work fine\nfrom my notes (dec 2026). the IEC world plugs page lists it',
       ],
       [
-        "can't look up the nearest pharmacy from here. your host or the hotel front desk will know\nif it's urgent, call 911 (999 works too) for police, ambulance or fire\n911 from my notes (dec 2026)",
+        "can't look up the nearest pharmacy from here. your host or the hotel front desk will know\nif it's urgent, call 911 (999 works too) for police, ambulance or fire\nfrom my notes (dec 2026)",
       ],
       [
-        "if it's urgent, call 911 (999 works too) for police, ambulance or fire\ncan't look up the nearest hospital from here. your host or the hotel front desk will know\n911 from my notes (dec 2026)",
+        "if it's urgent, call 911 (999 works too) for police, ambulance or fire\ncan't look up the nearest hospital from here. your host or the hotel front desk will know\nfrom my notes (dec 2026)",
       ],
     ]);
     expect(h.spy.completions).toHaveLength(0);
@@ -245,7 +245,7 @@ describe('r2: the number line first, then the turn as it was (offline)', () => {
       const { turn, texts } = await h.say('h_dad', t);
       const base = await plain.say('h_dad', t);
       expect(texts[0], t).toBe(
-        "if it's urgent, call 911 (999 works too) for police, ambulance or fire\n911 from my notes (dec 2026)",
+        "if it's urgent, call 911 (999 works too) for police, ambulance or fire\nfrom my notes (dec 2026)",
       );
       // the rest is the turn a country with no entry gets
       expect(texts.slice(1), t).toEqual(base.texts);

@@ -26,7 +26,7 @@ import { harness } from '../runtime.testkit.js';
 import { WEB_SEARCH_OFF } from '../websearch/index.js';
 
 const NUMBER_LINE =
-  "if it's urgent, call 112 for police, ambulance or fire\n112 from my notes (dec 2026)";
+  "if it's urgent, call 112 for police, ambulance or fire\nfrom my notes (dec 2026)";
 
 function msg(content: unknown[]): Message {
   return {

@@ -209,8 +209,7 @@ async function say(b: Booted, from: string, text: string): Promise<string[]> {
 const expenses = (b: Booted) => b.server.stores.group.expenses.listByTrip(TRIP_ID);
 const LIVE = { TRAV_FX: 'live' };
 /** Friends trip: the next line already says "tell me what to change" (T-261 r3). */
-const RATE_LINE =
-  "converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ";
+const RATE_LINE = "$1 = €0.92 at the ECB reference rate for fri mar 13. your bank's may differ";
 /** Family pot: the fix prompt is on the rate line. */
 const POT_RATE_LINE = `${RATE_LINE}, tell me the euro amount and i'll fix it`;
 
@@ -365,9 +364,7 @@ describe('T-261 r2 #1: a well-formed but wrong rate is never booked', () => {
     const body = JSON.stringify({ date: '2026-03-13', base: 'EUR', quote: 'USD', rate: 1.0842 });
     const b = await boot(true, LIVE, 'family', [{ path: SAT_USD, status: 200, body }]);
     const out = (await say(b, DEAN, '@trav $40 for the museum')).join('\n');
-    expect(out).toContain(
-      'converted at the reference rate for fri mar 13 (€1 = 1.0842 in dollars)',
-    );
+    expect(out).toContain('$1 = €0.92 at the reference rate for fri mar 13');
     expect(out).not.toContain('ECB');
     expect(expenses(b)[0]!.original?.source).toBe(REFERENCE_SOURCE);
   }, 30_000);

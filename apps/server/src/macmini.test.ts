@@ -1124,13 +1124,24 @@ describe('T-228: an exhausted live budget never crashes the server', () => {
       await server.paced.tick();
     };
 
+    // T-244: the lead's one "used up" DM is the only other message (never in the group).
+    const groupMessages = () =>
+      mock!.sends().filter((s) => s.kind === 'message' && s.chat.kind === 'group');
+    const leadDms = () =>
+      mock!
+        .sends()
+        .filter((s) => s.kind === 'message' && s.chat.kind === 'dm' && s.chat.address === dean);
     await say(dean, '@trav hype us up for tonight');
-    const first = mock!.sends().filter((s) => s.kind === 'message');
-    expect(first.map((s) => s.text)).toEqual([BUDGET_OUT_TEXT]);
+    expect(groupMessages().map((s) => s.text)).toEqual([BUDGET_OUT_TEXT]);
+    expect(leadDms().map((s) => s.text.split('\n')[0])).toEqual([
+      'heads up: my model budget on this machine is used up ($45.01 of $45, estimated)',
+    ]);
 
     await say(chase, '@trav hype us up again');
     await say(dean, 'trav booked it already');
-    expect(mock!.sends().filter((s) => s.kind === 'message')).toHaveLength(1);
+    expect(groupMessages()).toHaveLength(1);
+    expect(leadDms()).toHaveLength(1);
+    expect(mock!.sends().filter((s) => s.kind === 'message')).toHaveLength(2);
 
     // The scheduler keeps ticking; the process is fine.
     await expect(server.tick()).resolves.toBeDefined();

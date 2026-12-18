@@ -94,7 +94,7 @@ iMessage renders nothing; WhatsApp only `*bold*` and `_italic_`. So: **no markdo
 ### 3.4 Money
 - Symbol of the expense's currency, before the number: `€84`, `$23.40`, `£12`. Whole amounts drop the cents (`€90`), otherwise two decimals (`€16.80`). Thousands get a comma (`€2,340`).
 - Mixed currencies on one trip: show the original currency on the item and the trip currency on totals ("$23.40 uber (≈€21.60)"). Trip currency is set at trip creation.
-- A conversion at a live reference rate (`TRAV_FX=live`, T-261) adds one line under the "logged:" line naming the rate, its day and that it is a reference rate, never what anyone's bank charged. Friends trip: `converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ` (the next line already says "👎 to undo or tell me what to change"). Family pot: the same plus `, tell me the euro amount and i'll fix it`. "ECB" only when the rates service named the ECB as its source; otherwise "the reference rate". The rate is written "€1 = <rate> in <paid currency's word or code>" because a number followed by a currency word must be a `formatMoney` amount; the trip currency is "the euro amount", or "the amount in CZK" for a currency with no word. A correction replaces the converted amount on both styles; on a friends trip only whoever logged or paid it may correct or undo it. The fixture table adds no line.
+- A conversion at a live reference rate (`TRAV_FX=live`, T-261) adds one line under the "logged:" line naming the rate, its day and that it is a reference rate, never what anyone's bank charged. Friends trip ($40 paid on a euro trip): `$1 = €0.92 at the ECB reference rate for fri mar 13. your bank's may differ` (the next line already says "👎 to undo or tell me what to change"). Family pot: the same plus `, tell me the euro amount and i'll fix it`. "ECB" only when the rates service named the ECB as its source; otherwise "the reference rate". The rate reads in the direction of the expense, one unit of the paid currency in the trip currency, both as money (`€1 = $1.08`, never `$1 = 0.9223 in euros`), rounded to the trip currency's cents; where one unit is worth under 50 cents (or 50 of a currency with no cents) it is shown for 10, 100, … units (`¥100 = $0.67`, `₹100 = $1.14`), so the figure is always within 1% of the booked rate (T-301). The trip currency is "the euro amount", or "the amount in CZK" for a currency with no word. A correction replaces the converted amount on both styles; on a friends trip only whoever logged or paid it may correct or undo it. The fixture table adds no line.
 - Who owes whom uses an arrow, debtor first: `Chase → Dean €31.60`. Never "Dean is owed by Chase".
 - Per-person: `€18 each`. Unequal: `Dean €40 · Chase €22 · Crowley €22`.
 - Always say who paid: "€84 dinner on Dean". If Trav paid via a booking: "charged to Dean's card".
@@ -125,7 +125,7 @@ Trav **sends** tapbacks instead of messages when a message would add nothing: �
 - **Group thread:** bookings, shared expenses, balances, recaps, anything about group money.
 - **Private DM (Trav ↔ one member):** that person's QR ticket, their card transactions, their email receipts, "looks shared?" prompts, their personal budget, anything they asked Trav privately.
 - When a private confirmation turns into a shared expense, the group gets **one ledger notice line** (§4.13: who, what, how much, the split, nothing else) right after the owner's 👍, and it shows up in the next recap or settle-up. Never before the owner's 👍, and never with anything from the card or email itself (no time, route, statement text, card digits). (T-165 replaced the earlier "recap only" rule: the group should see every expense land, whatever its source.)
-- A booking turn can produce one group message plus N private DMs (tickets). The only other sanctioned multi-message turn is a place answer (§3.8, T-237): when Trav names specific places in the group thread, each place is its own message, at most 3, in order.
+- A booking turn can produce one group message plus N private DMs (tickets). The only other sanctioned multi-message turn is a place answer (§3.8, T-237): when Trav names specific places in the group thread, each place is its own message, at most 3, in order. A ride answer in Lisbon or Barcelona (§4.16, T-274) is two messages: the figures, then the Uber link message (the link alone is ~150 to 175 characters and cannot share a §3.1 message with the figures).
 
 ### 3.8 Links and images
 - Max one link per message, bare URL, on its own last line (both platforms auto-preview it). Never "click here".
@@ -499,7 +499,20 @@ Card: `recap` with `photos[]` (may be empty). Notes: one ☀️, that's the emoj
 > lunch · lunch at a market, pick and share
 > heads up: tomorrow's Christmas Day, a public holiday here, so lots of places close. stock up or book today
 
-The day itself: `today's Boxing Day, a public holiday here, so check hours before you head out`. Both at once: `heads up: today's Christmas Day, tomorrow's Boxing Day, both public holidays here. check hours and stock up today`. Asked "@trav is tomorrow a public holiday?": `yes, tomorrow's Christmas Day, a public holiday here. lots of places close, so stock up or book today` (a "no" only from the live provider's full list, with a `via Nager.Date` line).
+The day itself: `today's Boxing Day, a public holiday here, so check hours before you head out`. On the weekday a weekend holiday is observed (T-289, only in a country that moves it, such as the UK or Turks and Caicos): `heads up: tomorrow's the Boxing Day holiday (observed), a public holiday here, so lots of places close. stock up or book today`; never "Boxing Day" for a date that isn't Boxing Day. Both at once: `heads up: today's Christmas Day, tomorrow's Boxing Day, both public holidays here. check hours and stock up today`. Asked "@trav is tomorrow a public holiday?": `yes, tomorrow's Christmas Day, a public holiday here. lots of places close, so stock up or book today` (a "no" only from the live provider's full list, with a `via Nager.Date` line).
+
+**When no ideas are left (T-299):** a morning with nothing to recap and no ideas section still says the code-written facts: the plain header, the weather clause on it, and the holiday line. No ideas header and no word about what was dropped or why. Which mornings:
+- the ideas were dropped by the checks (too few passed, they didn't fit, the family check held them): the facts go when there is a holiday line or a weather clause;
+- the ideas failed for any other reason (budget, model error, a malformed or withheld reply): only on a holiday (header, holiday line, and the weather clause if there is one); weather alone is no message;
+- nobody is around for ideas, or there is nothing to say: no message (as "if nothing happened, no message" above).
+
+On the first trip day the header names the city ("morning, day 1 in Providenciales ☀️"), unless the screen would hold it in a family group ("Rum Cay"): then "morning, day 1 ☀️". A recap morning loses only the ideas section, as before.
+
+> **trav:**
+> morning, day 6 ☀️ high 85°F, 20% chance of rain, UV 10 (via a made-up demo forecast)
+> today's New Year's Day, a public holiday here, so check hours before you head out
+
+On a family pot, "yesterday" is the whole day before (06:00 to 06:00): spend logged before the morning message on that day is listed the next morning, once.
 
 ### 4.8 End-of-trip Wrapped
 
@@ -773,18 +786,18 @@ Card: none. Notes: header plus up to 3 lines, under 280 characters; each line op
 > **trav:** (nearest pharmacy, when no live search will run)
 > can't look up the nearest pharmacy from here. your host or the hotel front desk will know
 > if it's urgent, call 911 (999 works too) for police, ambulance or fire
-> 911 from my notes (dec 2026)
+> from my notes (dec 2026)
 
 > **trav:** (nearest hospital, clinic, doctor, urgent care or emergency room: the number goes first)
 > if it's urgent, call 911 (999 works too) for police, ambulance or fire
 > can't look up the nearest hospital from here. your host or the hotel front desk will know
-> 911 from my notes (dec 2026)
+> from my notes (dec 2026)
 
 **The number line first:** this message goes out first, and then the turn runs exactly as it would have. It covers two cases. One is a hospital-type ask on a turn where live search will run (the search turn then answers where). The other is a line that sounds like someone needs help now ("lily got stung, where's the hospital", "someone is hurt", "call 911"):
 
 > **trav:**
 > if it's urgent, call 911 (999 works too) for police, ambulance or fire
-> 911 from my notes (dec 2026)
+> from my notes (dec 2026)
 
 **A fact the table leaves out:** `don't have the plug type for <country> in my notes. your host or the hotel front desk will know`. The same goes for "the emergency number" and "the tipping custom". Never a guess.
 
@@ -798,7 +811,7 @@ Card: none. Notes: header plus up to 3 lines, under 280 characters; each line op
 
 ### 4.16 Rides where there is no Uber or Lyft (T-253, D-076)
 
-**Trigger:** a whole-line ride ask said to Trav on a trip with a bundled fare table (today: Providenciales, Turks and Caicos) whose place, if it names one, is in the table (a listed leg, the airport, or a remote beach): a fare ask ("how much is a taxi to grace bay?", "taxi fare from the airport to turtle cove for the 5 of us", "how expensive are taxis here?"), a way-there ask ("how do we get to grace bay"), "how do we get around", an app or taxi question ("want an uber?", "is there uber here?", "should we get a taxi") or an ask to act ("get us a ride", "book an uber", "call us a taxi to grace bay"). A place the table doesn't know ("the hospital", "miami", "the restaurant you suggested"), "the taxi" with no leg (it may be the ledger), or anything more in the line (a comma clause, a time, a price, a member's name) gets the normal turn.
+**Trigger:** a whole-line ride ask said to Trav on a trip with a bundled fare table (today: Providenciales, Turks and Caicos) whose place, if it names one, is in the table (a listed leg, the airport, or a remote beach): a fare ask ("how much is a taxi to grace bay?", "taxi fare from the airport to turtle cove for the 5 of us", "how expensive are taxis here?"), a way-there ask that names the airport as the start ("how do we get from the airport to grace bay"; T-293: with no start, another start or no figure, "how do we get to chalk sound" is the directions answer, §4.17), "how do we get around", an app or taxi question ("want an uber?", "is there uber here?", "should we get a taxi") or an ask to act ("get us a ride", "book an uber", "call us a taxi to grace bay"). A place the table doesn't know ("the hospital", "miami", "the restaurant you suggested"), "the taxi" with no leg (it may be the ledger), or anything more in the line (a comma clause, a time, a price, a member's name) gets the normal turn.
 
 **Example A (fare, the people going; a 15-year-old among them):**
 
@@ -821,7 +834,7 @@ With a listed leg named ("call us a taxi to grace bay"), the figure lines follow
 > **trav:**
 > no Uber or Lyft on Provo. it's taxis, no meters, priced per person. call one or ask your hotel
 
-**Example D (a known place with no figure: the reverse leg, another start, a remote beach):**
+**Example D (a fare, app or action ask about a known place with no figure: the reverse leg, another start, a remote beach):**
 
 > **trav:**
 > no Uber or Lyft on Provo. it's taxis, no meters, priced per person
@@ -847,7 +860,34 @@ With a listed leg named ("call us a taxi to grace bay"), the figure lines follow
 > **trav:**
 > i don't have taxi fares for Barcelona, so no figure from me. the taxi rank or your hotel can give you a rough total
 
-Card: none. Notes: every number is a table figure or computed from one (`rides/say.ts`): the listed fare covers two, each extra rider pays half of it, children 2 and up pay the full fare, under 2s ride free. The count is the people going (the roster minus anyone out of the plan in play) unless the line says "for 5". Figures only for a fare ask or a named listed leg; a fare ask with no place gets the airport to Grace Bay leg as the example. Every figure says it is Provo's and dated. Always "typically" and "confirm the total with the driver"; never a quote, never an app or maps link, never "booked" or "on its way". The extra-rider price is written "per extra rider", never "$14 each" after another amount (the family pot screen reads that as a share). No drink or nightlife words, so the line is the same in a family-mode group. On a trip with no table, only a fare ask is answered (G), and only when the turn would not offer live web search; a search turn is left alone so a grounded answer is never replaced. Every other ride ask there is the turn it was.
+Card: none. Notes: every number is a table figure or computed from one (`rides/say.ts`): the listed fare covers two, each extra rider pays half of it, children 2 and up pay the full fare, under 2s ride free. The count is the people going (the roster minus anyone out of the plan in play) unless the line says "for 5". Figures only for a fare ask or a named listed leg; a fare ask with no place gets the airport to Grace Bay leg as the example. The group's own stay as the destination (T-293) is the listed leg the trip's lodging names, when it names exactly one: only "the/our/my" plus a lodging word of the kind the stay is ("the villa" on a villa trip, "our hotel" when the lodging is a hotel, resort, inn or suites), or the lodging's own name or address exactly. Never anyone else's place ("grandma's house", "your place", "someone's apartment"), never a lodging word the stay is not ("the hostel", "the hotel" on a villa trip): those get the turn they had. Every figure says it is Provo's and dated. Always "typically" and "confirm the total with the driver"; never a quote, never an app or maps link, never "booked" or "on its way". The extra-rider price is written "per extra rider", never "$14 each" after another amount (the family pot screen reads that as a share). No drink or nightlife words, so the line is the same in a family-mode group. On a trip with no table, only a fare ask is answered (G), and only when the turn would not offer live web search; a search turn is left alone so a grounded answer is never replaced. Every other ride ask there is the turn it was.
+
+#### Rides in Lisbon and Barcelona (T-274, D-082)
+
+**Trigger:** the same whole-line ride asks as above, on a trip in Barcelona or Lisbon: a fare ask, an app or taxi question, or an ask to act. "how do we get to X" and "how do we get around" keep their own turns (§4.17 directions, the normal turn). A place must be one Trav's bundled gazetteer knows (the airport, the centre, well-known sights and venues); any other place, or anything more in the line, is the turn it was. Nothing typed goes in a link.
+
+**Example H (fare ask to a known place, five going, Saturday night in Barcelona):** two messages.
+
+> **trav:**
+> taxi from the centre to Sagrada Família: about €6 to €8 (weekend rate)
+> an estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it. that's per taxi (most take 4)
+
+> **trav:**
+> an Uber link with the dropoff set, you book it in the app:
+> https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=41.4036&dropoff%5Blongitude%5D=2.1744&dropoff%5Bnickname%5D=Sagrada%20Fam%C3%ADlia
+
+An ask to act starts the first message with "i can't book rides, nothing's booked or on its way"; an app question with a place gets the figures and the link, no apps line (r2: §3.1 length). "that's per taxi (most take 4)" ends the second line when more than 4 are going, or the line says "for 5" or more; a stated "for 2" is the party. A start the member names replaces "the centre" ("taxi from the airport to Sagrada Família: about €34 to €41 (day rate)"). Lisbon, from the airport into the city, from 15 oct 2026: "taxi from the airport to Alfama: about €16 to €23 at the fixed fare, if offered / airport fixed fares (since oct 2026) vary by zone and time. not a quote". No figure Trav can stand behind: "i don't have a taxi figure for that ride in Lisbon, so no estimate from me", then the link (also before the tariff's or the fixed fares' dates). To the centre with no start (or the same place twice): a fare ask gets "where from? ask me with a start, like a taxi from the airport to the centre", no figure and no link; an ask to act gets "i can't book rides, nothing's booked or on its way" and an app question the apps line, each followed by the link message where a link is allowed (no "where from?").
+
+**Example I (app question, no place):**
+
+> **trav:**
+> in Barcelona it's metered taxis, or Uber, Cabify and FREENOW in the apps. tell me where to and i'll send an Uber link
+
+**Example J (asked to book, no place):** "i can't book rides, nothing's booked or on its way. in Barcelona it's metered taxis, or Uber, Cabify and FREENOW in the apps".
+
+**Example K (Barcelona fare ask, no place):** "taxis in Barcelona are metered: €2.80 to start, then €1.35 a km weekdays 8am to 8pm, €1.66 a km otherwise / the airport adds €4.60, €21 minimum from there (Barcelona's 2026 tariff). tell me where to for an estimate". Only inside the tariff's dates (19 jan 2026 to 17 jan 2027, Barcelona time); outside them the ask is Example G. Lisbon has no per-km figure Trav can confirm, so its no-place fare ask is Example G.
+
+Card: none. Notes: every figure is the dated table's or computed from it in whole cents (`rides/cityFares.ts`): flag fall plus the straight-line distance × 1.3 to × 1.6 at the rate for the local hour and day, named in the line: "day rate" (weekdays 8am to 8pm), "night rate", "weekend rate", "holiday rate" (Spain's national fixed holidays from the repo's offline table, plus Catalonia's and Barcelona's fixed days and Good Friday, Easter Monday and Whit Monday); in a year the offline holiday table does not cover, a weekday daytime range spans both rates and names none, the airport supplement either way, the €21 minimum from the airport, low end rounded down and high end up to whole euros; never outside the tariff's dates. Always "an estimate, not a quote". Never an app's price, never a comparison of apps or of an app with a taxi (Uber's terms forbid price comparison). The Uber link: pickup is always the phone's own location (never the group's lodging), the dropoff the gazetteer's own name and coordinates; it goes only to an asker who is a confirmed adult for an 18+ ask (`isConfirmedAdultForAsk`: a self-attested age does not count; Uber accounts are 18+), and never to the group lane of a group in family mode, with a minor, or with an age not confirmed (SAFETY F12): there the figures go out alone, with no "i'll send an Uber link"; a confirmed adult asking in their own DM still gets the link. A line that fails the voice check is never sent: the turn is the one it was. In a group with anyone under 18 or not confirmed 18+, a nightlife place (Razzmatazz, Sala Apolo, any venue the inventories mark) gets no ride answer of Trav's at all: the turn is the one it was. Switch: `rideLinks: 'off'`.
 
 ### 4.17 Directions (T-254, D-077)
 
@@ -867,7 +907,7 @@ Card: none. Notes: every number is a table figure or computed from one (`rides/s
 > park güell: about 25 min on the metro, L3 to lesseps, then a steep walk up
 > https://www.google.com/maps/dir/?api=1&destination=Park+G%C3%BCell,+Gr%C3%A0cia,+Barcelona&travelmode=transit
 
-Card: none. Notes: the place answer's shape (§3.8): one or two short lines on the way to go, roughly how far and how long, said as rough; then the directions link, bare on its own last line, one per message (two destinations are two messages, each with its own link). Code builds the link from the destination's name and street or neighbourhood plus the trip's city, sanitised as for the search link; the model never writes it. No `origin`: Maps starts from the phone's own location, so nobody's hotel, villa, home or address is ever in a link. The travel mode comes from the answer's own words (walk → `walking`; drive, car, taxi, cab → `driving`; bus, metro, train, tram, ferry → `transit`; bike → `bicycling`), and only when the answer names exactly one of those, with no "not", "no", "isn't", "if", "too far", "long walk", "better to", "bad idea" or the like anywhere, and not from a name ("the ferry building", "bus stop café"); with two places in one answer, each place's mode comes only from its own lines. Otherwise no `travelmode`, and Maps picks. No link when the destination is where the group is staying ("the villa", "our hotel", the trip's lodging) or someone's home ("mom's", "grandma's house", a member's place; a venue like "Mom's Kitchen" still gets one) or names a member, a handle, a phone or an email: the words still go. In a group with anyone under 18 or not confirmed 18+, the same rules as a place link (§3.8, SAFETY §2.7.1 E): only a family-safe kind gets a link, a nightlife venue never does, and a night-out ask or answer is never split and carries no link. An ask that names a nightlife venue or drinks, a bar or a club at all ("how do we get to razzmatazz?", "the sunset drinks cruise", "the tasting", "a pint") counts as a night-out ask, for place links too; a golf or yacht club, a coffee bar or a birthday party does not. With no destination marked, the answer is one ordinary message with no link.
+Card: none. Notes: the place answer's shape (§3.8): one or two short lines on the way to go, roughly how far and how long, said as rough; then the directions link, bare on its own last line, one per message (two destinations are two messages, each with its own link). Code builds the link from the destination's name and street or neighbourhood plus the trip's city, sanitised as for the search link; the model never writes it. No `origin`: Maps starts from the phone's own location, so nobody's hotel, villa, home or address is ever in a link. The travel mode comes from the answer's own words (walk → `walking`; drive, car, taxi, cab → `driving`; bus, metro, train, tram, ferry → `transit`; bike → `bicycling`), and only when the answer names exactly one of those, with no "not", "no", "isn't", "if", "too far", "long walk", "better to", "bad idea" or the like anywhere, and not from a name ("the ferry building", "bus stop café"); with two places in one answer, each place's mode comes only from its own lines. Otherwise no `travelmode`, and Maps picks. No link when the destination is where the group is staying ("the villa", "our hotel", the trip's lodging) or someone's home ("mom's", "grandma's house", a member's place; a venue like "Mom's Kitchen" still gets one) or names a member, a handle, a phone or an email: the words still go. In a group with anyone under 18 or not confirmed 18+, the same rules as a place link (§3.8, SAFETY §2.7.1 E): only a family-safe kind gets a link, a nightlife venue never does, and a night-out ask or answer is never split and carries no link. An ask that names a nightlife venue or drinks, a bar or a club at all ("how do we get to razzmatazz?", "the sunset drinks cruise", "the tasting", "a pint") counts as a night-out ask, for place links too; a golf or yacht club, a coffee bar or a birthday party does not. With no destination marked, the answer is one ordinary message with no link. Offline on a bookings-off line (TRAV_OFFLINE=1, no script): `i can't look up the way there right now. a maps app from where you are will have it` (T-293), never the tab line.
 
 ### 4.18 Tickets and prices (T-243, D-078)
 
@@ -899,6 +939,48 @@ Card: none. Notes: the place answer's shape (§3.8): one or two short lines on t
 **Example E (a group with anyone under 18 or not confirmed 18+, and the event's kind is not museum, attraction, theme park, zoo, aquarium, landmark, family show or a sports match):** `the event's own site or box office is the safest place to look for tickets and prices`, text only, no link, no price (a show, festival, concert, theatre or tour too). A club night, a bar crawl, a tasting, a brewery, a wine cellar, port lodge or adega, a hen or stag party, a drag brunch, an 18+/21+ or "by night" event (in the page words or the link's path), or a known nightlife venue gets nothing in the group: the screen holds it and the family answer goes instead; an adult's adults-only ask ("tickets for a club night for me and dad?") is answered in their DM (SAFETY §2.7.1).
 
 Card: none. Notes: every line and link is written by code. A seller is named the way it spells itself (`StubHub`, `Ticketline`) and only sellers on the code's list are ever named or linked; nothing is ever called "official". The link is the page this turn's own search returned, never a homepage or a path that reads as a payment or DM ask, with no query string, tracking or affiliate code. A price is said only when that same amount is in the text of the very page that is linked, never a fee, deposit, parking, membership, season pass, child, VIP, hospitality, package or old price, always as "from about €25 as of today, check the page before you buy" (`formatMoney`); otherwise "no price i could check". Never "available", "held", "left", "selling fast", "i can book" or "want me to", never an amount the model wrote, and never a request for card or payment details.
+
+---
+
+### 4.19 What Trav costs to run (T-244, D-081)
+
+**Who sees numbers:** only an **operator**, the adult who runs this Mac's Trav: a member the groups file flags `"operator": true` (never a minor; the server refuses the file). With nobody flagged anywhere on the machine, the adult members with role `lead` (never a guardian) are the fallback, and `pnpm server:doctor` WARNs. An operator is matched by address, so one person in two chats is one operator.
+
+**Trigger:** named or in a DM, the whole message, and nothing else.
+- In any lane: unmistakable forms only: the bare word "spend" ("@trav spend", "trav, spend"; no question mark, nothing else), and forms that name Trav or the model: "your api budget", "model spend so far", "the api bill", "what do you cost to run", "how much do you cost", "how much does trav cost to run".
+- Only in an operator's DM: "spend?", "spend check", "spend report", "spend update", "spend stats", "spend numbers", "how much have you spent", "how much did you spend?", "what did you spend", "how much have you spent this trip", "how much did you spend in total", "what's your spend", "how much of your budget is left". Anywhere else these are about the group's own spending or what Trav bought for it, and keep their old answers.
+- Never: "budget left?" (the trip budget), tickets and ride prices ("how much do the tickets cost", "what does an uber cost"), expense and ledger lines with spend words ("i spend €40 on dinner", "we spent 30 on taxis", "how much did we spend on food?", "spend so far", "how much budget is left").
+
+**Example A (an operator's DM, answered before any "which chat?"):**
+
+> **trav → Dean (private):**
+> what i've cost to run, estimated from this machine's count:
+> today $0.42 · since this trip began $3.10, all chats on this machine · $36.90 of $45 left
+> web searches today: 3, all chats (up to 40 a chat)
+
+With web search off the last line is `web search is off`. Offline, a fourth line says `running offline right now, so nothing new is being spent`. With no trip, or trip days the count can't cover (a spend file from before T-244), the middle part is `since the count began $8.10, all chats on this machine`. Past the budget: `$0 of $45 left` and `budget's used up, so i'm on fixed replies until it's raised`.
+
+**Example B (an unmistakable ask in the group, from anyone):**
+
+> **trav:**
+> what i cost to run is for whoever set me up. they can DM me "spend"
+
+**Example C (anyone else's DM: a trip lead who isn't the operator, a guardian, a member, a minor):**
+
+> **trav → Mom (private):**
+> what i cost to run goes to whoever set me up, so i keep it with them
+
+**Example D (one DM to each operator at 80%, and at 100%):**
+
+> **trav → Dean (private):**
+> heads up: i've used 82% of my model budget on this machine ($37 of $45, estimated)
+> past $45 i switch to fixed replies. DM me "spend" any time
+
+> **trav → Dean (private):**
+> heads up: my model budget on this machine is used up ($45.50 of $45, estimated)
+> i'm on fixed replies until it's raised. DM me "spend" any time
+
+Card: none. Notes: code-written, no model call and no web search. Every number comes from the spend guard's own record (`.trav/spend.json`) and the chats' search counters, in US dollars through `formatMoney` (whole dollars drop the cents), and always says it is an estimate and machine-wide. Rounding never flatters: spent rounds **up** to the cent, left rounds **down**, and the percentage rounds down (a total of $44.004 of $45 is `$44.01` spent and `$0.99 of $45 left`). "Today" and "since this trip began" are in the trip's time zone. Spend numbers never go to a group, to anyone but an operator, or to a log line. If the spend file can't be read: `can't read my spend count right now, so no numbers. @ me again in a minute`. The 80% and 100% DMs go to every distinct operator address once (with nobody flagged, the first adult lead in groups-file order), once per level per spend file and budget, whichever chat's turn crossed the line; never in a group. If the claims file (`.trav/spend-alerts.json`) is damaged, no budget DM goes out (never a repeat): the server logs one warning and `pnpm server:doctor` WARNs.
 
 ---
 

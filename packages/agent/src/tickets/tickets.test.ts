@@ -10,6 +10,7 @@ import { safety } from '@trav/core';
 import { webSearchAskKind, webSearchHeldBack } from '../websearch/index.js';
 import { isBookingAsk } from '../booking/disabled.js';
 import { isFollowUpAsk } from '../followUp.js';
+import { saysAttendance } from '../roster/index.js';
 import {
   FAMILY_SAFE_EVENT_KINDS,
   TICKETS_CANT_CHECK_TEXT,
@@ -1186,5 +1187,267 @@ describe('last pass (T-243)', () => {
     expect(pricesIn('€25 (students €15)')).toEqual([eur(25)]);
     expect(pricesIn('€29 for adults, €19 for students')).toEqual([eur(29)]);
     expect(pricesIn('€29, €12 (youth)')).toEqual([eur(29)]);
+  });
+});
+
+describe('T-289: follow-ups from the T-243 review', () => {
+  const at = (path: string) => `https://www.ticketmaster.es/e/${path}`;
+
+  it.each([
+    'wise-transfer-details',
+    'pay-via-wise',
+    'send-through-wise',
+    'skrill',
+    'pay-by-skrill',
+    'chave-pix-para-pagamento',
+    'pix-only',
+    'pix-payment-123',
+    'pagar-com-pix',
+    'google-pay-only',
+    'gpay',
+    'apple-pay-here',
+    'text-us-tickets',
+    'text-us-to-book',
+    'txt-me-for-prices',
+    'sms-us',
+    'bitcoin-address',
+    'btc-wallet',
+    'pay-in-bitcoin',
+    'send-bitcoin-now',
+    'bitcoin-only',
+    // review r1 #2: refused on main, refused again
+    'buy-with-bitcoin',
+    'bitcoin-accepted',
+    'bitcoin-pay',
+    'bitcoin-checkout',
+    'checkout-bitcoin',
+    'bitcoin-tickets',
+    'tickets-bitcoin',
+    'buy-tickets-bitcoin',
+    'bitcoin',
+    // review r1 #3
+    'applepay',
+    'googlepay',
+    'transferwise',
+    'pay-wise',
+    'btc-accepted',
+    'btc-only',
+    'pay-btc',
+    'buy-with-btc',
+    'btc-checkout',
+    'tickets-btc',
+    'sats-only',
+    'xmr-accepted',
+    '%E2%82%BF-only',
+    'send-to-bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq',
+    'pay-1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2',
+    'pay-3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy',
+    // review r2 #2: a topic noun never spares a money word elsewhere in the path
+    'bitcoin-week-wallet',
+    'bitcoin-festival-checkout',
+    'bitcoin-conference-checkout',
+    'bitcoin-summit-send-to',
+    'bitcoin-conference-donate',
+    'bitcoin-conference-deposit',
+    'bitcoin-museum-buy',
+    'bitcoin-week-tickets',
+    'bitcoin-conference-transfer',
+    'bitcoin-summit-cash',
+  ])('payment path "%s" is never linked', (path) => {
+    expect(pathRefused(at(path))).toBe(true);
+  });
+
+  it.each([
+    'three-wise-men-nativity',
+    'penny-wise-comedy-night',
+    'pixar-exhibition',
+    'pix-gallery-opening',
+    'pixies-live',
+    'text-me-maybe-tribute',
+    'call-me-maybe-tour',
+    'bitcoin-conference-2026',
+    'the-bitcoin-show',
+    'crypto-conference',
+    'paypal-park-match',
+    'bank-of-america-stadium',
+    'bitcoin-summit-lisbon',
+    'bitcoin-museum-tour',
+    'the-bitcoin-documentary-screening',
+    'bitcoin-week-2026',
+    // review r1 #3: must still link
+    'wisely-comedy',
+    'pixel-art-expo',
+    'apple-pie-festival',
+    'google-play-music-awards',
+    'wise-guys-comedy',
+    'order-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f',
+    'event-3f9a8b7c6d5e4f3a2b1c9d8e7f6a5b4c3d',
+    'e-1abcdefghijkmnopqrstuvwxyz23456',
+    'ord-12345678912345678912345678',
+    'bc1-the-musical-tour',
+  ])('ordinary path "%s" still links', (path) => {
+    expect(pathRefused(at(path))).toBe(false);
+  });
+
+  it('bitcoin next to a topic noun is a topic: the conference page links', () => {
+    const s: TicketSources = {
+      citations: [],
+      results: [{ url: at('bitcoin-conference-lisbon-81234'), title: 'Bitcoin conference' }],
+    };
+    expect(verifiedSellers('[tickets: Ticketmaster | none]', s)).toHaveLength(1);
+  });
+
+  const fam = (title: string, kind = 'aquarium') =>
+    ticketMessages(`[event: ${kind}]\n[tickets: Tiqets | €25]`, {
+      sources: {
+        citations: [
+          { url: 'https://www.tiqets.com/en/visit-p1', title, citedText: 'Tickets from €25' },
+        ],
+        results: [],
+      },
+      ageRestricted: true,
+      ask: 'tickets and prices?',
+    });
+
+  it.each([
+    'party',
+    'pool party',
+    'beach party at the aquarium',
+    'birthday party',
+    'kids party then an after party',
+    'kids party, beer garden for the parents',
+    'adults party',
+    // review r1 #1: held on main and again here (no exception for a children's party)
+    'no kids party',
+    'after-kids party',
+    'kids party then drinks',
+    'kid party foam night',
+    "kids' party bus",
+    'kids party night',
+    'kids party at lux fragil',
+    'kids party at bairro alto',
+    'kids party at cais do sodre',
+    'kids party ibiza',
+    'kids party at hooters',
+    'kids party at the rooftop',
+    'neon kids party',
+    // the accepted miss: a real children's party is held too (SAFETY residual)
+    'kids party at the aquarium',
+    "children's party at the zoo",
+  ])('a party is held in a family group, as on main: "%s"', (title) => {
+    expect(fam(title).kind, title).toBe('held');
+  });
+
+  it.each([
+    'how much are benfica tickets? ok, sorted',
+    'how much are benfica tickets? sorted',
+    'how much are benfica tickets? go',
+    'how much are benfica tickets? go for it',
+    'how much are benfica tickets? go on',
+    'how much are benfica tickets? k',
+    'how much are benfica tickets? kk',
+    'who sells tickets for the derby, k',
+  ])('a go-ahead after the price question is not a lookup: "%s"', (t) => {
+    expect(ticketsInfoAsk(t)).toBe(false);
+  });
+
+  it.each([
+    'how much are tickets for the go karting?',
+    'tickets for the k-pop show, prices?',
+    'who sells tickets for sorted live?',
+    'how much are tickets for the go-go museum?',
+  ])('a word inside the question stays a lookup: "%s"', (t) => {
+    expect(ticketsInfoAsk(t)).toBe(true);
+  });
+
+  it.each([
+    "dad won't come, how much are benfica tickets?",
+    "dad can't make it. how much are benfica tickets?",
+    'henry is out sick, who sells tickets for the derby?',
+    'me and dad are in, how much are benfica tickets?',
+    'how much are benfica tickets? dad is in',
+    "who sells tickets for the derby? lily's going too",
+    "how much are benfica tickets? i'm going",
+    "how much are benfica tickets? we're going",
+    "henry's sick, how much are benfica tickets?",
+    "how much are benfica tickets? dad's not coming",
+  ])(
+    'who is in or out, next to a price ask, reads as attendance (the loop keeps the roster turn, live): "%s"',
+    (t) => {
+      // r2: the shared gate and the lookup reader are main's (`ticketsInfoAsk` reads these as on
+      // main); the loop reads attendance itself, live only (turn.test.ts)
+      expect(saysAttendance(t, ['Dean', 'Dad', 'Lily', 'Henry'])).toBe(true);
+    },
+  );
+
+  it.each([
+    'are benfica tickets sold out?',
+    'benfica tickets? sold out?',
+    'any tickets left for benfica?',
+    'how much are tickets to wicked? going out tonight',
+    'how much are tickets for the in crowd?',
+    'who sells tickets for the out of office tour?',
+  ])('no one named in or out: still a lookup: "%s"', (t) => {
+    expect(ticketsInfoAsk(t)).toBe(true);
+  });
+
+  it('the existing lookup and non-lookup tables still read the same', () => {
+    for (const t of LOOKUPS) expect(ticketsInfoAsk(t), t).toBe(true);
+    for (const t of NOT_LOOKUPS) expect(ticketsInfoAsk(t), t).toBe(false);
+  });
+
+  it("the search gate is main's: attendance is read in the loop, never by the gate", () => {
+    const names = ['Dean', 'Dad', 'Lily'];
+    for (const t of [
+      "dad can't make it. any good spots for dinner?",
+      "lily's going too, any good parks nearby?",
+      "dad won't come, how much are benfica tickets?",
+      'me and dad are in, how much are benfica tickets?',
+    ]) {
+      expect(saysAttendance(t, names), t).toBe(true);
+    }
+    for (const t of [
+      "i'm going to sintra tomorrow, what's open?",
+      'is the castle open today?',
+      'how much are tickets for the in crowd?',
+      "what's on tonight? dad's not in the mood",
+      'anyone in? what time is the game',
+      'benfica tickets? sold out?',
+    ]) {
+      expect(saysAttendance(t, names), t).toBe(false);
+    }
+  });
+
+  it.each([
+    '@trav results are in, who won the derby?',
+    "@trav sun is out, what's the weather tomorrow?",
+    "@trav lol sick, what's on tonight?",
+    'tide is out',
+    'the sun is out',
+    'my phone is out',
+    'stock is out, any other shops?',
+  ])('r2: not a person, not attendance (still current info): "%s"', (t) => {
+    expect(saysAttendance(t, ['Dean', 'Dad', 'Lily', 'Henry']), t).toBe(false);
+  });
+
+  it.each([
+    "dad can't make it",
+    "the kids aren't coming",
+    'everyone is in',
+    'my sister is in too',
+    "mom's out",
+    "we're in",
+    'me and lily are going',
+    'henry is out sick',
+  ])('r2: a person: attendance: "%s"', (t) => {
+    expect(saysAttendance(t, ['Dean', 'Dad', 'Lily', 'Henry']), t).toBe(true);
+  });
+
+  it('r2: the four must-not rows are current info on the gate, as on main', () => {
+    expect(webSearchAskKind('@trav results are in, who won the derby?', [])).toBe('current_info');
+    expect(webSearchAskKind("@trav sun is out, what's the weather tomorrow?", [])).toBe(
+      'current_info',
+    );
+    expect(webSearchAskKind("@trav lol sick, what's on tonight?", [])).toBe('current_info');
   });
 });
