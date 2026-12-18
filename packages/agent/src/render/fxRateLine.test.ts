@@ -124,8 +124,8 @@ describe('T-261: the rate line', () => {
         source: ECB_REFERENCE_SOURCE,
       },
     });
-    // one koruna at 25.12 per euro is €0.04, under ten cents, so ten of them
-    expect(referenceRateLine(czk)).toMatch(/^CZK 10 = €0\.40 at the ECB reference rate/);
+    // one koruna at 25.12 per euro is €0.04 and ten are €0.40, under 50 cents, so a hundred
+    expect(referenceRateLine(czk)).toMatch(/^CZK 100 = €3\.98 at the ECB reference rate/);
     const isk = museum(REFERENCE_SOURCE, {
       original: {
         amount: money(500000, 'ISK'),
@@ -166,14 +166,34 @@ describe('T-261: the rate line', () => {
     expect(rateEquation('0.006667', 'USD', 'JPY')).toBe('$1 = ¥150');
     // yen paid on a dollar trip: ¥1 is under a cent, so ¥100
     expect(rateEquation('150', 'JPY', 'USD')).toBe('¥100 = $0.67');
-    // won on a yen trip: ₩100 = ¥11
-    expect(rateEquation('9.2', 'KRW', 'JPY')).toBe('₩100 = ¥11');
+    // won on a yen trip: ₩100 = ¥11 is under 50 yen, so ₩1,000
+    expect(rateEquation('9.2', 'KRW', 'JPY')).toBe('₩1,000 = ¥109');
+    // review: never 3 to 5% off the booked rate
+    expect(rateEquation('88.0', 'INR', 'USD')).toBe('₹100 = $1.14');
+    expect(rateEquation('8.7', 'HKD', 'EUR')).toBe('HKD 10 = €1.15');
     // nothing made up from a zero or malformed rate
     expect(rateEquation('0', 'USD', 'EUR')).toBeUndefined();
     expect(rateEquation('0.000', 'USD', 'EUR')).toBeUndefined();
     expect(rateEquation('-1', 'USD', 'EUR')).toBeUndefined();
     expect(rateEquation('1e3', 'USD', 'EUR')).toBeUndefined();
     expect(rateEquation('', 'USD', 'EUR')).toBeUndefined();
+    // every printed equation is within 1% of 1 / rate
+    const probes: [string, string, string][] = [
+      ['88.0', 'INR', 'USD'],
+      ['8.7', 'HKD', 'EUR'],
+      ['25.12', 'CZK', 'EUR'],
+      ['150', 'JPY', 'USD'],
+      ['1380', 'KRW', 'USD'],
+      ['1.0842', 'USD', 'EUR'],
+      ['0.9223', 'EUR', 'USD'],
+      ['0.006667', 'USD', 'JPY'],
+    ];
+    const amount = (side: string): number => Number(side.replace(/[^0-9.]/gu, ''));
+    for (const [rate, paid, trip] of probes) {
+      const [left, right] = rateEquation(rate, paid, trip)!.split(' = ');
+      const truth = amount(left!) / Number(rate);
+      expect(Math.abs(amount(right!) - truth) / truth, `${paid}→${trip}`).toBeLessThanOrEqual(0.01);
+    }
     // the line is shorter than the old "converted at … (€1 = 1.0842 in dollars)" one
     expect(RATE.length).toBeLessThan(
       "converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ"
