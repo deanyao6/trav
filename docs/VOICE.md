@@ -94,7 +94,7 @@ iMessage renders nothing; WhatsApp only `*bold*` and `_italic_`. So: **no markdo
 ### 3.4 Money
 - Symbol of the expense's currency, before the number: `€84`, `$23.40`, `£12`. Whole amounts drop the cents (`€90`), otherwise two decimals (`€16.80`). Thousands get a comma (`€2,340`).
 - Mixed currencies on one trip: show the original currency on the item and the trip currency on totals ("$23.40 uber (≈€21.60)"). Trip currency is set at trip creation.
-- A conversion at a live reference rate (`TRAV_FX=live`, T-261) adds one line under the "logged:" line naming the rate, its day and that it is a reference rate, never what anyone's bank charged. Friends trip: `converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ` (the next line already says "👎 to undo or tell me what to change"). Family pot: the same plus `, tell me the euro amount and i'll fix it`. "ECB" only when the rates service named the ECB as its source; otherwise "the reference rate". The rate is written "€1 = <rate> in <paid currency's word or code>" because a number followed by a currency word must be a `formatMoney` amount; the trip currency is "the euro amount", or "the amount in CZK" for a currency with no word. A correction replaces the converted amount on both styles; on a friends trip only whoever logged or paid it may correct or undo it. The fixture table adds no line.
+- A conversion at a live reference rate (`TRAV_FX=live`, T-261) adds one line under the "logged:" line naming the rate, its day and that it is a reference rate, never what anyone's bank charged. Friends trip ($40 paid on a euro trip): `$1 = €0.92 at the ECB reference rate for fri mar 13. your bank's may differ` (the next line already says "👎 to undo or tell me what to change"). Family pot: the same plus `, tell me the euro amount and i'll fix it`. "ECB" only when the rates service named the ECB as its source; otherwise "the reference rate". The rate reads in the direction of the expense, one unit of the paid currency in the trip currency, both as money (`€1 = $1.08`, never `$1 = 0.9223 in euros`), rounded to the trip currency's cents; where one unit is worth under 50 cents (or 50 of a currency with no cents) it is shown for 10, 100, … units (`¥100 = $0.67`, `₹100 = $1.14`), so the figure is always within 1% of the booked rate (T-301). The trip currency is "the euro amount", or "the amount in CZK" for a currency with no word. A correction replaces the converted amount on both styles; on a friends trip only whoever logged or paid it may correct or undo it. The fixture table adds no line.
 - Who owes whom uses an arrow, debtor first: `Chase → Dean €31.60`. Never "Dean is owed by Chase".
 - Per-person: `€18 each`. Unequal: `Dean €40 · Chase €22 · Crowley €22`.
 - Always say who paid: "€84 dinner on Dean". If Trav paid via a booking: "charged to Dean's card".
@@ -786,18 +786,18 @@ Card: none. Notes: header plus up to 3 lines, under 280 characters; each line op
 > **trav:** (nearest pharmacy, when no live search will run)
 > can't look up the nearest pharmacy from here. your host or the hotel front desk will know
 > if it's urgent, call 911 (999 works too) for police, ambulance or fire
-> 911 from my notes (dec 2026)
+> from my notes (dec 2026)
 
 > **trav:** (nearest hospital, clinic, doctor, urgent care or emergency room: the number goes first)
 > if it's urgent, call 911 (999 works too) for police, ambulance or fire
 > can't look up the nearest hospital from here. your host or the hotel front desk will know
-> 911 from my notes (dec 2026)
+> from my notes (dec 2026)
 
 **The number line first:** this message goes out first, and then the turn runs exactly as it would have. It covers two cases. One is a hospital-type ask on a turn where live search will run (the search turn then answers where). The other is a line that sounds like someone needs help now ("lily got stung, where's the hospital", "someone is hurt", "call 911"):
 
 > **trav:**
 > if it's urgent, call 911 (999 works too) for police, ambulance or fire
-> 911 from my notes (dec 2026)
+> from my notes (dec 2026)
 
 **A fact the table leaves out:** `don't have the plug type for <country> in my notes. your host or the hotel front desk will know`. The same goes for "the emergency number" and "the tipping custom". Never a guess.
 

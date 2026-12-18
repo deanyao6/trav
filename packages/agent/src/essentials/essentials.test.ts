@@ -117,6 +117,12 @@ describe('essentialsAskOf: whole-line templates', () => {
     ["@trav where's the hospital?", 'nearest'],
     ['@trav where is the pharmacy near the hotel', 'nearest'],
     ['@trav do we need an adapter here?', 'plugs'],
+    // T-301 (QA Q15): whom a tip goes to, in general
+    ['trav do we tip taxi drivers here?', 'tipping'],
+    ['@trav should we tip cab drivers?', 'tipping'],
+    ['@trav how much should we tip waiters here?', 'tipping'],
+    ['@trav do we tip housekeeping', 'tipping'],
+    ['@trav do i tip tour guides in tci?', 'tipping'],
   ];
   it.each(yes)('%s → %s', (text, topic) => {
     expect(essentialsAskOf(text, places, NAMES)?.topic).toBe(topic);
@@ -140,6 +146,11 @@ describe('essentialsAskOf: whole-line templates', () => {
     '@trav how much should we tip for the boat trip?',
     '@trav do we tip at the club?',
     '@trav do we tip at the bar?',
+    // T-301: one person on this trip, not the custom
+    '@trav do we tip the driver?',
+    '@trav do we tip the taxi driver?',
+    '@trav should we tip our guide?',
+    '@trav do we tip bartenders?',
     // a person
     '@trav does lily need an adapter?',
     "@trav what's dad's emergency number?",
@@ -198,8 +209,8 @@ describe('essentialsLine: the lines', () => {
       'emergency in Turks and Caicos: call 911 (999 works too) for police, ambulance or fire\nfrom my notes (dec 2026). the TCI police site lists it',
       "tipping in Turks and Caicos: restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual\nfrom my notes (dec 2026)",
       'plugs in Turks and Caicos: type A and B (the US kind), 120V. chargers marked 100-240V work fine\nfrom my notes (dec 2026). the IEC world plugs page lists it',
-      "can't look up the nearest pharmacy from here. your host or the hotel front desk will know\nif it's urgent, call 911 (999 works too) for police, ambulance or fire\n911 from my notes (dec 2026)",
-      "if it's urgent, call 911 (999 works too) for police, ambulance or fire\ncan't look up the nearest hospital from here. your host or the hotel front desk will know\n911 from my notes (dec 2026)",
+      "can't look up the nearest pharmacy from here. your host or the hotel front desk will know\nif it's urgent, call 911 (999 works too) for police, ambulance or fire\nfrom my notes (dec 2026)",
+      "if it's urgent, call 911 (999 works too) for police, ambulance or fire\ncan't look up the nearest hospital from here. your host or the hotel front desk will know\nfrom my notes (dec 2026)",
     ]);
   });
 
@@ -324,11 +335,11 @@ describe('essentialsReply', () => {
     ])
       expect(reply(t, TC, on)).toEqual({
         kind: 'first',
-        text: "if it's urgent, call 911 (999 works too) for police, ambulance or fire\n911 from my notes (dec 2026)",
+        text: "if it's urgent, call 911 (999 works too) for police, ambulance or fire\nfrom my notes (dec 2026)",
         note: 'essentials:urgent_first',
       });
     expect(reply("@trav where's the nearest hospital?", PT, on)?.text).toBe(
-      "if it's urgent, call 112 for police, ambulance or fire\n112 from my notes (dec 2026)",
+      "if it's urgent, call 112 for police, ambulance or fire\nfrom my notes (dec 2026)",
     );
     expect(reply('@trav nearest pharmacy', TC, on)).toBeUndefined();
     // no emergency number in the table: nothing to send first

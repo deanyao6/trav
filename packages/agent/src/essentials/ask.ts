@@ -52,6 +52,13 @@ const PLACE_WORDS: readonly [string, NearestPlace][] = [
 const PLACE = `(?<place>${PLACE_WORDS.map(([w]) => w.replace(/ /gu, '\\s+'))
   .sort((a, b) => b.length - a.length)
   .join('|')})`;
+/**
+ * Where or whom a tip goes, after "tip" (T-301, QA Q15: "do we tip taxi
+ * drivers here?"). Only the custom in general, so plurals only: "the guide",
+ * "the driver" may be one person on this trip and stays a normal turn (r2).
+ */
+const TIP_WHO =
+  '(?:\\s+(?:(?:at|in)\\s+(?:a\\s+)?restaurants?|(?:taxi\\s+|cab\\s+|uber\\s+)?drivers|taxis|cabs|waiters|servers|(?:tour\\s+)?guides|porters|housekeeping|hotel\\s+staff))?';
 const NEAR =
   "(?:\\s+(?:nearby|near\\s+here|near\\s+us|close\\s+by|around\\s+here|close\\s+to\\s+here|near\\s+the\\s+hotel|close\\s+to\\s+the\\s+hotel|near\\s+where\\s+we're\\s+staying))?";
 
@@ -88,7 +95,7 @@ const TEMPLATES: readonly Template[] = [
 
   // tipping
   {
-    re: `(?:do|should|must)\\s+${WE}\\s+(?:(?:need|have)\\s+to\\s+)?tip(?:\\s+(?:at|in)\\s+(?:a\\s+)?restaurants?)?`,
+    re: `(?:do|should|must)\\s+${WE}\\s+(?:(?:need|have)\\s+to\\s+)?tip${TIP_WHO}`,
     topic: 'tipping',
   },
   { re: '(?:do|will)\\s+they\\s+expect\\s+(?:a\\s+)?tips?', topic: 'tipping' },
@@ -103,7 +110,7 @@ const TEMPLATES: readonly Template[] = [
   { re: `${WHAT}\\s+the\\s+deal\\s+with\\s+(?:tipping|tips)`, topic: 'tipping' },
   { re: 'how\\s+does\\s+tipping\\s+work', topic: 'tipping' },
   {
-    re: `how\\s+much\\s+(?:(?:do|should)\\s+${WE}\\s+)?(?:to\\s+)?tip(?:\\s+(?:at|in)\\s+(?:a\\s+)?restaurants?)?`,
+    re: `how\\s+much\\s+(?:(?:do|should)\\s+${WE}\\s+)?(?:to\\s+)?tip${TIP_WHO}`,
     topic: 'tipping',
   },
   { re: 'tipping(?:\\s+(?:custom|customs|culture|etiquette|rules))?', topic: 'tipping' },
