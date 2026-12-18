@@ -40,6 +40,13 @@ export interface OutboundMessage {
   readonly noticeExpenseIds?: readonly ExpenseId[];
   /** `system_notice` only (T-165 r2): the line takes announced expenses back off the tab ("… off the tab"). */
   readonly noticeCorrection?: true;
+  /**
+   * T-290 (SAFETY §2.7.1, "expenses are records"): set ONLY by code that writes a
+   * ledger line itself ("fixed: …", "put back: …", "undone: …", "already got
+   * that one: …", the "who's in on …" question), never on model-written text.
+   * See `LedgerRecordMark`. The send path strips it before the channel sees it.
+   */
+  readonly ledgerRecord?: LedgerRecordMark;
   readonly id: MessageId;
   readonly groupId: GroupId;
   readonly to: OutboundTarget;
@@ -59,6 +66,23 @@ export interface OutboundMessage {
   readonly proactive?: boolean;
   /** Urgent booking alerts are exempt from the budget but audited. */
   readonly urgent?: boolean;
+}
+
+/**
+ * T-290: a code-written ledger line that echoes member-typed expense words.
+ * In a family-mode group the minors screen reads such a line the way it reads
+ * the "logged:" card (a record of what an adult logged, not a suggestion):
+ * the words of `echoes` are left out of the keyword scan, and every other word
+ * of the text is still scanned. Anything addressed to a minor's DM is scanned
+ * whole, as before. If the screen still holds it, the send path sends
+ * `neutral` instead (or the text with the echoed words taken out), so a ledger
+ * change is never silent.
+ */
+export interface LedgerRecordMark {
+  /** The expense descriptions the text interpolates (as stored or as shown). */
+  readonly echoes: readonly string[];
+  /** The same line with no description ("fixed: $24 → $28 · $112 so far"); default derived. */
+  readonly neutral?: string;
 }
 
 export interface OutboundReaction {

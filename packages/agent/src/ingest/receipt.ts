@@ -83,6 +83,7 @@ import { receiptOccurredAt } from './receiptDate.js';
 import { plansAt } from './looksShared.js';
 import { activeMembers, activityWindows } from './pending.js';
 import {
+  GENERIC_QUESTION,
   applyClaims,
   buildSplit,
   hasItemInfo,
@@ -408,16 +409,24 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     memberOrder: order(members),
     participantsUniverse: activeMembers(members).map((m) => m.memberId),
   });
-  const text = (b: { group: Group }, to: OutboundMessage['to'], t: string): OutboundMessage => ({
+  const text = (
+    b: { group: Group },
+    to: OutboundMessage['to'],
+    t: string,
+    /** T-290: the expense words a ledger line echoes (`OutboundMessage.ledgerRecord`). */
+    echoes: readonly string[] = [],
+  ): OutboundMessage => ({
     id: ids.next('msg'),
     groupId: b.group.groupId,
     to,
     text: t,
+    ...(echoes.length > 0 ? { ledgerRecord: { echoes } } : {}),
   });
   const ageMs = (iso: IsoDateTime): number => parseIso(clock.now()) - parseIso(iso);
 
   function claimContext(
     o: OpenReceipt,
+    group: Group,
     members: readonly Member[],
     sender: MemberId,
   ): ClaimContext {
@@ -429,6 +438,8 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       senderId: sender,
       lines: o.checked.lines,
       table: o.state.table,
+      // T-290 r2 #1: who-had-what questions never name a line where a minor reads them
+      neutralItems: safety.isFamilyMode(group, members, clock.now()),
     };
   }
 
@@ -465,11 +476,20 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
   ): Outbound {
     const expense = provisional(o, b.members);
     if (expense === undefined) {
-      return text(
-        b,
-        { kind: 'group' },
-        `who's in on the ${formatMoney(o.checked.total)} at ${o.checked.merchant}?`,
-      );
+      // T-290 r2 #1: in a family-mode group the question never names the merchant
+      const payer = nameOf({ members: b.members }, o.state.payer);
+      return safety.isFamilyMode(b.group, b.members, clock.now())
+        ? text(
+            b,
+            { kind: 'group' },
+            `who's in on the ${formatMoney(o.checked.total)} ${payer} just paid?`,
+          )
+        : text(
+            b,
+            { kind: 'group' },
+            `who's in on the ${formatMoney(o.checked.total)} at ${o.checked.merchant}?`,
+            [o.checked.merchant],
+          );
     }
     const msg = renderReceiptRead(
       {
@@ -645,7 +665,11 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
               { members },
               prior.confirmers.length === 1 ? prior.confirmers[0]! : prior.poster,
             )}`;
-      return { drafts: [text(input, back, t)], note: 'receipt:duplicate_image', modelSources: [] };
+      return {
+        drafts: [text(input, back, t, prior.status === 'logged' ? [prior.description] : [])],
+        note: 'receipt:duplicate_image',
+        modelSources: [],
+      };
     }
 
     // 1. vision: the photo → a transcription (zero tools)
@@ -786,7 +810,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     };
     const dup = findDuplicate(trip, checked, occurredAt, members);
     let question: string | undefined;
-    const parse = parseClaims(input.text, claimContext(o, members, me.memberId));
+    const parse = parseClaims(input.text, claimContext(o, input.group, members, me.memberId));
     let occasion: string | undefined;
     if (parse.kind === 'question') question = parse.question;
     else {
@@ -867,6 +891,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
             b,
             { kind: 'group' },
             `already got that one: ${formatMoney(prior.amount)} ${prior.description}`,
+            [prior.description],
           ),
         ],
         note: 'receipt:already_logged',
@@ -977,12 +1002,23 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     if (!onCard && hasMoney) return undefined;
     // The poster's unaddressed chatter counts only right under the card (r2 #4).
     if (!onCard && input.mentioned !== true && !underCard) return undefined;
-    const ctx = claimContext(o, input.members, input.me.memberId);
+    const ctx = claimContext(o, input.group, input.members, input.me.memberId);
     const parse = parseClaims(words, ctx);
     const asks = (q: string): ReceiptOutcome => {
       o.lastActivityAt = clock.now();
       return {
-        drafts: [text(input, { kind: 'group' }, q)],
+        // T-290: names the receipt's own lines (the card the group saw): a ledger
+        // record. The member's own claim words are not; if they hold it, the
+        // generic "who had what?" goes instead of silence.
+        drafts: [
+          {
+            ...text(input, { kind: 'group' }, q),
+            ledgerRecord: {
+              echoes: [o.checked.merchant, ...o.checked.lines.map((l) => l.label)],
+              neutral: GENERIC_QUESTION,
+            },
+          },
+        ],
         note: 'receipt:clarify',
         modelSources: [],
       };

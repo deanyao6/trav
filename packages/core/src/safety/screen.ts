@@ -19,7 +19,10 @@
  *     card fields of suggestion-type messages, and from every field of anything
  *     addressed to a minor) in a family-mode group → whole message suppressed
  *     unless an adult explicitly asked for a named adult-only audience, the reply
- *     names it, and no minor is named as part of the plan.
+ *     names it, and no minor is named as part of the plan. A code-written
+ *     ledger line (`OutboundMessage.ledgerRecord`, T-290) is scanned with the
+ *     expense words it echoes masked out, like the "logged:" card (never in a
+ *     minor's DM).
  *
  * Each suppression carries the audit event (`content.suppressed` /
  * `roast.suppressed`) and payload for the caller to append.
@@ -891,6 +894,102 @@ const LEDGER_CARD_TYPES: ReadonlySet<RichCard['type']> = new Set([
   'ticket',
 ]);
 
+// ---------- T-290: code-written ledger lines (`OutboundMessage.ledgerRecord`) ----------
+
+const EDGE_PUNCT = /^\p{P}+|\p{P}+$/gu;
+
+function tokenKey(token: string): string {
+  return normalizeText(token).replace(EDGE_PUNCT, '').toLowerCase();
+}
+
+function echoKeys(echoes: readonly string[]): Set<string> {
+  const keys = new Set<string>();
+  for (const e of echoes)
+    for (const t of e.split(/[\s/]+/u)) {
+      const k = tokenKey(t);
+      if (k.length > 0) keys.add(k);
+    }
+  return keys;
+}
+
+/**
+ * The text the keyword scan reads for a ledger record: each word that is a word
+ * of one of `echoes` (the member's own expense words, compared case- and
+ * accent-folded, edge punctuation ignored) becomes `·`. Every other word is
+ * kept, so a drink word Trav's own template or anything else added to the line
+ * is still caught.
+ */
+export function maskLedgerEchoes(text: string, echoes: readonly string[]): string {
+  const keys = echoKeys(echoes);
+  if (keys.size === 0) return text;
+  return text.replace(/[^\s/]+/gu, (t) => (keys.has(tokenKey(t)) ? '·' : t));
+}
+
+const ECHO_TIME = /\b(?:tonight|later|tomorrow)\b/iu;
+const ECHO_INVITE = /\b(?:should come|come along|come with|join(?:s|ing)?|let'?s)\b/iu;
+
+/**
+ * T-290 r2 #3: an expense description that reads as a plan with a minor in it
+ * rather than a record of what was paid ("tequila shots for kit", "rum punch
+ * at danny buoys tonight, everyone should come, lily too"): it names an active
+ * minor (display name or listed alias, whole word) AND has a restricted tag, a
+ * time word (tonight, later, tomorrow) or an invitation shape ("should come",
+ * "join", "let's"). The send path never echoes such a description in a ledger
+ * line in a family-mode group: the line goes out in its neutral form.
+ */
+export function ledgerEchoRisky(
+  echo: string,
+  members: readonly Member[],
+  now: IsoDateTime,
+): boolean {
+  const text = normalizeText(echo);
+  const minorNamed = members.some(
+    (m) =>
+      m.active &&
+      m.leftAt === undefined &&
+      isMinor(m, now) &&
+      [m.displayName, ...(m.nameAliases ?? [])].some(
+        (n) => n.trim().length > 0 && mentionsName(text, n),
+      ),
+  );
+  if (!minorNamed) return false;
+  return (
+    detectContentTags(text).some((t) => RESTRICTED_TAGS.includes(t)) ||
+    ECHO_TIME.test(text) ||
+    ECHO_INVITE.test(text)
+  );
+}
+
+/**
+ * The ledger line with its echoed words taken out, for when the screen holds
+ * the record ("fixed: 2 cocktails $24 → $28" → "fixed: $24 → $28"): amounts,
+ * names and the template stay, the description goes.
+ */
+export function ledgerRecordNeutralText(text: string, echoes: readonly string[]): string {
+  const keys = echoKeys(echoes);
+  if (keys.size === 0) return text;
+  return text
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/[^\s/]+/gu, (t) => {
+          // a word cut off for length ("margarit…") goes with the description
+          if (!keys.has(tokenKey(t)) && !/…[,.;:?!]*$/u.test(t)) return t;
+          // keep the punctuation that ends a clause ("taxi," → ",")
+          const tail = /[,.;:?!]+$/u.exec(t)?.[0] ?? '';
+          return tail;
+        })
+        .replace(/[ \t]+([,.;:?!])/gu, '$1')
+        // a run of clause punctuation left by the cut keeps its first mark ("?," → "?")
+        .replace(/([,.;:?!])(?:[ \t]*[,.;:?!])+/gu, '$1')
+        .replace(/[ \t]{2,}/gu, ' ')
+        .replace(/\(\s*\)/gu, '')
+        .trim()
+        .replace(/[,;]+$/u, ''),
+    )
+    .join('\n');
+}
+
 function screenContent(
   draft: OutboundMessage,
   ctx: ScreenContext,
@@ -916,8 +1015,12 @@ function screenContent(
   // Anything addressed to a minor is scanned whatever the card type (VOICE §8:
   // "never in the minor's DM").
   if (draft.card === undefined || !LEDGER_CARD_TYPES.has(draft.card.type) || recipientIsMinor) {
+    // T-290: a code-written ledger line reads like the "logged:" card: the
+    // member's own expense words are not scanned, every other word is. Never
+    // for a minor's DM.
+    const record = recipientIsMinor ? undefined : draft.ledgerRecord;
     const texts = [
-      draft.text,
+      record === undefined ? draft.text : maskLedgerEchoes(draft.text, record.echoes),
       ...(draft.card ? cardTexts(draft.card) : []),
       ...(draft.images ?? []).map((i) => i.alt),
     ];

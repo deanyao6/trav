@@ -55,9 +55,9 @@ import type {
   Stores,
   Trip,
 } from '@trav/core';
-import { isReaction, ledger, localDate, parseIso } from '@trav/core';
+import { isReaction, ledger, localDate, parseIso, safety } from '@trav/core';
 import { familyPotFor } from '../balances/pot.js';
-import { buildGroupContext, sanitizeInline } from '../context/groupContext.js';
+import { buildGroupContext, echoLabel, sanitizeInline } from '../context/groupContext.js';
 import type { ModelClient, ResponseSource } from '../model/client.js';
 import {
   EXPENSE_TEXT_PROMPT_ID,
@@ -69,6 +69,7 @@ import { paidPhrase, potSoFarLine, renderExpenseLogged } from '../render/expense
 import type { RenderContext } from '../render/common.js';
 import {
   askedFacts,
+  cleanWrittenDescription,
   draftsFromModelJson,
   evaluateDrafts,
   mergeAnswer,
@@ -188,7 +189,13 @@ export function bareDollarBackstop(
 /** "already got that one: $40 museum (≈€36.90)" for a replayed statement or tool call. */
 export function alreadyLoggedText(expense: Expense): string {
   const { said, approx } = paidPhrase(expense);
-  return `already got that one: ${said} ${sanitizeInline(expense.description, 40).toLowerCase()}${approx}`;
+  return `already got that one: ${said} ${echoLabel(expense.description)}${approx}`;
+}
+
+/** T-290 r2 #4: the same line without the expense's name ("already got that one: $24"). */
+export function alreadyLoggedNeutralText(expense: Expense): string {
+  const { said, approx } = paidPhrase(expense);
+  return `already got that one: ${said}${approx}`;
 }
 
 /** The `fx` fields of a `ledger.entry_created` payload for a converted expense (D-036). */
@@ -313,7 +320,19 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
         };
       }),
       now: clock.now(),
+      // T-290 r2 #1: who's-in questions never name the item where a minor reads them
+      neutralItems: safety.isFamilyMode(input.group, input.members, clock.now()),
     };
+  }
+
+  /** T-290 r2 #3: a description is written without links or place/event markers. */
+  function cleanDrafts(drafts: readonly ExpenseDraft[]): ExpenseDraft[] {
+    return drafts.map((d) => {
+      const description = cleanWrittenDescription(d.description);
+      return description === d.description
+        ? d
+        : { ...d, description: description.length > 0 ? description : 'expense' };
+    });
   }
 
   function reaction(input: ChatExpenseInput, emoji: '👍'): Outbound {
@@ -327,8 +346,28 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
     };
   }
 
-  function question(input: ChatExpenseInput, text: string): OutboundMessage {
-    return { id: ids.next('msg'), groupId: input.group.groupId, to: { kind: 'group' }, text };
+  /**
+   * One question or "already got that one" line. T-290: `about` are the
+   * expenses or drafts it names; their descriptions make it a code-written
+   * ledger record (`OutboundMessage.ledgerRecord`), screened like the
+   * "logged:" line in a family group.
+   */
+  function question(
+    input: ChatExpenseInput,
+    text: string,
+    about: readonly { readonly description: string }[] = [],
+    neutral?: string,
+  ): OutboundMessage {
+    const echoes = [...new Set(about.flatMap((a) => [echoLabel(a.description), a.description]))];
+    return {
+      id: ids.next('msg'),
+      groupId: input.group.groupId,
+      to: { kind: 'group' },
+      text,
+      ...(echoes.length > 0
+        ? { ledgerRecord: { echoes, ...(neutral !== undefined ? { neutral } : {}) } }
+        : {}),
+    };
   }
 
   /** Writes the expenses (idempotent per sub-id) and renders the one confirmation message. */
@@ -401,7 +440,14 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
 
     if (logged.length === 0) {
       return {
-        drafts: [question(input, alreadyLoggedText(already[0]!))],
+        drafts: [
+          question(
+            input,
+            alreadyLoggedText(already[0]!),
+            [already[0]!],
+            alreadyLoggedNeutralText(already[0]!),
+          ),
+        ],
         note: 'expense:already_logged',
       };
     }
@@ -471,8 +517,10 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
     return draftsFromModelJson(res.json, ctx);
   }
 
-  /** The next queued statement becomes the open question; its question text, if any. */
-  function promoteQueued(key: string): string | undefined {
+  /** The next queued statement becomes the open question; its question text and drafts, if any. */
+  function promoteQueued(
+    key: string,
+  ): { readonly text: string; readonly drafts: readonly ExpenseDraft[] } | undefined {
     const q = queued.get(key)?.shift();
     if (q === undefined) return undefined;
     pending.set(key, {
@@ -484,16 +532,37 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
       at: q.at,
       tripId: q.tripId,
     });
-    return q.question;
+    return { text: q.question, drafts: q.drafts };
   }
 
-  /** Appends the next question as the last line of a logged message (one post per turn, VOICE §2). */
-  function withQuestion(drafts: readonly Outbound[], q: string): readonly Outbound[] {
+  /**
+   * Appends the next question as the last line of a logged message (one post
+   * per turn, VOICE §2). T-290 r2 #4: a ledger-record line also carries the
+   * queued expense's words, so the joined line is screened as one record.
+   */
+  function withQuestion(
+    drafts: readonly Outbound[],
+    q: { readonly text: string; readonly drafts: readonly ExpenseDraft[] },
+  ): readonly Outbound[] {
     const [first, ...rest] = drafts;
     if (first === undefined || isReaction(first)) return drafts;
-    const text = `${first.text}\n${q}`;
+    const text = `${first.text}\n${q.text}`;
     const card = first.card === undefined ? undefined : { ...first.card, fallbackText: text };
-    return [{ ...first, text, ...(card !== undefined ? { card } : {}) }, ...rest];
+    const mark =
+      first.ledgerRecord === undefined
+        ? undefined
+        : {
+            echoes: [...first.ledgerRecord.echoes, ...q.drafts.map((d) => d.description)],
+          };
+    return [
+      {
+        ...first,
+        text,
+        ...(card !== undefined ? { card } : {}),
+        ...(mark !== undefined ? { ledgerRecord: mark } : {}),
+      },
+      ...rest,
+    ];
   }
 
   function isOpen(key: string, tripId: string): boolean {
@@ -558,7 +627,7 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
       askedAt: clock.now(),
     });
     return {
-      drafts: [question(input, ev.question)],
+      drafts: [question(input, ev.question, drafts)],
       note: `expense:clarify:${[...new Set(ev.missing.flat())].sort().join('+')}${via}`,
       modelSources: sources,
     };
@@ -591,7 +660,9 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
         pending.delete(key);
         const next = promoteQueued(key);
         return {
-          drafts: [next !== undefined ? question(input, next) : reaction(input, '👍')],
+          drafts: [
+            next !== undefined ? question(input, next.text, next.drafts) : reaction(input, '👍'),
+          ],
           note: next !== undefined ? 'expense:dropped:next_question' : 'expense:dropped',
           modelSources: [],
         };
@@ -613,7 +684,7 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
             return next === undefined
               ? undefined
               : {
-                  drafts: [question(input, next)],
+                  drafts: [question(input, next.text, next.drafts)],
                   note: 'expense:next_question',
                   modelSources: [],
                 };
@@ -639,14 +710,16 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
       return { drafts: [reaction(input, '👍')], note: 'expense:no_log', modelSources: [] };
     }
     if (read?.kind === 'expense') {
-      const rctx = await ratesFor(deps.fx, read.drafts, ctx, input.trip, input.at);
-      const ev = evaluateDrafts(read.drafts, rctx);
-      if (ev.kind !== 'unsure') return act(input, rctx, read.drafts, ev, source, sources, '');
+      const drafts = cleanDrafts(read.drafts);
+      const rctx = await ratesFor(deps.fx, drafts, ctx, input.trip, input.at);
+      const ev = evaluateDrafts(drafts, rctx);
+      if (ev.kind !== 'unsure') return act(input, rctx, drafts, ev, source, sources, '');
     }
 
     // 3. the extraction call, for what the parser could not settle
-    const drafts = await extract(input, ctx, sources);
-    if (drafts === undefined) return undefined;
+    const read3 = await extract(input, ctx, sources);
+    if (read3 === undefined) return undefined;
+    const drafts = cleanDrafts(read3);
     const mctx = await ratesFor(deps.fx, drafts, ctx, input.trip, input.at);
     return act(input, mctx, drafts, evaluateDrafts(drafts, mctx), source, sources, ':model');
   }
@@ -679,7 +752,7 @@ export function createChatExpenseFlow(deps: ChatExpenseDeps): ChatExpenseFlow {
       };
     }
     const source = { messageId: input.messageId, at: input.at };
-    const drafts = bareDollarBackstop(read, input.text, ctx.tripCurrency);
+    const drafts = cleanDrafts(bareDollarBackstop(read, input.text, ctx.tripCurrency));
     const rctx = await ratesFor(deps.fx, drafts, ctx, input.trip, input.at);
     return act(
       input,

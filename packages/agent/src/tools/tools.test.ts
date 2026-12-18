@@ -415,7 +415,7 @@ describe('ledger tools', () => {
     it("no FX adapter ⇒ the chat flow's one question, nothing written", async () => {
       const h = harness();
       const res = await run(h, museum, ctx(h));
-      expect(res).toEqual({ kind: 'clarify', question: noRate });
+      expect(res).toEqual({ kind: 'clarify', question: noRate, recordEchoes: ['museum'] });
       expect(h.runtime.stores.group.expenses.listByTrip(T)).toHaveLength(0);
       expect(h.auditTypes()).not.toContain('ledger.entry_created');
     });
@@ -424,7 +424,7 @@ describe('ledger tools', () => {
       const h = harness();
       // far before the table: nothing within the stale window
       const old = await run(h, { ...museum, occurredAt: '2025-01-04T12:00:00+01:00' }, withFx(h));
-      expect(old).toEqual({ kind: 'clarify', question: noRate });
+      expect(old).toEqual({ kind: 'clarify', question: noRate, recordEchoes: ['museum'] });
       // a currency the table does not carry
       const thb = await run(h, { ...museum, currency: 'THB' }, withFx(h));
       expect(thb.kind).toBe('clarify');
@@ -437,6 +437,7 @@ describe('ledger tools', () => {
       expect(await run(h, museum, ctx(h, { fx: throwing }))).toEqual({
         kind: 'clarify',
         question: noRate,
+        recordEchoes: ['museum'],
       });
       const malformed = {
         ...createMockFxRates({ clock: h.clock }),
@@ -455,6 +456,7 @@ describe('ledger tools', () => {
       expect(await run(h, museum, ctx(h, { fx: malformed }))).toEqual({
         kind: 'clarify',
         question: noRate,
+        recordEchoes: ['museum'],
       });
       expect(h.runtime.stores.group.expenses.listByTrip(T)).toHaveLength(0);
     });
@@ -618,6 +620,7 @@ describe('ledger tools', () => {
       expect(res).toEqual({
         kind: 'clarify',
         question: 'what was the museum in euros? ¥1 comes to under €0.01 each split 3 ways',
+        recordEchoes: ['museum'],
       });
       expect(h.runtime.stores.group.expenses.listByTrip(T)).toHaveLength(0);
       // just one person on it: €0.01 is fine

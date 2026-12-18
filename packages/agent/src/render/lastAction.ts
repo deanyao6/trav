@@ -30,6 +30,7 @@ import {
 } from './common.js';
 import { approverIds, completedFacts, policyFactsBefore, ruleExplanation } from './audit.js';
 import { paidPhrase } from './expenseConfirm.js';
+import { echoCut } from '../context/groupContext.js';
 
 export interface LastActionLookups {
   readonly booking?: (bookingId: string) => Booking | undefined;
@@ -139,7 +140,7 @@ function expenseLines(
   // VOICE §3.4: another currency shows what was paid, then the trip amount (T-156).
   const { said, approx } = paidPhrase(e);
   return [
-    `logged ${said} ${e.description}${approx} on ${payer} at ${whenShort(e.createdAt, ctx.timeZone, ctx.now)}`,
+    `logged ${said} ${echoCut(e.description)}${approx} on ${payer} at ${whenShort(e.createdAt, ctx.timeZone, ctx.now)}`,
     e.status === 'undone' ? "it's been undone since, so it's off the tab" : "it's on the tab",
   ];
 }
@@ -212,7 +213,19 @@ export function renderLastAction(input: LastActionInput, ctx: RenderContext): Ou
         }
         const id = typeof e.payload['expenseId'] === 'string' ? e.payload['expenseId'] : undefined;
         const lines = expenseLines(id, ctx, lookups);
-        if (lines !== undefined) return textMessage(ctx, to, lines);
+        const logged = id === undefined ? undefined : lookups?.expense?.(id);
+        // T-290: a ledger record (SAFETY §2.7.1): screened like the "logged:" line
+        if (lines !== undefined)
+          return {
+            ...textMessage(ctx, to, lines),
+            ...(logged !== undefined
+              ? {
+                  ledgerRecord: {
+                    echoes: [...new Set([echoCut(logged.description), logged.description])],
+                  },
+                }
+              : {}),
+          };
         continue;
       }
       default:
