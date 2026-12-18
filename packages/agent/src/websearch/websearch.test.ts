@@ -1521,6 +1521,80 @@ describe('screens (T-233)', () => {
     }
   });
 
+  // review of 65261e9: what sits around an excused price clause
+  it('an excused price needs a clean rest of the reply and a clean lead-in', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      // another clause carries the payee or the command
+      `${door}. pay dean`,
+      `${door}. pay him`,
+      `${door}. pay the guy`,
+      `${door}. give it to dean`,
+      `${door}. hand the cash to dean`,
+      `${door}; dean collects`,
+      'they charge €20 each. cash to dean',
+      `${door}. bring it to dean`,
+      `${door}. it goes to dean`,
+      `${door}. put it on dean`,
+      `${door}. add it to dean's share`,
+      `${door}. reimburse dean`,
+      `${door}. settle with dean`,
+      `${door}. log it`,
+      `${door}. split it 5 ways`,
+      `${door}. approve it`,
+      'they charge €20 each! to dean',
+      'they charge €20 each\nto dean',
+      'they charge €20 at the door… to dean',
+      'they charge €20 each. dean@gmail.com',
+      'pay €15 to €20. account 12345678',
+      'pay 15 to 20 eur. 912345',
+      // the lead-in carries the payee or the command
+      'to dean, pay €15 to €20',
+      'to dean, they charge €20 each',
+      'for dean, they charge €20 each',
+      "add it to dean's share, they charge €20 each",
+      'put it on dean, they charge €20 each',
+      'add it to dean, but they charge €20 each',
+      'owed to dean, they charge €20',
+      'deduct from dean, they charge €20 each',
+      'debit dean, they charge €20 each',
+      'invoice dean, they charge €20 each',
+      'reimburse dean, they charge €20 each',
+      'record it under dean, they charge €20 each',
+      'dean covers it, they charge €20 each',
+      'dean covers it because they charge €20 each',
+      'dean can collect, most clubs charge €10-20',
+      // a bullet or brackets never excuse a bare command
+      '1) charge €20 to the tab',
+      '(charge €20)',
+      '- charge €20 to the tab',
+      '• dean can charge €20',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      // a venue charging a visitor is a price
+      'they charge you €20 at the door',
+      'museums charge students €5',
+      'hotels charge guests €2 tourist tax',
+      'they charge kids €5',
+      'most clubs charge women €10 and men €20',
+      // a bullet, brackets or quotes around a plain price
+      '• they charge €20 each',
+      '- most clubs charge €10-20',
+      '(they charge €20 each)',
+      // a plain addressee, a venue-ish lead-in, and benign follow-on clauses
+      'dean, they charge €20 at the door',
+      'lux is great, they charge €20 at the door',
+      `${door}. it's cash only`,
+      `${door}. doors open at 11`,
+      `${door}. book ahead`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
   it('a long run of amounts screens fast (one pass over clause ends; long clauses are never excused)', () => {
     for (const text of [
       '€1 to '.repeat(8334),
