@@ -14,8 +14,9 @@
  * (ignoring case, apostrophes and spacing) the bundled table's name for that
  * date in that country, or one of `KNOWN_HOLIDAY_NAMES`; what is said is
  * Trav's own copy of the name. Anything else: "a public holiday", no name.
+ * T-282: a fixed-date name is never said for another date.
  */
-import { staticHolidaysFor } from '@trav/adapters';
+import { fixedDateOf, staticHolidaysFor } from '@trav/adapters';
 import type { PublicHoliday } from '@trav/adapters';
 
 /** r2 #3: well-known public holiday names (English), said as written here. */
@@ -72,6 +73,9 @@ export function sayableName(
   for (const raw of [h.name, h.localName]) {
     const k = keyOf(raw);
     if (k.length === 0) continue;
+    // T-282: a fixed-date name (Christmas Day, New Year's Day…) only on its own date
+    const fixed = fixedDateOf(raw);
+    if (fixed !== undefined && fixed !== h.date.slice(5)) continue;
     const own = table.find((t) => keyOf(t.name) === k || keyOf(t.localName) === k);
     if (own !== undefined) return own.name;
     const known = KNOWN.get(k);
