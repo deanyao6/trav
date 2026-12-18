@@ -357,6 +357,35 @@ export interface SpendRecord {
     >
   >;
   readonly updatedAt: IsoDateTime;
+  /**
+   * T-244: spend per UTC hour (`YYYY-MM-DDTHH`), the last `SPEND_HOURS_KEPT_DAYS`
+   * days, so "today" and "this trip" can be read from the file. Absent in files
+   * written before T-244.
+   */
+  readonly byHour?: Readonly<Record<string, SpendHour>>;
+  /**
+   * T-244: spend recorded before this instant is not in `byHour` (the file
+   * predates T-244, or older hours were dropped). Absent: `byHour` holds all of it.
+   */
+  readonly hourlyFrom?: IsoDateTime;
+  /** T-244: the lead's budget DMs already claimed for this file (one per level and budget). */
+  readonly alerts?: readonly SpendAlertMark[];
+}
+
+/** T-244: one UTC hour's live calls and their estimated USD (web search fees included). */
+export interface SpendHour {
+  readonly calls: number;
+  readonly estimatedUsd: number;
+}
+
+/** T-244: the budget share a lead's DM is sent at: 80% used, or 100% (live calls refused). */
+export type SpendAlertLevel = 80 | 100;
+
+export interface SpendAlertMark {
+  readonly level: SpendAlertLevel;
+  /** The `TRAV_LIVE_BUDGET_USD` it was sent against: a new budget is a new period. */
+  readonly budgetUsd: number;
+  readonly at: IsoDateTime;
 }
 
 /** USD per million tokens; unknown models use the 'default' row. */
@@ -370,6 +399,17 @@ export interface SpendGuard {
   /** False once `estimatedUsd >= budgetUsd`. */
   canSpend(): boolean;
   current(): SpendRecord;
+}
+
+/**
+ * T-244: the file guard also says its budget and claims a lead's budget DM
+ * once per spend file (under the same lock as `record`), so two processes
+ * sharing `.trav/spend.json` never both send it.
+ */
+export interface FileSpendGuard extends SpendGuard {
+  readonly budgetUsd: number;
+  /** True only for the call that marked `level` against the current budget in the file. */
+  claimAlert(level: SpendAlertLevel): boolean;
 }
 
 // ---------- offline scripts ----------

@@ -430,6 +430,9 @@ import {
 import type { CompletionRequest, CompletionResponse, WebSearchReport } from './model/client.js';
 // T-271: local essentials (emergency number, tipping, plugs, nearest pharmacy or hospital).
 import { essentialsReply } from './essentials/index.js';
+// T-244: what Trav costs to run, for the lead (spend guard numbers, code-written lines).
+import * as spendMod from './spend/index.js';
+import { webSearchesToday } from './websearch/index.js';
 // T-260: weather (off unless the runtime is given a WeatherAdapter).
 import * as weatherMod from './weather/index.js';
 // T-262: public holidays (off unless the runtime is given `holidays`).
@@ -594,6 +597,12 @@ export interface AgentDeps {
 
   /** T-253: `'off'` turns off the rule-made ride lines (`rides/`); default on. */
   readonly rides?: 'off';
+  /** T-244: the spend guard's reader, for a lead's "spend" DM and the budget DMs. Absent ⇒ "can't read". */
+  readonly spend?: spendMod.SpendReader;
+  /** T-244: one DM to the lead at 80% and at 100% of the budget (apps/server turns it on). Default off. */
+  readonly spendAlerts?: boolean;
+  /** T-244: budget DM events for the runtime log (ids and the level only). */
+  readonly onSpendAlert?: (e: spendMod.SpendAlertEvent) => void;
 }
 
 export interface TurnResult {
@@ -4603,6 +4612,31 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
     }
 
+    // ---- T-244: "spend" from a lead in their DM: one code-written line, no model call.
+    // In the group, or from anyone else, a line with no numbers.
+    if (canRequest(r.identity) && event.forwarded !== true) {
+      const spent = spendMod.spendTurn({
+        text,
+        lane: r.lane,
+        named: ['at_mention', 'leading_name', 'dm_lane'].includes(mention.reason),
+        me,
+        trip: r.trip,
+        now: r.now,
+        reader: deps.spend,
+        searches: {
+          enabled: deps.webSearch?.enabled === true && model.mode === 'live',
+          usedToday: webSearchesToday(stores, r.group.groupId, r.trip, r.now),
+          maxPerDay: (deps.webSearch ?? WEB_SEARCH_OFF).maxPerDay,
+        },
+        offline: model.mode !== 'live',
+      });
+      if (spent !== undefined) {
+        recordInbound();
+        return bookingsOffTurn(r, spent.text, spent.note);
+      }
+    }
+    // ---- end T-244 ----
+
     // 4·. settings, consent and roast-mode commands, roast requests, and the
     // rule-made refusals (someone else's card; nightlife with a minor)
     // (T-017, `settings/flow.ts`). Deterministic, never the model. Unaddressed
@@ -8220,9 +8254,78 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       clearFollowUpAnchors(out.outbound);
       return out;
     };
+  // ---- T-244: after a turn or a job (where live calls are recorded), the lead's budget DM
+  // when the estimate has crossed 80% or 100% and it was not sent for this spend file yet.
+  const spendAlerted = new Set<string>();
+  const withSpendAlert =
+    <A extends unknown[]>(
+      op: (...a: A) => Promise<TurnResult>,
+      groupOf: (turn: TurnResult, ...a: A) => GroupId | undefined,
+    ) =>
+    async (...a: A): Promise<TurnResult> => {
+      const turn = await op(...a);
+      const groupId = deps.spendAlerts === true ? groupOf(turn, ...a) : undefined;
+      if (groupId === undefined) return turn;
+      try {
+        return await spendAlertAfter(groupId, turn);
+      } catch {
+        return turn; // the turn already went out; a failed budget DM never turns it into an error
+      }
+    };
+  async function spendAlertAfter(groupId: GroupId, turn: TurnResult): Promise<TurnResult> {
+    const group = stores.group.groups.get(groupId);
+    if (group === undefined || deps.spend === undefined) return turn;
+    const now = clock.now();
+    const members = stores.group.members.listByGroup(groupId);
+    const due = spendMod.dueSpendAlert({
+      reader: deps.spend,
+      members,
+      now,
+      hasLane: (m) => deps.dmHold?.(m.memberId) !== true && !isOnboardingPending(m),
+    });
+    if (due === undefined) return turn;
+    if (due.kind === 'no_lane') {
+      if (!spendAlerted.has(`${groupId}:${String(due.level)}`))
+        deps.onSpendAlert?.({ type: 'spend.alert_no_lane', groupId, level: due.level });
+      spendAlerted.add(`${groupId}:${String(due.level)}`);
+      return turn;
+    }
+    const r: Resolved = {
+      group,
+      members,
+      trip: stores.group.trips.current(groupId, now) ?? null,
+      identity: { kind: 'member', member: due.lead },
+      me: due.lead,
+      lane: 'dm',
+      now,
+    };
+    let sent: readonly Outbound[] = [];
+    try {
+      sent = await send(r, [message(r, due.text)]);
+    } catch {
+      // reported below as not sent; the claim stays, so it is never retried
+    }
+    deps.onSpendAlert?.({
+      type: sent.length > 0 ? 'spend.alert_sent' : 'spend.alert_not_sent',
+      groupId,
+      level: due.level,
+    });
+    return sent.length === 0
+      ? turn
+      : { ...turn, outbound: [...turn.outbound, ...sent], silent: false };
+  }
+  // a DM's group is the one the turn answered in (routing is never run twice)
+  const inboundGroupOf = (turn: TurnResult, event: InboundEvent): GroupId | undefined =>
+    event.lane === 'group'
+      ? stores.group.groups.getByConversation(event.conversationId)?.groupId
+      : turn.outbound[0]?.groupId;
+  // ---- end T-244 ----
+
   return {
-    handleInbound: anchored(notices.around(handleInbound)),
-    runScheduled: anchored(notices.around(runScheduled)),
+    handleInbound: anchored(notices.around(withSpendAlert(handleInbound, inboundGroupOf))),
+    runScheduled: anchored(
+      notices.around(withSpendAlert(runScheduled, (_t, job: ScheduledJob) => job.groupId)),
+    ),
     intakeDocument: anchored(notices.around(intakeDocument)),
     importCardTransactions: anchored(notices.around(importCardTransactions)),
     importEmailReceipts: anchored(notices.around(importEmailReceipts)),

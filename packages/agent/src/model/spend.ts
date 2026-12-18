@@ -26,11 +26,14 @@ import {
   writeSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Clock } from '@trav/core';
-import { TravError } from '@trav/core';
+import type { Clock, IsoDateTime } from '@trav/core';
+import { parseIso, TravError } from '@trav/core';
 import type {
+  FileSpendGuard,
   ModelPricing,
-  SpendGuard,
+  SpendAlertLevel,
+  SpendAlertMark,
+  SpendHour,
   SpendRecord,
   TokenUsage,
   WebSearchSpend,
@@ -61,6 +64,23 @@ export const DEFAULT_LIVE_BUDGET_USD = 45;
 export const WEB_SEARCH_USD_PER_SEARCH = 0.01;
 
 type ModelTotals = SpendRecord['byModel'][string];
+
+/** T-244: how many days of hourly spend the file keeps (a trip's worth and then some). */
+export const SPEND_HOURS_KEPT_DAYS = 62;
+
+const HOUR_MS = 60 * 60 * 1000;
+const FAR_FUTURE = '9999-12-31T23:59:59.999Z';
+const HOUR_KEY = /^\d{4}-\d{2}-\d{2}T\d{2}$/;
+
+/** T-244: the UTC hour bucket (`YYYY-MM-DDTHH`) an instant falls in. */
+export function spendHourKey(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 13);
+}
+
+/** T-244: epoch ms at the start of an hour bucket. */
+export function spendHourStartMs(key: string): number {
+  return Date.parse(`${key}:00:00Z`);
+}
 
 const DEFAULT_LOCK_TIMEOUT_MS = 5000;
 const LOCK_RETRY_MS = 10;
@@ -154,6 +174,9 @@ function parseRecord(raw: string): SpendRecord {
     };
   }
   const ws = parseWebSearch(o['webSearch']);
+  const updatedAt = typeof o['updatedAt'] === 'string' ? o['updatedAt'] : '';
+  const hours = parseHours(o['byHour'], o['hourlyFrom'], updatedAt);
+  const alerts = parseAlerts(o['alerts']);
   return {
     calls: v.calls,
     inputTokens: v.inputTokens,
@@ -161,7 +184,103 @@ function parseRecord(raw: string): SpendRecord {
     estimatedUsd: v.estimatedUsd,
     ...(ws !== undefined ? { webSearch: ws } : {}),
     byModel,
-    updatedAt: typeof o['updatedAt'] === 'string' ? o['updatedAt'] : '',
+    updatedAt,
+    ...hours,
+    ...(alerts.length > 0 ? { alerts } : {}),
+  };
+}
+
+function isIsoInstant(v: unknown): v is IsoDateTime {
+  return typeof v === 'string' && Number.isFinite(Date.parse(v));
+}
+
+/**
+ * T-244: the hourly breakdown is for showing spend, never for the guard (the
+ * guard reads `estimatedUsd` alone and stays fail-closed on it). A malformed
+ * breakdown is dropped and marked as not covering anything up to the file's
+ * last write, so no window is ever reported from half a record.
+ */
+function parseHours(
+  raw: unknown,
+  fromRaw: unknown,
+  updatedAt: string,
+): Pick<SpendRecord, 'byHour' | 'hourlyFrom'> {
+  if (raw === undefined) return {};
+  const bad = (): Pick<SpendRecord, 'byHour' | 'hourlyFrom'> => ({
+    byHour: {},
+    // no usable last write: nothing is covered until the next call (`nextHours` clamps to now)
+    hourlyFrom: isIsoInstant(updatedAt) ? updatedAt : FAR_FUTURE,
+  });
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return bad();
+  const byHour: Record<string, SpendHour> = {};
+  for (const [k, h] of Object.entries(raw)) {
+    if (!HOUR_KEY.test(k) || !Number.isFinite(spendHourStartMs(k))) return bad();
+    if (typeof h !== 'object' || h === null) return bad();
+    const o = h as Record<string, unknown>;
+    if (!isNonNegNumber(o['calls']) || !isNonNegNumber(o['estimatedUsd'])) return bad();
+    byHour[k] = { calls: o['calls'], estimatedUsd: o['estimatedUsd'] };
+  }
+  if (fromRaw !== undefined && !isIsoInstant(fromRaw)) return bad();
+  return { byHour, ...(fromRaw !== undefined ? { hourlyFrom: fromRaw } : {}) };
+}
+
+/** T-244: alert marks; anything malformed is dropped (at worst one more DM, never a lost total). */
+function parseAlerts(raw: unknown): SpendAlertMark[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SpendAlertMark[] = [];
+  for (const a of raw as unknown[]) {
+    if (typeof a !== 'object' || a === null) continue;
+    const o = a as Record<string, unknown>;
+    const level = o['level'];
+    if (
+      (level !== 80 && level !== 100) ||
+      !isNonNegNumber(o['budgetUsd']) ||
+      !isIsoInstant(o['at'])
+    )
+      continue;
+    out.push({ level, budgetUsd: o['budgetUsd'], at: o['at'] });
+  }
+  return out;
+}
+
+/**
+ * T-244: the hourly breakdown after one more call of `cost` USD at `now`.
+ * A file from before T-244 (spend but no breakdown) starts one, marked as
+ * covering only what comes after its last write; hours older than
+ * `SPEND_HOURS_KEPT_DAYS` are dropped and `hourlyFrom` moves past them.
+ */
+function nextHours(
+  prev: SpendRecord,
+  cost: number,
+  now: IsoDateTime,
+): Pick<SpendRecord, 'byHour' | 'hourlyFrom'> {
+  const nowMs = parseIso(now);
+  let from: number | undefined =
+    prev.hourlyFrom !== undefined ? Date.parse(prev.hourlyFrom) : undefined;
+  if (prev.byHour === undefined && prev.calls > 0) {
+    from = isIsoInstant(prev.updatedAt) ? Date.parse(prev.updatedAt) : nowMs;
+  }
+  // nothing recorded before now is ever in a later hour
+  if (from !== undefined) from = Math.min(from, nowMs);
+  const key = spendHourKey(nowMs);
+  const cutoff = nowMs - SPEND_HOURS_KEPT_DAYS * 24 * HOUR_MS;
+  const byHour: Record<string, SpendHour> = {};
+  for (const [k, h] of Object.entries(prev.byHour ?? {})) {
+    const start = spendHourStartMs(k);
+    if (start + HOUR_MS <= cutoff) {
+      from = Math.max(from ?? 0, start + HOUR_MS);
+      continue;
+    }
+    byHour[k] = h;
+  }
+  const was = byHour[key];
+  byHour[key] = {
+    calls: (was?.calls ?? 0) + 1,
+    estimatedUsd: round6((was?.estimatedUsd ?? 0) + cost),
+  };
+  return {
+    byHour,
+    ...(from !== undefined ? { hourlyFrom: new Date(from).toISOString() } : {}),
   };
 }
 
@@ -197,7 +316,7 @@ export function createFileSpendGuard(opts: {
   readonly lockTimeoutMs?: number;
   /** T-233: USD per web search. Default `WEB_SEARCH_USD_PER_SEARCH`. */
   readonly webSearchUsdPerSearch?: number;
-}): SpendGuard {
+}): FileSpendGuard {
   const { filePath, budgetUsd, pricing, clock } = opts;
   const perSearch = opts.webSearchUsdPerSearch ?? WEB_SEARCH_USD_PER_SEARCH;
   if (!Number.isFinite(perSearch) || perSearch < 0) {
@@ -290,6 +409,21 @@ export function createFileSpendGuard(opts: {
     current(): SpendRecord {
       return read();
     },
+    budgetUsd,
+    claimAlert(level: SpendAlertLevel): boolean {
+      return withLock(() => {
+        const prev = read();
+        const done = (prev.alerts ?? []).some(
+          (a) => a.level === level && a.budgetUsd === budgetUsd,
+        );
+        if (done) return false;
+        write({
+          ...prev,
+          alerts: [...(prev.alerts ?? []), { level, budgetUsd, at: clock.now() }],
+        });
+        return true;
+      });
+    },
   };
 
   function recordLocked(modelId: string, usage: TokenUsage, cost: number): SpendRecord {
@@ -304,7 +438,9 @@ export function createFileSpendGuard(opts: {
     const searchUsd = webSearchCostUsd(usage, perSearch);
     const totalSearch = addWebSearch(prev.webSearch, searches, searchUsd);
     const modelSearch = addWebSearch(prevModel.webSearch, searches, searchUsd);
+    const now = clock.now();
     const next: SpendRecord = {
+      ...prev,
       calls: prev.calls + 1,
       inputTokens: prev.inputTokens + usage.inputTokens,
       outputTokens: prev.outputTokens + usage.outputTokens,
@@ -320,7 +456,8 @@ export function createFileSpendGuard(opts: {
           ...(modelSearch !== undefined ? { webSearch: modelSearch } : {}),
         },
       },
-      updatedAt: clock.now(),
+      updatedAt: now,
+      ...nextHours(prev, cost, now), // T-244
     };
     write(next);
     return next;

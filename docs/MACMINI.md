@@ -116,6 +116,8 @@ Two limits apply, and they don't know about each other:
 
 **Set `TRAV_LIVE_BUDGET_USD=200`** with the $250 limit. The rule, whatever the numbers: keep the budget at or below the workspace's limit minus what it has already used, so Trav's own guard trips first and says so honestly. A rough guess is a few cents per answered message (a web search adds about a cent), so a week of two people should be a few dollars; watch the doctor's spend line.
 
+**From your phone** (T-244): DM Trav `spend` (you're the trip lead in the groups file) and it answers with today's spend, this trip's, what's left of `TRAV_LIVE_BUDGET_USD`, and the chat's web searches today, all estimates from this Mac's `.trav/spend.json`. Anyone else asking gets no numbers, and the group never sees them. At 80% of the budget you get one DM, and one more when it runs out; each goes once per spend file and budget, also across restarts.
+
 - Want more room? **Raise the workspace's limit first** (in the Console), then raise `TRAV_LIVE_BUDGET_USD` to at most the new limit minus what's used, and restart Trav.
 - If the Console limit trips first anyway (say you set the budget too high), Trav reads the API's billing or spend-limit refusal as "out of budget" too and behaves the same way as below. A busy API (rate limit, overloaded, a network blip) is not that: Trav says "@ me again in a minute" and the next ask works.
 

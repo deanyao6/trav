@@ -166,3 +166,112 @@ describe('spend guard', () => {
     ).toThrow(/default/);
   });
 });
+
+describe('T-244: hourly spend and the lead budget DM claims', () => {
+  const at = (iso: string) => testClock(iso);
+  const guardOn = (filePath: string, iso: string, budgetUsd = 45) =>
+    createFileSpendGuard({ filePath, budgetUsd, pricing: DEFAULT_MODEL_PRICING, clock: at(iso) });
+  // $3 on sonnet: 1M input tokens
+  const THREE = { inputTokens: 1_000_000, outputTokens: 0 };
+
+  it('records each call in its UTC hour; a fresh file covers everything', () => {
+    const file = tmpFile();
+    guardOn(file, '2026-03-14T21:40:00+01:00').record('claude-sonnet-5-5', THREE);
+    guardOn(file, '2026-03-14T21:55:00+01:00').record('claude-sonnet-5-5', THREE);
+    const r = guardOn(file, '2026-03-14T22:05:00+01:00').record('claude-sonnet-5-5', THREE);
+    expect(r.byHour).toEqual({
+      '2026-03-14T20': { calls: 2, estimatedUsd: 6 },
+      '2026-03-14T21': { calls: 1, estimatedUsd: 3 },
+    });
+    expect(r.hourlyFrom).toBeUndefined();
+    expect(r.estimatedUsd).toBe(9);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(r);
+  });
+
+  it('a file from before T-244 keeps its total; the breakdown starts after its last write', () => {
+    const file = tmpFile();
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        calls: 5,
+        inputTokens: 1,
+        outputTokens: 1,
+        estimatedUsd: 12.5,
+        byModel: {},
+        updatedAt: '2026-03-13T10:00:00.000Z',
+      }),
+    );
+    const r = guardOn(file, '2026-03-14T21:40:00+01:00').record('claude-sonnet-5-5', THREE);
+    expect(r.estimatedUsd).toBe(15.5);
+    expect(r.hourlyFrom).toBe('2026-03-13T10:00:00.000Z');
+    expect(r.byHour).toEqual({ '2026-03-14T20': { calls: 1, estimatedUsd: 3 } });
+  });
+
+  it('drops hours past the kept days and moves hourlyFrom past them', () => {
+    const file = tmpFile();
+    guardOn(file, '2026-01-01T10:30:00Z').record('claude-sonnet-5-5', THREE);
+    const r = guardOn(file, '2026-03-14T20:40:00Z').record('claude-sonnet-5-5', THREE);
+    expect(Object.keys(r.byHour ?? {})).toEqual(['2026-03-14T20']);
+    expect(r.hourlyFrom).toBe('2026-01-01T11:00:00.000Z');
+    expect(r.estimatedUsd).toBe(6);
+  });
+
+  it('a damaged breakdown never blocks live calls: the total is kept, the breakdown restarts uncovered', () => {
+    const file = tmpFile();
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        calls: 2,
+        inputTokens: 1,
+        outputTokens: 1,
+        estimatedUsd: 4,
+        byModel: {},
+        updatedAt: '2026-03-14T19:00:00.000Z',
+        byHour: { nonsense: { calls: 'x' } },
+      }),
+    );
+    const g = guardOn(file, '2026-03-14T21:40:00+01:00');
+    expect(g.canSpend()).toBe(true);
+    expect(g.current().byHour).toEqual({});
+    expect(g.current().hourlyFrom).toBe('2026-03-14T19:00:00.000Z');
+    const r = g.record('claude-sonnet-5-5', THREE);
+    expect(r.estimatedUsd).toBe(7);
+    expect(r.byHour).toEqual({ '2026-03-14T20': { calls: 1, estimatedUsd: 3 } });
+    // no usable last write: nothing covered until the next call, which starts at now
+    writeFileSync(
+      file,
+      JSON.stringify({ ...r, updatedAt: 'garbage', byHour: [], hourlyFrom: undefined }),
+    );
+    expect(g.current().hourlyFrom).toBe('9999-12-31T23:59:59.999Z');
+    const after = guardOn(file, '2026-03-14T22:10:00+01:00').record('claude-sonnet-5-5', THREE);
+    expect(after.hourlyFrom).toBe('2026-03-14T21:10:00.000Z');
+    expect(after.byHour).toEqual({ '2026-03-14T21': { calls: 1, estimatedUsd: 3 } });
+    // the total itself stays fail-closed
+    writeFileSync(file, JSON.stringify({ ...r, estimatedUsd: 'lots' }));
+    expect(() => g.canSpend()).toThrow(/spend file/);
+  });
+
+  it('claimAlert: once per level and budget, kept in the file across guards (a restart, a second process)', () => {
+    const file = tmpFile();
+    const a = guardOn(file, '2026-03-14T21:40:00+01:00');
+    a.record('claude-sonnet-5-5', THREE);
+    expect(a.budgetUsd).toBe(45);
+    expect(a.claimAlert(80)).toBe(true);
+    expect(a.claimAlert(80)).toBe(false);
+    const b = guardOn(file, '2026-03-14T22:40:00+01:00');
+    expect(b.claimAlert(80)).toBe(false);
+    expect(b.claimAlert(100)).toBe(true);
+    // the next recorded call keeps the claims
+    const r = b.record('claude-sonnet-5-5', THREE);
+    expect(r.alerts?.map((x) => x.level)).toEqual([80, 100]);
+    expect(r.estimatedUsd).toBe(6);
+    // a raised budget is a new period
+    expect(guardOn(file, '2026-03-15T09:00:00+01:00', 200).claimAlert(80)).toBe(true);
+    // a fresh file (the old one moved aside) starts over
+    const fresh = tmpFile();
+    expect(guardOn(fresh, '2026-03-15T09:00:00+01:00').claimAlert(80)).toBe(true);
+    expect(readdirSync(dirname(file))).toEqual(['spend.json']);
+  });
+});

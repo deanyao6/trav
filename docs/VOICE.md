@@ -857,6 +857,41 @@ Card: none. Notes: every number is a table figure or computed from one (`rides/s
 
 Card: none. Notes: the place answer's shape (§3.8): one or two short lines on the way to go, roughly how far and how long, said as rough; then the directions link, bare on its own last line, one per message (two destinations are two messages, each with its own link). Code builds the link from the destination's name and street or neighbourhood plus the trip's city, sanitised as for the search link; the model never writes it. No `origin`: Maps starts from the phone's own location, so nobody's hotel, villa, home or address is ever in a link. The travel mode comes from the answer's own words (walk → `walking`; drive, car, taxi, cab → `driving`; bus, metro, train, tram, ferry → `transit`; bike → `bicycling`), and only when the answer names exactly one of those, with no "not", "no", "isn't", "if", "too far", "long walk", "better to", "bad idea" or the like anywhere, and not from a name ("the ferry building", "bus stop café"); with two places in one answer, each place's mode comes only from its own lines. Otherwise no `travelmode`, and Maps picks. No link when the destination is where the group is staying ("the villa", "our hotel", the trip's lodging) or someone's home ("mom's", "grandma's house", a member's place; a venue like "Mom's Kitchen" still gets one) or names a member, a handle, a phone or an email: the words still go. In a group with anyone under 18 or not confirmed 18+, the same rules as a place link (§3.8, SAFETY §2.7.1 E): only a family-safe kind gets a link, a nightlife venue never does, and a night-out ask or answer is never split and carries no link. An ask that names a nightlife venue or drinks, a bar or a club at all ("how do we get to razzmatazz?", "the sunset drinks cruise", "the tasting", "a pint") counts as a night-out ask, for place links too; a golf or yacht club, a coffee bar or a birthday party does not. With no destination marked, the answer is one ordinary message with no link.
 
+### 4.19 What Trav costs to run (T-244, D-0xx (T-244))
+
+**Trigger:** the trip lead, in their own DM with Trav, sends "spend" or a close form ("@trav spend", "trav spend", "spend?", "how much have you spent", "what's your spend", "how much do you cost"; a bare "budget left?" only when the trip has no budget of its own, since otherwise it means that budget). The lead is an active member with the `lead` or `guardian` role who is not under 18. Expense and ledger lines with spend words ("i spend €40 on dinner", "we spent 30 on taxis", "how much did we spend on food?", "spend so far", "how much budget is left") keep their own answers.
+
+**Example A (the lead's DM):**
+
+> **trav → Dean (private):**
+> what i've cost to run, estimated from this machine's count:
+> today $0.42 · this trip $3.10 · $36.90 of $45 left
+> web searches today: 3 of 40 for this chat
+
+With web search off the last line is `web search is off`. Offline, a fourth line says `running offline right now, so nothing new is being spent`. With no trip, or trip days the count can't cover (a spend file from before T-244), the middle part is `since the count began $8.10`. Past the budget: `$0 of $45 left` and `budget's used up, so i'm on fixed replies until it's raised`.
+
+**Example B (the same ask in the group, from anyone):**
+
+> **trav:**
+> what i cost to run is for the trip lead. they can DM me "spend"
+
+**Example C (anyone else's DM, a minor's included):**
+
+> **trav → Dad (private):**
+> what i cost to run is for the trip lead, so i keep it with them
+
+**Example D (the one DM at 80%, and at 100%):**
+
+> **trav → Dean (private):**
+> heads up: i've used 82% of my model budget on this machine ($37 of $45, estimated)
+> past $45 i switch to fixed replies. DM me "spend" any time
+
+> **trav → Dean (private):**
+> heads up: my model budget on this machine is used up ($45.50 of $45, estimated)
+> i'm on fixed replies until it's raised. DM me "spend" any time
+
+Card: none. Notes: code-written, no model call and no web search. Every number comes from the spend guard's own record (`.trav/spend.json`) and the chat's search counter, in US dollars through `formatMoney` (whole dollars drop the cents; a nonzero amount under a cent is `under $0.01`), and always says it is an estimate. "Today" and "this trip" are in the trip's time zone. Spend numbers never go to the group, to anyone but a lead, or to a log line. If the spend file can't be read: `can't read my spend count right now, so no numbers. @ me again in a minute`. The 80% and 100% DMs go to one person (the `lead`, else the first guardian), once each per spend file and budget, never in the group.
+
 ---
 
 ## 5. Rich cards: machine-readable shapes

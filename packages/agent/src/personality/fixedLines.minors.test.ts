@@ -38,6 +38,7 @@ import { familyAnswerText } from './refusals.js';
 import { ESSENTIALS, essentialsLine, urgentLine } from '../essentials/index.js';
 import type { EssentialsAsk } from '../essentials/index.js';
 import { rideAskFor, rideTurnText } from '../rides/index.js'; // T-253
+import { spendAlertText, spendAnswerText } from '../spend/index.js'; // T-244
 
 interface GroupFixture {
   readonly group: Group;
@@ -151,6 +152,9 @@ const NOT_CALLED = [
   'savedText',
   'settingsText',
   'showText',
+  // T-244: need spend figures or a level; every shape is screened in T244_LINES below
+  'spendAlertText',
+  'spendAnswerText',
   // T-271: needs a country entry; called with real inputs in T271_LINES below
   'urgentLine',
   'withHolidayLine',
@@ -310,6 +314,24 @@ const T253_LINES: [string, string][] = [
   ]),
 );
 
+// T-244: every spend line shape (they go only to a lead's DM, but are screened like any line).
+const T244_FIGURES = [
+  { todayUsd: 0.42, tripUsd: 3.1, totalUsd: 8.1, budgetUsd: 45 },
+  { todayUsd: undefined, tripUsd: undefined, totalUsd: 45.2, budgetUsd: 45 },
+];
+const T244_LINES: [string, string][] = [
+  ...T244_FIGURES.flatMap((f) =>
+    [true, false].flatMap((enabled) =>
+      [true, false].map((offline): [string, string] => [
+        `spendAnswerText(${JSON.stringify(f)}, search ${String(enabled)}, offline ${String(offline)})`,
+        spendAnswerText(f, { enabled, usedToday: 3, maxPerDay: 40 }, { offline }),
+      ]),
+    ),
+  ),
+  ['spendAlertText(80)', spendAlertText(80, 37, 45)],
+  ['spendAlertText(100)', spendAlertText(100, 45.5, 45)],
+];
+
 describe('T-240: every fixed Trav line in the agent package passes the minors screen in a family group', () => {
   it('the family group is in family mode (Lily, 14)', () => {
     expect(safety.isFamilyMode(TCI.group, TCI.members, NOW)).toBe(true);
@@ -343,6 +365,11 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       expect(text, name).not.toBe('');
       expect(held(text), name).toEqual([]);
     }
+  });
+
+  it('T-244: every spend line, with real inputs, is never held', () => {
+    expect(T244_LINES).toHaveLength(10);
+    for (const [name, text] of T244_LINES) expect(held(text), name).toEqual([]);
   });
 
   it('the T-240 lines, with their real inputs, are never held', () => {

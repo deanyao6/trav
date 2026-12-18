@@ -91,7 +91,15 @@ import {
   type GroupMemory,
   type MemberMemory,
 } from './memory/index.js';
-import { createModelClient, readModelEnv, type ModelClient } from './model/client.js';
+import { join } from 'node:path';
+import {
+  createFileSpendGuard,
+  createModelClient,
+  DEFAULT_MODEL_PRICING,
+  readModelEnv,
+  type ModelClient,
+} from './model/client.js';
+import type { SpendAlertEvent, SpendReader } from './spend/index.js';
 import { sendTurn as sendTurnViaSendPath, type SendDeps } from './outbound/send.js';
 import { RECAP_STALE_MS } from './recaps/morningAfter.js';
 import type { MorningIdeasDeps, MorningLost } from './recaps/morningIdeas.js';
@@ -227,6 +235,16 @@ export interface TravRuntimeOptions {
   readonly familyCheckTimeoutMs?: number;
   /** T-253: `'off'` turns off the rule-made ride lines (default on). */
   readonly rides?: 'off';
+  /**
+   * T-244: what a lead's "spend" DM reads. Default: the spend guard on
+   * `<stateDir>/spend.json`, the same one the live model client records
+   * through. Tests pass a fake.
+   */
+  readonly spend?: SpendReader;
+  /** T-244: one DM to the lead at 80% and 100% of `TRAV_LIVE_BUDGET_USD`. Default off; apps/server turns it on. */
+  readonly spendAlerts?: boolean;
+  /** T-244: budget DM events for the runtime log (ids and the level only). */
+  readonly onSpendAlert?: (e: SpendAlertEvent) => void;
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
   /** Subscribe `agent.handleInbound` to `channel.onEvent` (default false: the caller feeds events). */
@@ -306,7 +324,17 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
   const bookings: BookingsMode =
     options.bookings ?? parseBookingsEnv(rawEnv['TRAV_BOOKINGS']) ?? 'on';
   const off = bookings === 'off';
-  const model = options.model ?? createModelClient({ env, clock });
+  // T-244: one spend guard for the live client and the lead's "spend" answer (same file, same budget).
+  const spendGuard = createFileSpendGuard({
+    filePath: join(env.stateDir, 'spend.json'),
+    budgetUsd: env.liveBudgetUsd,
+    pricing: DEFAULT_MODEL_PRICING,
+    clock,
+    ...(env.webSearchUsdPerSearch !== undefined
+      ? { webSearchUsdPerSearch: env.webSearchUsdPerSearch }
+      : {}),
+  });
+  const model = options.model ?? createModelClient({ env, clock, spendGuard });
   // T-233: off in tests unless injected, and off whenever the client is offline.
   const webSearchConfig: WebSearchConfig =
     options.webSearch === 'off'
@@ -466,6 +494,10 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
       ? { familyCheckTimeoutMs: options.familyCheckTimeoutMs }
       : {}),
     ...(options.rides !== undefined ? { rides: options.rides } : {}), // T-253
+    // T-244
+    spend: options.spend ?? spendGuard,
+    ...(options.spendAlerts === true ? { spendAlerts: true } : {}),
+    ...(options.onSpendAlert !== undefined ? { onSpendAlert: options.onSpendAlert } : {}),
   };
   const agent = createTravAgent(deps);
 
