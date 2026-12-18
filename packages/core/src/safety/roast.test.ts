@@ -212,6 +212,17 @@ describe('roastAllowed (gate 1)', () => {
     expect(tripRoastBlock(tci, '2026-12-26T05:00:00Z')).toBeNull();
   });
 
+  it('T-296: the grace now ends on the trip calendar for stored active/ended trips too (boundary can move a day)', () => {
+    // Tokyo, end 5 Dec: 23:30Z on 12 Dec is already 13 Dec in Tokyo (end + 8).
+    // Main read the date written in now (12 Dec, end + 7) and allowed it.
+    const tokyo = (status: 'active' | 'ended') =>
+      trip({ status, timeZone: 'Asia/Tokyo', startDate: '2026-12-01', endDate: '2026-12-05' });
+    for (const s of ['active', 'ended'] as const) {
+      expect(tripRoastBlock(tokyo(s), '2026-12-12T23:30:00Z')).toBe('trip_over');
+      expect(tripRoastBlock(tokyo(s), '2026-12-12T14:30:00Z')).toBeNull(); // 23:30 on 12 Dec in Tokyo
+    }
+  });
+
   it('T-296: explicit statuses stand (a seeded active trip reads exactly as before)', () => {
     expect(tripAllowsRoast(trip({ status: 'active' }), '2026-03-10T10:00:00+01:00')).toBe(true);
     expect(tripAllowsRoast(trip({ status: 'closed' }), BCN_NOW)).toBe(false);

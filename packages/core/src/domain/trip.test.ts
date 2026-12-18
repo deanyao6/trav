@@ -16,6 +16,7 @@ import {
   zoneOffsetMinutes,
   zonedWallTimeToMs,
 } from '../clock.js';
+import * as safety from '../safety/index.js';
 
 function trip(over: Partial<Trip>): Trip {
   return {
@@ -115,5 +116,13 @@ describe('T-296 tripPhase and tripStatusAt on a provisioned (planning) trip', ()
     expect(tripToday(odd, 'not a time')).toBeUndefined();
     expect(tripPhase({ ...LISBON, endDate: '' }, '2026-12-15T10:00:00Z')).toBeUndefined();
     expect(tripStatusAt({ ...LISBON, endDate: '' }, '2026-12-15T10:00:00Z')).toBe('planning');
+  });
+
+  it('an impossible calendar date is unreadable, never "during" (2026-02-30)', () => {
+    const feb = { ...LISBON, startDate: '2026-02-25', endDate: '2026-02-30' };
+    expect(tripPhase(feb, '2026-02-27T12:00:00Z')).toBeUndefined();
+    expect(tripStatusAt(feb, '2026-02-27T12:00:00Z')).toBe('planning');
+    expect(tripPhase({ ...feb, startDate: '2026-13-01' }, '2026-02-27T12:00:00Z')).toBeUndefined();
+    expect(safety.tripRoastBlock(feb, '2026-02-27T12:00:00Z')).toBe('trip_over');
   });
 });

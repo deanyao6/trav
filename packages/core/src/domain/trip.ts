@@ -17,14 +17,12 @@ import type {
   TripId,
 } from '../primitives.js';
 import type { Money } from '../money.js';
-import { localDate } from '../clock.js';
+import { daysBetween, localDate } from '../clock.js';
 
 export type TripStatus = 'planning' | 'active' | 'ended' | 'closed';
 
 /** Where an instant falls against a trip's dates, on the trip's own calendar. */
 export type TripPhase = 'before' | 'during' | 'after';
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 
 /**
  * T-296 (D-080): the calendar date of `now` where the trip is (its
@@ -50,14 +48,19 @@ export function tripToday(trip: Pick<Trip, 'timeZone'>, now: IsoDateTime): IsoDa
 /**
  * T-296: before, during or after the trip, by its own calendar: `during`
  * from the first local minute of `startDate` to the last of `endDate`, both
- * days included. Undefined when `now` or a trip date can't be read.
+ * days included. Undefined when `now` or a trip date can't be read; a trip
+ * date is read with the same parser as `daysBetween`, so an impossible
+ * calendar day (2026-02-30) is unreadable, never "during".
  */
 export function tripPhase(
   trip: Pick<Trip, 'timeZone' | 'startDate' | 'endDate'>,
   now: IsoDateTime,
 ): TripPhase | undefined {
   const today = tripToday(trip, now);
-  if (today === undefined || !ISO_DATE.test(trip.startDate) || !ISO_DATE.test(trip.endDate)) {
+  if (today === undefined) return undefined;
+  try {
+    daysBetween(trip.startDate, trip.endDate);
+  } catch {
     return undefined;
   }
   if (today < trip.startDate) return 'before';
