@@ -738,6 +738,7 @@ export function screenPlaceKinds(text: string): {
   readonly original: (place: string) => string | undefined;
 } {
   const safe = new Set<string>();
+  const originals = new Map<string, string>();
   /** T-292 r2: a hotel or airport whose name or lines read as adults-only or a drinks deal. */
   const denied = new Set<string>();
   /** The current block's hotels and airports, and its lines so far. */
@@ -748,7 +749,6 @@ export function screenPlaceKinds(text: string): {
     stays = [];
     blockText = '';
   };
-  const originals = new Map<string, string>();
   const out: string[] = [];
   let dropping = false;
   let dropped = 0;
@@ -788,9 +788,8 @@ export function screenPlaceKinds(text: string): {
   }
   closeBlock();
   return {
-    // Merge of SC-20 and T-294 r2: when every place was dropped, prose that is left still goes
-    // ("about 15 min by taxi."); an opener left alone ("two good ones for you and Dad tonight:")
-    // never does: the caller's T-294 opener rule sends the held-reply fallback instead
+    // Merge of SC-20 with T-294: prose left after a dropped place still goes ("about 15 min by
+    // taxi."); an opener left alone never does (the loop's `openerOnly` check sends the fallback)
     text: out.join('\n'),
     linkable: (place) => {
       const key = fold(sanitizePlaceText(place));

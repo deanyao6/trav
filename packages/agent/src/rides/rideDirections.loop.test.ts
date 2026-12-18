@@ -350,8 +350,8 @@ describe('T-293: a way-there ask on a Provo trip is a directions ask, not the ai
       expect(t).not.toContain('https://');
       expect(t.toLowerCase()).not.toContain('danny');
     }
-    // the family answer (T-278): since SC-20 knows Danny Buoy's, the ask itself is a
-    // nightlife ask, so the adults line follows the options line (merge of T-293 and SC-20)
+    // SC-20: Danny Buoy's is a listed pub, so the ask reads as a night out: the family answer
+    // with the adults line (before SC-20 the name was unknown and the options line went alone)
     expect(pub.texts).toEqual([
       "nothing on the plan for the four of you that fits yet\nfor something just for the adults, name only who's going and i'll dm you. i'll keep Kit off that plan",
     ]);

@@ -268,7 +268,7 @@ import {
 import {
   ALL_PLACES_DONE_TEXT,
   familyBlockedDestination,
-  markerPlaces,
+  markerPlaces, // T-294
   namesNightlifeVenue,
   placeMessagesWithPlaces,
   placeNameRestore,
@@ -2183,7 +2183,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       return send(r, [
         message(
           r,
-          // T-294: "name only who's going" only where that works (family mode, D-070)
+          // SC-20 r2: the adults-only way exists only in family mode; elsewhere the neutral line
           family && isConfirmedAdultForAsk(me, r.now)
             ? ALL_AGES_DM_ADULT_TEXT
             : ALL_AGES_DM_MINOR_TEXT,
@@ -2201,7 +2201,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             now: r.now,
             me,
           },
-          // T-294: no minor, no adults line (an unconfirmed group's forced fallback)
+          // the adults line (DM routing) exists only in family mode
           family && nightlifeOrDrinkAsk(held.text) ? {} : { optionsOnly: true },
         ),
       ),
@@ -4127,7 +4127,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // whose reply the age rule emptied) is never silence either: "@trav how
     // far is razzmatazz?" gets the family answer, not nothing.
     // SC-20 r2: an unconfirmed-age group too (ageRestricted), not only family mode
-    const droppedWhole = placesDropped && ageRestricted;
+    const droppedWhole = placesDropped && (familyGroup || ageRestricted); // T-294
     // SC-20: a place dropped whole for its kind or name leaves a row (ids and a count only)
     if (placesDroppedCount > 0 && ageRestricted)
       audit(r, {
@@ -5729,13 +5729,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               going: goingNow({ stores, ...r, me, lane: 'group' }),
               now: r.now,
               lane: r.lane,
-              stays: () => lodgingOf(r), // T-293: "from the airport to the villa"
               // SC-20: never a fare line to or from a bar in a group with a minor or an
               // unconfirmed age ("how do we get to danny buoys"): the model turn holds it
               ...(safety.isFamilyMode(r.group, r.members, r.now) ||
               safety.groupAgeUnconfirmed(r.group, r.members, r.now)
                 ? { blockedPlace: familyBlockedDestination }
                 : {}),
+              stays: () => lodgingOf(r), // T-293: "from the airport to the villa"
               // r2 #2: mirrors `webTurn` in modelTurn (switch, live, group lane,
               // not the reply window, the T-238 gate, the day's cap)
               searchOffered: () =>
