@@ -37,7 +37,8 @@ export const HOLIDAY_FAILED_RETRY_MS = 60 * 60 * 1000;
 export const HOLIDAY_FAILED_WAIT_MS = 24 * 60 * 60 * 1000;
 
 export interface HolidayEvent {
-  readonly type: 'holidays.fetched' | 'holidays.failed';
+  /** T-282 r2: `holidays.demoted`: a fixed-date name on a date it can't fall on (one per row). */
+  readonly type: 'holidays.fetched' | 'holidays.failed' | 'holidays.demoted';
   readonly countryCode: string;
   readonly year: number;
   /** Holidays kept (fetched) or an error code (failed); never provider text. */
@@ -162,7 +163,18 @@ export function createHolidaySource(deps: {
           .filter(
             (h): h is PublicHoliday => h !== undefined && h.date.startsWith(`${String(year)}-`),
           )
-          .map(believed);
+          .map((h) => {
+            const b = believed(h);
+            if (b !== h)
+              deps.onEvent?.({
+                type: 'holidays.demoted',
+                countryCode: cc,
+                year,
+                count: 1,
+                reason: 'fixed_name_off_date',
+              });
+            return b;
+          });
         if (kept.length > 0 && adapter.complete && !coversStatic(cc, year, kept)) {
           // T-282: a live list missing a date the table has is not used (cut short or shifted)
           reason = 'incomplete';
