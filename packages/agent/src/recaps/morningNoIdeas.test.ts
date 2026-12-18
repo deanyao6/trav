@@ -96,6 +96,13 @@ interface Opts {
   readonly minor?: boolean;
   readonly familyPot?: boolean;
   readonly wrap?: (c: SimulatorChannel) => ChannelAdapter;
+  /** The trip's city (default Providenciales) and first day (default START). */
+  readonly city?: string;
+  readonly start?: string;
+  /** The ideas call throws with this error code (`budget_exhausted`: the spend guard's stop). */
+  readonly ideasError?: string;
+  /** Every member is still onboarding: nobody is around for ideas (`nobody`). */
+  readonly pending?: boolean;
 }
 
 function member(memberId: string, displayName: string, birthDate: string): Member {
@@ -130,15 +137,15 @@ function seed(stores: Stores, o: Opts): void {
     member('mem_robin', 'Robin', '2006-01-11'),
     ...(o.minor === false ? [] : [member('mem_kit', 'Kit', '2012-05-05')]),
   ])
-    stores.group.members.upsert(m);
+    stores.group.members.upsert(o.pending === true ? { ...m, onboarding: 'pending' } : m);
   const trip: Trip = {
     tripId: 'trip_tci',
     groupId: G,
     name: 'Turks and Caicos',
-    city: 'Providenciales',
+    city: o.city ?? 'Providenciales',
     countryCode: 'TC',
     timeZone: TZ,
-    startDate: START,
+    startDate: o.start ?? START,
     endDate: END,
     currency: 'USD',
     status: 'planning',
@@ -191,6 +198,8 @@ function scripted(
     async complete(req) {
       if (!state.live || req.systemPromptId !== MORNING_IDEAS_PROMPT_ID)
         return offline.complete(req);
+      if (o.ideasError !== undefined)
+        throw Object.assign(new Error('scripted failure'), { code: o.ideasError });
       const r = o.ideasReply ?? ALL_DROPPED;
       const text = typeof r === 'string' ? r : r(state.ideasCalls);
       state.ideasCalls += 1;
@@ -212,7 +221,7 @@ function scripted(
 }
 
 function build(o: Opts = {}) {
-  const clock = createSimulatedClock(`${START}T05:00:00+00:00`);
+  const clock = createSimulatedClock(`${o.start ?? START}T05:00:00+00:00`);
   const ids = createDeterministicIdGenerator('t299');
   const stores = createMemoryStores({ clock, ids });
   seed(stores, o);
@@ -250,7 +259,7 @@ function build(o: Opts = {}) {
       ? { holidays: { adapter: createStaticHolidays(), fallback: true } }
       : {}),
   });
-  let cursor = START;
+  let cursor = o.start ?? START;
   const texts = (t: TurnResult): string[] =>
     t.outbound
       .filter((x): x is OutboundMessage => !isReaction(x) && x.to.kind === 'group')
@@ -280,6 +289,7 @@ function build(o: Opts = {}) {
       }
       return { text: turns.flatMap(texts).join('\n---\n'), notes: turns.map((t) => t.note) };
     },
+    channel,
     groupSends: () =>
       channel.groupTranscript(CONV).filter((m) => m.direction === 'outbound').length,
   };
@@ -521,5 +531,92 @@ describe('T-299: a family pot\'s "yesterday" is the whole day', () => {
     await w.morning('2026-12-30');
     const m31 = await w.morning('2026-12-31');
     expect(m31.notes[0]).toBe('scheduled:morning_ideas');
+  });
+});
+
+describe('T-299 review pass: the city, the note and which failures say the facts', () => {
+  it('first day in a family group: a city the screen would hold loses the city, never the facts', async () => {
+    for (const city of ['Rum Cay', 'Bar Harbor']) {
+      const w = build({ city, start: '2026-12-31', weather: false });
+      const m = await w.morning('2026-12-31');
+      expect(m.text, city).toBe(`morning, day 1 ☀️\n${EVE_NEW_YEAR}`);
+      expect(m.notes, city).toEqual(['scheduled:morning_ideas:none:too_few+facts']);
+    }
+    for (const city of ['Barbados', 'Winelands']) {
+      const w = build({ city, start: '2026-12-31', weather: false });
+      const m = await w.morning('2026-12-31');
+      expect(m.text, city).toBe(`morning, day 1 in ${city} ☀️\n${EVE_NEW_YEAR}`);
+    }
+    // the city with weather: kept, clause and all
+    const p = build({ start: '2026-12-31' });
+    expect((await p.morning('2026-12-31')).text).toBe(
+      `morning, day 1 in Providenciales ☀️ ${CLAUSE}\n${EVE_NEW_YEAR}`,
+    );
+  });
+
+  it('a send that did not go out (relay timeout) is noted +facts_unsent, and not retried', async () => {
+    let calls = 0;
+    const w = build({
+      wrap: (ch) => ({
+        ...ch,
+        sendGroup: () => {
+          calls += 1;
+          return Promise.resolve({
+            ok: false,
+            // what the relay core returns for a timed-out send (no 'timeout' code exists)
+            error: {
+              code: 'provider_unavailable',
+              message: 'bluebubbles: timeout (may have been sent)',
+              retryable: false,
+            },
+          });
+        },
+      }),
+    });
+    const m = await w.morning('2026-12-27');
+    expect(m.text).toBe('');
+    expect(m.notes).toEqual(['scheduled:morning_ideas:none:too_few+facts_unsent']);
+    expect(calls).toBe(1);
+    w.clock.set(local('2026-12-27', 10, 30));
+    await w.runtime.drain({ groupId: G });
+    expect(calls).toBe(1);
+  });
+
+  it('an adults group whose ideas repeat (too_few) still gets the weather', async () => {
+    const w = build({
+      minor: false,
+      familyPot: false,
+      holidays: false,
+      ideasReply: SOME_DROPPED(0),
+    });
+    expect((await w.morning(START)).notes).toEqual(['scheduled:morning_ideas:first_day']);
+    const m = await w.morning('2026-12-28');
+    expect(m.notes).toEqual(['scheduled:morning_ideas:none:too_few+facts']);
+    expect(m.text).toBe(`morning, day 2 ☀️ ${CLAUSE}`);
+  });
+
+  it('budget out with weather only: silent, as on main; on a holiday the holiday line goes', async () => {
+    const w = build({ ideasError: 'budget_exhausted', holidays: false });
+    const m = await w.morning('2026-12-29');
+    expect(m.text).toBe('');
+    expect(m.notes).toEqual(['scheduled:morning_ideas:none:budget']);
+    const h = build({ ideasError: 'budget_exhausted' });
+    expect((await h.morning('2026-12-30')).text).toBe('');
+    const m31 = await h.morning('2026-12-31');
+    expect(m31.notes).toEqual(['scheduled:morning_ideas:none:budget+facts']);
+    expect(m31.text).toBe(`morning, day 5 ☀️ ${CLAUSE}\n${EVE_NEW_YEAR}`);
+    // a model error: the same rule
+    const e = build({ ideasError: 'provider_unavailable' });
+    expect((await e.morning('2026-12-30')).text).toBe('');
+    expect((await e.morning('2026-12-31')).notes).toEqual([
+      'scheduled:morning_ideas:none:model_error+facts',
+    ]);
+  });
+
+  it('nobody around: silent, even on a holiday with weather', async () => {
+    const w = build({ pending: true });
+    const m = await w.morning('2026-12-31');
+    expect(m.text).toBe('');
+    expect(m.notes).toEqual(['scheduled:morning_ideas:none:nobody']);
   });
 });

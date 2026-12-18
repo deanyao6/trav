@@ -501,7 +501,12 @@ Card: `recap` with `photos[]` (may be empty). Notes: one ☀️, that's the emoj
 
 The day itself: `today's Boxing Day, a public holiday here, so check hours before you head out`. Both at once: `heads up: today's Christmas Day, tomorrow's Boxing Day, both public holidays here. check hours and stock up today`. Asked "@trav is tomorrow a public holiday?": `yes, tomorrow's Christmas Day, a public holiday here. lots of places close, so stock up or book today` (a "no" only from the live provider's full list, with a `via Nager.Date` line).
 
-**When no ideas are left (T-299):** a morning with nothing to recap whose ideas were all dropped (too few passed the checks, they didn't fit, or the family check held them) still says the code-written facts: the plain header, the weather clause on it, and the holiday line. No ideas header and no word about what was dropped or why. With neither weather nor a holiday line there is nothing to say, so no message (as "if nothing happened, no message" above). A recap morning loses only the ideas section, as before.
+**When no ideas are left (T-299):** a morning with nothing to recap and no ideas section still says the code-written facts: the plain header, the weather clause on it, and the holiday line. No ideas header and no word about what was dropped or why. Which mornings:
+- the ideas were dropped by the checks (too few passed, they didn't fit, the family check held them): the facts go when there is a holiday line or a weather clause;
+- the ideas failed for any other reason (budget, model error, a malformed or withheld reply): only on a holiday (header, holiday line, and the weather clause if there is one); weather alone is no message;
+- nobody is around for ideas, or there is nothing to say: no message (as "if nothing happened, no message" above).
+
+On the first trip day the header names the city ("morning, day 1 in Providenciales ☀️"), unless the screen would hold it in a family group ("Rum Cay"): then "morning, day 1 ☀️". A recap morning loses only the ideas section, as before.
 
 > **trav:**
 > morning, day 6 ☀️ high 85°F, 20% chance of rain, UV 10 (via a made-up demo forecast)
