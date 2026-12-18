@@ -665,6 +665,8 @@ export function createCorrectionFlow(): CorrectionFlow {
           done();
           const target = logged.find((e) => e.expenseId === p.expenseId);
           if (target === undefined) return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:gone');
+          if (!mayCorrect(ctx, target)) return undefined; // T-261 r3
+
           return run(ctx, amountIntent(p.intent), target);
         }
         if (NEW.test(t)) {
@@ -679,7 +681,7 @@ export function createCorrectionFlow(): CorrectionFlow {
       }
       const candidates = p.expenseIds
         .map((id) => logged.find((e) => e.expenseId === id))
-        .filter((e): e is Expense => e !== undefined);
+        .filter((e): e is Expense => e !== undefined && mayCorrect(ctx, e));
       const choose = (e: Expense): CorrectionOutcome => {
         done();
         return run(ctx, p.intent, e);
@@ -738,9 +740,9 @@ export function createCorrectionFlow(): CorrectionFlow {
       if (fxOnly && intent.kind !== 'amount' && intent.kind !== 'maybe') return undefined;
       if (safety.isMinor(me, now)) return undefined;
       if (intent.kind === 'unclear') return say(CORRECTION_WHICH_TEXT, 'correction:unclear');
-      const logged = fxOnly
-        ? loggedOf(stores, trip).filter(isLiveConverted)
-        : loggedOf(stores, trip);
+      // T-261 r3: on a friends trip only the asker's own converted expenses
+      // (they logged or paid it, as for undo) are candidates.
+      const logged = loggedOf(stores, trip).filter((e) => mayCorrect(input, e));
       if (fxOnly && logged.length === 0) return undefined;
 
       if (intent.kind === 'maybe') {
@@ -833,6 +835,40 @@ function amountIntent(
  * record from the live adapter). Fixture-rate conversions keep the friends
  * flows exactly as before.
  */
+/**
+ * Who may change or undo an expense on a friends trip: whoever logged it or
+ * paid it (T-010 r1 #12). The loop's undo uses the same predicate.
+ */
+export function mayChangeExpense(e: Expense, memberId: MemberId): boolean {
+  return e.createdBy === memberId || e.paidBy.some((p) => p.memberId === memberId);
+}
+
+/**
+ * T-261 r3: what this correction reader may touch. A family pot: any logged
+ * expense, as before. A friends trip: only an expense converted at a live
+ * rate that the asker logged or paid.
+ */
+function mayCorrect(ctx: Pick<CorrectionContext, 'trip' | 'me'>, e: Expense): boolean {
+  if (ledger.isFamilyPot(ctx.trip)) return true;
+  return isLiveConverted(e) && mayChangeExpense(e, ctx.me.memberId);
+}
+
+/**
+ * T-261 r3: whether `memberId` may put back the correction `event`. A family
+ * pot: yes, as before. A friends trip: only on an expense they logged or paid.
+ */
+export function mayRevertCorrection(
+  stores: Stores,
+  trip: Trip,
+  memberId: MemberId,
+  event: AuditEvent,
+): boolean {
+  if (ledger.isFamilyPot(trip)) return true;
+  const id = event.payload['expenseId'];
+  const e = typeof id === 'string' ? stores.group.expenses.get(id) : undefined;
+  return e !== undefined && mayChangeExpense(e, memberId);
+}
+
 export function isLiveConverted(e: Expense): boolean {
   return (
     e.status === 'logged' &&
@@ -1036,6 +1072,12 @@ export function latestCorrection(stores: Stores, groupId: string): AuditEvent | 
 
 export const NOTHING_MORE_TO_UNDO_TEXT =
   'nothing more to undo. reply undo on a logged line to take that one off';
+
+/** T-261 r3: the group's latest ledger change, when it put a correction back. */
+export function latestRevert(stores: Stores, groupId: string): AuditEvent | undefined {
+  const last = stores.group.audit.listByGroup(groupId, { types: [...LEDGER_CHANGES] }).at(-1);
+  return last !== undefined && typeof last.payload['revertOf'] === 'string' ? last : undefined;
+}
 
 /** The group's latest ledger change put a correction back (r5 #5). */
 export function latestIsRevert(stores: Stores, groupId: string): boolean {

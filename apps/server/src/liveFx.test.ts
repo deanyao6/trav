@@ -54,7 +54,10 @@ const DAD = '+12135550162';
 const GROUP_ID = 'grp_t261';
 const TRIP_ID = 'trip_t261';
 
-function group(splitStyle: 'family' | 'friends'): ProvisionedGroup {
+function group(
+  splitStyle: 'family' | 'friends',
+  extra: ProvisionedGroup['members'] = [],
+): ProvisionedGroup {
   return {
     groupId: GROUP_ID,
     name: 'lisbon',
@@ -76,6 +79,7 @@ function group(splitStyle: 'family' | 'friends'): ProvisionedGroup {
         birthDate: '1968-02-02',
         preferences: 'museums, slow mornings',
       },
+      ...extra,
     ],
     trip: {
       tripId: TRIP_ID,
@@ -109,6 +113,7 @@ async function boot(
   extraEnv: Record<string, string>,
   splitStyle: 'family' | 'friends' = 'family',
   recorded: Parameters<typeof createRecordedFrankfurter>[0] = [],
+  extra: ProvisionedGroup['members'] = [],
 ): Promise<Booted> {
   const dir = mkdtempSync(join(tmpdir(), 'trav-t261-'));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -148,7 +153,7 @@ async function boot(
     ids,
     stores,
     log: createLogger({ clock, write: () => undefined }),
-    groups: [group(splitStyle)],
+    groups: [group(splitStyle, extra)],
     timers: false,
     sleep: async () => undefined,
     voice: 'strict',
@@ -201,8 +206,11 @@ async function say(b: Booted, from: string, text: string): Promise<string[]> {
 
 const expenses = (b: Booted) => b.server.stores.group.expenses.listByTrip(TRIP_ID);
 const LIVE = { TRAV_FX: 'live' };
+/** Friends trip: the next line already says "tell me what to change" (T-261 r3). */
 const RATE_LINE =
-  "converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ, tell me the euro amount and i'll fix it";
+  "converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ";
+/** Family pot: the fix prompt is on the rate line. */
+const POT_RATE_LINE = `${RATE_LINE}, tell me the euro amount and i'll fix it`;
 
 describe('T-261: TRAV_FX=live on a live line', () => {
   it('health, server and runtime say fx live', async () => {
@@ -218,7 +226,7 @@ describe('T-261: TRAV_FX=live on a live line', () => {
     const b = await boot(true, LIVE);
     const out = await say(b, DEAN, '@trav $40 for the museum');
     expect(out).toEqual([
-      `logged: $40 museum (≈€36.89) on Dean · €36.89 so far\n${RATE_LINE}\nreply "undo"`,
+      `logged: $40 museum (≈€36.89) on Dean · €36.89 so far\n${POT_RATE_LINE}\nreply "undo"`,
     ]);
     expect(out[0]).not.toMatch(/your bank charged|bank rate is|card rate is/i);
     const [e] = expenses(b);
@@ -403,19 +411,20 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     expect(expenses(b).filter((e) => e.status === 'logged')).toHaveLength(1);
   }, 30_000);
 
-  it('two converted museums: asked which, never logged as a new one', async () => {
+  it('two converted museums of his own: asked which, never logged as a new one', async () => {
     const b = await boot(true, LIVE, 'friends');
     await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
     b.clock.advanceMs(60 * 60 * 1000);
-    await say(b, DAD, '@trav I paid $20 for the museum, split with everyone');
+    await say(b, DEAN, '@trav I paid $20 for the museum too, split with everyone');
+    expect(expenses(b)).toHaveLength(2);
     const asked = await say(b, DEAN, '@trav actually the museum was €37');
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatch(
-      /^which museum\? museum €18\.45 on Dad, 9:40pm · museum €36\.89 on Dean, 8:40pm$/,
+      /^which museum\? museum €18\.45 on Dean, 9:40pm · museum €36\.89 on Dean, 8:40pm$/,
     );
     expect(expenses(b).filter((e) => e.status === 'logged')).toHaveLength(2);
-    const picked = await say(b, DEAN, '@trav mine');
-    expect(picked).toEqual(["fixed: museum (Dean's, 8:40pm) €36.89 → €37"]);
+    const picked = await say(b, DEAN, '@trav the first one');
+    expect(picked).toEqual(["fixed: museum (Dean's, 9:40pm) €18.45 → €37"]);
     expect(expenses(b).filter((e) => e.status === 'logged')).toHaveLength(2);
   }, 30_000);
 
@@ -517,5 +526,95 @@ describe('T-261 r2 #2: fixture conversions keep the friends flows', () => {
     expect(expenses(b)[0]!.original?.source).not.toBe(ECB_REFERENCE_SOURCE);
     const out = await say(b, DEAN, '@trav actually the museum was €37');
     expect(out.join('\n')).not.toMatch(/^fixed:/);
+  }, 30_000);
+});
+
+describe('T-261 r3: on a friends trip only whoever logged or paid a converted expense may change or undo it', () => {
+  const CHASE = '+12135550163';
+  const LILY = '+12135550164';
+  const MORE: ProvisionedGroup['members'] = [
+    {
+      memberId: 'mem_t261_chase',
+      name: 'Chase',
+      address: CHASE,
+      birthDate: '2003-07-01',
+      preferences: 'tapas',
+    },
+    {
+      memberId: 'mem_t261_lily',
+      name: 'Lily',
+      address: LILY,
+      birthDate: '2012-06-01',
+      preferences: 'beaches',
+    },
+  ];
+  const bootFour = () => boot(true, LIVE, 'friends', [], MORE);
+  const snapshot = (b: Booted) =>
+    JSON.stringify({
+      expenses: b.server.stores.group.expenses.listByTrip(TRIP_ID, { includeUndone: true }),
+      entries: b.server.stores.group.expenses.listEntries(TRIP_ID),
+    });
+
+  it("a non-payer's correction changes nothing and logs nothing", async () => {
+    const b = await bootFour();
+    await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
+    const before = snapshot(b);
+    const out = await say(b, CHASE, '@trav actually the museum was €370');
+    // the pre-T-261 friends flow (the expense reader's own question), never a fix
+    expect(out.join('\n')).not.toMatch(/^fixed:/m);
+    expect(snapshot(b)).toBe(before);
+    expect(expenses(b)[0]!.amount.amountMinor).toBe(3689);
+  }, 30_000);
+
+  it("a non-payer's undo of the payer's own correction does nothing", async () => {
+    const b = await bootFour();
+    await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
+    expect(await say(b, DEAN, '@trav actually the museum was €37')).toEqual([
+      'fixed: museum €36.89 → €37',
+    ]);
+    const before = snapshot(b);
+    const out = await say(b, CHASE, '@trav undo');
+    expect(out.join('\n')).not.toMatch(/put back|undone|nothing more/);
+    expect(snapshot(b)).toBe(before);
+    // the payer still can
+    expect(await say(b, DEAN, '@trav undo')).toEqual(['put back: museum €36.89']);
+    // and after that, a non-payer's bare undo still reaches nothing
+    const again = snapshot(b);
+    await say(b, CHASE, '@trav undo');
+    expect(snapshot(b)).toBe(again);
+  }, 30_000);
+
+  it('whoever logged it (not the payer) may correct and undo it', async () => {
+    const b = await bootFour();
+    await say(b, CHASE, '@trav Dean paid $40 for the museum, split with everyone');
+    const [e] = expenses(b);
+    expect(e!.createdBy).toBe('mem_t261_chase');
+    expect(e!.paidBy[0]!.memberId).toBe('mem_t261_dean');
+    expect(await say(b, CHASE, '@trav actually the museum was €37')).toEqual([
+      'fixed: museum €36.89 → €37',
+    ]);
+    expect(await say(b, CHASE, '@trav undo')).toEqual(['put back: museum €36.89']);
+  }, 30_000);
+
+  it('"which museum?" only lists the asker\'s own', async () => {
+    const b = await bootFour();
+    await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
+    b.clock.advanceMs(60 * 60 * 1000);
+    await say(b, DAD, '@trav I paid $20 for the museum, split with everyone');
+    // Dean paid only one of the two: no question, his own is fixed
+    expect(await say(b, DEAN, '@trav actually the museum was €37')).toEqual([
+      "fixed: museum (Dean's, 8:40pm) €36.89 → €37",
+    ]);
+    const dads = expenses(b).find((x) => x.paidBy[0]!.memberId === 'mem_t261_dad')!;
+    expect(dads.amount.amountMinor).toBe(1845);
+  }, 30_000);
+
+  it('a minor still falls through (nothing changed)', async () => {
+    const b = await bootFour();
+    await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
+    const before = snapshot(b);
+    const out = await say(b, LILY, '@trav actually the museum was €37');
+    expect(out.join('\n')).not.toMatch(/^fixed:/m);
+    expect(snapshot(b)).toBe(before);
   }, 30_000);
 });

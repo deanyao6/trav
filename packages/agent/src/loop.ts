@@ -174,7 +174,10 @@ import {
   createCorrectionFlow,
   isLiveConverted,
   latestCorrection,
+  mayChangeExpense,
+  mayRevertCorrection,
   latestIsRevert,
+  latestRevert,
   NOTHING_MORE_TO_UNDO_TEXT,
   parseCorrection,
   revertCorrection,
@@ -3744,10 +3747,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // or a bare one while that correction is the group's latest ledger
       // change, puts the expense back (bound through the audit log).
       if (r.lane === 'group' && r.trip !== null && canRequest(r.identity)) {
-        const fix =
+        const found =
           event.replyToMessageId !== undefined
             ? correctionByLine(stores, r.group.groupId, event.replyToMessageId)
             : latestCorrection(stores, r.group.groupId);
+        // T-261 r3: on a friends trip only whoever logged or paid it may put it back.
+        const fix =
+          found !== undefined && mayRevertCorrection(stores, r.trip, me.memberId, found)
+            ? found
+            : undefined;
         const inReach =
           fix !== undefined &&
           (event.replyToMessageId !== undefined ||
@@ -3759,7 +3767,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         }
         // r5 #5: a second bare "undo" right after a correction was put back
         // never reaches further back to void some other expense.
-        if (event.replyToMessageId === undefined && latestIsRevert(stores, r.group.groupId)) {
+        if (
+          event.replyToMessageId === undefined &&
+          latestIsRevert(stores, r.group.groupId) &&
+          // T-261 r3: on a friends trip, only for whoever logged or paid it
+          mayRevertCorrection(stores, r.trip, me.memberId, latestRevert(stores, r.group.groupId)!)
+        ) {
           recordInbound();
           const sent = await send(r, [message(r, NOTHING_MORE_TO_UNDO_TEXT)]);
           return {
@@ -5255,8 +5268,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // in render/expenseConfirm.ts); a 👎, a tap or "undo" from anyone else does
     // nothing (T-010 r1 #12).
     const me = r.me;
-    const mayUndo = (e: Expense): boolean =>
-      e.createdBy === me.memberId || e.paidBy.some((p) => p.memberId === me.memberId);
+    const mayUndo = (e: Expense): boolean => mayChangeExpense(e, me.memberId);
     if (!live.every(mayUndo)) return silent('undo:not_allowed');
 
     const before = snapshotAudit(r.group.groupId);
@@ -6112,7 +6124,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // T-226 r4 #4: 👎 on a "fixed:" / "refund:" / "undone:" line puts it back.
         if (intent === 'decline' && ref === undefined && r.me !== null && r.trip !== null) {
           const fix = correctionByLine(stores, r.group.groupId, event.targetMessageId);
-          if (fix !== undefined && canRequest(r.identity))
+          if (
+            fix !== undefined &&
+            canRequest(r.identity) &&
+            mayRevertCorrection(stores, r.trip, r.me.memberId, fix) // T-261 r3
+          )
             return undoCorrectionTurn(r, r.me, fix, event.messageId);
         }
         // On the final settle card (VOICE §4.6, T-166): a payee's 👍 is Got it,

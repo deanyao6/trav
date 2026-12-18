@@ -402,7 +402,7 @@ export function renderExpenseLoggedText(
   const { said, approx } = paidPhrase(expense);
   const head = `logged: ${said} ${sanitizeInline(expense.description, 40).toLowerCase()}${approx} on ${nameOf(members, payer.memberId)}`;
   // T-261: a live ECB conversion adds the rate line (fixture rates render as before).
-  const rateLine = referenceRateLine(expense);
+  const rateLine = referenceRateLine(expense, { familyPot: familyPot !== undefined });
   const rate = rateLine === undefined ? '' : `\n${rateLine}`;
   if (familyPot !== undefined) return `${head}${potSoFar(familyPot)}${rate}\n👎 to undo`;
   const nonZero = shares.filter((s) => s.amount.amountMinor !== 0);

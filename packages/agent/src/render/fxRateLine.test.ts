@@ -32,12 +32,16 @@ function museum(source: string, over: Partial<Expense> = {}): Expense {
   };
 }
 
+/** Friends trip: the next line already says "tell me what to change" (T-261 r3). */
 const RATE =
-  "converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ, tell me the euro amount and i'll fix it";
+  "converted at the ECB reference rate for fri mar 13 (€1 = 1.0842 in dollars). your bank's may differ";
+/** Family pot: the fix prompt is on the rate line. */
+const POT_RATE = `${RATE}, tell me the euro amount and i'll fix it`;
 
 describe('T-261: the rate line', () => {
   it('only for a live ECB rate; the fixture table and a trip-currency expense render as before', () => {
     expect(referenceRateLine(museum(ECB_REFERENCE_SOURCE))).toBe(RATE);
+    expect(referenceRateLine(museum(ECB_REFERENCE_SOURCE), { familyPot: true })).toBe(POT_RATE);
     // r2 #3: no ECB claim when the answer didn't name the ECB
     expect(referenceRateLine(museum(REFERENCE_SOURCE))).toBe(
       RATE.replace('the ECB reference rate', 'the reference rate'),
@@ -74,7 +78,7 @@ describe('T-261: the rate line', () => {
       renderCtx(),
     );
     expect(m.text).toBe(
-      ['logged: $40 museum (≈€36.89) on Dean · €36.89 so far', RATE, '👎 to undo'].join('\n'),
+      ['logged: $40 museum (≈€36.89) on Dean · €36.89 so far', POT_RATE, '👎 to undo'].join('\n'),
     );
     expect(voiceViolations(m, barcelonaMembers(), barcelonaTrip())).toEqual([]);
   });
@@ -105,7 +109,7 @@ describe('T-261: the rate line', () => {
     const pot = renderExpenseLoggedText(e, shares, members, [], { total: eur(3689) });
     expect(pot.split('\n')).toEqual([
       'logged: $40 museum (≈€36.89) on Dean · €36.89 so far',
-      RATE,
+      POT_RATE,
       '👎 to undo',
     ]);
     const fixture = renderExpenseLoggedText(museum('mock-fx'), shares, members, ['mem_henry']);
@@ -142,7 +146,7 @@ describe('T-261: the rate line', () => {
         source: ECB_REFERENCE_SOURCE,
       },
     });
-    const line = referenceRateLine(tripCzk)!;
+    const line = referenceRateLine(tripCzk, { familyPot: true })!;
     expect(line).toContain('in euros');
     expect(line).toContain('tell me the amount in CZK and');
     expect(line).not.toMatch(/the CZK amount|the JPY amount/);

@@ -222,7 +222,7 @@ export function renderExpenseLogged(
     // T-226: one pot. Amount, what, who paid, the trip so far; never a share.
     lines.push(`logged: ${said} ${expense.description}${approx} on ${payerText}${potSoFar(pot)}`);
     // T-261: a live ECB conversion says which rate and day, never "your bank's".
-    const rateLine = referenceRateLine(expense);
+    const rateLine = referenceRateLine(expense, { familyPot: true });
     if (rateLine !== undefined) lines.push(rateLine);
     if (input.lowConfidence === true)
       lines.push('double-check the total, i had a hard time reading it');
