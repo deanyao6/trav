@@ -39,7 +39,7 @@ import type { GroupId, IsoDateTime, Member, Stores, Trip } from '@trav/core';
 import { localDate, TravError } from '@trav/core';
 import { classifyApprovalText } from '../approval/events.js';
 import { detectInjection } from '../untrusted.js';
-import { alreadyDoneOf } from '../places/alreadyDone.js';
+import { alreadyDoneScan, NO_ALREADY_DONE, type AlreadyDoneScan } from '../places/alreadyDone.js';
 import { parseBalanceAsk } from '../balances/ask.js';
 import { isBookingAsk, isIdeasAsk } from '../booking/disabled.js';
 import { detectRollCall, parseRosterUpdate } from '../roster/index.js';
@@ -795,9 +795,16 @@ export function webSearchAskKind(
  * T-238 r2 flaw 7: what the member says the group already did, read only from
  * a message that passes the search gate (so nothing from a message that logs,
  * books, roasts or changes anything ever reaches the prompt). Empty otherwise.
+ * T-272 (SAFETY SC-19): only place-shaped items survive (`alreadyDoneScan`),
+ * with what was left out as counts and pattern names, never the text.
  */
-export function alreadyDoneForAsk(text: string, memberNames?: readonly string[]): string[] {
-  return webSearchAskKind(text, memberNames) === undefined ? [] : alreadyDoneOf(text);
+export function alreadyDoneScanForAsk(
+  text: string,
+  memberNames?: readonly string[],
+): AlreadyDoneScan {
+  return webSearchAskKind(text, memberNames) === undefined
+    ? NO_ALREADY_DONE
+    : alreadyDoneScan(text, memberNames);
 }
 
 /**

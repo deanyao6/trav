@@ -32,10 +32,12 @@ export interface WebSearchEvent {
     | 'websearch.degraded'
     | 'websearch.reply_withheld'
     /** T-238 r3: the model said a catch-all search turn was not a lookup; the message ran again as a normal turn. */
-    | 'websearch.rerun';
+    | 'websearch.rerun'
+    /** T-272: items of a member's already-done list left out as not place-shaped (`count` only, never text). */
+    | 'websearch.done_dropped';
   readonly groupId: GroupId;
   readonly count?: number;
-  /** The result's host (`museu.example.pt`). */
+  /** The result's host (`museu.example.pt`); absent for a hit in a member's already-done list (T-272, `kind: 'already_done'`). */
   readonly host?: string;
   /** An `INJECTION_PATTERN_NAMES` entry. */
   readonly pattern?: string;
