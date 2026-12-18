@@ -53,6 +53,7 @@ export {
   createRoastGuardResponder,
   defaultFallbacks,
   extractBookingIntent,
+  familyCheckResponder,
   looksSharedHeuristicResponder,
   mentionRuleResponder,
   toolResultAckResponder,

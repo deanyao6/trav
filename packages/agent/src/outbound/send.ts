@@ -98,6 +98,8 @@ export interface OutboundSendOptions {
   /** Extra roast blocklist terms (e.g. `fixtures/roast/blocklist.json`); the default list always applies. */
   readonly roastBlocklist?: readonly safety.RoastBlocklistEntry[];
   readonly replyToMessageId?: string;
+  /** T-277 (D-074): the meaning check held this draft (family mode only; see `safety.ScreenContext`). */
+  readonly meaningHold?: safety.MeaningHoldReason;
 }
 
 export type DropReason = 'no_dm_lane' | 'no_dm_handle';
@@ -327,6 +329,7 @@ export async function sendOutbound(
     ...(options.roastLines !== undefined ? { roastLines: options.roastLines } : {}),
     ...(options.privateTerms !== undefined ? { privateTerms: options.privateTerms } : {}),
     ...(options.roastBlocklist !== undefined ? { roastBlocklist: options.roastBlocklist } : {}),
+    ...(options.meaningHold !== undefined ? { meaningHold: options.meaningHold } : {}),
   });
   for (const s of screen.suppressed) {
     deps.audit.append(auditInput(deps, outbound, s.event, { ...s.payload }));

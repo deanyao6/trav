@@ -93,6 +93,9 @@ export function savedThenAppsText(): string {
   return [`got it, thanks. ${PROFILE_ASK_LINES[0]!}`, ...PROFILE_ASK_LINES.slice(1)].join('\n');
 }
 
+/** T-277 r2: the group ack when the meaning check held the member's own words (none of them repeated). */
+export const SAVED_NEUTRAL_TEXT = 'got it, saved';
+
 export const SKIPPED_TEXT = `no problem. "@trav prefs" any time if you change your mind`;
 
 /** "i don't really care, just want to spend time with you": a warm skip. */

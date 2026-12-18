@@ -234,6 +234,8 @@ import {
   type ResponseSource,
 } from './model/client.js';
 import type { OutboundSendOptions, SendOutcome } from './outbound/send.js';
+import { checkFamilyDrafts, FAMILY_CHECK_TIMEOUT_MS } from './outbound/familyCheck.js';
+import type { FamilyVerdict } from './outbound/familyCheck.js';
 import { composeWrapped } from './recaps/wrapped.js';
 import { composeMorningAfter, nextMorningAfterJob, RECAP_STALE_MS } from './recaps/morningAfter.js';
 // T-232 (D-063): the morning message's ideas section and its chat controls.
@@ -351,6 +353,7 @@ import {
   readSummary,
   savedText as prefsSavedTextOf,
   SKIPPED_TEXT as PREFS_SKIPPED_TEXT,
+  SAVED_NEUTRAL_TEXT as PREFS_SAVED_NEUTRAL_TEXT,
 } from './prefs/text.js';
 // T-234 (D-064): the trip journal.
 import {
@@ -574,6 +577,12 @@ export interface AgentDeps {
   readonly holidays?: holidaysMod.HolidaysConfig;
   /** T-262: holiday fetches for the runtime log (counts and codes only). */
   readonly onHolidayEvent?: (e: holidaysMod.HolidayEvent) => void;
+  /**
+   * T-277 (D-074): the wall-clock cap on one family meaning check (default
+   * `FAMILY_CHECK_TIMEOUT_MS`, 3 s). Past it the text is held. For tests;
+   * there is no switch that turns the check off in a group with a minor.
+   */
+  readonly familyCheckTimeoutMs?: number;
 }
 
 export interface TurnResult {
@@ -710,6 +719,7 @@ export const UNDELIVERED_PROPOSAL_TEXT =
 const ALL_AGES_CAUSES: ReadonlySet<string> = new Set([
   'minor_nightlife',
   'minor_alcohol',
+  'minor_meaning_check', // T-277
   'age_restricted',
   'adult_audience_not_named',
 ]);
@@ -1805,6 +1815,150 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   ): Promise<readonly Outbound[]> {
     return (await sendGuardianBatch(r, drafts, optionsFor)) ?? sendPlain(r, drafts, optionsFor);
   }
+
+  // ---------- T-277 (D-074): the family meaning check ----------
+
+  const familyCheckTimeoutMs = deps.familyCheckTimeoutMs ?? FAMILY_CHECK_TIMEOUT_MS;
+
+  /** The screen inputs the send path gives `screenOutbound`, for a dry run. */
+  function screenCtxOf(r: Resolved): safety.ScreenContext {
+    return {
+      group: r.group,
+      members: r.members,
+      trip: r.trip,
+      consent: (memberId: MemberId) => stores.private.getConsent(memberId, r.group.groupId),
+      now: r.now,
+    };
+  }
+
+  /**
+   * Who the check reads for: the group lane (the minor reads it), or a DM to
+   * anyone who is not a confirmed adult (the minor's own DM; an unknown age
+   * fails closed). A confirmed adult's DM (an adults-only answer, T-240) is
+   * never checked.
+   */
+  function familyCheckReader(r: Resolved, o: OutboundMessage): boolean {
+    if (o.to.kind === 'group') return true;
+    const id = o.to.memberId;
+    const m = r.members.find((x) => x.memberId === id);
+    return m === undefined || !safety.isConfirmedAdult(m, r.now);
+  }
+
+  /** One meaning check on `texts`, the empty set passing with no call. */
+  function familyVerdict(texts: readonly string[]): Promise<FamilyVerdict> {
+    return checkFamilyDrafts(model, texts, { timeoutMs: familyCheckTimeoutMs });
+  }
+
+  /**
+   * T-277: the second layer on drafts the caller marks (`pick`: model-written
+   * text, or code lines that carry stored member or model words). In a
+   * family-mode group only. A draft the first layer (the keyword screen and
+   * `drinkShaped`, via `optionsFor`) or any other screen rule already holds is
+   * not sent to the classifier. The rest are classified together in ONE call;
+   * a hold (yes, an error, a timeout, the spend guard, an unparsed answer)
+   * covers every one of them: the returned options mark each with
+   * `meaningHold`, so the send path's screen suppresses it and audits
+   * `content.suppressed{cause: minor_meaning_check, detail: <reason>}` (ids
+   * only). No minor, or nothing to check: `optionsFor` unchanged, no call.
+   */
+  async function familyChecked(
+    r: Resolved,
+    drafts: readonly Outbound[],
+    pick: (o: OutboundMessage) => boolean,
+    optionsFor?: TurnSendContext['optionsFor'],
+  ): Promise<TurnSendContext['optionsFor']> {
+    if (!safety.isFamilyMode(r.group, r.members, r.now)) return optionsFor;
+    const ctx = screenCtxOf(r);
+    const checked = new Set<string>();
+    const texts: string[] = [];
+    for (const d of drafts) {
+      if (isReaction(d) || !pick(d) || !familyCheckReader(r, d)) continue;
+      const o = optionsFor?.(d) ?? {};
+      const dry = safety.screenOutbound(d, {
+        ...ctx,
+        ...(o.contentTags !== undefined ? { contentTags: o.contentTags } : {}),
+        ...(o.audience !== undefined ? { audience: o.audience } : {}),
+        ...(o.explicitAdultRequest !== undefined
+          ? { explicitAdultRequest: o.explicitAdultRequest }
+          : {}),
+        ...(o.roastLines !== undefined ? { roastLines: o.roastLines } : {}),
+      });
+      if (dry.outbound === null || isReaction(dry.outbound)) continue;
+      checked.add(d.id);
+      texts.push(dry.outbound.text);
+    }
+    if (checked.size === 0) return optionsFor;
+    const verdict = await familyVerdict(texts);
+    if (!verdict.hold) return optionsFor;
+    const reason = verdict.reason;
+    return (o) =>
+      checked.has(o.id) ? { ...(optionsFor?.(o) ?? {}), meaningHold: reason } : optionsFor?.(o);
+  }
+
+  /**
+   * T-240 / T-277: a turn whose every draft the all-ages screen held is never
+   * silence: in a DM the all-ages DM line, in a family-mode group the family
+   * answer (chosen by who asked). Nothing when nothing of `drafts` was held.
+   */
+  async function heldFallback(
+    r: Resolved,
+    me: Member,
+    drafts: readonly Outbound[],
+    before: ReadonlySet<string>,
+  ): Promise<readonly Outbound[]> {
+    const draftIds = new Set(drafts.map((d) => d.id));
+    const held = stores.group.audit
+      .listByGroup(r.group.groupId)
+      .some(
+        (e) =>
+          !before.has(e.id) &&
+          e.type === 'content.suppressed' &&
+          ALL_AGES_CAUSES.has(String(e.payload['cause'])) &&
+          draftIds.has(String(e.payload['messageDraftId'])),
+      );
+    if (!held) return [];
+    if (r.lane === 'dm')
+      return send(r, [
+        message(
+          r,
+          isConfirmedAdultForAsk(me, r.now) ? ALL_AGES_DM_ADULT_TEXT : ALL_AGES_DM_MINOR_TEXT,
+        ),
+      ]);
+    if (!safety.isFamilyMode(r.group, r.members, r.now)) return [];
+    return send(r, [
+      message(
+        r,
+        familyAnswerText({
+          group: r.group,
+          members: r.members,
+          trip: r.trip,
+          activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
+          now: r.now,
+          me,
+        }),
+      ),
+    ]);
+  }
+
+  /**
+   * T-277: a code-arranged answer that carries stored member or model words
+   * (journal places and notes, the preferences blend): `pick`ed drafts go
+   * through the meaning check in a family-mode group, and a turn whose answer
+   * was held gets `heldFallback` instead of silence.
+   */
+  async function sendStoredWords(
+    r: Resolved,
+    me: Member | null,
+    drafts: readonly Outbound[],
+    pick: (o: OutboundMessage) => boolean = () => true,
+  ): Promise<readonly Outbound[]> {
+    const before = snapshotAudit(r.group.groupId);
+    const sent = await send(r, drafts, await familyChecked(r, drafts, pick));
+    if (me === null || sent.some((o) => !isReaction(o))) return sent;
+    return [...sent, ...(await heldFallback(r, me, drafts, before))];
+  }
+
+  // ---------- end T-277 ----------
 
   async function sendPlain(
     r: Resolved,
@@ -3424,54 +3578,31 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         return base;
       return { ...(base ?? {}), contentTags: ['alcohol'] };
     };
+    // T-277 (D-074): the second, meaning-level layer. In a family-mode group
+    // every model-written draft of this turn that the first layer passed and
+    // that the group or a DM reader who is not a confirmed adult would see
+    // (never a routed adults-only answer in the asker's DM) goes to ONE
+    // fast-model check together; a hold on the set holds each of them.
+    const checkedOptions = await familyChecked(
+      r,
+      drafts,
+      (o) => !routed && modelDraftIds.has(o.id),
+      sendOptions,
+    );
     const sent: Outbound[] = [];
     if (placeTexts !== undefined && terminal === undefined) {
-      for (const d of drafts) sent.push(...(await send(r, [d], sendOptions)));
+      for (const d of drafts) sent.push(...(await send(r, [d], checkedOptions)));
     } else {
-      sent.push(...(await send(r, drafts, sendOptions)));
+      sent.push(...(await send(r, drafts, checkedOptions)));
     }
     // T-240: in family mode, a reply the all-ages screen held back is never
     // silence: one code-written line says what works. In a DM, the all-ages
     // DM line; in the group (r2 #7: a minor's ask, an adult's ask that was
     // not routed), the family answer, chosen by who asked. Never for a routed
-    // turn: `adultRoutedTurn` answers the group itself.
-    if (!routed && sent.length === 0 && drafts.length > 0) {
-      const draftIds = new Set(drafts.map((d) => d.id));
-      const held = stores.group.audit
-        .listByGroup(r.group.groupId)
-        .some(
-          (e) =>
-            !before.has(e.id) &&
-            e.type === 'content.suppressed' &&
-            ALL_AGES_CAUSES.has(String(e.payload['cause'])) &&
-            draftIds.has(String(e.payload['messageDraftId'])),
-        );
-      if (held && r.lane === 'dm')
-        sent.push(
-          ...(await send(r, [
-            message(
-              r,
-              isConfirmedAdultForAsk(me, r.now) ? ALL_AGES_DM_ADULT_TEXT : ALL_AGES_DM_MINOR_TEXT,
-            ),
-          ])),
-        );
-      else if (held && safety.isFamilyMode(r.group, r.members, r.now))
-        sent.push(
-          ...(await send(r, [
-            message(
-              r,
-              familyAnswerText({
-                group: r.group,
-                members: r.members,
-                trip: r.trip,
-                activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
-                now: r.now,
-                me,
-              }),
-            ),
-          ])),
-        );
-    }
+    // turn: `adultRoutedTurn` answers the group itself. T-277: a meaning-check
+    // hold is an all-ages hold (`minor_meaning_check`).
+    if (!routed && sent.length === 0 && drafts.length > 0)
+      sent.push(...(await heldFallback(r, me, drafts, before)));
     settingsOutcome?.afterSend?.(sent);
     if (terminal !== undefined) noteRosterCheck(r, me, terminal, sent);
     return {
@@ -4898,7 +5029,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (r.trip !== null && canRequest(r.identity)) {
       const journalLine = journalTurnText(r, text);
       if (journalLine !== undefined) {
-        const sent = await send(r, [message(r, journalLine.text)]);
+        // T-277: journal places and notes are stored member and model words
+        const sent = await sendStoredWords(r, r.me, [message(r, journalLine.text)]);
         return {
           outbound: sent,
           toolCalls: [],
@@ -5079,7 +5211,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         if (roster !== undefined) return withResumed(await rosterTurn(r, roster, event, me));
         const journalLine = journalTurnText(r, text, true);
         if (journalLine !== undefined) {
-          const sent = await send(r, [message(r, journalLine.text)]);
+          // T-277: journal places and notes are stored member and model words
+          const sent = await sendStoredWords(r, r.me, [message(r, journalLine.text)]);
           return withResumed({
             outbound: sent,
             toolCalls: [],
@@ -5221,7 +5354,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     out: SuggestOutcome,
   ): Promise<TurnResult> {
     const before = snapshotAudit(r.group.groupId);
-    const sent = await send(r, [message(r, out.text)]);
+    const draft = message(r, out.text);
+    // T-277: the offline blend line carries members' stored tastes (the
+    // catalog's own lines are code data and are not checked).
+    const sent =
+      out.note === 'prefs:suggest'
+        ? await sendStoredWords(r, sin.me, [draft])
+        : await send(r, [draft]);
     if (out.note === 'suggest:question') {
       const first = sent.find((o) => !isReaction(o));
       if (first !== undefined) suggestions.noteQuestionSent(sin, first.id);
@@ -6605,7 +6744,36 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         targetMessageId: event.messageId,
         emoji: '👍',
       });
-    const sent = await send(r, drafts);
+    // T-277 r2: the group "got it: …" ack repeats the fast model's reading of
+    // the member's words; in a family-mode group it goes through the meaning
+    // check, and a held one becomes the neutral ack (none of their words).
+    if (
+      r.lane === 'group' &&
+      (out.note === 'prefs:answered' || out.note === 'prefs:set' || out.note === 'prefs:edit')
+    ) {
+      const checked = await familyChecked(r, drafts, (o) => o.to.kind === 'group');
+      drafts = drafts.map((d) => {
+        const hold = isReaction(d) ? undefined : checked?.(d)?.meaningHold;
+        if (hold === undefined || isReaction(d)) return d;
+        audit(r, {
+          type: 'content.suppressed',
+          actor: TRAV_ACTOR,
+          visibility: 'group',
+          payload: {
+            cause: 'minor_meaning_check',
+            messageDraftId: d.id,
+            detail: hold,
+            part: 'prefs_ack',
+          },
+        });
+        return { ...d, text: PREFS_SAVED_NEUTRAL_TEXT };
+      });
+    }
+    // T-277: "what does everyone like" lists the blend (members' stored tastes)
+    const sent =
+      out.note === 'prefs:group_blend'
+        ? await sendStoredWords(r, me, drafts)
+        : await send(r, drafts);
     const first = drafts[0];
     if (appsAsk !== undefined && first !== undefined && wentOut(sent, first.id)) appsAsk.commit();
     return { ...turnOf(r, sent, out.note, before), modelSources: [...out.modelSources] };
@@ -7036,8 +7204,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (group === undefined || trip === undefined) return silent('scheduled:wrapped:no_trip');
     const before = snapshotAudit(group.groupId);
     await tripJournal.flush(group.groupId); // T-234
+    // T-277: the journal's places line in a family group, through the meaning check
+    let placesHeld: safety.MeaningHoldReason | undefined;
+    const placesCheck = async (line: string): Promise<boolean> => {
+      const verdict = await familyVerdict([line]);
+      if (verdict.hold) placesHeld = verdict.reason;
+      return !verdict.hold;
+    };
     const composed = await composeWrapped(
-      { stores, clock, ids, ...(deps.album !== undefined ? { album: deps.album } : {}) },
+      {
+        stores,
+        clock,
+        ids,
+        ...(deps.album !== undefined ? { album: deps.album } : {}),
+        placesCheck,
+      },
       group.groupId,
       trip.tripId,
     );
@@ -7052,6 +7233,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       now: clock.now(),
     };
     const draft = composed.kind === 'ok' ? composed.render.message : composed.message;
+    if (placesHeld !== undefined)
+      audit(r, {
+        type: 'content.suppressed',
+        actor: TRAV_ACTOR,
+        visibility: 'group',
+        payload: {
+          cause: 'minor_meaning_check',
+          messageDraftId: draft.id,
+          detail: placesHeld,
+          part: 'wrapped_places',
+        },
+      });
     const roastLines = composed.kind === 'ok' ? composed.render.roastLines : [];
     const extra = composed.kind === 'needs_guardian' ? composed.dms : [];
     const sent = await send(r, [draft, ...extra], (o) =>
@@ -7183,12 +7376,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         res.kind === 'ok'
           ? ideasMod.appendIdeas(composed.message, res.ideas, holiday?.line) // T-262
           : undefined;
-      if (withIdeas !== undefined && ideasPassScreen(r, withIdeas, res, roastLines)) {
+      const fit = withIdeas !== undefined && ideasPassScreen(r, withIdeas, res, roastLines);
+      // T-277: the ideas in the message, through the meaning check in a family group
+      const held = fit && res.kind === 'ok' && (await ideasHeld(r, withIdeas, res.ideas));
+      if (fit && !held) {
         draft = withIdeas;
         ideasNote = '+ideas';
         if (res.kind === 'ok') sentIdeas.ideas = ideasMod.ideasIn(withIdeas.text, res.ideas);
       } else {
-        ideasNote = `+no_ideas:${res.kind === 'none' ? res.reason : 'unfit'}`;
+        ideasNote = `+no_ideas:${res.kind === 'none' ? res.reason : held ? 'held' : 'unfit'}`;
       }
     }
     // T-262: the holiday line goes before the weather clause (it wins when both don't fit).
@@ -7407,6 +7603,39 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     return safety.screenOutbound(msg, { ...ctx, roastLines }).outbound !== null;
   }
 
+  /**
+   * T-277 (D-074): in a family-mode group the ideas section (model-written
+   * live; offline, code lines that may carry the blend's tastes) goes through
+   * the meaning check once, after the keyword checks passed it. Held: the
+   * ideas are left out (the recap still goes; an ideas-only morning stays
+   * silent) and `content.suppressed{minor_meaning_check}` is written for the
+   * message, ids only.
+   */
+  async function ideasHeld(
+    r: Resolved,
+    msg: OutboundMessage,
+    all: readonly ideasMod.Idea[],
+  ): Promise<boolean> {
+    if (all.length === 0 || !safety.isFamilyMode(r.group, r.members, r.now)) return false;
+    // The ideas the message carries (fitting it may have dropped the last); all of them if unsure.
+    const shown = ideasMod.ideasIn(msg.text, all);
+    const ideas = shown.length > 0 ? shown : all;
+    const verdict = await familyVerdict([ideasMod.renderIdeasSection(ideas).join('\n')]);
+    if (!verdict.hold) return false;
+    audit(r, {
+      type: 'content.suppressed',
+      actor: TRAV_ACTOR,
+      visibility: 'group',
+      payload: {
+        cause: 'minor_meaning_check',
+        messageDraftId: msg.id,
+        detail: verdict.reason,
+        part: 'morning_ideas',
+      },
+    });
+    return true;
+  }
+
   /** The ideas-only good morning: the first trip day, or a morning with nothing to recap. */
   async function morningIdeasOnlyTurn(
     group: Group,
@@ -7447,6 +7676,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
     if (msg === undefined || !ideasPassScreen(r, msg, res, []))
       return silent('scheduled:morning_ideas:none:unfit');
+    // T-277: held by the meaning check: no ideas-only message this morning
+    if (await ideasHeld(r, msg, res.ideas)) return silent('scheduled:morning_ideas:none:held');
     sentIdeas.ideas = ideasMod.ideasIn(msg.text, res.ideas);
     // T-260: one weather clause on the header line (nothing when weather is off).
     const out = withMorningWeather(r, msg, await morningWeatherFor(group, trip, date, now), []);

@@ -223,6 +223,8 @@ export interface TravRuntimeOptions {
   readonly onHolidayEvent?: (e: HolidayEvent) => void;
   /** T-260: weather fetch events (counts and codes) for the runtime log. */
   readonly onWeatherEvent?: (e: WeatherEvent) => void;
+  /** T-277: the family meaning check's time cap (tests; default 3 s, never an off switch). */
+  readonly familyCheckTimeoutMs?: number;
   /** Called after every turn the channel subscription or `drain()` triggers. */
   readonly onTurn?: (result: TurnResult) => void;
   /** Subscribe `agent.handleInbound` to `channel.onEvent` (default false: the caller feeds events). */
@@ -458,6 +460,9 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     ...(options.holidays !== undefined ? { holidays: options.holidays } : {}),
     ...(options.onHolidayEvent !== undefined ? { onHolidayEvent: options.onHolidayEvent } : {}),
     ...(options.onWeatherEvent !== undefined ? { onWeatherEvent: options.onWeatherEvent } : {}),
+    ...(options.familyCheckTimeoutMs !== undefined
+      ? { familyCheckTimeoutMs: options.familyCheckTimeoutMs }
+      : {}),
   };
   const agent = createTravAgent(deps);
 
