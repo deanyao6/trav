@@ -752,8 +752,6 @@ export function screenPlaceKinds(text: string): {
   const out: string[] = [];
   let dropping = false;
   let dropped = 0;
-  /** SC-20: a marker line was kept (some place is left to send). */
-  let keptPlace = false;
   for (const line of text.split('\n')) {
     const spans = markerSpans(line);
     if (spans.length === 0) {
@@ -772,7 +770,6 @@ export function screenPlaceKinds(text: string): {
       continue;
     }
     dropping = false;
-    keptPlace = true;
     let rewritten = line;
     for (let i = spans.length - 1; i >= 0; i -= 1) {
       const s = spans[i]!;
@@ -791,9 +788,10 @@ export function screenPlaceKinds(text: string): {
   }
   closeBlock();
   return {
-    // SC-20: every place was dropped: the opener and any other words were about them ("two good
-    // ones for you and Dad tonight:"), so nothing of the reply is left (the caller's fallback goes)
-    text: dropped > 0 && !keptPlace ? '' : out.join('\n'),
+    // Merge of SC-20 and T-294 r2: when every place was dropped, prose that is left still goes
+    // ("about 15 min by taxi."); an opener left alone ("two good ones for you and Dad tonight:")
+    // never does: the caller's T-294 opener rule sends the held-reply fallback instead
+    text: out.join('\n'),
     linkable: (place) => {
       const key = fold(sanitizePlaceText(place));
       return safe.has(key) && !denied.has(key);

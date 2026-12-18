@@ -2189,10 +2189,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             : ALL_AGES_DM_MINOR_TEXT,
         ),
       ]);
-    // T-305: no minor is known, so nothing that says there is one: a nightlife or
-    // drink ask gets the all-ages line, any other ask the options line alone (below)
-    if (!family && nightlifeOrDrinkAsk(held.text))
-      return send(r, [message(r, ALL_AGES_DM_MINOR_TEXT)]);
     return send(r, [
       message(
         r,
