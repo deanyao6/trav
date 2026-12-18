@@ -217,9 +217,14 @@ export function detectMentionRules(text: string, ctx: MentionContext): MentionRe
 
   // T-239 r3: "trav and in belém?" / "trav same but 40?": a follow-up opener
   // after the name asks Trav, so the named form never does worse than the unnamed one.
+  // T-251: only when asked (a closing "?"), and an "and…" / "or…" object or a
+  // place must be anchored; "trav and what a mess lol", "trav in trouble?" stay ambiguous.
   if (
     LEADING_TRAV.test(body) &&
-    opensFollowUp(body.replace(/^[\s"'([]*/, '').replace(AFTER_NAME, ''))
+    opensFollowUp(
+      body.replace(/^[\s"'([]*/, '').replace(AFTER_NAME, ''),
+      ctx.followUp?.thread ?? '',
+    )
   )
     return hit('leading_name', 0.9);
   if (LEADING_TRAV.test(body)) {

@@ -271,6 +271,57 @@
       "by": "asker",
       "setup": "none",
       "class": "not_addressed"
+    },
+    {
+      "id": "r3-hotel",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "at the hotel?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed",
+      "note": "T-251: a bare place fragment whose place the thread never said is family shorthand for 'are you there yet?'."
+    },
+    {
+      "id": "r3-restaurant-already",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "at the restaurant already?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed",
+      "note": "T-251: 'already' / 'yet' / 'still' make a line about someone's status."
+    },
+    {
+      "id": "r3-town",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "in town?",
+      "by": "asker",
+      "setup": "none",
+      "class": "not_addressed"
+    },
+    {
+      "id": "r3-hotel-in-thread",
+      "source": "case",
+      "before": "where can we go for pastel de nata near the hotel?",
+      "text": "at the hotel?",
+      "by": "asker",
+      "setup": "none",
+      "class": "addressed",
+      "search": "no_search",
+      "note": "T-251: the same fragment fires once the ask Trav answered has said the place."
+    },
+    {
+      "id": "r3-thing-in-place",
+      "source": "case",
+      "before": "a couple of spots for pastel de nata near alfama and tell us what people are saying ab them",
+      "text": "natas in belém?",
+      "by": "asker",
+      "setup": "none",
+      "class": "addressed",
+      "search": "no_search",
+      "note": "T-251 r2: a thing looked for in a place is for Trav even when the thread never said the place; only a bare place line ('at the hotel?') is a status check. The gate reads this short line alone (it is not a 'what about' retarget), so the turn is the normal one, as it would be with the name and as at 3ded24c."
     }
   ]
 }

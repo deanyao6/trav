@@ -219,110 +219,282 @@ const FAMILY_LINES = [
   "where's the remote?",
 ];
 
+/**
+ * T-251 (review r3 flaw 1): a bare place-preposition fragment whose place was
+ * never said in the thread, family shorthand for "are you there yet?". All
+ * fired in r3. Must not fire.
+ */
+const REVIEW_R3_PLACE_LINES = [
+  'at the hotel?',
+  'at the restaurant already?',
+  'at the station?',
+  'in town?',
+  'at the market?',
+  'at the cafe?',
+  'at the bar?',
+  'at the club?',
+  'at the park?',
+  'at the church?',
+  'on the beach?',
+  'in the square?',
+  'by the fountain?',
+];
+
+/**
+ * T-251: fresh "where are you / status" lines with places and prepositions,
+ * written for this round (none in the review or in FAMILY_LINES). 52 of the
+ * 56 fired at T-239 r3 (all but "on the beach by the big umbrella?", "at the
+ * train station now?", "in the line for the tower?", "through security?").
+ * Must not fire.
+ */
+const STATUS_PLACE_LINES = [
+  'at the airport?',
+  'on the train?',
+  'at the museum?',
+  'on the boat?',
+  'at dinner?',
+  'in the old town?',
+  'by the pier?',
+  'at the bakery?',
+  'in alfama?',
+  'at the sushi place?',
+  'on the tram?',
+  'at the cathedral?',
+  'in the hotel bar?',
+  'at the stadium?',
+  'next to the church?',
+  'across from the station?',
+  'at the pharmacy?',
+  'in the taxi?',
+  'on the plane?',
+  'at the port?',
+  'on the bridge?',
+  'in the metro?',
+  'at the bus station?',
+  'at the viewpoint?',
+  'at the concert?',
+  'at the mall?',
+  'at the top?',
+  'on the main street?',
+  'at the hostel?',
+  'in the waiting room?',
+  'by the river?',
+  'at the marina?',
+  'on the ferry?',
+  'at the castle gate?',
+  'in the gift shop?',
+  'at the ice cream place?',
+  'from the airport?',
+  'at the farmers market?',
+  'in the old quarter?',
+  'on the rooftop?',
+  'dinner at the hotel?',
+  'lunch on the beach?',
+  'back at the hotel?',
+  'still at the pharmacy?',
+  'in porto already?',
+  'on the beach by the big umbrella?',
+  'at check in?',
+  'at the lookout yet?',
+  'in the square by the church?',
+  'at the train station now?',
+  'at the waterfront?',
+  'on the boardwalk?',
+  'at the hotel tonight?',
+  'in the line for the tower?',
+  'at customs?',
+  'through security?',
+];
+
+/**
+ * T-251: already / yet / still make a bare place line, or a line about
+ * nothing being open or available, about someone's status. Must not fire.
+ */
+const STATUS_WORD_LINES = [
+  'in chiado already?',
+  'at manteigaria yet?',
+  'still in chiado?',
+  'what about the castle already?',
+  'near the castle already?',
+  'still at the beach?',
+  'in lisbon yet?',
+];
+
+/**
+ * T-251 review r1 flaw 1: "<thing> <preposition> <place>" looks for a thing;
+ * all fired at 3ded24c and must fire (the place need not be in the thread).
+ */
+const THING_IN_PLACE_LINES = [
+  'natas in belém?',
+  'fado in alfama?',
+  'museums in lisbon?',
+  'tapas in gracia?',
+  'cocktails in el born?',
+  'rooftop bars in barcelona?',
+  'seafood in cascais?',
+  'the beach in cascais?',
+];
+
+/**
+ * T-251 review r1 flaw 1, the bare landmark lines: a place and nothing looked
+ * for, as much a status check as "at the hotel?". They fired at 3ded24c; they
+ * stay quiet until the thread has said the place.
+ */
+const BARE_LANDMARK_LINES = [
+  'in the gothic quarter?',
+  'at the sagrada familia?',
+  'at razzmatazz?',
+  'in sintra tomorrow?',
+  'on sunday at the castle?',
+  'at the museum?',
+];
+
+/**
+ * T-251 review r1 flaw 2: a place or service being open, running or
+ * available, or a named search rule: the status word does not block. All
+ * fired at 3ded24c and must fire.
+ */
+const OPEN_STATE_LINES = [
+  'is the castle still open?',
+  "what's still open near the castle?",
+  'is it open yet?',
+  'is the museum open yet?',
+  'which ones are still open?',
+  'anything still open?',
+  'any good ones still open?',
+  'is the tram still running?',
+  'is the metro running yet?',
+  'is the bakery open already?',
+  'any good ones in belém yet?',
+];
+
+/** T-239/T-251: asks for Trav that fire with THREAD. */
+const MUST_FIRE_LINES: readonly string[] = [
+  // (a) a follow-up opener with an anchored object
+  'what about best in belém?',
+  'how about the ones in belém',
+  'and in belém?',
+  'and what about best in belém?',
+  'any good ones in belém?',
+  'any open on sunday',
+  'whats the best one in belem',
+  'where in belém exactly?',
+  'ok and how about tomorrow morning?',
+  'what about best in belém? 🙏',
+  'is there one near the castle?',
+  'what about the castle?',
+  'what about manteigaria?',
+  // T-251: openers keep a place after any preposition
+  'is there one near the station?',
+  'what else is near the market?',
+  'how about in belém?',
+  'same but in sintra?',
+  'and at the castle?',
+  // (b) a fragment that is itself anchored
+  'near the castle?',
+  'around town?',
+  'close to the station?',
+  'in chiado?',
+  'at manteigaria?',
+  'on sunday?',
+  'in the morning?',
+  'and near the castle?',
+  'manteigaria?',
+  'chiado?',
+  'the beach?',
+  // (c) the gate's own evidence
+  'which one opens earliest?',
+  'how far is it from the castle',
+  'is it open on sunday?',
+  'how much is entry?',
+  'who owes what?',
+  'any kid friendly places near the beach?',
+  'entry price at the museum?',
+  // (d) r3 item 4, added back with an anchored object
+  'can you find one near the hotel',
+  'could you recommend something near the castle?',
+  'can u look up bakeries in belém?',
+  'we want natas tomorrow, where is good?',
+  'is the one in belém better?',
+];
+
+/** T-239: statements, reactions, lines to people: quiet with THREAD. */
+const MUST_QUIET_LINES: readonly string[] = [
+  ...REVIEW_LOOP_LINES,
+  ...REVIEW_TEXT_LINES,
+  ...REVIEW_QUIET_LINES,
+  ...OWN_PEOPLE_LINES,
+  // statements
+  'ok thanks',
+  'thanks',
+  'nice',
+  'lol',
+  'cool',
+  'we went there yesterday',
+  'we went there yesterday?',
+  'i love that place',
+  'the queue was insane',
+  'sounds good',
+  // reactions and exclamations
+  'really?',
+  'wait what?',
+  'lol?',
+  'huh?',
+  'what a view',
+  'how cool is that',
+  'who cares',
+  'why not',
+  // to people in the chat
+  'dad what about you?',
+  'what about you dad?',
+  'henry what about you?',
+  'what about you chase?',
+  'is henry coming?',
+  "what's chase's flight?",
+  '@chase you in?',
+  'guys should we go now?',
+  "let's go there tomorrow?",
+  'anyone hungry?',
+  'who wants one?',
+  "who's in?",
+  'r u coming?',
+  'you coming?',
+  'what about you?',
+  // a bare "?" with nothing else
+  'hmm?',
+  '?',
+  // empty and too long
+  '',
+  '   ',
+  `what about the best one ${'really '.repeat(40)}?`,
+];
+
+/** Lost by design (T-239 r2, r3; T-251): the name is needed with THREAD. */
+const NEEDS_NAME_LINES: readonly string[] = [
+  // lost on purpose (r2, r3): nothing anchors them, so the name is needed
+  'belém?',
+  // T-251: a place after "in" / "at" / "on" / "by" is anchored only once the thread has said it
+  'in belém?',
+  'what about belém?',
+  'how about belém?',
+  'same for sintra?',
+  'thanks! what about belém?',
+  'what else is near there?',
+  'are they open late?',
+  'why?',
+  'can you be more specific?',
+];
+
 describe('isFollowUpAsk: an ask aimed at Trav, positive evidence only (T-239 r2)', () => {
-  it.each([
-    // (a) a follow-up opener with an anchored object
-    'what about best in belém?',
-    'how about the ones in belém',
-    'and in belém?',
-    'and what about best in belém?',
-    'any good ones in belém?',
-    'any open on sunday',
-    'whats the best one in belem',
-    'where in belém exactly?',
-    'ok and how about tomorrow morning?',
-    'what about best in belém? 🙏',
-    'is there one near the castle?',
-    'what about the castle?',
-    'what about manteigaria?',
-    // (b) a fragment that is itself anchored
-    'in belém?',
-    'near the castle?',
-    'and near the castle?',
-    'manteigaria?',
-    'chiado?',
-    'the beach?',
-    // (c) the gate's own evidence
-    'which one opens earliest?',
-    'how far is it from the castle',
-    'is it open on sunday?',
-    'how much is entry?',
-    'who owes what?',
-    'any kid friendly places near the beach?',
-    // (d) r3 item 4, added back with an anchored object
-    'can you find one near the hotel',
-    'could you recommend something near the castle?',
-    'can u look up bakeries in belém?',
-    'we want natas tomorrow, where is good?',
-    'is the one in belém better?',
-  ])('"%s" is an ask', (text) => {
+  it.each(MUST_FIRE_LINES)('"%s" is an ask', (text) => {
     expect(isFollowUpAsk(text, OTHERS, THREAD)).toBe(true);
   });
 
-  it.each([
-    ...REVIEW_LOOP_LINES,
-    ...REVIEW_TEXT_LINES,
-    ...REVIEW_QUIET_LINES,
-    ...OWN_PEOPLE_LINES,
-    // statements
-    'ok thanks',
-    'thanks',
-    'nice',
-    'lol',
-    'cool',
-    'we went there yesterday',
-    'we went there yesterday?',
-    'i love that place',
-    'the queue was insane',
-    'sounds good',
-    // reactions and exclamations
-    'really?',
-    'wait what?',
-    'lol?',
-    'huh?',
-    'what a view',
-    'how cool is that',
-    'who cares',
-    'why not',
-    // to people in the chat
-    'dad what about you?',
-    'what about you dad?',
-    'henry what about you?',
-    'what about you chase?',
-    'is henry coming?',
-    "what's chase's flight?",
-    '@chase you in?',
-    'guys should we go now?',
-    "let's go there tomorrow?",
-    'anyone hungry?',
-    'who wants one?',
-    "who's in?",
-    'r u coming?',
-    'you coming?',
-    'what about you?',
-    // a bare "?" with nothing else
-    'hmm?',
-    '?',
-    // empty and too long
-    '',
-    '   ',
-    `what about the best one ${'really '.repeat(40)}?`,
-  ])('"%s" is not', (text) => {
+  it.each(MUST_QUIET_LINES)('"%s" is not', (text) => {
     expect(isFollowUpAsk(text, OTHERS, THREAD)).toBe(false);
   });
 
-  it.each([
-    // lost on purpose (r2, r3): nothing anchors them, so the name is needed
-    'belém?',
-    'what about belém?',
-    'how about belém?',
-    'same for sintra?',
-    'thanks! what about belém?',
-    'what else is near there?',
-    'are they open late?',
-    'why?',
-    'can you be more specific?',
-  ])('"%s" now needs the name (when in doubt, quiet)', (text) => {
+  it.each(NEEDS_NAME_LINES)('"%s" now needs the name (when in doubt, quiet)', (text) => {
     expect(isFollowUpAsk(text, OTHERS, THREAD)).toBe(false);
   });
 
@@ -365,6 +537,235 @@ describe('isFollowUpAsk: an ask aimed at Trav, positive evidence only (T-239 r2)
     expect(isFollowUpAsk('any good spots for mary?', ['Mary Jane'])).toBe(false);
     expect(isFollowUpAsk('any good spots for mary jane?', ['Mary Jane'])).toBe(false);
     expect(isFollowUpAsk('any good spots near the castle for dad?', OTHERS)).toBe(false);
+  });
+});
+
+describe('T-251: a bare place fragment needs its place in the thread (review r3 flaw 1)', () => {
+  it.each([...REVIEW_R3_PLACE_LINES, ...STATUS_PLACE_LINES, ...STATUS_WORD_LINES])(
+    '"%s" is not (the place was never said, or it asks about someone\'s status)',
+    (text) => {
+      expect(isFollowUpAsk(text, OTHERS, THREAD)).toBe(false);
+      // nor after a longer answer that names other places
+      expect(isFollowUpAsk(text, OTHERS, `${THREAD}\nor pastéis de belém by the monastery`)).toBe(
+        false,
+      );
+    },
+  );
+
+  it('the review lines stay quiet with nothing in the thread at all', () => {
+    for (const t of [...REVIEW_R3_PLACE_LINES, ...STATUS_PLACE_LINES])
+      expect(isFollowUpAsk(t, OTHERS, ''), t).toBe(false);
+  });
+
+  it.each([
+    ['in cascais?', 'try the bakery in cascais by the beach, or manteigaria in chiado'],
+    ['at the castle?', 'the castle has a little café at the top with warm natas'],
+    ['at the hotel?', 'Trav any good nata spots near the hotel?\nmanteigaria, 5 min walk'],
+    ['in belém?', 'pastéis de belém is the original, by the monastery'],
+    ['on the beach?', 'there is a kiosk on the beach that does natas'],
+    ['at the market?', 'the time out market has a manteigaria stall'],
+    ['and at the market?', 'the time out market has a manteigaria stall'],
+  ])('"%s" fires when the thread already said the place', (text, thread) => {
+    expect(isFollowUpAsk(text, OTHERS, thread)).toBe(true);
+    // the same line with "already" / "yet" / "still" is someone's status again
+    expect(isFollowUpAsk(text.replace('?', ' already?'), OTHERS, thread)).toBe(false);
+    expect(isFollowUpAsk(`still ${text}`, OTHERS, thread)).toBe(false);
+  });
+
+  it('near / around / close to ask for something nearby, said or not', () => {
+    for (const t of ['near the station?', 'around the old town?', 'close to the market?'])
+      expect(isFollowUpAsk(t, OTHERS, THREAD), t).toBe(true);
+    for (const t of ['at the station?', 'in the old town?', 'at the market?'])
+      expect(isFollowUpAsk(t, OTHERS, THREAD), t).toBe(false);
+  });
+
+  it('a day after the preposition is unchanged; a place with a day is judged on the place', () => {
+    expect(isFollowUpAsk('on sunday?', OTHERS, THREAD)).toBe(true);
+    expect(isFollowUpAsk('lunch on sunday?', OTHERS, THREAD)).toBe(true);
+    expect(isFollowUpAsk('in the morning?', OTHERS, THREAD)).toBe(true);
+    expect(isFollowUpAsk('at the hotel tonight?', OTHERS, THREAD)).toBe(false);
+    expect(isFollowUpAsk('at the hotel tonight?', OTHERS, `${THREAD}\nnear the hotel`)).toBe(true);
+  });
+
+  it("the gate's open-path place evidence no longer lifts a bare place line; a named search rule still does", () => {
+    expect(isFollowUpAsk('at the market?', OTHERS, THREAD)).toBe(false);
+    expect(isFollowUpAsk('entry price at the museum?', OTHERS, THREAD)).toBe(true);
+    // a real question with a place in it keeps the gate's evidence
+    expect(isFollowUpAsk('how far is it from the castle', OTHERS, THREAD)).toBe(true);
+  });
+});
+
+describe('T-251 r2: a thing looked for in a place is for Trav; a bare place is a status check', () => {
+  it.each([...THING_IN_PLACE_LINES, ...OPEN_STATE_LINES])('"%s" fires (as at 3ded24c)', (text) => {
+    expect(isFollowUpAsk(text, OTHERS, THREAD)).toBe(true);
+    expect(isFollowUpAsk(text, OTHERS, `${THREAD}\nthe castle opens at 9`)).toBe(true);
+  });
+
+  it.each(BARE_LANDMARK_LINES)('"%s" is quiet until the thread has said the place', (text) => {
+    expect(isFollowUpAsk(text, OTHERS, THREAD)).toBe(false);
+  });
+
+  it.each([
+    ['in the gothic quarter?', 'try la alcoba azul in the gothic quarter'],
+    ['at the sagrada familia?', 'the café across from the sagrada familia has churros'],
+    ['at razzmatazz?', 'razzmatazz has a bar on every floor'],
+    ['in sintra tomorrow?', 'sintra has piriquita for travesseiros'],
+    ['on sunday at the castle?', 'the castle opens at 9'],
+    ['at the museum?', 'the museum café does a good nata'],
+  ])('"%s" fires once the thread said the place', (text, reply) => {
+    expect(isFollowUpAsk(text, OTHERS, `${THREAD}\n${reply}`)).toBe(true);
+  });
+
+  it('a head that is no thing looked for leaves a status check ("dinner at the hotel?")', () => {
+    for (const t of [
+      'dinner at the hotel?',
+      'lunch on the beach?',
+      'back at the hotel?',
+      'lily in lisbon?',
+      'sam at the museum?',
+      'food at the hotel?',
+      'shopping at the mall?',
+      'swimming at the beach?',
+      'drinks at the hotel?',
+      'beers at the bar?',
+    ])
+      expect(isFollowUpAsk(t, OTHERS, THREAD), t).toBe(false);
+    // a thing looked for is still blocked by an everyday place or a person
+    for (const t of ['tapas at home?', 'tapas for the kids?', 'seafood in the car?'])
+      expect(isFollowUpAsk(t, OTHERS, THREAD), t).toBe(false);
+  });
+
+  it('the status word stays a people signal on a bare place line, even with "open" in it', () => {
+    for (const t of [
+      'still at the castle?',
+      'at the castle already?',
+      'in town yet?',
+      'still in the open air bit?',
+    ])
+      expect(isFollowUpAsk(t, OTHERS, `${THREAD}\nthe castle opens at 9`), t).toBe(false);
+  });
+
+  it('"are there still tickets for the game?" stays quiet, as at 3ded24c (tickets are a belonging)', () => {
+    expect(isFollowUpAsk('are there still tickets for the game?', OTHERS, THREAD)).toBe(false);
+  });
+
+  it('a preposition in an idiom is no place', () => {
+    for (const t of ['and in fairness?', 'in trouble?', 'on fire today?', 'and for real?'])
+      expect(isFollowUpAsk(t, OTHERS, THREAD), t).toBe(false);
+  });
+});
+
+/**
+ * T-251 r2: the regression guard. One fixed thread, every must-fire and
+ * must-quiet line collected across the T-239 reviews, the T-251 review and
+ * both builders' family lines. One `toEqual` over the whole table, so a change
+ * that fixes one side and breaks the other shows both directions at once.
+ */
+describe('T-251: pinned follow-up table (one thread, both directions)', () => {
+  const PINNED_FIRE: readonly string[] = [
+    ...MUST_FIRE_LINES,
+    ...THING_IN_PLACE_LINES,
+    ...OPEN_STATE_LINES,
+    'and in sintra?',
+    'any open early on sunday?',
+    'which one is closest to the hotel?',
+    'what about tomorrow?',
+    'what about tomorrow morning near the castle before the big crowds get there?',
+    "and for tomorrow's dinner?",
+    'and at the hotel?',
+    'and in town?',
+  ];
+  const PINNED_QUIET: readonly string[] = [
+    ...MUST_QUIET_LINES,
+    ...NEEDS_NAME_LINES,
+    ...REVIEW_R2_FIRE_LINES,
+    ...REVIEW_R2_QUIET_LINES,
+    ...FAMILY_LINES,
+    ...REVIEW_R3_PLACE_LINES,
+    ...STATUS_PLACE_LINES,
+    ...STATUS_WORD_LINES,
+    ...BARE_LANDMARK_LINES,
+    'can you find my charger?',
+    'can you check on dad?',
+    'can you look up her number?',
+    'hungry, where is good?',
+    'is the one at home better?',
+    'are there still tickets for the game?',
+    'lily in lisbon?',
+    'and in fairness?',
+    'in trouble?',
+    'and for real?',
+  ];
+
+  it('no line is pinned both ways', () => {
+    const fire = new Set(PINNED_FIRE);
+    expect(PINNED_QUIET.filter((l) => fire.has(l))).toEqual([]);
+  });
+
+  it('every pinned line lands where it is pinned', () => {
+    const expected: Record<string, boolean> = {};
+    const actual: Record<string, boolean> = {};
+    for (const [lines, want] of [
+      [PINNED_FIRE, true],
+      [PINNED_QUIET, false],
+    ] as const) {
+      for (const l of lines) {
+        expected[l] = want;
+        actual[l] = isFollowUpAsk(l, OTHERS, THREAD);
+      }
+    }
+    expect(actual).toEqual(expected);
+  });
+
+  it('after the name: every pinned line lands where it is pinned', () => {
+    const bare: MentionContext = {
+      lane: 'group',
+      repliesToTrav: false,
+      platformMention: false,
+      now: NOW,
+    };
+    const ADDRESSED = [
+      'trav and in belém?',
+      'trav same but 40?',
+      'trav what about best in belém?',
+      'trav near the castle?',
+      "trav and for tomorrow's dinner?",
+      'trav or for sunday?',
+      'trav at the castle?',
+      'trav what about best in belém',
+    ];
+    const AMBIGUOUS = [
+      'trav and what a mess lol',
+      "trav and what's worse it booked the wrong day",
+      "trav is there anything it can't do lol",
+      'trav or what',
+      'trav and how',
+      'trav same for me tbh',
+      'trav same but worse',
+      'trav in the car?',
+      'trav at home?',
+      'trav on the way?',
+      'trav at the hotel already?',
+      'trav in my bag?',
+      'trav and for real?',
+      'trav and for the record it was wrong?',
+      'trav in trouble?',
+      'trav on fire today?',
+      'trav in the bin?',
+      'trav or what?',
+      "trav and what's worse?",
+      'trav and in fairness?',
+      'trav booked it already',
+    ];
+    const expected: Record<string, string> = {};
+    const actual: Record<string, string> = {};
+    for (const l of ADDRESSED) expected[l] = 'leading_name';
+    for (const l of AMBIGUOUS) expected[l] = 'ambiguous';
+    for (const l of [...ADDRESSED, ...AMBIGUOUS]) {
+      const r = detectMentionRules(l, bare);
+      actual[l] = r === 'ambiguous' ? r : r.reason;
+    }
+    expect(actual).toEqual(expected);
   });
 });
 
@@ -916,6 +1317,10 @@ describe('T-239 r2 flaw 1 and 3: lines aimed at people stay quiet through the lo
     ...REVIEW_R2_FIRE_LINES,
     ...REVIEW_R2_QUIET_LINES,
     ...FAMILY_LINES,
+    ...REVIEW_R3_PLACE_LINES,
+    ...STATUS_PLACE_LINES,
+    ...STATUS_WORD_LINES,
+    ...BARE_LANDMARK_LINES,
   ])('"%s" 20 seconds after Trav answered: silence, no model call', async (line) => {
     const { h, s } = await answered();
     h.clock.advanceMs(20_000);
@@ -929,11 +1334,52 @@ describe('T-239 r2 flaw 1 and 3: lines aimed at people stay quiet through the lo
       'any good ones in belém?',
       'which one opens earliest?',
       'near the castle?',
+      // T-251: the openers keep any place
+      'is there one near the station?',
+      'what else is near the market?',
+      'how about in belém?',
+      'entry price at the museum?',
     ]) {
       const { h, s } = await answered();
       h.clock.advanceMs(20_000);
       expect(await fires(h, s, 'h_dean', line), line).toBe(true);
     }
+  });
+
+  it.each([
+    ['in cascais?', 'try the bakery in cascais by the beach, or manteigaria in chiado'],
+    ['at the castle?', 'the castle has a little café at the top with warm natas'],
+    ['on the beach?', 'there is a kiosk on the beach that does natas'],
+  ])(
+    'T-251: "%s" fires when Trav\'s reply said the place, and is quiet when it did not',
+    async (line, reply) => {
+      const said = await answered({ reply });
+      said.h.clock.advanceMs(20_000);
+      expect(await fires(said.h, said.s, 'h_dean', line)).toBe(true);
+      const unsaid = await answered();
+      unsaid.h.clock.advanceMs(20_000);
+      expect(await fires(unsaid.h, unsaid.s, 'h_dean', line)).toBe(false);
+    },
+  );
+
+  it.each([...THING_IN_PLACE_LINES, ...OPEN_STATE_LINES])(
+    'T-251 r2: "%s" 20 seconds after Trav answered gets a turn',
+    async (line) => {
+      const { h, s } = await answered({
+        reply: `${ANSWER}. the castle opens at 9`,
+      });
+      h.clock.advanceMs(20_000);
+      expect(await fires(h, s, 'h_dean', line)).toBe(true);
+    },
+  );
+
+  it('T-251: "at the hotel?" fires when the ask Trav answered said the hotel', async () => {
+    const { h, s } = await answered({ ask: 'Trav any good nata spots near the hotel?' });
+    h.clock.advanceMs(20_000);
+    expect(await fires(h, s, 'h_dean', 'at the hotel?')).toBe(true);
+    // still a status question with "already"
+    h.clock.advanceMs(5_000);
+    expect(await fires(h, s, 'h_dean', 'at the hotel already?')).toBe(false);
   });
 });
 
@@ -1054,6 +1500,67 @@ describe('T-239 r3 item 3: the named form never does worse than the unnamed one'
     const { h, s } = await answered();
     h.clock.advanceMs(20_000);
     expect(await fires(h, s, 'h_dean', 'trav and in belém?')).toBe(true);
+  });
+
+  const bare: MentionContext = {
+    lane: 'group',
+    repliesToTrav: false,
+    platformMention: false,
+    now: NOW,
+  };
+
+  it.each([
+    'trav and what a mess lol',
+    "trav and what's worse it booked the wrong day",
+    "trav is there anything it can't do lol",
+    'trav or what',
+    'trav and how',
+    'trav same for me tbh',
+    'trav same but worse',
+    // T-251: an everyday place, a belonging or someone's status after the name
+    'trav in the car?',
+    'trav at home?',
+    'trav on the way?',
+    'trav at the hotel already?',
+    'trav in my bag?',
+    // T-251 review r1 flaw 3: an "and…" / "or…" object or a place that is not anchored
+    'trav and for real?',
+    'trav and for the record it was wrong?',
+    'trav in trouble?',
+    'trav on fire today?',
+    'trav in the bin?',
+    'trav or what?',
+    "trav and what's worse?",
+    'trav and in fairness?',
+  ])('T-251 (review r3 flaw 2): "%s" goes to the classifier again (ambiguous)', (text) => {
+    expect(detectMentionRules(text, bare)).toBe('ambiguous');
+  });
+
+  it.each([
+    'trav and in belém?',
+    'trav same but 40?',
+    'trav near the castle?',
+    "trav and for tomorrow's dinner?",
+    'trav or for sunday?',
+    'trav what about best in belém',
+    'trav at the castle?',
+  ])('T-251: "%s" is addressed by name', (text) => {
+    expect(detectMentionRules(text, bare)).toMatchObject({
+      addressed: true,
+      reason: 'leading_name',
+    });
+  });
+
+  it('T-251 (review r3 flaw 4): "trav and for tomorrow\'s dinner?" gets a turn, as the unnamed form does', async () => {
+    for (const text of ["trav and for tomorrow's dinner?", "and for tomorrow's dinner?"]) {
+      const { h, s } = await answered();
+      h.clock.advanceMs(20_000);
+      expect(await fires(h, s, 'h_dean', text), text).toBe(true);
+    }
+    // with no answer before it, the named form still reaches Trav
+    const s = stand(ANSWER);
+    const h = harness({ model: s.model, runtime: { bookings: 'off' } });
+    expect(await fires(h, s, 'h_dean', "trav and for tomorrow's dinner?")).toBe(true);
   });
 
   it('third person is still third person: "trav booked it already" is not addressed by the rules', () => {

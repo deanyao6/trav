@@ -17,6 +17,13 @@
  * belongings, possessed things, pronouns and everyday locations never are
  * ("what about the kids?", "what about the keys?", "in the car?", "how about
  * now?", "what about lily?"). See `isFollowUpAsk` for the paths.
+ *
+ * T-251: a line that looks for a thing in a place is for Trav ("tapas in
+ * gracia?"); a line that is only a place ("at the hotel?", "in town?", "on
+ * the beach?") is family shorthand for "are you there yet?": without an
+ * opener in front, its place counts only when the thread already said it or
+ * the preposition is near / around / close to (`placeSaid`). already / yet /
+ * still make a line about someone's status (`statusOnly`).
  */
 import type { IsoDateTime, MemberId } from '@trav/core';
 import { stripInvisible } from './untrusted.js';
@@ -90,18 +97,38 @@ const LOOKUP_REQUEST =
 /** r3 item 4: the "where's good" idiom ("we want natas tomorrow, where is good?"). */
 const WHERE_GOOD = /\bwhere(?:'s|’s|s|\s+is)\s+(?:good|best|decent|nice)\b/i;
 
+/** T-251: "trav and for tomorrow's dinner?": only after the name (the unnamed form is a fragment). */
+const NAMED_OPENER = /^(?:and|or)\s+for\b/i;
+/** A line that opens with a place preposition ("at the hotel?", "near the castle?"). */
+const PLACE_PREP_START = /^(?:in|near|at|around|by|on|from|close\s+to|next\s+to)\s+\S/i;
+
 /**
  * r3 item 3: "trav and in belém?", "trav same but 40?": a follow-up opener
  * right after the name is a request to Trav, never Trav in the third person.
+ * T-251: only when the line is asked (ends in "?"): "trav and what a mess
+ * lol", "trav same for me tbh" stay `ambiguous` (the classifier decides, as
+ * before T-239). r2: an opener that starts with "and" / "or" ("and in…",
+ * "and for…", "or what…") and a bare place fragment count only when what
+ * follows is anchored (`isAnchored`, with the thread when the loop has one):
+ * "trav and for tomorrow's dinner?", "trav and in belém?", "trav near the
+ * castle?" yes; "trav and for real?", "trav or what?", "trav in trouble?",
+ * "trav in the car?", "trav at the hotel already?" go to the classifier.
  */
-export function opensFollowUp(rest: string): boolean {
-  const r = clean(rest).replace(LEAD, '');
-  if (FOLLOW_UP_OPENER.test(r)) return true;
+export function opensFollowUp(rest: string, thread = ''): boolean {
+  const body = clean(rest).replace(TRAILING_NOISE, '');
+  if (!/\?$/.test(body)) return false;
+  const core = body
+    .replace(/[?!.,\s]+$/, '')
+    .replace(LEAD, '')
+    .trim();
+  if (core.length === 0 || statusOnly(core, body)) return false;
+  const opener = FOLLOW_UP_OPENER.exec(core) ?? NAMED_OPENER.exec(core);
+  if (opener !== null) {
+    if (!/^(?:and|or)\b/i.test(opener[0])) return true;
+    return isAnchored(core.slice(opener[0].length), thread);
+  }
   // "trav near the castle?": a place fragment, asked
-  return (
-    /^(?:in|near|at|around|by|close\s+to|next\s+to)\s+\S/i.test(r) &&
-    /\?\s*$/.test(r.replace(TRAILING_NOISE, ''))
-  );
+  return PLACE_PREP_START.test(core) && isAnchored(core, thread);
 }
 
 /** A person in the line: second- or third-person pronouns and chat shorthand. */
@@ -120,7 +147,7 @@ const TO_PEOPLE =
  * r3: shapes that are about people or the group's own logistics, on every
  * path: "who's…" / "who is…", "is X here/there", past-tense opinion ("was the
  * restaurant good?", "did you like…", "how was…"), "is there time / food /
- * room / anyone".
+ * room / anyone". Status words (already / yet / still) are `statusOnly`.
  */
 const PEOPLE_SHAPES =
   /^who(?:'s|’s|s|\s+is|\s+are|\s+was|\s+were)\b|\b(?:is|are)\s+(?:the\s+|my\s+|our\s+|your\s+)?[\p{L}'’-]+(?:\s+[\p{L}'’-]+)?\s+(?:here|there)(?:\s+yet)?$|\b(?:was|were)\b[^?]{0,40}\b(?:good|nice|ok|okay|fun|great|bad|worth\s+it|any\s+good|decent|busy|nice)\b|\bdid\s+(?:you|u|we|they|he|she|anyone)\s+(?:like|enjoy|love|hate)\b|^how\s+was\b|\b(?:is|are)\s+there\s+(?:any\s+|enough\s+|still\s+)?(?:time|food|room|space|anyone|anybody|someone|somebody|enough|water|snacks|milk|coffee)\b|\b(?:is|are)\s+(?:the\s+|our\s+|my\s+)?[\p{L}'’-]+(?:\s+[\p{L}'’-]+)?\s+(?:close(?!\s+to\b)|coming|late|outside|ready|downstairs|upstairs|on\s+(?:its|the)\s+way|back|done|awake|asleep|working|unlocked|locked|charged|packed)\b|\bwhat\s+did\s+[\p{L}'’ ]{1,30}\s+say\b/iu;
@@ -149,13 +176,54 @@ const BELONGINGS =
   /\b(?:keys?|phones?|chargers?|wallets?|purses?|bags?|backpacks?|passports?|ids?|jackets?|coats?|umbrellas?|sunglasses|glasses|headphones|airpods|laptops?|luggage|suitcases?|car|cars|dog|dogs|cat|cats|pets?|stroller|pram|towels?|shoes|hats?|camera|meds|medicine|snacks|water\s+bottles?|tickets?|cards?|money|cash|clothes|swimsuits?|toys?|ipad|tablet)\b/i;
 /** Everyday locations after a place preposition ("in the car?", "on the way?", "at home?"). */
 const EVERYDAY_PLACE =
-  /\b(?:in|at|on|near|by|around|from|to|inside|outside)\s+(?:the\s+|a\s+)?(?:home|house|car|cars|way|room|rooms|door|bed|here|there|kitchen|bathroom|toilet|loo|shower|lobby|flat|apartment|airbnb|place|front|back|garage|corner|balcony|patio|terrace|pool|garden|yard|gate|gates|desk|reception|lift|elevator|stairs|entrance|exit|hall|hallway|deck|curb|kerb|car\s+park|parking|bus\s+stop|line|queue|shop|store|supermarket|office|work|school|bit|minute|min|sec|second|moment|mo|while|hour|time|it|me|us|you|\d)\b/i;
+  /\b(?:in|at|on|near|by|around|from|to|inside|outside)\s+(?:the\s+|a\s+)?(?:home|house|car|cars|way|room|rooms|door|bed|here|there|kitchen|bathroom|toilet|loo|shower|lobby|flat|apartment|airbnb|place|front|back|garage|corner|balcony|patio|terrace|pool|garden|yard|gate|gates|desk|reception|lift|elevator|stairs|entrance|exit|hall|hallway|deck|curb|kerb|bin|trash|rubbish|car\s+park|parking|bus\s+stop|line|queue|shop|store|supermarket|office|work|school|bit|minute|min|sec|second|moment|mo|while|hour|time|it|me|us|you|\d)\b/i;
 /** Place prepositions that anchor what follows them, when it is not an everyday location. */
 const PLACE_PREP_ANY =
   /\b(?:in|near|at|around|by|on|from|close\s+to|next\s+to)\s+(?:the\s+)?([\p{L}][\p{L}'’ -]*)/iu;
 /** Days and day parts: a re-time ("what about tomorrow?", "any open on sunday"). */
 const TIME_WORD =
   /\b(?:tomorrow|tonight|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekend|this\s+(?:morning|afternoon|evening|week)|tomorrow\s+(?:morning|afternoon|evening|night)|next\s+week)\b/i;
+/**
+ * T-251 r2: a preposition in an idiom, not a place ("in trouble", "on fire",
+ * "for real", "in fairness", "for the record"): never anchored.
+ */
+const PREP_IDIOM =
+  /\b(?:in|on|at|for|by)\s+(?:fairness|trouble|fire|real|realsies|reals|the\s+record|theory|fact|love|purpose|sure|once|charge|doubt|denial|shock|tears|a\s+mood|the\s+mood|any\s+case|that\s+case|my\s+opinion|god'?s\s+sake|the\s+bin|the\s+trash|the\s+dark|a\s+loop|the\s+loop|the\s+same\s+boat)\b/i;
+
+/**
+ * T-251 r2: things a member looks for, put in front of a place ("tapas in
+ * gracia?", "seafood in cascais?", "cocktails in el born?"). With the
+ * gate's own place words (`namesPlace`: "museums", "rooftop bars", "the
+ * beach", "fado") and anything already in the thread ("natas"), such a head
+ * makes "<thing> <preposition> <place>" a lookup, not a status check. Meals
+ * and drinks as plans ("dinner at the hotel?", "lunch on the beach?") are not
+ * on it.
+ */
+const LOOKED_FOR =
+  /\b(?:tapas|pintxos|seafood|fish|sushi|ramen|pizza|pasta|paella|churros|gelato|ice\s+cream|pastr(?:y|ies)|bakeries|cakes?|natas?|pasteis|pastéis|croissants?|burgers?|steaks?|tacos|dumplings|noodles|curry|vegan|vegetarian|veggie|gluten\s+free|halal|kosher|street\s+food|cocktails?|wine\s+bars?|craft\s+beers?|rooftops?|views?|viewpoints?|sunsets?|fado|flamenco|jazz|live\s+music|shows?|gigs?|concerts?|tours?|markets?|souvenirs?|vintage|boutiques?|galleries|gallery|museums?|beaches|kayaks?|boat\s+trips?|day\s+trips?|spas?|massages?|cafes?|cafés?|coffee\s+shops?|brunch\s+spots?|bars|clubs|restaurants?|nightlife|things\s+to\s+do|stuff\s+to\s+do|activities|attractions|sights|landmarks|churches|castles?|palaces?|monuments?)\b/i;
+
+/** T-251 r2: status words; a people signal only where `statusOnly` says so. */
+const STATUS_WORD = /\b(?:already|alr|yet|still)\b/gi;
+/** A place or service being open, running, serving, on or available, or with tickets or spots left. */
+const OPEN_STATE =
+  /\b(?:open|opens|opened|closed|closing|running|runs|serving|serves|available|left|tickets?|spots?|seats?|tables?|sold\s+out|operating|bookable)\b|\bon$/i;
+
+/**
+ * T-251 r2: already / yet / still make a line about someone's status: always
+ * on a bare place line ("still at the beach?", "at the restaurant already?",
+ * "in lisbon yet?", "near the castle already?"); elsewhere unless the line is
+ * about a place or service being open, running, serving, on or available, or
+ * having tickets or spots left, or a named search rule fires on it ("is the
+ * castle still open?", "is the metro running yet?", "which ones are still
+ * open?"). "is dad there yet?" and "are you still…" are people already.
+ */
+function statusOnly(core: string, body: string): boolean {
+  if (!new RegExp(STATUS_WORD.source, 'i').test(core)) return false;
+  const bare = core.replace(STATUS_WORD, ' ').replace(/\s+/g, ' ').trim();
+  if (bare.length === 0 || PLACE_PREP_START.test(bare.replace(/^(?:and|or)\s+/i, ''))) return true;
+  return !(OPEN_STATE.test(core) || askEvidence(body).named);
+}
+
 /** Words that carry no thing of their own (a thread match ignores them). */
 const FILLER = new Set(
   (
@@ -206,7 +274,8 @@ function blocked(phrase: string, otherNames: readonly string[]): boolean {
     PEOPLE.test(phrase) ||
     BELONGINGS.test(phrase) ||
     POSSESSED.test(phrase) ||
-    EVERYDAY_PLACE.test(phrase)
+    EVERYDAY_PLACE.test(phrase) ||
+    PREP_IDIOM.test(phrase)
   );
 }
 
@@ -239,6 +308,36 @@ export function isAnchored(
   if (blocked(p, otherNames) || NOT_A_THING.test(p)) return false;
   if (PLACE_PREP_ANY.test(p) || namesPlace(p) || TIME_WORD.test(p)) return true;
   return inThread(p, thread);
+}
+
+/** T-251: prepositions that ask for something nearby, not where someone is. */
+const NEAR_PREP = /^(?:near|around|close\s+to)$/i;
+/** A bare day part after a preposition ("in the morning?"): a time, as before T-251. */
+const DAY_PART = /^(?:morning|afternoon|evening|night)$/i;
+
+/**
+ * T-251: the place after the first place preposition in a line, judged
+ * without an opener in front. "at the hotel?", "in town?", "on the beach?"
+ * are family shorthand for "are you there yet?", so the place counts only
+ * when it is already in the thread (Trav's reply or the ask it answered:
+ * "in cascais?" after Trav said Cascais) or the preposition asks for
+ * something nearby (near / around / close to: "near the castle?"). A day or
+ * day part after the preposition is a time, unchanged ("on sunday?", "in the
+ * morning?"). Undefined when the line has no place preposition.
+ */
+function placeSaid(phrase: string, thread: string): boolean | undefined {
+  const m = PLACE_PREP_ANY.exec(phrase);
+  if (m === null) return undefined;
+  const prep = m[0]
+    .slice(0, m[0].length - m[1]!.length)
+    .replace(/\bthe\s*$/i, '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  const object = m[1]!.trim();
+  const rest = object.replace(new RegExp(TIME_WORD.source, 'gi'), ' ').replace(/\s+/g, ' ').trim();
+  if (rest.length === 0 || DAY_PART.test(rest)) return true;
+  if (NEAR_PREP.test(prep)) return true;
+  return inThread(object, thread);
 }
 
 /**
@@ -275,6 +374,7 @@ export function isFollowUpAsk(
   if (core.length === 0) return false;
   if (INTERJECTION.test(core) || EXCLAMATION.test(core)) return false;
   if (blocked(core, otherNames) || TO_PEOPLE.test(core) || PEOPLE_SHAPES.test(core)) return false;
+  if (statusOnly(core, body)) return false;
   // (d) the two idioms; "you" is allowed only in the lookup request
   const lookup = LOOKUP_REQUEST.exec(core);
   if (lookup !== null) {
@@ -293,17 +393,42 @@ export function isFollowUpAsk(
   // (b) a fragment asks: it ends in "?" and has no verb of its own ("the queue was insane")
   const fragment = core.replace(/^(?:and|or)\s+/i, '');
   const fw = words(fragment);
-  if (
+  const isFragment =
     /\?$/.test(body) &&
     fw.length > 0 &&
     fw.length <= 4 &&
     !FRAGMENT_OPENER.test(fragment) &&
-    !FRAGMENT_VERB.test(fragment)
-  ) {
-    if (isAnchored(fragment, thread, otherNames)) return true;
+    !FRAGMENT_VERB.test(fragment);
+  // T-251 r2: "<thing> <preposition> <place>" looks for a thing ("natas in
+  // belém?", "tapas in gracia?", "the beach in cascais?"): judged as before
+  // T-251. A head that is no thing looked for ("dinner at the hotel?", "back
+  // at the hotel?") leaves the line a status check, like a bare place line.
+  const prepAt = PLACE_PREP_ANY.exec(fragment);
+  const head = prepAt !== null && prepAt.index > 0 ? fragment.slice(0, prepAt.index).trim() : '';
+  const looksFor =
+    head.length > 0 &&
+    !blocked(head, otherNames) &&
+    !NOT_A_THING.test(head) &&
+    (inThread(head, thread) || namesPlace(head) || LOOKED_FOR.test(head));
+  // T-251: the place rule covers a bare place fragment and a line that opens
+  // with a place preposition; a real question with a place in it ("how far is
+  // it from the castle") keeps the gate's evidence
+  const place =
+    !looksFor && (isFragment || PLACE_PREP_START.test(fragment))
+      ? placeSaid(fragment, thread)
+      : undefined;
+  if (isFragment) {
+    // T-251: a bare place fragment is judged on that place alone
+    if (place !== undefined) {
+      if (place && isAnchored(fragment, thread, otherNames)) return true;
+    } else if (isAnchored(fragment, thread, otherNames)) return true;
   }
   // (c)
   const evidence = askEvidence(body, otherNames);
+  // T-251: a place never said in the thread is no outside-world evidence on
+  // its own ("at the market?", "on the beach by the big umbrella?"); only a
+  // named search rule or the Trav domain counts then ("entry price at the museum?")
+  if (place === false) return evidence.named || evidence.travDomain;
   return evidence.outside || evidence.travDomain;
 }
 
