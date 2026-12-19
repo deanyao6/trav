@@ -963,10 +963,14 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
   // review r1 (1): an adult's completion is read only when the ask names the tab or a logged
   // expense ("scratch that, let's do tapas" → "done, tapas at 9" goes out), and never on a plan
   // for a time ("change dinner to 10pm" → "done, 10pm")
-  const named = namesTab(input.ask, input.logged, names);
+  // safety r1 (M1): "make the pastéis go away" / "scratch the pastéis" name a logged expense by
+  // part of its name; a kept-off asker's scratch / nuke / clear / make … go away is read anyway
+  const strictNamed = namesLoggedByWording(tAsk, input.logged);
+  const named = namesTab(input.ask, input.logged, names) || strictNamed;
+  const wide = input.keptOff === true && KEPT_OFF_VERB.test(tAsk);
   if (
     change !== undefined &&
-    aboutTab &&
+    (aboutTab || strictNamed || wide) &&
     (input.keptOff === true || (named && !PLAN_TIME.test(tAsk)))
   ) {
     // a minor's or age-refused asker's request naming the tab or a thing on it: the age line
@@ -1056,6 +1060,15 @@ function namesTab(ask: string, logged: readonly Expense[], names: readonly strin
   const subject = changeTarget(ask, names);
   return subject !== undefined && expensesBySubject(logged, subject).length > 0;
 }
+
+/** Safety r1 (M1): "make the pastéis go away", "scratch the pastéis": a lead naming a logged expense. */
+function namesLoggedByWording(t: string, logged: readonly Expense[]): boolean {
+  const lead = MORE_DELETE_LEAD.exec(t) ?? MAKE_GO_AWAY.exec(t) ?? SHOULDNT_BE_THERE.exec(t);
+  return lead?.[1] !== undefined && namesLoggedExpense(leadSubject(lead[1]), logged);
+}
+/** Safety r1 (M1): the change verbs review r1 took out of TAB_ASK_VERB, still read for kept-off askers. */
+const KEPT_OFF_VERB =
+  /\b(?:clear|scratch|nuke|get\s+rid\s+of|adjust|amend)\b|\bmake\s+(?:[\w'-]+\s+){1,4}?(?:go\s+away|disappear|vanish)\b|\bshouldn'?t\s+be\s+(?:there|here|on)\b/u;
 
 /** Review r1 (1): a plan for a time ("change dinner to 10pm", "sort dinner for tonight"). */
 const PLAN_TIME =

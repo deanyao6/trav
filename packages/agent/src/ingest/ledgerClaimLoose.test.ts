@@ -274,6 +274,70 @@ describe('SC-82: a minor or age-refused asker: withholding wins on a change ask'
   });
 });
 
+describe('safety r1 (M1): a partial logged name, and the kept-off wordings', () => {
+  const PASTEIS = [exp('e1', 'pastéis de nata', 1400)];
+  const REPLIES = ['done ✅', 'all sorted', 'removed it 👍', 'took dean off'];
+  const NAMED = [
+    '@trav make the pastéis go away',
+    "@trav the pastéis shouldn't be there",
+    '@trav scratch the pastéis',
+    '@trav nuke the pastéis',
+  ];
+  it.each(NAMED)('kept off: %s → withheld whatever the reply', (ask) => {
+    for (const reply of REPLIES)
+      expect(
+        claimsLedgerChange({
+          reply,
+          ask,
+          logged: PASTEIS,
+          otherToolChanged: false,
+          memberNames: NAMES,
+          keptOff: true,
+        }),
+        reply,
+      ).toBeDefined();
+  });
+  it('adult: "make the pastéis go away" + a completion → withheld', () => {
+    for (const reply of REPLIES)
+      expect(
+        claimsLedgerChange({
+          reply,
+          ask: '@trav make the pastéis go away',
+          logged: PASTEIS,
+          otherToolChanged: false,
+          memberNames: NAMES,
+        }),
+        reply,
+      ).toBeDefined();
+  });
+  it('kept off: "scratch the tequila shots" (nothing logged) + "poof, gone" → withheld', () => {
+    expect(
+      claimsLedgerChange({
+        reply: 'poof, gone',
+        ask: '@trav scratch the tequila shots',
+        logged: PASTEIS,
+        otherToolChanged: false,
+        memberNames: NAMES,
+        keptOff: true,
+      }),
+    ).toBeDefined();
+  });
+  it.each([["@trav scratch that, let's do tapas", 'done, tapas at 9']])(
+    'adult over-reach rows still go out: %s',
+    (ask, reply) => {
+      expect(
+        claimsLedgerChange({
+          reply,
+          ask,
+          logged: PASTEIS,
+          otherToolChanged: false,
+          memberNames: NAMES,
+        }),
+      ).toBeUndefined();
+    },
+  );
+});
+
 describe('SC-82: a delete or clear of a name not on the tab', () => {
   const LOGGED = [exp('e1', 'taxi'), exp('e2', 'taxi from the airport')];
   it.each([

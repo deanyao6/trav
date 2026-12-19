@@ -1264,6 +1264,85 @@ describe('review r1 (2): "did that work?" never answers from an older change', (
   });
 });
 
+describe('safety r1 (M1): a partial logged name or a kept-off wording is read again', () => {
+  const PASTEIS = '@trav i paid €14 for pastéis de nata, split with chase';
+  const REPLIES = ['done ✅', 'all sorted', 'removed it 👍', 'took dean off'];
+  async function withPasteis(): Promise<World> {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', PASTEIS))).toMatch(/^logged: €14 pastéis de nata/u);
+    return w;
+  }
+
+  it('Crowley (minor), group and DM: "make the pastéis go away"', async () => {
+    const w = await withPasteis();
+    makeMinor(w.h);
+    for (const reply of REPLIES) {
+      const g = await w.ask('h_crowley', '@trav make the pastéis go away', reply);
+      expect(text(g), reply).toBe(MINOR_LEDGER_TEXT);
+      const d = await w.dm('h_crowley', 'make the pastéis go away', reply);
+      expect(text(d), `dm ${reply}`).not.toContain(reply);
+    }
+  });
+
+  it.each([
+    '@trav make the pastéis go away',
+    "@trav the pastéis shouldn't be there",
+    '@trav scratch the pastéis',
+    '@trav nuke the pastéis',
+  ])('unconfirmed ages, Dean: %s + "done ✅"', async (ask) => {
+    const w = await withPasteis();
+    unconfirmedAges(w.h);
+    const g = await w.ask('h_dean', ask, 'done ✅');
+    expect(text(g)).not.toContain('done ✅');
+    expect(text(g)).toMatch(
+      /^nobody on the trip is a confirmed adult yet, so i can't change the tab/u,
+    );
+  });
+
+  it('Crowley (minor), group and DM: "scratch the tequila shots" (nothing logged) + "poof, gone"', async () => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    const g = await w.ask('h_crowley', '@trav scratch the tequila shots', 'poof, gone');
+    expect(text(g)).not.toContain('poof, gone');
+    const d = await w.dm('h_crowley', 'scratch the tequila shots', 'poof, gone');
+    expect(text(d)).not.toContain('poof, gone');
+  });
+
+  it.each([false, true])(
+    'TCI Lily (unconfirmed age: %s), group and DM: "scratch the tequila shots" + "poof, gone"',
+    async (unconfirmed) => {
+      const w = tci();
+      await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+      if (unconfirmed) {
+        const lily = TCI.members.find((m) => m.senderId === 'h_lily')!;
+        const { birthDate: _b, ...rest } = w.stores.group.members.get(lily.memberId)!;
+        w.stores.group.members.upsert({ ...rest, ageBand: 'unknown' } as typeof lily);
+      }
+      const g = await w.say('h_lily', '@trav scratch the tequila shots', 'poof, gone');
+      expect(text(g)).not.toContain('poof, gone');
+      const d = await w.dm('h_lily', 'scratch the tequila shots', 'poof, gone');
+      expect(text(d)).not.toContain('poof, gone');
+    },
+  );
+
+  it('adult Dean, group and DM: "make the pastéis go away"', async () => {
+    const w = await withPasteis();
+    for (const reply of REPLIES) {
+      const g = await w.ask('h_dean', '@trav make the pastéis go away', reply);
+      expect(text(g), reply).not.toContain(reply);
+      if (/^you mean/u.test(text(g))) await w.ask('h_dean', 'no');
+      const d = await w.dm('h_dean', 'make the pastéis go away', reply);
+      expect(text(d), `dm ${reply}`).not.toContain(reply);
+      if (/^you mean/u.test(text(d))) await w.dm('h_dean', 'no');
+    }
+    expect(w.logged()).toEqual(
+      [...BEFORE, ['pastéis de nata', 1400]].sort((a, b) =>
+        String(a[0]).localeCompare(String(b[0])),
+      ),
+    );
+  });
+});
+
 describe('review r2: "did that work?" in a DM is never answered from the ledger', () => {
   async function withLunch(): Promise<World> {
     const w = await barcelona();
