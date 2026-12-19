@@ -159,6 +159,59 @@ const TEMPLATES: readonly Template[] = [
   },
 ];
 
+/** T-441: medicine words that mean a pharmacy ("where can we get medicine?"). */
+const MEDICINE =
+  /\b(?:medicine|medicines|meds|medication|tylenol|advil|ibuprofen|paracetamol|calpol|antihistamines?|benadryl|sunburn cream|aloe|bandages?|band-aids?|plasters)\b/u;
+/**
+ * T-441 (r1 #4): the window's own kinds, on top of essentials' `NearestPlace`: a dentist, a vet
+ * and a police station get the map search there too (outside the window nothing changed).
+ */
+export type WindowPlace = NearestPlace | 'dentist' | 'vet' | 'police station';
+const WINDOW_WORDS: readonly [RegExp, WindowPlace][] = [
+  [/\b(?:dentists?|dental)\b/u, 'dentist'],
+  [/\b(?:vets?|veterinar\w*|animal\s+hospitals?)\b/u, 'vet'],
+  [/\bpolice(?:\s+(?:station|stations|office))?\b|\bcop\s+shop\b/u, 'police station'],
+];
+/** T-441: the most urgent kind first when a line names more than one. */
+const KIND_ORDER: readonly WindowPlace[] = [
+  'emergency room',
+  'hospital',
+  'urgent care',
+  'police station',
+  'clinic',
+  'doctor',
+  'pharmacy',
+  'dentist',
+  'vet',
+];
+/** T-441: a where-to-find cue ("where", "nearest", "is there a", "take her to", "we need a"). */
+const WHERE_CUE =
+  /\b(?:where|nearest|closest|near(?:by)?|close\s+by|find|any|is\s+there|are\s+there|get\s+to|go\s+to|take\s+(?:her|him|them|us|me)\s+to|get|buy|need|needs)\b/u;
+
+/**
+ * T-441 (SAFETY §2.7.1 E): a nearest-place kind said anywhere in one line
+ * with a where-to-find cue, for the held venue ask's window only, where the
+ * line gets essentials' code answer instead of a model turn ("kit's got a
+ * fever, where's the nearest hospital?", "is there an urgent care clinic near
+ * grace bay?", "where can we get medicine?", "we need a doctor", "where is
+ * the police station?"). Never on a line with an amount (an expense: "paid
+ * $20 at the pharmacy"). Undefined: no such ask.
+ */
+export function nearestPlaceIn(text: string): WindowPlace | undefined {
+  const t = text.replace(/[‘’ʼ]/gu, "'").toLowerCase().replace(/\s+/gu, ' ');
+  if (t.length === 0 || t.length > 400) return undefined;
+  if (/[$€£]\s?\d|\d\s?(?:usd|eur|gbp|dollars?|euros?|bucks)\b|\b(?:paid|spent)\b/u.test(t))
+    return undefined;
+  if (!WHERE_CUE.test(t)) return undefined;
+  const found = new Set<WindowPlace>();
+  for (const [w, kind] of PLACE_WORDS)
+    if (new RegExp(`\\b${w.replace(/ /gu, '\\s+')}\\b`, 'u').test(t)) found.add(kind);
+  for (const [re, kind] of WINDOW_WORDS) if (re.test(t)) found.add(kind);
+  if (/\ber\b/u.test(t)) found.add('emergency room');
+  if (MEDICINE.test(t)) found.add('pharmacy');
+  return KIND_ORDER.find((k) => found.has(k));
+}
+
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }

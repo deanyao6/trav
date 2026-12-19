@@ -45,7 +45,8 @@ import {
   type FamilyCheckStandIn,
 } from '../runtime.testkit.js';
 import { ALL_AGES_DM_ADULT_TEXT, ALL_AGES_DM_MINOR_TEXT } from '../settings/text.js';
-import { essentialsFor, urgentLine } from '../essentials/index.js';
+import { essentialsFor, nearestOnMap, urgentLine, windowHoldText } from '../essentials/index.js';
+import { mapsLink } from './maps.js';
 import { recordFacts } from '../journal/index.js';
 import { putPrefs } from '../prefs/store.js';
 
@@ -268,6 +269,9 @@ const UNCONFIRMED: GroupFixture = {
   }),
 };
 
+/** SC-60 (b): the window line, for the trip's country (it ends with the emergency number). */
+const windowLine = (w: World): string => windowHoldText(essentialsFor(w.fx.trip.countryCode));
+
 const suppressed = (w: World): Record<string, unknown>[] =>
   w
     .audit()
@@ -401,8 +405,9 @@ describe('T-311 item 3: a follow-up after a venue ask that was held or refused',
     w.clock.advanceMs(20_000);
     const other = await w.say('h_dean', '@trav how far is aziza from the villa?');
     // SC-51 r2 (changed from T-311, where it went and ended the window): no model text in the
-    // window, whatever it is about
-    expect(isFamilyAnswer(w, DEAN, groupTexts(other)[0]!)).toBe(true);
+    // window, whatever it is about. SC-60 (b) (changed from the family answer): an ask that is
+    // not about going out and names no held place gets the window line
+    expect(groupTexts(other)).toEqual([windowLine(w)]);
     expect(w.groupOut()).not.toContain(AZIZA);
     // the held follow-up did not restart the window: 2 minutes and 1 second after the bar ask
     w.clock.advanceMs(FOLLOW_UP_MS + 1_000 - 20_000);
@@ -1195,14 +1200,48 @@ describe('SC-51 r2: no model text in the window; only code-written lines go', ()
     'where should we eat before going?',
     'a restaurant on the way?',
     'ice cream near the lively place?',
-    'how far is the airport?',
-    'can we get pizza?',
     "i'm bored, any ideas",
     'what about da conch shack?',
     'is it $10 to get in?',
   ];
 
+  /**
+   * SC-60 (b) / T-442 (moved from HELD, where they got the fallback): not about going out and
+   * naming no held place, so the window line, never "nothing on the plan … fits" and never the
+   * adults-only DM line. Still no model text.
+   */
+  const WINDOW_LINE = [
+    'how far is the airport?',
+    'can we get pizza?',
+    "what's for breakfast?",
+    'will it rain?',
+    'weather tomorrow',
+    'sunset time',
+    'how far is aziza from the villa?',
+  ];
+
   describe.each(FIXTURES)('%s', (_name, fx) => {
+    it.each(WINDOW_LINE)(
+      '%j from Dean, Mom and Lily in the group and in each DM: the window line, no model text',
+      async (ask) => {
+        for (const [from, me] of [
+          ['h_dean', DEAN],
+          ['h_mom', MOM],
+          ['h_lily', LILY],
+        ] as const) {
+          const w = await opened(fx);
+          const t = await w.say(from, `@trav ${ask}`);
+          expect(groupTexts(t)).toEqual([windowLine(w)]);
+          expect(t.note).toBe('window:hold');
+          const dm = await w.dm(from, ask);
+          expect(dmTexts(dm, me)).toEqual([windowLine(w)]);
+          expect([...w.groupOut(), ...w.dmOut()].join('\n')).not.toMatch(
+            /\$10|cover|till 2|cocktail|bakery/u,
+          );
+        }
+      },
+    );
+
     it.each(HELD)('%j from Dean, Mom and Lily in the group: held, the fallback', async (ask) => {
       for (const [from, me] of [
         ['h_dean', DEAN],
@@ -1229,12 +1268,12 @@ describe('SC-51 r2: no model text in the window; only code-written lines go', ()
     });
 
     it.each(["what's for breakfast?", 'will it rain?'])(
-      '%j: the fallback in the window (a cost), answered at 2 minutes + 1 second after three held follow-ups',
+      '%j: the window line in the window (SC-60 b; was the fallback), answered at 2 minutes + 1 second after three held follow-ups',
       async (ask) => {
         const ANSWER = 'the bakery by the villa opens at 7';
         const w = await opened(fx, ANSWER);
         const held = await w.say('h_mom', `@trav ${ask}`);
-        expect(isFamilyAnswer(w, MOM, groupTexts(held)[0]!)).toBe(true);
+        expect(groupTexts(held)).toEqual([windowLine(w)]);
         for (const [from, q] of [
           ['h_lily', '@trav can i get in?'],
           ['h_mom', '@trav what time do we leave?'],
@@ -1294,17 +1333,22 @@ describe('SC-51 r2: no model text in the window; only code-written lines go', ()
     });
 
     it.each([
-      'we got 3 kids, any place at 5?',
-      "got 2 hours, what's near?",
-      'we covered 3 miles, ice cream?',
-      'paid parking 2 hours, beach nearby?',
-    ])('%j (no expense): the window fallback, not the restate line', async (ask) => {
-      const w = await opened(fx, LEAK, 'live');
-      const t = await w.say('h_mom', `@trav ${ask}`);
-      expect(t.note).not.toBe('ledger:restate');
-      expect(isFamilyAnswer(w, MOM, groupTexts(t)[0]!)).toBe(true);
-      expect(exps(w)).toHaveLength(0);
-    });
+      ['we got 3 kids, any place at 5?', 'fallback'],
+      ["got 2 hours, what's near?", 'fallback'],
+      // SC-60 (b) (was the fallback): an ice cream ask is not about going out
+      ['we covered 3 miles, ice cream?', 'window'],
+      ['paid parking 2 hours, beach nearby?', 'fallback'],
+    ] as const)(
+      '%j (no expense): the window answer (%s), not the restate line',
+      async (ask, kind) => {
+        const w = await opened(fx, LEAK, 'live');
+        const t = await w.say('h_mom', `@trav ${ask}`);
+        expect(t.note).not.toBe('ledger:restate');
+        if (kind === 'fallback') expect(isFamilyAnswer(w, MOM, groupTexts(t)[0]!)).toBe(true);
+        else expect(groupTexts(t)).toEqual([windowLine(w)]);
+        expect(exps(w)).toHaveLength(0);
+      },
+    );
   });
 
   describe('ledger turns in the window: never model text, never the venue fallback', () => {
@@ -1454,8 +1498,23 @@ describe('SC-51 final: an urgent word in the window gets the emergency line, nev
     "i'm lost",
     'we need a doctor',
   ];
-  /** The line "@trav call 911" gets: the essentials number line for the trip's country. */
-  const lines = (fx: GroupFixture): string[] => [urgentLine(essentialsFor(fx.trip.countryCode)!)!];
+  /**
+   * The line "@trav call 911" gets: the essentials number line for the trip's country. SC-60 r1
+   * #4: "we need a doctor" gets the doctor map line, which starts with that same number line.
+   */
+  const lines = (fx: GroupFixture, ask = ''): string[] => {
+    const c = essentialsFor(fx.trip.countryCode)!;
+    if (ask === 'we need a doctor')
+      return [
+        nearestOnMap(
+          'doctor',
+          c,
+          fx.trip.city,
+          mapsLink(`doctor near ${fx.trip.city}`, fx.trip.city),
+        )!,
+      ];
+    return [urgentLine(c)!];
+  };
   const opened = async (fx: GroupFixture, mode?: 'live' | 'offline') => {
     const w = world(reply, { fx, ...(mode !== undefined ? { mode } : {}) });
     await w.say('h_dean', COCO);
@@ -1469,11 +1528,16 @@ describe('SC-51 final: an urgent word in the window gets the emergency line, nev
       async (ask) => {
         for (const from of ['h_dean', 'h_mom', 'h_lily']) {
           const w = await opened(fx);
-          expect(groupTexts(await w.say(from, `@trav ${ask}`))).toEqual(lines(fx));
+          const said = groupTexts(await w.say(from, `@trav ${ask}`));
+          expect(said).toEqual(lines(fx, ask));
+          // the number first, whichever line it is
+          expect(said[0]?.split('\n')[0]).toBe(
+            urgentLine(essentialsFor(fx.trip.countryCode)!)!.split('\n')[0],
+          );
           expect(w.groupOut().join('\n')).not.toContain(MODEL);
         }
         const w = await opened(fx);
-        expect(dmTexts(await w.dm('h_lily', ask), LILY)).toEqual(lines(fx));
+        expect(dmTexts(await w.dm('h_lily', ask), LILY)).toEqual(lines(fx, ask));
         expect(w.dmOut().join('\n')).not.toContain(MODEL);
       },
     );
