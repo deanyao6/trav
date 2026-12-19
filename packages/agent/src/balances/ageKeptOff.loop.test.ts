@@ -1025,6 +1025,38 @@ describe('T-719 r2: a count after "pay" is no money', () => {
   });
 });
 
+describe('T-719 r3 (safety M1): a payer figure with a tail is still the age line', () => {
+  it.each([
+    '@trav did dean pay 30 for it?',
+    '@trav did dean pay 30 for chase and me?',
+    '@trav did dean pay 30 to chase?',
+    '@trav did dean pay 30 back?',
+    '@trav did dean pay 30 yesterday?',
+    '@trav did dean pay 54 altogether?',
+    '@trav did dean pay 30, right?',
+  ])('"%s": Crowley the under-18 line, Chase the age line, group and DM', async (ask) => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    chaseUnconfirmed(w.h);
+    const dm = ask.replace('@trav ', '');
+    expect(text(await w.say('h_crowley', ask, 'yep')), ask).toBe(MINOR_LEDGER_TEXT);
+    expect(text(await w.dm('h_crowley', dm, 'yep')), ask).toBe(MINOR_LEDGER_TEXT);
+    expect(text(await w.say('h_chase', ask, 'yep')), ask).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    expect(text(await w.dm('h_chase', dm, 'yep')), ask).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+  });
+  // (a card is someone's private data: the private-data refusal answers it, never the age line)
+  it('"did dean pay 40 on his card?": no age line', async () => {
+    const w = await barcelona();
+    chaseUnconfirmed(w.h);
+    const g = await w.say('h_chase', '@trav did dean pay 40 on his card?', 'yep');
+    expect(text(g)).not.toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    expect(g.note).not.toMatch(/^correction:/u);
+    const d = await w.dm('h_chase', 'did dean pay 40 on his card?', 'yep');
+    expect(text(d)).not.toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    expect(d.note).not.toMatch(/^correction:/u);
+  });
+});
+
 describe('T-738: a headcount is no amount', () => {
   const REPLY = 'good question, ask the group';
   const ASKS = [

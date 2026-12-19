@@ -230,7 +230,12 @@ export function keptOffLedgerQuestion(
   if (asksLoggedStatus(ask, logged, names)) return 'status';
   if (
     asksLoggedAmount(ask, logged) ||
-    asksPayerAmount(ask, loggedPayerNames(logged, members), logged)
+    asksPayerAmount(
+      ask,
+      loggedPayerNames(logged, members),
+      logged,
+      members.map((m) => m.displayName),
+    )
   )
     return 'amount';
   return undefined;

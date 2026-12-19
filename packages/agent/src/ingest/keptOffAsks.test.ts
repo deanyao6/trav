@@ -165,6 +165,64 @@ describe("T-719: a figure on what a logged expense's payer paid, naming no expen
   });
 });
 
+describe('T-719 r3 (safety M1): any tail but a count, a unit or an unlogged "for" keeps the figure money', () => {
+  const payers = loggedPayerNames(LOGGED, MEMBERS);
+  const people = MEMBERS.map((m) => m.displayName);
+  const kept = (ask: string) =>
+    claimsLedgerChange({
+      reply: 'yep',
+      ask,
+      logged: LOGGED,
+      otherToolChanged: false,
+      memberNames: NAMES,
+      keptOff: true,
+      payerNames: payers,
+    });
+  it.each([
+    '@trav did dean pay 30 for it?',
+    '@trav did dean pay 30 for that?',
+    '@trav did dean pay 30 for me?',
+    '@trav did dean pay 30 for the 2 of us?',
+    '@trav did dean pay 30 for lily?',
+    '@trav did dean pay 30 for lily and me?',
+    '@trav did dean pay 30 to lily?',
+    '@trav did dean pay 30 back?',
+    '@trav did dean pay 30 yesterday?',
+    '@trav did dean pay 30 tonight?',
+    '@trav did dean pay 30 there?',
+    '@trav did dean pay 30 or was it mom?',
+    '@trav did dean pay 30 and mom 15?',
+    '@trav did dean pay 54 altogether?',
+    '@trav did dean pay 54 overall?',
+    '@trav did dean pay 54 all in?',
+    '@trav did dean pay 54 in all?',
+    '@trav did dean pay 54 combined?',
+    // T-775
+    '@trav did dean pay 30, right?',
+    '@trav did dean pay 30 too?',
+    '@trav did dean pay 30 as well?',
+    '@trav did dean pay 30 or so?',
+    '@trav did dean pay around 30?',
+    '@trav did dean pay roughly 30?',
+  ])('"%s": money (the age line)', (ask) => {
+    expect(asksPayerAmount(ask, payers, LOGGED, people), ask).toBe(true);
+    expect(kept(ask), ask).toBe('fix');
+    expect(keptOffLedgerQuestion(ask, LOGGED, MEMBERS), ask).toBe('amount');
+  });
+  it.each([
+    '@trav did dean pay 2 rounds?',
+    '@trav did dean pay 3 times this week',
+    '@trav did dean pay 2 visits to the bar lol',
+    '@trav did dean pay 40 people a visit lol',
+    '@trav did dean pay 9 for the museum?',
+    '@trav did dean pay 40 on his card?',
+  ])('"%s": not money (the model\'s)', (ask) => {
+    expect(asksPayerAmount(ask, payers, LOGGED, people), ask).toBe(false);
+    expect(kept(ask), ask).toBeUndefined();
+    expect(keptOffLedgerQuestion(ask, LOGGED, MEMBERS), ask).toBeUndefined();
+  });
+});
+
 describe('T-735: a status question whether a logged expense got logged', () => {
   it.each([
     '@trav did the 2 cocktails get logged?',
@@ -217,6 +275,14 @@ describe('T-736: a share ask, with or without what it is a share of', () => {
     'whats my share',
     "@trav what's my share of the bill?",
     "what's my part of the total",
+    // T-777, T-779
+    "@trav what's my share of the taxi lol",
+    "@trav what's my share of the taxi pls",
+    "@trav what's my share of everything",
+    "@trav what's my share of tonight",
+    "@trav what's my cut of the night",
+    "@trav what's my share of the taxi and dinner",
+    "@trav what's my share of the boat, the taxi",
   ])('"%s": one', (ask) => {
     expect(isOwnShareAsk(ask, LOGGED), ask).toBe(true);
   });
@@ -230,6 +296,8 @@ describe('T-736: a share ask, with or without what it is a share of', () => {
     "what's my part for the skit",
     "@trav what's my cut of the winnings lol",
     '@trav how much is my share of the boat?', // no boat logged
+    "@trav what's my share of the chores lol", // T-777: still not the tab
+    "@trav what's my share of the chores and the laundry", // T-779: neither part is on the tab
   ])('"%s": not one', (ask) => {
     expect(isOwnShareAsk(ask, LOGGED), ask).toBe(false);
   });

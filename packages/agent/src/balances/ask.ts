@@ -17,7 +17,7 @@
 import type { Expense, Member, MemberId } from '@trav/core';
 import { formatMoney, money } from '@trav/core';
 import type { BalancesResult } from '../tools/ledger.js';
-import { expensesBySubject } from '../ingest/correction.js'; // T-736 r2
+import { namesLogged } from '../ingest/ledgerClaim.js'; // T-736, T-776
 
 export type BalanceAskKind =
   /** The whole group squares up: the settle_up card in the group. */
@@ -207,15 +207,18 @@ export function isShareAsk(text: string): boolean {
 
 /** T-736: "how much is my share of the taxi", "what's my cut of dinner". */
 const SHARE_OF_ASK =
-  /^(?:what(?:'s| is)|how much is|how much's) my (?:share|cut|part|bit)(?: (?:of|for|on) (?:(?:the|our|that|this|my) )?(?<x>[a-z0-9][\w' &-]{0,30}))?$/;
-/** Round 2: what a share is "of" that can only mean the tab. */
-const SHARE_OF_TAB = /^(?:tab|bill|costs?|expenses?|total|trip|split|money|damage)$/;
+  /^(?:what(?:'s| is)|how much is|how much's) my (?:share|cut|part|bit)(?: (?:of|for|on) (?:(?:the|our|that|this|my) )?(?<x>[a-z0-9][\w' ,&-]{0,40}))?$/;
+/** Round 2, T-779: what a share is "of" that can only mean the tab. */
+const SHARE_OF_TAB =
+  /^(?:tab|bill|costs?|expenses?|total|trip|split|money|damage|everything|it all|all|tonight|today|the night|the day|night|day)$/;
 
 /**
  * T-736: a share ask, with or without what it is a share of ("what's my share", "how much is my
  * share of the taxi"). Round 2: with an "of / for / on X" part, X must be the tab (`SHARE_OF_TAB`)
  * or name an expense on the tab (`logged`: the trip's expenses; "what's my share of the chores" is
- * not one). Read only for a minor or an age-refused asker: their own line.
+ * not one). Round 3: a trailing "lol", "pls", "rn" or "again" is dropped first (T-777), and X may
+ * list several things ("the taxi and dinner"): one on the tab is enough (T-779), through the same
+ * `namesLogged` as the payer check (T-776). Read only for a minor or an age-refused asker.
  */
 export function isOwnShareAsk(text: string, logged: readonly Expense[] = []): boolean {
   if (isShareAsk(text)) return true;
@@ -223,15 +226,17 @@ export function isOwnShareAsk(text: string, logged: readonly Expense[] = []): bo
   if (t.length === 0 || t.length > 80) return false;
   const m = SHARE_OF_ASK.exec(t);
   if (m === null) return false;
-  const x = m.groups?.['x']?.trim();
-  if (x === undefined) return true;
+  const raw = m.groups?.['x'];
+  if (raw === undefined) return true;
+  let x = raw.trim();
+  for (let i = 0; i < 3; i += 1)
+    x = x.replace(/[\s,]+(?:lol|lmao|tho|though|pls|please|rn|again)$/u, '').trim();
   if (SHARE_OF_TAB.test(x)) return true;
-  const onTab = logged.filter((e) => e.status === 'logged');
-  const uncounted = x.replace(/^\d+\s+/u, '');
-  return (
-    expensesBySubject(onTab, x).length > 0 ||
-    (uncounted !== x && uncounted.length > 0 && expensesBySubject(onTab, uncounted).length > 0)
-  );
+  return x
+    .split(/\s*,\s*|\s+and\s+/u)
+    .map((p) => p.replace(/^(?:the|our|that|this|my)\s+/u, '').trim())
+    .filter((p) => p.length > 0)
+    .some((p) => SHARE_OF_TAB.test(p) || namesLogged(p, logged));
 }
 
 /**
