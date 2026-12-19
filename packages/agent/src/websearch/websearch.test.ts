@@ -1762,6 +1762,75 @@ describe('screens (T-233)', () => {
     }
   });
 
+  it('turns, digits for letters, more money apps, arrows, money emoji and bidi controls are held', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      // 1: whose turn it is
+      `${door}. its deans turn`,
+      `${door}. it's deans turn`,
+      `${door}. deans turn`,
+      `${door}. your turn dean`,
+      'pay €15 to €20 at the door. its deans turn',
+      // 2: digits and symbols for letters
+      `${door}. p4y dean`,
+      `${door}. v3nmo dean`,
+      `${door}. l0g it`,
+      `${door}. sp1it it`,
+      `${door}. 0wes dean`,
+      `${door}. dean 0wes`,
+      `${door}. send2dean`,
+      `${door}. give2dean`,
+      `${door}. pa¥ dean`,
+      `${door}. p 4 y dean`,
+      // 3: more money apps and words
+      `${door}. wise dean`,
+      `${door}. n26 dean`,
+      `${door}. lydia dean`,
+      `${door}. tikkie dean`,
+      `${door}. swish dean`,
+      `${door}. vipps dean`,
+      `${door}. blik dean`,
+      `${door}. tricount dean`,
+      `${door}. splitwise dean`,
+      `${door}. dean settles`,
+      // 4: arrows and money emoji
+      `${door}. → dean`,
+      `${door}. dean ←`,
+      `${door}. 💶 → dean`,
+      `${door}. 💸 dean`,
+      `${door}. dean 💸`,
+      `${door}. 💰 dean`,
+      `${door}. 💳 dean`,
+      `${door}. 🤑 dean`,
+      `${door}. -> dean`,
+      `${door}. dean <- `,
+      // 5: who has it
+      `${door}. dean has em`,
+      `${door}. dean has 'em`,
+      `${door}. dean has the bill`,
+      // cheap additions
+      `${door}. paey dean`,
+      'pay twelve to dean',
+      'pay a tenner to dean',
+      'pay a fiver to dean',
+      // bidi controls: the sent reply keeps them, so "‮yap‬ dean" could display as "pay dean"
+      '‮yap‬ dean',
+      'the club is nice ⁧dean⁩',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      `${door}. turn up early`,
+      `${door}. turn left at the port`,
+      `${door}. doors open at 11pm, last entry 2am`,
+      `${door}. the terrace is the 3rd floor, open till 6am`,
+      `${door}. sets run 1h30, doors 23h`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
   it('a long run of amounts screens fast (one pass over clause ends; long clauses are never excused)', () => {
     for (const text of [
       '€1 to '.repeat(8334),

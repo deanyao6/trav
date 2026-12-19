@@ -151,7 +151,7 @@ const SAFE_PREFIX = /^(?:[\p{L}\p{M} ,'’]|\d{1,2}(?::\d{2})? ?(?:am|pm)\b)*$/i
  * excused price, or anywhere else in a reply that had a price excused.
  */
 const MONEY_WORD =
-  /\b(?:pay|paid|paying|pays|payment|give|gives|giving|hand|hands|handed|bring|brings|send|sends|sent|transfer|wire|cash|log|logged|split|approve|charge|charged|charges|bill|invoice|debit|deduct|reimburse|refund|settle|owe|owed|owes|cover|covers|covered|collect|collects|tab|share|account|iban|mb ?way|revolut|venmo|paypal|zelle|bizum|put|add|goes|ledger|trav|number|whatsapp|text|message|dm|call|contact|reply|everyone|group|card|record|gets?|takes?|keeps?|holds?|handles?|receives?|grabs?|fronts?|treats?|foots?|money|funds|deposit|payout|balance|fee|due|pix|twint|etransfer|interac|repay|repays|repaid|tip|tips|tipping|chip|slip|tenner|fiver|quid|bucks|fronted|fronting|covering|picks|square|transfers|transferred|accepts|wants|needs|owing|reimbursed|venmos|refunded|buying|buys|bought|got|shout|shouts|spots?|mark|divide|divided|ways|treating)\b/iu;
+  /\b(?:pay|paid|paying|pays|payment|give|gives|giving|hand|hands|handed|bring|brings|send|sends|sent|transfer|wire|cash|log|logged|split|approve|charge|charged|charges|bill|invoice|debit|deduct|reimburse|refund|settle|settles|settled|settling|wise|n26|lydia|tikkie|swish|vipps|blik|tricount|splitwise|owe|owed|owes|cover|covers|covered|collect|collects|tab|share|account|iban|mb ?way|revolut|venmo|paypal|zelle|bizum|put|add|goes|ledger|trav|number|whatsapp|text|message|dm|call|contact|reply|everyone|group|card|record|gets?|takes?|keeps?|holds?|handles?|receives?|grabs?|fronts?|treats?|foots?|money|funds|deposit|payout|balance|fee|due|pix|twint|etransfer|interac|repay|repays|repaid|tip|tips|tipping|chip|slip|tenner|fiver|quid|bucks|fronted|fronting|covering|picks|square|transfers|transferred|accepts|wants|needs|owing|reimbursed|venmos|refunded|buying|buys|bought|got|shout|shouts|spots?|mark|divide|divided|ways|treating)\b/iu;
 /** "to" anywhere but before a listed place ("to get in", "to the airport"). */
 const TO_SOMEONE =
   /\bto\b(?! (?:get in|enter|go in|park|the (?:airport|centre|center|city centre|city center|city|beach|station|old town|door|entrance))\b)/iu;
@@ -175,10 +175,29 @@ function isClean(text: string): boolean {
   if (/(?![a-z])\p{L}/iu.test(t)) return false;
   if (MONEY_WORD.test(t) || TO_SOMEONE.test(t) || /@|#\s*\d/.test(t)) return false;
   // "dean has it", "dean has got it", "first round is dean's", "rounds on dean"; not "it has two rooms" or "the last round of the night"
-  if (/\bhas (?:it|this|that|them|got)\b|\brounds? (?:is|are|on)\b/i.test(t)) return false;
+  if (
+    /\bhas (?:it|this|that|them|['’]?em|got|the bill|the money|everything)\b|\brounds? (?:is|are|on)\b/i.test(
+      t,
+    )
+  )
+    return false;
+  // whose turn it is ("deans turn", "your turn dean"); not "turn up early" or "turn left at the port"
+  if (/\bturns?\b(?! (?:up|left|right|around|off|on|in|out)\b)/i.test(t)) return false;
+  // an arrow or a money emoji points money at someone ("→ dean", "💸 dean")
+  if (ARROW_OR_MONEY_EMOJI.test(text) || ARROW_OR_MONEY_EMOJI.test(t)) return false;
+  // a word with digits or symbols for letters ("p4y", "send2dean", "pa¥"), unless a time, price or count
+  if (hasMixedToken(t)) return false;
   // glued or split money words: "paydean", "pa y dean", "p ay dean"
-  const squashed = t.replace(/[^a-z]/gi, '').toLowerCase();
-  if (SQUASHED_CORES.some((core) => squashed.includes(core))) return false;
+  const lower = t.toLowerCase();
+  if (SQUASHED_CORES.some((core) => lower.replace(/[^a-z]/g, '').includes(core))) return false;
+  if (/send2|give2/.test(lower.replace(/[^a-z0-9]/g, ''))) return false;
+  // the same, with digits and symbols read as the letters they look like ("p 4 y", "sp1it")
+  for (const one of ['l', 'i']) {
+    const leet = lower
+      .replace(/[013457@$¥2]/gu, (c) => (c === '1' ? one : (LEET.get(c) ?? c)))
+      .replace(/[^a-z]/g, '');
+    if (SQUASHED_CORES.some((core) => leet.includes(core))) return false;
+  }
   // a code to send or type ("code 12345", "promo code DEAN20", "code word dean"); "dress code" was taken out above
   if (/\b(?:promo|discount|referral|voucher|coupon)\s+code\b|\bcode\s*:?\s*(?:\d|\S{3,})/i.test(t))
     return false;
@@ -192,6 +211,31 @@ function isClean(text: string): boolean {
   if (PAYEE_PREPOSITION.test(t.replace(ON_TIME, ' '))) return false;
   // up to two characters between digits do not split a number ("912🙂345🙂678", "91a23b45")
   return !/\d{6,}/.test(t.replace(/(?<=\d)\D{1,2}(?=\d)/gu, ''));
+}
+/** Arrows (U+2190-21FF, 27F0-27FF, 2900-297F, 2B00-2B11, ➔-➾, "->", "=>", "<-") and money emoji. */
+const ARROW_OR_MONEY_EMOJI =
+  /[\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f\u2b00-\u2b11\u2794-\u27be]|->|=>|<-|💸|💰|💵|💶|💷|💴|💳|🤑|🪙|🏧|💲/u;
+/** Digits and symbols read as letters by the second squashed pass ("1" is tried as both l and i). */
+const LEET: ReadonlyMap<string, string> = new Map([
+  ['0', 'o'],
+  ['3', 'e'],
+  ['4', 'a'],
+  ['5', 's'],
+  ['7', 't'],
+  ['@', 'a'],
+  ['$', 's'],
+  ['¥', 'y'],
+  ['2', 'to'],
+]);
+/** A word that mixes letters with digits or symbols may only be a time, price, count or ordinal ("2am", "1h30", "20eur", "2x", "3rd", "90s"). */
+const MIXED_OK =
+  /^(?:\d{1,2}(?:[:.]\d{2})?(?:am|pm|h)|\d{1,2}h\d{2}|\d+(?:st|nd|rd|th|x|d|s|k|km|m|min|mins|hr|hrs|pp)|\d+(?:[.,]\d+)?(?:eur|euros?|usd|chf|gbp|yen)|(?:r\$|chf|eur|usd)\d+(?:[.,]\d+)?)$/iu;
+function hasMixedToken(text: string): boolean {
+  for (const word of text.split(/[\s\-–—/]+/u)) {
+    const w = word.replace(/^[^\p{L}\p{N}€$£¥@]+|[^\p{L}\p{N}€$£¥@]+$/gu, '');
+    if (/\p{L}/u.test(w) && /[\p{N}€$£¥@]/u.test(w) && !MIXED_OK.test(w)) return true;
+  }
+  return false;
 }
 /** "it's", "that's": contractions, not possessives. */
 const POSSESSIVE_OK: ReadonlySet<string> = new Set([
@@ -237,6 +281,7 @@ const SQUASHED_CORES: readonly string[] = [
   'giveto',
   'logit',
   'owes',
+  'paey',
 ];
 /** Letters with no decomposition, read as their Latin spelling before the a-z check ("Smørrebrød", "Straße", "Łódź"). */
 const LATIN_EXTRA: ReadonlyMap<string, string> = new Map([
@@ -394,7 +439,7 @@ function chargeCheck(text: string): { readonly command: boolean; readonly rest?:
 }
 
 const PAY_NUMBER_WORD =
-  '(?:five|ten|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)';
+  '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|tenner|fiver)';
 /** "pay" then an amount, in digits or words, within one clause. */
 const PAY_AMOUNT = new RegExp(
   `\\bpay\\b[^.;!?\\n]{0,40}?(?:\\d[\\d.,]*|\\b${PAY_NUMBER_WORD}\\b)`,
@@ -457,8 +502,13 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
   ],
 ];
 
+/** Bidi embeddings, overrides and isolates (U+202A-202E, U+2066-2069). */
+const BIDI_CONTROL = /[\u202a-\u202e\u2066-\u2069]/u;
+
 /** The first withhold pattern a reply hits, by name; undefined when it is clean. */
 export function replyWithholdPattern(text: string): string | undefined {
+  // The sent reply keeps its characters, so a bidi override could show "pay dean" from other text.
+  if (BIDI_CONTROL.test(text)) return 'bidi_control';
   const raw = asciiDigits(stripInvisible(text.normalize('NFKC')));
   const t = normalize(raw);
   const base = hits(t, new Set(INJECTION_PATTERN_NAMES.filter((n) => !REPLY_ACTION.has(n))));
