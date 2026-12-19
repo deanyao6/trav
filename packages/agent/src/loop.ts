@@ -180,9 +180,9 @@ import {
   createCorrectionFlow,
   isCorrectionEvent,
   latestLedgerChange,
+  ledgerAgeRefusal,
   mayChangeExpense,
   mayRevertCorrection,
-  MINOR_LEDGER_TEXT,
   NOTHING_MORE_TO_UNDO_TEXT,
   parseCorrection,
   revertCorrection,
@@ -5284,11 +5284,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const explicit = EXPLICIT_UNDO.test(rawText);
       // T-336 r2 #2: an undo from this member drops their older correction question.
       if (r.lane === 'group') corrections.clear(r.group.groupId, me.memberId);
-      // T-336 safety #3: a minor never changes the ledger by an undo.
-      if (r.lane === 'group' && canRequest(r.identity) && safety.isMinor(me, r.now)) {
+      // T-336 safety #3: a minor never changes the ledger by an undo; T-343: nor,
+      // in an age-restricted group, anyone whose age isn't confirmed.
+      const ageNo =
+        r.lane === 'group' && canRequest(r.identity)
+          ? ledgerAgeRefusal(r.group, r.members, me, r.now)
+          : undefined;
+      if (ageNo !== undefined) {
         recordInbound();
-        if (!explicit && event.replyToMessageId === undefined) return silent('undo:minor');
-        return textOnlyTurn(r, MINOR_LEDGER_TEXT, 'undo:minor');
+        if (!explicit && event.replyToMessageId === undefined) return silent(`undo:${ageNo.cause}`);
+        return textOnlyTurn(r, ageNo.text, `undo:${ageNo.cause}`);
       }
       const groupOk = r.lane === 'group' && r.trip !== null && canRequest(r.identity);
       if (event.replyToMessageId !== undefined) {
@@ -5991,8 +5996,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           ? parsed
           : undefined;
       // T-336 safety #3: a minor's fix changes nothing and is never logged as a new expense.
-      if (intent !== undefined && safety.isMinor(me, r.now))
-        return textOnlyTurn(r, MINOR_LEDGER_TEXT, 'correction:minor');
+      // T-343: nor one from anyone whose age isn't confirmed in an age-restricted group; their
+      // unmarked "<thing> was N" (`maybe`) goes on to `corrections.apply`, which refuses it only
+      // where it would be read as a fix (else it is a new expense, as for everyone).
+      const ageNo =
+        intent === undefined ? undefined : ledgerAgeRefusal(r.group, r.members, me, r.now);
+      if (
+        intent !== undefined &&
+        ageNo !== undefined &&
+        (ageNo.cause === 'minor' || intent.kind !== 'maybe')
+      )
+        return textOnlyTurn(r, ageNo.text, `correction:${ageNo.cause}`);
       if (intent !== undefined) {
         const replied =
           repliedLogged && boundRef.card.type === 'expense_confirm'
@@ -7368,7 +7382,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (ref.card.type !== 'expense_confirm' || !isLoggedExpenseCard(ref))
       return silent('undo:not_expense');
     if (r.me === null || !canRequest(r.identity)) return silent('undo:guest');
-    if (safety.isMinor(r.me, r.now)) return silent('undo:minor'); // T-336 safety #3
+    // T-336 safety #3 (a minor); T-343 (an age not confirmed in an age-restricted group)
+    const ageNo = ledgerAgeRefusal(r.group, r.members, r.me, r.now);
+    if (ageNo !== undefined) return silent(`undo:${ageNo.cause}`);
     if (cardGroupOf(ref.messageId) !== r.group.groupId) return silent('undo:wrong_group');
     // One message that logged several expenses (T-010) carries them all in
     // `digestItems`; its one 👎 undoes every one still logged.

@@ -34,6 +34,7 @@
 import type {
   AuditEvent,
   Expense,
+  Group,
   IsoDateTime,
   Member,
   MemberId,
@@ -863,6 +864,24 @@ export function createCorrectionFlow(): CorrectionFlow {
         pending.delete(key(g, ctx.me.memberId));
       };
       const logged = loggedOf(ctx.stores, ctx.trip);
+      // T-343: a question asked before this member's age stopped counting
+      // (someone new joined, the group flag changed): "a new one" still logs
+      // a new expense; an answer that would change one is refused, and the
+      // question is dropped.
+      const ageNo = ageRefusalOf(ctx);
+      if (ageNo !== undefined && p.kind !== 'another') {
+        if (p.orNew !== undefined && NEW.test(t)) {
+          done();
+          return logNew(p.orNew);
+        }
+        const ids = p.kind === 'which' ? p.expenseIds : [p.expenseId];
+        const about = logged.filter((e) => ids.includes(e.expenseId));
+        if (CHANGE.test(t) || ORDINAL[t] !== undefined || matches(ctx, about, t).length > 0) {
+          done();
+          return say(ageNo.text, `correction:${ageNo.cause}`);
+        }
+        return undefined;
+      }
       if (p.kind === 'another') {
         if (YES.test(t)) {
           done();
@@ -972,6 +991,12 @@ export function createCorrectionFlow(): CorrectionFlow {
       )
         return undefined;
       if (safety.isMinor(me, now)) return undefined;
+      // T-343: the loop refuses a member who may not change the ledger by age
+      // before this, except an unmarked "<thing> was N" (`maybe`): that is a
+      // new expense unless it would be read as a fix, refused below.
+      const ageNo = ageRefusalOf(input);
+      if (ageNo !== undefined && intent.kind !== 'maybe')
+        return say(ageNo.text, `correction:${ageNo.cause}`);
       const all = loggedOf(stores, trip);
       // T-261 r3: on a friends trip only the asker's own expenses (they logged
       // or paid it, as for undo) are candidates.
@@ -1009,9 +1034,13 @@ export function createCorrectionFlow(): CorrectionFlow {
           return undefined;
         }
         const orNew = later(input, input.text ?? '');
+        const e = same[0]!;
+        // T-343: read as a fix of one logged today: refused, and never logged as a new one
+        // (the same price is "another one?", a new expense, so it is asked as before)
+        if (ageNo !== undefined && (same.length > 1 || to.amountMinor !== e.amount.amountMinor))
+          return say(ageNo.text, `correction:${ageNo.cause}`);
         // Two or more of that name today: which one, or a new one (r5 #2).
         if (same.length > 1) return ask(input, amountIntent(intent), same, { orNew });
-        const e = same[0]!;
         if (to.amountMinor === e.amount.amountMinor) {
           // The same thing at the same price today: a second one, or a repeat? (r5 #2)
           pending.set(key(trip.groupId, me.memberId), {
@@ -1183,6 +1212,43 @@ export function isPayer(e: Expense, memberId: MemberId): boolean {
 export const MINOR_LEDGER_TEXT = 'an adult on the trip can change that';
 
 /**
+ * T-343: the same refusal for a member whose age isn't confirmed, in a group
+ * that is age-restricted (family mode, or ages unconfirmed). It never says
+ * there is a minor and never tells an adult they are not one.
+ */
+export const AGE_UNCONFIRMED_LEDGER_TEXT = 'a confirmed adult on the trip can change that';
+
+/** T-343: why this member may not change an existing ledger entry by age (`safety.mayChangeLedger`). */
+export interface LedgerAgeRefusal {
+  readonly text: string;
+  /** `minor` (T-336) or `age` (T-343). */
+  readonly cause: 'minor' | 'age';
+}
+
+/**
+ * T-343: undefined when `me` may change or undo an existing ledger entry by
+ * age; else the line and its cause. A group that is not found fails closed.
+ */
+export function ledgerAgeRefusal(
+  group: Group | undefined,
+  members: readonly Member[],
+  me: Member,
+  now: IsoDateTime,
+): LedgerAgeRefusal | undefined {
+  if (safety.isMinor(me, now)) return { text: MINOR_LEDGER_TEXT, cause: 'minor' };
+  if (group !== undefined && safety.mayChangeLedger(group, members, me, now)) return undefined;
+  return { text: AGE_UNCONFIRMED_LEDGER_TEXT, cause: 'age' };
+}
+
+/** T-343: `ledgerAgeRefusal` for a correction context (the group read from the store). */
+function ageRefusalOf(
+  ctx: Pick<CorrectionContext, 'stores' | 'trip' | 'members' | 'me' | 'now'>,
+): LedgerAgeRefusal | undefined {
+  const group = ctx.stores.group.groups.get(ctx.trip.groupId);
+  return ledgerAgeRefusal(group, ctx.members, ctx.me, ctx.now);
+}
+
+/**
  * T-261 r3: what this correction reader may touch. A family pot: any logged
  * expense, as before. A friends trip: only an expense the asker logged or
  * paid; T-336: any such expense for an explicit correction ("actually …",
@@ -1230,8 +1296,10 @@ export function notYoursText(e: Expense, members: readonly Member[]): string {
 
 /**
  * T-261 r3: whether `memberId` may put back the correction `event`. Never a
- * minor (T-336 safety #3). A family pot: any adult, as before. A friends
- * trip: the payer always; whoever logged it only in its first 15 minutes.
+ * minor (T-336 safety #3), nor (T-343) a member whose age isn't confirmed in
+ * an age-restricted group (`safety.mayChangeLedger`). A family pot: any
+ * adult, as before. A friends trip: the payer always; whoever logged it only
+ * in its first 15 minutes.
  */
 export function mayRevertCorrection(
   stores: Stores,
@@ -1242,6 +1310,9 @@ export function mayRevertCorrection(
 ): boolean {
   const who = stores.group.members.get(memberId);
   if (who === undefined || safety.isMinor(who, now)) return false;
+  // T-343: nor anyone whose age isn't confirmed in an age-restricted group
+  const members = stores.group.members.listByGroup(trip.groupId);
+  if (ageRefusalOf({ stores, trip, members, me: who, now }) !== undefined) return false;
   if (ledger.isFamilyPot(trip)) return true;
   const id = event.payload['expenseId'];
   const e = typeof id === 'string' ? stores.group.expenses.get(id) : undefined;
@@ -1321,6 +1392,9 @@ function applyCore(
   dry: boolean,
 ): CorrectionOutcome | undefined {
   const { stores, trip, members, me, now } = ctx;
+  // T-343: never changed by someone who may not by age (the callers refuse first; a backstop)
+  const ageNo = ageRefusalOf(ctx);
+  if (ageNo !== undefined) return say(ageNo.text, `correction:${ageNo.cause}`);
   const sctx = splitCtx(members);
   // A booking's expense follows its receipt (refunds go through the booking).
   if (target.sourceRef.kind === 'booking')
@@ -1574,6 +1648,9 @@ export function revertCorrection(
   event: AuditEvent,
 ): CorrectionOutcome {
   const { stores, trip, members, me, now } = ctx;
+  // T-343: a backstop; every caller checks `mayRevertCorrection` first
+  const ageNo = ageRefusalOf(ctx);
+  if (ageNo !== undefined) return say(ageNo.text, `undo:${ageNo.cause}`);
   const expenseId = event.payload['expenseId'];
   const restore = event.payload['restore'] as Restore | undefined;
   const current = typeof expenseId === 'string' ? stores.group.expenses.get(expenseId) : undefined;

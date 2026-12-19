@@ -587,7 +587,12 @@ describe('T-305 the adult behaviour comes back', () => {
 
 describe('T-305 expenses still work (the family-mode record rules apply)', () => {
   it('a drink expense logs, a correction and an undo each send their notice, nothing held silently', async () => {
-    const w = world({ fx: BCN_U, mode: 'offline' });
+    // T-343: the fix and the undo come from a confirmed adult (Dean keeps his birth date; the
+    // group's other ages are still unknown, so it is still unconfirmed). An unknown-age member
+    // may not change the ledger there: ingest/ledgerAge.loop.test.ts.
+    const fx = unconfirmed(BCN, ['mem_dean']);
+    expect(safety.groupAgeUnconfirmed(fx.group, fx.members, BARCELONA_NOW)).toBe(true);
+    const w = world({ fx, mode: 'offline' });
     const logged = await w.say('h_dean', '@trav i paid €28 for cocktails, split with everyone');
     expect(logged.note).toBe('expense:logged');
     expect(groupTexts(logged).join('\n')).toMatch(/€28/u);

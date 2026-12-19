@@ -190,6 +190,36 @@ export function groupAgeUnconfirmed(
 }
 
 /**
+ * T-343 (SAFETY §2.7.1 F, D-0xx): may this member change or undo an EXISTING
+ * ledger entry (a fix, a refund, a delete, an undo, a put-back, a "yes" to a
+ * fix Trav asked about)? Unknown age only adds caution, as T-305 does for the
+ * screens:
+ *  - a known minor (`isMinor`): never (T-336);
+ *  - a group that is not age-restricted (no family mode, ages not unconfirmed:
+ *    `groupAgeUnconfirmed` false, e.g. birth dates or `allAdultsConfirmed`):
+ *    everyone else, exactly as before;
+ *  - an age-restricted group (`isFamilyMode` or `groupAgeUnconfirmed`): only a
+ *    confirmed adult, by T-305's own per-member test `isConfirmedAdult` (a
+ *    readable 18+ birth date, a provisioned adult band, or a self-attested
+ *    adult band from the setup DM), or, outside family mode, a member the
+ *    lead's "everyone's 18+" covers (`allAdultsConfirmed`, never someone still
+ *    in setup, whom it can't cover).
+ * Logging a NEW expense is not decided here.
+ */
+export function mayChangeLedger(
+  group: Group,
+  members: readonly Member[],
+  member: Member,
+  now: IsoDateTime,
+): boolean {
+  if (isMinor(member, now)) return false;
+  const family = isFamilyMode(group, members, now);
+  if (!family && !groupAgeUnconfirmed(group, members, now)) return true;
+  if (isConfirmedAdult(member, now)) return true;
+  return !family && group.settings.allAdultsConfirmed && !isOnboardingPending(member);
+}
+
+/**
  * Does this audience include a minor? Fails closed: an id that is not a known
  * member of the group counts as a possible minor, because we cannot verify it.
  */

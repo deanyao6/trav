@@ -14,6 +14,7 @@ import {
   isMinor,
   isRestrictedContent,
   isRestrictedText,
+  mayChangeLedger,
   restrictedContentAllowed,
 } from './index.js';
 import { TravError } from '../errors.js';
@@ -443,5 +444,78 @@ describe('restricted content', () => {
     expect(
       restrictedContentAllowed({ group: group(), members: family, now: NOW, tags: ['family'] }),
     ).toBe(true);
+  });
+});
+
+describe('T-343 mayChangeLedger: who may change or undo an existing ledger entry, by age', () => {
+  const adult = member({ memberId: 'a', displayName: 'Ann', birthDate: '1980-01-01' });
+  const kid = member({ memberId: 'k', displayName: 'Kit', birthDate: '2012-01-20' });
+  const unknown = member({ memberId: 'u', displayName: 'Uma' });
+  const attested = {
+    ...member({ memberId: 's', displayName: 'Sol', ageBand: 'adult' }),
+    ageSelfAttested: true as const,
+  };
+  const bandOnly = member({ memberId: 'b', displayName: 'Bo', ageBand: 'adult' });
+  const typo = member({
+    memberId: 't',
+    displayName: 'Tam',
+    birthDate: '2012-20-01',
+    ageBand: 'adult',
+  });
+  const newcomer = {
+    ...member({ memberId: 'n', displayName: 'Nia' }),
+    onboarding: 'pending' as const,
+  };
+
+  it('not age-restricted (every age known, all adults): everyone, exactly as before', () => {
+    const ms = [adult, bandOnly];
+    expect(groupAgeUnconfirmed(group(), ms, NOW)).toBe(false);
+    for (const m of ms) expect(mayChangeLedger(group(), ms, m, NOW)).toBe(true);
+  });
+
+  it('allAdults with unknown ages: not restricted, everyone may', () => {
+    const ms = [adult, unknown];
+    expect(mayChangeLedger(group({ allAdultsConfirmed: true }), ms, unknown, NOW)).toBe(true);
+    expect(mayChangeLedger(group({ allAdultsConfirmed: true }), ms, adult, NOW)).toBe(true);
+  });
+
+  it('ages unconfirmed: only a confirmed adult (birth date, provisioned or self-attested band)', () => {
+    const ms = [adult, unknown, attested, bandOnly, typo];
+    const g = group();
+    expect(groupAgeUnconfirmed(g, ms, NOW)).toBe(true);
+    expect(isFamilyMode(g, ms, NOW)).toBe(false);
+    expect(mayChangeLedger(g, ms, adult, NOW)).toBe(true);
+    expect(mayChangeLedger(g, ms, attested, NOW)).toBe(true);
+    expect(mayChangeLedger(g, ms, bandOnly, NOW)).toBe(true);
+    expect(mayChangeLedger(g, ms, unknown, NOW)).toBe(false);
+    // an unreadable birth date is never adult (T-283)
+    expect(mayChangeLedger(g, ms, typo, NOW)).toBe(false);
+  });
+
+  it('family mode: a known minor never; an unknown age never; allAdults does not cover it there', () => {
+    const ms = [adult, kid, unknown];
+    expect(isFamilyMode(group(), ms, NOW)).toBe(true);
+    expect(mayChangeLedger(group(), ms, kid, NOW)).toBe(false);
+    expect(mayChangeLedger(group(), ms, unknown, NOW)).toBe(false);
+    expect(mayChangeLedger(group(), ms, adult, NOW)).toBe(true);
+    const forced = group({ familyModeForced: true, allAdultsConfirmed: true });
+    expect(mayChangeLedger(forced, [adult, unknown], unknown, NOW)).toBe(false);
+    expect(mayChangeLedger(forced, [adult, unknown], adult, NOW)).toBe(true);
+  });
+
+  it('a newcomer still in setup: allAdults covers the others, never the newcomer', () => {
+    const ms = [adult, unknown, newcomer];
+    const g = group({ allAdultsConfirmed: true });
+    expect(groupAgeUnconfirmed(g, ms, NOW)).toBe(true);
+    expect(mayChangeLedger(g, ms, unknown, NOW)).toBe(true);
+    expect(mayChangeLedger(g, ms, newcomer, NOW)).toBe(false);
+    expect(mayChangeLedger(group(), ms, unknown, NOW)).toBe(false);
+    // a newcomer whose provisioned birth date reads 18+ is a confirmed adult
+    const dated = { ...newcomer, birthDate: '1990-05-05' };
+    expect(mayChangeLedger(g, [adult, dated], dated, NOW)).toBe(true);
+  });
+
+  it('a known minor never, even where nothing else is restricted', () => {
+    expect(mayChangeLedger(group({ allAdultsConfirmed: true }), [kid], kid, NOW)).toBe(false);
   });
 });
