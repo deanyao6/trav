@@ -636,6 +636,11 @@ export interface CorrectionFlow {
    * (their question line ids, by asker). Another member's "yes" never answers them.
    */
   othersOpen(groupId: string, memberId: MemberId, now: IsoDateTime): ReadonlyMap<string, MemberId>;
+  /**
+   * SC-50: whose fix question Trav's line `messageId` was, open or not (in
+   * memory): a quote-reply on an earlier question never answers a newer one.
+   */
+  questionAsker(messageId: string): MemberId | undefined;
   /** T-336 r2 #2: a new fix or undo from this member drops their older question. */
   clear(groupId: string, memberId: MemberId): void;
   /** T-336 r2 #2: the expense changed (an edit, delete or undo): no question about it stands. */
@@ -690,11 +695,11 @@ export function createCorrectionFlow(): CorrectionFlow {
     }
     return p;
   };
-  const asked = (ctx: CorrectionContext): Asked => ({
-    askedAt: ctx.now,
-    questionId: ctx.replyId,
-    askSeq: seqOf(ctx.trip.groupId),
-  });
+  const askers = new Map<string, MemberId>();
+  const asked = (ctx: CorrectionContext): Asked => {
+    askers.set(ctx.replyId, ctx.me.memberId);
+    return { askedAt: ctx.now, questionId: ctx.replyId, askSeq: seqOf(ctx.trip.groupId) };
+  };
   const later = (ctx: CorrectionContext, text: string): LogLater => ({
     text,
     messageId: ctx.messageId,
@@ -896,6 +901,10 @@ export function createCorrectionFlow(): CorrectionFlow {
         if (p !== undefined) out.set(p.questionId, m as MemberId);
       }
       return out;
+    },
+
+    questionAsker(messageId) {
+      return askers.get(messageId);
     },
 
     clear(groupId, memberId) {

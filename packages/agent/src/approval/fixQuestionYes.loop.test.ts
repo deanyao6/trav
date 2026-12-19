@@ -13,7 +13,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { OutboundMessage } from '@trav/core';
-import { isReaction } from '@trav/core';
+import { isReaction, ledger } from '@trav/core';
 import { BARCELONA } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import { yesCollisionText } from '../loop.js';
@@ -274,13 +274,15 @@ describe("SC-40: the requester's addressed booking verb with another member's fi
         const r = await at(h, 10_000, 'h_chase', t);
         expect(r.note, t).toBe('approval:handled');
         expectBooked(h, t);
-        // split among only the 5 on the card (Henry's sick)
-        const razz = h.runtime.stores.group.expenses
-          .listByTrip(T)
-          .find((e) => e.description.startsWith('Razzmatazz'))!;
-        expect(razz.split.kind === 'equal' ? razz.split.participants : []).not.toContain(
-          'mem_henry',
-        );
+        // split among only the 5 on the card (Henry's sick): Henry owes nothing
+        const henry = ledger
+          .computeBalances(
+            h.runtime.stores.group.expenses.listEntries(T),
+            'EUR',
+            BARCELONA.members.map((m) => m.memberId),
+          )
+          .find((b) => b.memberId === 'mem_henry');
+        expect(henry?.net.amountMinor ?? 0, t).toBe(0);
         // Dean's fix question is still his
         expect(text(await at(h, 10_000, 'h_dean', '@trav yes')), t).toBe(FIXED_28);
       }
@@ -422,5 +424,92 @@ describe("SC-41: another member's fix question still open, no longer Trav's late
     await at(h, 10_000, 'h_piotr', '@trav what time is it in barcelona');
     expect((await at(h, 10_000, 'h_chase', 'yes')).note).toBe('approval:handled');
     expectBooked(h, 'no fix');
+  });
+});
+
+describe('SC-50: a reply on a re-ask line counts only for the question it asked', () => {
+  const TAXI = '@trav i paid €30 for the taxi, split with chase';
+  const tab = (h: Harness): [string, number][] =>
+    logged(h).sort((a, b) => a[0].localeCompare(b[0]));
+  const BEFORE: [string, number][] = [
+    ['cocktails', 2400],
+    ['taxi', 3000],
+  ];
+  /** Dean's cocktails question gets a pointer (or a merged line), then his taxi question replaces it. */
+  async function replaced(
+    via: 'pointer' | 'merged',
+  ): Promise<{ h: Harness; oldLine: string; oldQuestion: string; newQuestion: string }> {
+    const h = harness();
+    await at(h, 10_000, 'h_dean', COCKTAILS);
+    await at(h, 10_000, 'h_dean', TAXI);
+    const q = await at(h, 10_000, 'h_dean', '@trav actually the cocktails were €2');
+    expect(q.note).toBe('correction:confirm_amount');
+    let oldLine: string;
+    if (via === 'pointer') {
+      await at(h, 10_000, 'h_chase', 'lol');
+      const p = await at(h, 5 * 60_000, 'h_dean', 'yes');
+      expect(p.note).toBe('correction:answer_hint');
+      oldLine = lines(p)[0]!.id;
+    } else {
+      const m = await merged(h, 'h_dean', '@trav yes');
+      expect(m.note).toBe('correction:merged');
+      oldLine = lines(m)[0]!.id;
+    }
+    const n = await at(h, 10_000, 'h_dean', '@trav actually the taxi was €3');
+    expect(n.note).toBe('correction:confirm_amount');
+    expect(tab(h)).toEqual(BEFORE);
+    return { h, oldLine, oldQuestion: lines(q)[0]!.id, newQuestion: lines(n)[0]!.id };
+  }
+
+  for (const via of ['pointer', 'merged'] as const)
+    it.each(['yes', '@trav yes', 'yes ok', 'no'])(
+      `a quote-reply "%s" on the old ${via} line applies nothing`,
+      async (t) => {
+        const { h, oldLine } = await replaced(via);
+        const r = await at(h, 10_000, 'h_dean', t, oldLine);
+        expect(text(r), t).not.toMatch(/^fixed:/);
+        expect(r.note, t).not.toBe('correction:declined');
+        expect(r.modelSources, t).toEqual([]);
+        expect(tab(h), t).toEqual(BEFORE);
+        // the taxi question is still open for Dean's own answer
+        expect(text(await at(h, 10_000, 'h_dean', '@trav yes'))).toBe(
+          'fixed: taxi €30 → €3 on Dean',
+        );
+      },
+    );
+
+  it('a quote-reply on the old question line itself applies nothing either', async () => {
+    const { h, oldQuestion } = await replaced('pointer');
+    for (const t of ['yes', '@trav yes']) await at(h, 10_000, 'h_dean', t, oldQuestion);
+    expect(tab(h)).toEqual(BEFORE);
+  });
+
+  it('control: a quote-reply "yes" on the current question\'s pointer applies it', async () => {
+    const { h } = await replaced('pointer');
+    await at(h, 10_000, 'h_piotr', 'lol');
+    const p = await at(h, 10_000, 'h_dean', 'yes');
+    expect(p.note).toBe('correction:answer_hint');
+    expect(text(await at(h, 10_000, 'h_dean', 'yes', lines(p)[0]!.id))).toBe(
+      'fixed: taxi €30 → €3 on Dean',
+    );
+  });
+
+  it('control: a quote-reply "yes" on the current question applies it', async () => {
+    const { h, newQuestion } = await replaced('merged');
+    expect(text(await at(h, 10_000, 'h_dean', 'yes', newQuestion))).toBe(
+      'fixed: taxi €30 → €3 on Dean',
+    );
+  });
+
+  it("an expired question's pointer no longer keeps another member's bare yes off the card", async () => {
+    const h = harness();
+    await chaseCard(h);
+    await deanFix(h);
+    await at(h, 10_000, 'h_piotr', 'lol');
+    expect((await at(h, 10_000, 'h_dean', 'yes')).note).toBe('correction:answer_hint');
+    expect((await at(h, 10_000, 'h_chase', 'yes')).note).toBe('correction:not_theirs_card');
+    expect(text(await at(h, 10_000, 'h_dean', '@trav yes'))).toBe(FIXED_28);
+    // Dean's question is answered: the pointer and the on-card line stand for nothing now
+    expect((await at(h, 10_000, 'h_chase', 'yes')).note).toBe('approval:handled');
   });
 });

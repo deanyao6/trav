@@ -1115,6 +1115,13 @@ export function splitQuoted(
 // ---------- attendance lines with a tail ----------
 
 const AT_TRAV_TOKEN = /(^|[^\w@])@trav(?![\w-])\s*[,:]?/gi;
+/** SC-50: a Trav line about one member's fix question (a re-ask, the which-line). */
+interface QuestionEcho {
+  readonly groupId: string;
+  readonly memberId: MemberId;
+  readonly questionId: string;
+}
+
 const TRAV_VOCATIVE_PREFIX = /^\s*(?:(?:hey|hi|yo|ok|okay|yeah)\s+)?trav\s*[,:]\s*/i;
 /** "too", "now too", "after all": filler on an attendance line. A bare "now" is not ("crowley is going now" means leaving). */
 const ATTENDANCE_FILLER = /\s+(?:now\s+too|now\s+as\s+well|too|as\s+well|again|after\s+all)$/i;
@@ -1768,14 +1775,32 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * "the change" answers only that one. No approval answer is ever kept.
    */
   const yesCollisions = new Map<string, { at: IsoDateTime; questionId: string }>();
-  /** SC-34: the which-lines Trav sent, by message id: the member each one answered. In memory. */
-  const whichLines = new Map<string, MemberId>();
+  /**
+   * SC-34: the which-lines Trav sent, by message id: the member each one
+   * answered and (SC-50) the fix question it was about. In memory. Kept after
+   * that question closes: anyone else's yes or no on it stays quiet.
+   */
+  const whichLines = new Map<string, QuestionEcho>();
   /** SC-30 r1 #2: fix questions that already got the answer hint (once per question). In memory. */
-  const hintedQuestions = new Set<string>();
-  /** SC-30 r1: Trav's lines that asked a member's open fix question again, by asker. In memory. */
-  const questionEchoes = new Map<string, MemberId>();
-  /** SC-30 r2 #4: of those, the ones sent to the asker (the answer pointer, the merged-burst line), by asker. */
-  const askerEchoes = new Map<string, MemberId>();
+  const hintedQuestions = new Map<string, QuestionEcho>();
+  /**
+   * SC-30 r1: Trav's lines that asked a member's open fix question again, by
+   * message id. SC-50: keyed to the question too, so a line counts only for
+   * the question it asked while that same question is open. In memory;
+   * pruned once the question is no longer open (`pruneEchoes`).
+   */
+  const questionEchoes = new Map<string, QuestionEcho>();
+  /** SC-30 r2 #4: of those, the ones sent to the asker (the answer pointer, the merged-burst line). */
+  const askerEchoes = new Map<string, QuestionEcho>();
+  /** SC-50: drop echoes and hints whose fix question is no longer open (answered, replaced, expired). */
+  const pruneEchoes = (groupId: string, now: IsoDateTime): void => {
+    const open = corrections.othersOpen(groupId, '' as MemberId, now);
+    const live = (e: QuestionEcho): boolean =>
+      e.groupId !== groupId || open.get(e.questionId) === e.memberId;
+    for (const m of [questionEchoes, askerEchoes])
+      for (const [id, e] of m) if (!live(e)) m.delete(id);
+    for (const [q, e] of hintedQuestions) if (!live(e)) hintedQuestions.delete(q);
+  };
   const chatExpenses = createChatExpenseFlow({
     stores,
     model,
@@ -5338,6 +5363,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       now: r.now,
     };
 
+    if (r.lane === 'group') pruneEchoes(r.group.groupId, r.now);
     const intent = classifyApprovalText(rawText);
     // SC-37 / SC-42: a yes outside the whitelist ("yes ok", "yup", "send it").
     // Never an approval; read only as a pointer or a fix question's answer.
@@ -5382,10 +5408,30 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       corrQ !== undefined &&
       event.replyToMessageId !== undefined &&
       (event.replyToMessageId === corrQ.questionId ||
-        (me !== null && askerEchoes.get(event.replyToMessageId) === me.memberId))
+        (me !== null &&
+          askerEchoes.get(event.replyToMessageId)?.memberId === me.memberId &&
+          askerEchoes.get(event.replyToMessageId)?.questionId === corrQ.questionId))
         ? corrQ.questionId
         : event.replyToMessageId;
     const answersCorrection = corrQ !== undefined && quotedQuestion === corrQ.questionId;
+    // SC-50: a quote-reply on a line about one of this member's earlier fix
+    // questions (that question itself, its pointer or merged line, its
+    // which-line) never answers the question open now, even said to Trav.
+    const staleQuote =
+      me !== null &&
+      corrQ !== undefined &&
+      event.replyToMessageId !== undefined &&
+      !answersCorrection &&
+      (() => {
+        const id = event.replyToMessageId;
+        const mine = (e: QuestionEcho | undefined): string | undefined =>
+          e?.memberId === me.memberId ? e.questionId : undefined;
+        const q =
+          corrections.questionAsker(id) === me.memberId
+            ? id
+            : (mine(whichLines.get(id)) ?? mine(askerEchoes.get(id)));
+        return q !== undefined && q !== corrQ.questionId;
+      })();
     // SC-30: a quote-reply to a plain Trav line (the which-line itself, a
     // "fixed:" line, an idea) is read here as the bare answer it is. A reply
     // on a card, on the correction question, or on the member's settings or
@@ -5449,6 +5495,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const unnamed = said.replace(/^the\s+/, '');
       if (
         yesCollisions.has(collisionKey) &&
+        !staleQuote &&
         (/^(?:change|fix|change to the tab)$/.test(unnamed) || corrQ.labels.includes(unnamed))
       ) {
         yesCollisions.delete(collisionKey);
@@ -5478,7 +5525,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           const sent = await send(r, [
             message(r, yesCollisionText(bookingTakes, settingsBare, rosterBare)),
           ]);
-          for (const o of sent) if (!isReaction(o)) whichLines.set(o.id, me.memberId);
+          for (const o of sent)
+            if (!isReaction(o))
+              whichLines.set(o.id, {
+                groupId: r.group.groupId,
+                memberId: me.memberId,
+                questionId: corrQ.questionId,
+              });
           return {
             outbound: sent,
             toolCalls: [],
@@ -5499,7 +5552,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       yesNoOnly &&
       event.replyToMessageId !== undefined &&
       whichLines.has(event.replyToMessageId) &&
-      whichLines.get(event.replyToMessageId) !== me.memberId
+      whichLines.get(event.replyToMessageId)?.memberId !== me.memberId
     ) {
       recordInbound();
       return silent('answer:which_question_not_theirs');
@@ -5539,13 +5592,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // it was open).
     const othersQuestionOwner = (id: string | undefined): MemberId | undefined => {
       if (id === undefined || me === null) return undefined;
-      const direct = corrections.othersOpen(r.group.groupId, me.memberId, r.now).get(id);
+      const open = corrections.othersOpen(r.group.groupId, me.memberId, r.now);
+      const direct = open.get(id);
       if (direct !== undefined) return direct;
-      const owner = questionEchoes.get(id);
-      return owner !== undefined &&
-        owner !== me.memberId &&
-        corrections.awaiting(r.group.groupId, owner, r.now)
-        ? owner
+      // SC-50: an echo stands for its own question, only while that one is open
+      const echo = questionEchoes.get(id);
+      return echo !== undefined && open.get(echo.questionId) === echo.memberId
+        ? echo.memberId
+        : undefined;
+    };
+    /** SC-50: the open question of another member that Trav's line `id` stands for. */
+    const othersQuestionAt = (id: string | undefined): string | undefined => {
+      if (id === undefined || me === null) return undefined;
+      const open = corrections.othersOpen(r.group.groupId, me.memberId, r.now);
+      if (open.has(id)) return id;
+      const echo = questionEchoes.get(id);
+      return echo !== undefined && open.get(echo.questionId) === echo.memberId
+        ? echo.questionId
         : undefined;
     };
     // SC-42: "yess", "y", "yup", "send it", "lets do it" are read here as the
@@ -5589,12 +5652,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // window), though no longer Trav's latest line: a bare yes or no the gate
       // would put on the sender's card is just as ambiguous. The on-card line;
       // nothing moves.
-      const owner =
-        othersQuestionOwner(lastTrav) ??
+      const questionId =
+        othersQuestionAt(lastTrav) ??
         (canRequest(r.identity) && gateWouldTake(bareYesNo)
-          ? [...corrections.othersOpen(r.group.groupId, me.memberId, r.now).values()][0]
+          ? [...corrections.othersOpen(r.group.groupId, me.memberId, r.now).keys()][0]
           : undefined);
-      if (owner !== undefined) {
+      const owner =
+        questionId === undefined
+          ? undefined
+          : corrections.othersOpen(r.group.groupId, me.memberId, r.now).get(questionId);
+      if (owner !== undefined && questionId !== undefined) {
         recordInbound();
         if (canRequest(r.identity) && gateWouldTake(bareYesNo)) {
           const before = snapshotAudit(r.group.groupId);
@@ -5602,7 +5669,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             message(r, onCardReply(bareYesNo === 'decline' ? 'decline' : 'generic')),
           ]);
           // still about that open question: a bare yes right after it is no answer either
-          for (const o of sent) if (!isReaction(o)) questionEchoes.set(o.id, owner);
+          for (const o of sent)
+            if (!isReaction(o))
+              questionEchoes.set(o.id, { groupId: r.group.groupId, memberId: owner, questionId });
           return turnOf(r, sent, 'correction:not_theirs_card', before);
         }
         return silent('correction:not_theirs');
@@ -6620,17 +6689,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const named = mention.reason === 'at_mention' || mention.reason === 'leading_name';
       const answered = await correctionTurn((ctx) =>
         corrections.answer(ctx, answerCorrectionAsYes ? 'yes' : rawText, {
-          addressed: named || answerCorrectionAsYes,
+          // SC-50: a quote-reply on a line about an earlier question is never addressed to this one
+          addressed: (named || answerCorrectionAsYes) && !staleQuote,
           ...(isMergedBurst(event) ? { merged: true } : {}),
           ...(quotedQuestion !== undefined ? { replyToMessageId: quotedQuestion } : {}),
         }),
       );
       if (answered !== undefined) {
-        if (answered.note === 'correction:merged')
+        const asked = corrections.openQuestion(stores, r.group.groupId, me.memberId, r.now);
+        if (answered.note === 'correction:merged' && asked !== undefined)
           for (const o of answered.outbound)
             if (!isReaction(o)) {
-              questionEchoes.set(o.id, me.memberId);
-              askerEchoes.set(o.id, me.memberId);
+              const echo = {
+                groupId: r.group.groupId,
+                memberId: me.memberId,
+                questionId: asked.questionId,
+              };
+              questionEchoes.set(o.id, echo);
+              askerEchoes.set(o.id, echo);
             }
         return answered;
       }
@@ -6647,13 +6723,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         (event.replyToMessageId === undefined || isTravMessage(event.replyToMessageId)) &&
         ledgerAgeRefusal(r.group, r.members, me, r.now) === undefined
       ) {
-        hintedQuestions.add(corrQ.questionId);
+        const echo = {
+          groupId: r.group.groupId,
+          memberId: me.memberId,
+          questionId: corrQ.questionId,
+        };
+        hintedQuestions.set(corrQ.questionId, echo);
         const before = snapshotAudit(r.group.groupId);
         const sent = await send(r, [message(r, CORRECTION_ANSWER_HINT_TEXT)]);
         for (const o of sent)
           if (!isReaction(o)) {
-            questionEchoes.set(o.id, me.memberId);
-            askerEchoes.set(o.id, me.memberId);
+            questionEchoes.set(o.id, echo);
+            askerEchoes.set(o.id, echo);
           }
         return turnOf(r, sent, 'correction:answer_hint', before);
       }
