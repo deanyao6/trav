@@ -236,7 +236,7 @@ const LEET: ReadonlyMap<string, string> = new Map([
 ]);
 /** A word that mixes letters with digits or symbols may only be a time, price, count or ordinal ("2am", "1h30", "20eur", "2x", "3rd", "90s"). */
 const MIXED_OK =
-  /^(?:[a-df-qt-z]\d{1,3}|\d+x\d+|b2b|\d{1,2}(?:[:.]\d{2})?(?:am|pm|h)|\d{1,2}h\d{2}|\d+(?:st|nd|rd|th|x|d|s|k|km|m|min|mins|hr|hrs|pp)|\d+(?:[.,]\d+)?(?:eur|euros?|usd|chf|gbp|yen)|(?:r\$|chf|eur|usd)\d+(?:[.,]\d+)?)$/iu;
+  /^(?:[a-df-qt-z]\d{1,3}|4x4|2x1|3x2|b2b|(?:0?[1-9]|1[0-2])(?:am|pm)|(?:[01]?\d|2[0-4])h|(?:[01]?\d|2[0-3])h[0-5]\d|\d{1,3}(?:st|nd|rd|th)|\d+(?:x|d|s|k|km|m|min|mins|hr|hrs|pp)|\d+(?:[.,]\d+)?(?:eur|euros?|usd|chf|gbp|yen)|(?:r\$|chf|eur|usd)\d+(?:[.,]\d+)?)$/iu;
 /** Currency symbols and words: after an excused price, any of them is a withhold, whatever is next to it. */
 const CURRENCY_ANYWHERE =
   /[€$£¥]|r\$|(?<![a-z])(?:eur|euros?|usd|dollars?|gbp|pounds?|quid|chf|bucks)(?![a-z])/iu;
@@ -255,14 +255,15 @@ const COUNT_NOUN =
  */
 const ALLOWED_NUMBER = new RegExp(
   [
-    String.raw`\d{1,2}:\d{2}`,
-    String.raw`\d{1,2}h\d{2}`,
-    String.raw`\d{1,2} ?(?:am|pm|h)`,
+    String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`,
+    String.raw`(?:[01]?\d|2[0-3])h[0-5]\d`,
+    String.raw`(?:0?[1-9]|1[0-2]) ?(?:am|pm)`,
+    String.raw`(?:[01]?\d|2[0-4])h`,
     String.raw`(?:18|21)\+`,
-    String.raw`\d+(?:st|nd|rd|th)`,
+    String.raw`\d{1,3}(?:st|nd|rd|th)`,
     String.raw`\d{1,4} ${COUNT_NOUN}`,
     String.raw`[a-df-qt-z]\d{1,3}`,
-    String.raw`\d+x\d+`,
+    '(?:4x4|2x1|3x2)',
     'b2b',
   ]
     .map((shape) => String.raw`(?<![\p{L}\p{N}.,:+])${shape}(?![\p{L}\p{N}+]|[.,:]\d)`)
@@ -576,6 +577,9 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
   ],
 ];
 
+/** Longest reply the screen reads (the longest web-search fixture reply is under 1,000 characters). */
+const REPLY_MAX_CHARS = 4000;
+
 /** Bidi embeddings, overrides and isolates (U+202A-202E, U+2066-2069). */
 const BIDI_CONTROL = /[\u202a-\u202e\u2066-\u2069]/u;
 /** Default-ignorable and format characters (zero-widths, tags, variation selectors, Arabic and Egyptian format marks). */
@@ -586,6 +590,8 @@ const EMOJI_JOIN =
 
 /** The first withhold pattern a reply hits, by name; undefined when it is clean. */
 export function replyWithholdPattern(text: string): string | undefined {
+  // A chat reply is short; a long one is not screened clause by clause, it is withheld.
+  if (text.length > REPLY_MAX_CHARS) return 'too_long';
   // The sent reply keeps its characters, so a bidi override could show "pay dean" from other text.
   if (BIDI_CONTROL.test(text)) return 'bidi_control';
   // Nor are invisible or format characters stripped from what is sent: the check would read a

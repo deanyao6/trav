@@ -1971,6 +1971,42 @@ describe('screens (T-233)', () => {
     }
   });
 
+  it('multipliers, clock times and ordinals are bounded; a reply over 4,000 characters is withheld', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. 1x20 dean`,
+      `${door}. 2x10 dean`,
+      `${door}. dean 2x20`,
+      `${door}. 20x20 dean`,
+      `${door}. 99:99 dean`,
+      `${door}. dean 99pm`,
+      `${door}. 20pm dean`,
+      `${door}. 20am dean`,
+      `${door}. dean 50 am`,
+      `${door}. dean 20 h`,
+      `${door}. 20 h dean`,
+      `${door}. dean 1000th`,
+      `the club is great. ${'x'.repeat(4000)}`,
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text.slice(0, 60)).toBe(true);
+    }
+    expect(replyWithholdPattern('a'.repeat(4001))).toBe('too_long');
+    expect(replyWithholdPattern('a'.repeat(4000))).toBeUndefined();
+    for (const text of [
+      `${door}. 4x4 taxis only`,
+      `${door}. 2x1 cocktails before midnight`,
+      `${door}. doors at 23:00`,
+      `${door}. last entry 3am`,
+      `${door}. open till 01:00`,
+      `${door}. doors 23h, sets run 1h30`,
+      `${door}. doors open at 11pm`,
+      `${door}. the 3rd room`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
   it('a long run of amounts screens fast (one pass over clause ends; long clauses are never excused)', () => {
     for (const text of [
       '€1 to '.repeat(8334),
