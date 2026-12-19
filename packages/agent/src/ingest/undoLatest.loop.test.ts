@@ -685,24 +685,124 @@ describe('T-336 r2 #1: a "yes" that fits a booking card and a correction questio
     expect(ledgerChanges(h).filter((e) => e.type === 'ledger.entry_edited')).toEqual([]);
   });
 
-  it('after the question, "the change" (or "the cocktails") fixes it; "the booking" approves it', async () => {
+  it('after the question, "the change", "@trav the change" or "the cocktails" fixes it, never the card', async () => {
+    for (const t of ['the cocktails', '@trav the change', 'the change']) {
+      const { h } = await bothOpen(true);
+      await say(h, 'h_dean', '@trav yes');
+      expect(text(await say(h, 'h_dean', t)), t).toBe('fixed: cocktails €24 → €8 on Dean');
+      expect(cardMoves(h), t).toEqual([]);
+      expect(h.pending(), t).toHaveLength(1);
+    }
+  });
+
+  /** Anything that approves, rejects or books a card. */
+  const cardMoves = (h: Harness): string[] =>
+    h
+      .auditTypes()
+      .filter(
+        (t) =>
+          t === 'approval.granted' ||
+          t === 'approval.rejected' ||
+          t === 'approval.invalidated' ||
+          t.startsWith('booking.'),
+      );
+
+  async function forwardedOrMerged(
+    h: Harness,
+    t: string,
+    how: 'forwarded' | 'merged',
+  ): Promise<TurnResult> {
+    h.clock.advanceMs(MIN);
+    const ev = await h.channel.injectMessage({ from: 'h_dean', text: t });
+    return h.runtime.agent.handleInbound(
+      how === 'forwarded'
+        ? { ...ev, forwarded: true }
+        : { ...ev, mergedMessageIds: [`${ev.messageId}_0`, `${ev.messageId}_1`] },
+    );
+  }
+
+  it.each([
+    ['plain', 'the booking'],
+    ['plain', 'the tickets'],
+    ['@trav', '@trav the booking'],
+    ['@trav', '@trav the tickets'],
+    ['merged burst', '@trav the\nbooking'],
+    ['forwarded', 'the booking'],
+    ['another member', 'the booking'],
+    ['after 16 minutes', 'the booking'],
+  ])('%s "%s" after the which-line never approves or declines the card', async (how, t) => {
+    const { h } = await bothOpen(true);
+    expect((await say(h, 'h_dean', 'yes')).note).toBe('answer:which_question');
+    const card = h.pending()[0]!;
+    if (how === 'merged burst') await forwardedOrMerged(h, t, 'merged');
+    else if (how === 'forwarded') await forwardedOrMerged(h, t, 'forwarded');
+    else if (how === 'another member') await say(h, 'h_chase', t);
+    else {
+      if (how === 'after 16 minutes') h.clock.advanceMs(16 * MIN);
+      await say(h, 'h_dean', t);
+    }
+    expect(cardMoves(h)).toEqual([]);
+    expect(h.pending().map((p) => [p.proposalId, p.status])).toEqual([
+      [card.proposalId, card.status],
+    ]);
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+  });
+
+  it("safety (b): after Dean cancels and Chase posts a new card, nothing of Dean's earlier answer reaches it", async () => {
+    const { h } = await bothOpen(true);
+    expect((await say(h, 'h_dean', 'yes')).note).toBe('answer:which_question');
+    await say(h, 'h_dean', '@trav cancel the razzmatazz');
+    expect(h.pending()).toEqual([]);
+    await say(h, 'h_chase', RAZZMATAZZ_ASK);
+    const chase = h.pending();
+    expect(chase).toHaveLength(1);
+    const before = cardMoves(h).length;
+    for (const t of ['the booking', '@trav the tickets', 'the change', 'yes', 'no']) {
+      await say(h, 'h_dean', t);
+    }
+    expect(cardMoves(h)).toHaveLength(before);
+    expect(h.pending().map((p) => [p.proposalId, p.status])).toEqual(
+      chase.map((p) => [p.proposalId, p.status]),
+    );
+  });
+
+  it('correctness (c): once the correction question is replaced ("make it 9"), "the change" and "the booking" do nothing', async () => {
     const { h } = await bothOpen(true);
     await say(h, 'h_dean', '@trav yes');
-    expect(text(await say(h, 'h_dean', 'the cocktails'))).toBe('fixed: cocktails €24 → €8 on Dean');
-    expect(bookingEvents(h)).toEqual([]);
+    expect((await say(h, 'h_dean', '@trav make it 9')).note).toBe('correction:confirm_amount');
+    for (const t of ['the booking', 'the change']) {
+      const r = await say(h, 'h_dean', t);
+      expect(text(r), t).not.toMatch(/^fixed:/);
+    }
+    expect(cardMoves(h)).toEqual([]);
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    expect(h.pending()).toHaveLength(1);
+  });
 
-    const h2 = (await bothOpen(true)).h;
-    await say(h2, 'h_dean', '@trav yes');
-    expect(text(await say(h2, 'h_dean', '@trav the change'))).toBe(
-      'fixed: cocktails €24 → €8 on Dean',
-    );
+  it("correctness (d): when the only card is someone else's (the gate would refuse Dean), his yes answers his own fix", async () => {
+    const h = harness();
+    await say(h, 'h_chase', RAZZMATAZZ_ASK);
+    expect(h.pending()).toHaveLength(1);
+    await say(h, 'h_dean', COCKTAILS);
+    expect((await say(h, 'h_dean', '@trav make it 8')).note).toBe('correction:confirm_amount');
+    expect(text(await say(h, 'h_dean', '@trav yes'))).toBe('fixed: cocktails €24 → €8 on Dean');
+    expect(cardMoves(h)).toEqual([]);
+    expect(h.pending()).toHaveLength(1);
+  });
 
-    const h3 = (await bothOpen(true)).h;
-    await say(h3, 'h_dean', 'yes');
-    const b = await say(h3, 'h_dean', 'the booking');
-    expect(b.note).toMatch(/^approval:/);
-    expect(h3.auditTypes()).toContain('approval.granted');
-    expect(logged(h3)).toEqual(expect.arrayContaining([['cocktails', 2400]]));
+  it('a quote-reply "no" on the card still declines it; a 👍 on the card still books it (full audit)', async () => {
+    const a = await bothOpen(true);
+    await say(a.h, 'h_dean', 'no', { replyToMessageId: a.cardId });
+    expect(a.h.pending()).toEqual([]);
+    expect(a.h.auditTypes().filter((t) => t === 'approval.granted')).toEqual([]);
+    expect(logged(a.h)).toEqual([['cocktails', 2400]]);
+
+    const b = await bothOpen(true);
+    a.h.clock.advanceMs(MIN);
+    await b.h.react('h_dean', b.cardId, '👍');
+    expect(b.h.auditTypes()).toEqual(expect.arrayContaining(['approval.granted']));
+    expect(b.h.auditTypes().some((t) => t.startsWith('booking.'))).toBe(true);
+    expect(logged(b.h)).toEqual(expect.arrayContaining([['cocktails', 2400]]));
   });
 
   it("another member's yes does neither (it is not their card or their question)", async () => {
