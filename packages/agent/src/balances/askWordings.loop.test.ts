@@ -108,6 +108,24 @@ describe('T-385', () => {
     expect(r.note ?? '').not.toMatch(/^balances:/);
   });
 
+  // safety review F1: the card lists Crowley as an adult; then his birth date makes him 14
+  it.each(['@trav how much do i owe?', "@trav what's the damage?", "@trav what's my share"])(
+    'Crowley turns out to be a minor while the card is open: "%s" gets no share line',
+    async (t) => {
+      const h = harness();
+      await at(h, 'h_dean', '@trav 2 cocktails €24, me and chase');
+      await at(h, 'h_dean', RAZZMATAZZ_ASK);
+      expect(h.pending()[0]!.payers.some((p) => p.memberId === 'mem_crowley')).toBe(true);
+      const m = h.runtime.stores.group.members.get('mem_crowley' as never)!;
+      h.runtime.stores.group.members.upsert({ ...m, birthDate: '2012-01-01', ageBand: 'under18' });
+      const r = await at(h, 'h_crowley', t);
+      expect(text(r)).not.toMatch(/share|if it's booked|razzmatazz|you owe/);
+      expect(text(r)).not.toMatch(MISS);
+      if (t !== "@trav what's the damage?") expect(text(r)).toMatch(/^you don't owe anyone/);
+      expect(h.auditTypes()).not.toContain('approval.granted');
+    },
+  );
+
   it('a minor asking beside the card gets the minor line, never a debt', async () => {
     const h = harness();
     await at(h, 'h_dean', '@trav 2 cocktails €24, me and chase');

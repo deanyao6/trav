@@ -143,6 +143,24 @@ export function tabTotalText(b: BalancesResult): string {
   return `${formatMoney(money(b.totalSpentMinor, b.currency))} on the tab so far`;
 }
 
+/**
+ * T-385 r2: the one line after the ledger answer when a proposal card is open:
+ * what the card would add. `total` (a total ask, or a family pot): the card's
+ * total; else the asker's share on it, or (not on the card) its total and that
+ * it isn't on the tab. Never said to a minor (the loop's minor check).
+ */
+export function bookingShareLine(
+  card: { readonly headline: string; readonly currency: string; readonly totalMinor: number },
+  shareMinor: number | undefined,
+  total: boolean,
+): string {
+  const fmt = (minor: number): string => formatMoney(money(minor, card.currency));
+  if (total) return `plus ${fmt(card.totalMinor)} for ${card.headline} if it's booked`;
+  return shareMinor === undefined
+    ? `${card.headline} isn't on the tab yet, ${fmt(card.totalMinor)} total if it's booked`
+    : `plus ${fmt(shareMinor)} for ${card.headline} if it's booked`;
+}
+
 function normalize(text: string): string {
   let t = text.toLowerCase().replace(/[‘’ʼ]/g, "'").replace(/\s+/g, ' ').trim();
   // Leading address: "@trav", "trav,", "hey trav", "yo @trav:".

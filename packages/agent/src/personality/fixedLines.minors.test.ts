@@ -117,6 +117,11 @@ const NOT_CALLED = [
   // T-290 r2: a ledger record's neutral form (swept in ledgerLines.minors.test.ts)
   'alreadyLoggedNeutralText',
   'alreadyLoggedText',
+  // T-385 r2 / T-380: need a card or an expense; swept in ledgerLines.minors.test.ts (safety F2)
+  'bookingShareLine',
+  'confirmOneText',
+  'tabTotalText',
+  'undoneText',
   'classifyApprovalText',
   'closestSlotText',
   'correctionByLine',

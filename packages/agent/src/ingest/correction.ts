@@ -683,6 +683,35 @@ function describeAll(
   });
 }
 
+/**
+ * T-380: the one-expense confirm ("you mean the beers €8 on Chase, 9pm? "yes"
+ * and i'll take off that one"). `neutral` drops the expense's name (T-290 r2 #4).
+ * A ledger record: sent with the expense's words as its echoes.
+ */
+export function confirmOneText(
+  e: Expense,
+  members: readonly Member[],
+  tz: string,
+  verb: 'take off' | 'change',
+  neutral = false,
+): string {
+  return `you mean the ${describeAll([e], members, tz, neutral)[0]!}? "yes" and i'll ${verb} that one`;
+}
+
+/**
+ * A delete's result line ("undone: €8 beers on Chase, it's off the tab").
+ * `twin`: another expense of that name, so the time is said; `sofar`: the
+ * family pot's " · €99 of €1,500 so far" ('' on a friends trip). A ledger record.
+ */
+export function undoneText(
+  e: Expense,
+  members: readonly Member[],
+  tz: string,
+  o: { readonly twin: boolean; readonly sofar: string },
+): string {
+  return `undone: ${formatMoney(e.amount)} ${label(e)} on ${payerName(members, e.paidBy[0]?.memberId)}${o.twin ? `, ${formatClockTime(e.occurredAt, tz)}` : ''}, it's off the tab${o.sofar}`;
+}
+
 function sameText(a: string): string {
   return commandText(a).replace(/\s+/g, ' ').trim();
 }
@@ -741,13 +770,14 @@ export function createCorrectionFlow(): CorrectionFlow {
     const items = describeAll(shown, ctx.members, ctx.trip.timeZone);
     const bare = describeAll(shown, ctx.members, ctx.trip.timeZone, true);
     if (shown.length === 1 && extra.orNew === undefined) {
-      // One near match (a word inside a longer name): confirm it, never act on a guess.
+      // One near match (a word inside a longer name), or any delete (T-380): confirm it, never act on a guess.
       const verb = intent.kind === 'delete' ? 'take off' : 'change';
+      const tz = ctx.trip.timeZone;
       return sayRecord(
-        `you mean the ${items[0]!}? "yes" and i'll ${verb} that one`,
+        confirmOneText(shown[0]!, ctx.members, tz, verb),
         'correction:confirm_one',
         shown,
-        `you mean the ${bare[0]!}? "yes" and i'll ${verb} that one`,
+        confirmOneText(shown[0]!, ctx.members, tz, verb, true),
       );
     }
     const what = label(shown[0]!);
@@ -1586,7 +1616,7 @@ function applyCore(
     return sayRecord(
       cause === 'refunded'
         ? `refund: ${label(target)}${which} ${formatMoney(target.amount)}${on} back in full, it's off the tab${sofar}`
-        : `undone: ${formatMoney(target.amount)} ${label(target)} on ${payerName(members, target.paidBy[0]?.memberId)}${twin ? `, ${formatClockTime(target.occurredAt, trip.timeZone)}` : ''}, it's off the tab${sofar}`,
+        : undoneText(target, members, trip.timeZone, { twin, sofar }),
       `correction:${cause}`,
       [target],
     );

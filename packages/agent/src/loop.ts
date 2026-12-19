@@ -443,6 +443,7 @@ import {
 import { settleReplyAction, type SettleAction } from './settle/actions.js';
 import { WHICH_ROW_TEXT, type PendingAsk } from './settle/profiles.js';
 import {
+  bookingShareLine,
   isShareAsk,
   ledgerOnlyBalanceAsk,
   myPositionText,
@@ -7135,15 +7136,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         : undefined;
     const besideKind = openCard !== undefined ? parseBalanceAsk(text) : undefined;
     if (openCard !== undefined && (besideKind !== undefined || isShareAsk(text))) {
+      // safety F1: a minor never gets a card line (it reads as owing); the
+      // existing balance answer only ("you don't owe anyone, under-18s never do").
+      if (safety.isMinor(me, r.now))
+        return withResumed(await balanceTurn(r, me, event, besideKind ?? 'mine'));
       const total = besideKind === 'tab' || ledger.isFamilyPot(r.trip!);
       const share = openCard.payers.find((p) => p.memberId === me.memberId)?.shareMinor;
-      const what = bookingHeadline(openCard);
-      const fmtCard = (minor: number): string => formatMoney(money(minor, openCard.currency));
-      const line = total
-        ? `plus ${fmtCard(openCard.totalMinor)} for ${what} if it's booked`
-        : share === undefined
-          ? `${what} isn't on the tab yet, ${fmtCard(openCard.totalMinor)} total if it's booked`
-          : `plus ${fmtCard(share)} for ${what} if it's booked`;
+      const line = bookingShareLine(
+        {
+          headline: bookingHeadline(openCard),
+          currency: openCard.currency,
+          totalMinor: openCard.totalMinor,
+        },
+        share,
+        total,
+      );
       return withResumed(
         await balanceTurn(r, me, event, besideKind === 'tab' ? 'tab' : 'mine', {
           line,
