@@ -47,7 +47,14 @@ import {
   isOwnAgeClaim, // T-505
   parseSettingsCommand,
 } from '../settings/parse.js';
-import { lossReport, troubleShaped, urgentAsk, windowUrgent } from '../essentials/urgent.js'; // T-440, SC-71
+import {
+  distressShaped,
+  lossReport,
+  namesPerson,
+  troubleShaped,
+  urgentAsk,
+  windowUrgent,
+} from '../essentials/urgent.js'; // T-440, SC-71, T-582, SC-80
 import { blendIsEmpty, blendPrefs, publicPart, soleSource } from './blend.js';
 import type { Blend } from './blend.js';
 import {
@@ -242,13 +249,53 @@ function urgentForPrefs(input: {
   readonly text: string;
   readonly members: readonly Member[];
   readonly windowOpen?: boolean;
+  readonly group?: Group;
+  readonly now?: IsoDateTime;
 }): boolean {
   const names = input.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]);
+  const adultsOnly = adultsOnlyFor(input);
   return (
-    urgentAsk(input.text, names) ||
-    troubleShaped(input.text, names) ||
-    (input.windowOpen === true && windowUrgent(input.text, names)) ||
+    urgentAsk(input.text, names, { adultsOnly }) ||
+    troubleShaped(input.text, names, { adultsOnly }) ||
+    // T-582 (B3): the backstop reading, laughs never cancel it here ("sos jk")
+    distressShaped(input.text, names, { adultsOnly, laughCancels: false }) ||
+    (input.windowOpen === true && windowUrgent(input.text, names, { adultsOnly })) ||
     lossReport(input.text)
+  );
+}
+
+/**
+ * T-495: every member is a confirmed adult: not family mode and no unconfirmed age (the
+ * stored "everyone's 18+" counts outside family mode). Unknown group: false (conservative).
+ */
+function adultsOnlyFor(input: {
+  readonly members: readonly Member[];
+  readonly group?: Group;
+  readonly now?: IsoDateTime;
+}): boolean {
+  if (input.group === undefined || input.now === undefined) return false;
+  return (
+    !safety.isFamilyMode(input.group, input.members, input.now) &&
+    !safety.groupAgeUnconfirmed(input.group, input.members, input.now)
+  );
+}
+
+/**
+ * SC-80: a line that names a person (a member, a family or child word, she / he / someone / a
+ * man / police) or a danger word, or that the window's wide reading reads, is never answered
+ * with the preferences follow-up prompt when nothing in it reads as a taste: the turn goes on
+ * and the question stays open ("hurricane warning, where do we go", "sos jk").
+ */
+const NO_FOLLOW_UP_WORD =
+  /\b(?:someone|somebody|a\s+(?:man|woman|guy|stranger)|police|cops|fire|smoke|shooting|shooter|gun|knife|hurricane|storm|tsunami|earthquake|flood|flooding|die|dying|dead|drugged|spiked|shock|shocked|sos|help|emergency|ambulance|hospital|danger|unsafe|scared|missing)\b/u;
+function noFollowUp(input: PrefsTurnInput): boolean {
+  const names = input.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]);
+  const t = input.text.toLowerCase();
+  return (
+    NO_FOLLOW_UP_WORD.test(t) ||
+    namesPerson(input.text, names) ||
+    /\b(?:she|he|they|her|him|someone)\b/u.test(t) ||
+    windowUrgent(input.text, names, { adultsOnly: adultsOnlyFor(input) })
   );
 }
 
@@ -504,6 +551,8 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       if (how === 'reply' && (/\d/u.test(body) || body.split(' ').length > 8)) return undefined;
       // T-504: within 30 minutes of an urgent line, no follow-up prompt (the turn's)
       if (input.afterUrgent !== undefined) return undefined;
+      // SC-80: a person or a danger word: the turn's, and the question stays open
+      if (how === 'reply' && noFollowUp(input)) return undefined;
       if (open.status === 'open') {
         putOpenAsk(stores, me, { ...open, status: 'followed_up' });
         return reply(input, T.PREFS_FOLLOW_UP_TEXT, 'prefs:follow_up', sources);

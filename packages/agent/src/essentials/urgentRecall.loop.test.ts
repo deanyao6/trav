@@ -18,6 +18,8 @@
  * - T-493: the 18 lines typed in a panic get the number line first in the three groups, group
  *   and DM, outside the window, and the number line alone inside it; in the window a laugh or a
  *   shrug ("help lol", "sos jk") cancels nothing.
+ * - T-494 / SC-85: the same for T-493's review lines, QA's family-chat seven and the safety
+ *   checkpoint's lines ("lily has a fever" first only where anyone may be under 18).
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,9 +48,13 @@ import {
   AMOUNT_THEN_TROUBLE,
   EMERGENCIES,
   PANIC,
+  QA_PANIC7,
   REASSURED_THEN_TROUBLE,
+  SAFETY_LINES,
+  SAFETY_MINOR_ONLY,
   SC71,
   SHRUG_THEN_TROUBLE,
+  T494_LINES,
   TASTES,
   WINDOW_LAUGHS,
 } from './urgentLines.testkit.js';
@@ -252,7 +258,10 @@ beforeAll(async () => {
 });
 
 describe.each(SETUPS)('T-501 / T-490 #2, outside the window: $name', (s) => {
-  it.each(EMERGENCIES)('%j: the number line first, in the group and a DM', async (line) => {
+  // T-495: "<adult> is lost" with no worry sign is no emergency where everyone is a confirmed
+  // adult (Barcelona, Lisbon); it stays one in the family group (urgentPrecision covers it)
+  const rows = s.kid === 'lily' ? EMERGENCIES : EMERGENCIES.filter((l) => l !== 'kit is lost');
+  it.each(rows)('%j: the number line first, in the group and a DM', async (line) => {
     const said = forKid(line, s.kid);
     const g = world(s.fx, s.now);
     const asked = said.startsWith('@trav') ? said : `@trav ${said}`;
@@ -300,6 +309,52 @@ describe.each([
       const g = await opened(fx);
       expect(group(await g.say('h_mom', `@trav ${line}`)), line).toEqual([NUMBER]);
       expect(dmTo(await g.dm('h_dad', line), DAD), line).toEqual([NUMBER]);
+      expect(g.out()).not.toContain(MODEL);
+    },
+  );
+});
+
+/**
+ * T-494 / SC-85: the sixteen lines T-493's review listed, QA's family-chat seven and the safety
+ * checkpoint's frightened-parent lines: the number line first, addressed, in the three groups,
+ * group and DM, outside the window; the number line alone inside it (the window exists where a
+ * minor may be). A fever gets it first only where anyone may be under 18.
+ */
+const T494_RECALL = [...T494_LINES, ...QA_PANIC7, ...SAFETY_LINES];
+describe.each(SETUPS)('T-494 / SC-85, outside the window: $name', (s) => {
+  // T-494 r1 #1: a fever goes first only when ACUTE ("lily has a high fever"); "lily has a
+  // fever" alone gets the number only where a brush-off would answer and in the window
+  const rows = s.kid === 'lily' ? [...T494_RECALL, 'lily has a high fever'] : T494_RECALL;
+  it.each(rows)('%j: the number line first, in the group and a DM', async (line) => {
+    const said = forKid(line, s.kid);
+    const g = world(s.fx, s.now);
+    const group0 = texts(await g.say(s.from, `@trav ${said}`));
+    expect(group0[0], `group: ${said}`).toBe(s.number);
+    expect(
+      group0.filter((t) => t === s.number),
+      `one number line: ${said}`,
+    ).toHaveLength(1);
+    const d = world(s.fx, s.now);
+    const dm0 = dmTo(await d.dm(s.from, said), s.fromId);
+    expect(dm0[0], `dm: ${said}`).toBe(s.number);
+    expect(
+      dm0.filter((t) => t === s.number),
+      `one number line: ${said}`,
+    ).toHaveLength(1);
+  });
+});
+
+describe.each([
+  ['the family group (Lily 14)', TCI],
+  ['an age-unconfirmed group', UNCONFIRMED],
+] as const)('T-494 / SC-85, inside the window: %s', (_n, fx) => {
+  it.each([...T494_RECALL, ...SAFETY_MINOR_ONLY])(
+    '%j: the number line alone, in the group and a DM; no model text',
+    async (line) => {
+      const said = forKid(line, 'lily');
+      const g = await opened(fx);
+      expect(group(await g.say('h_mom', `@trav ${said}`)), said).toEqual([NUMBER]);
+      expect(dmTo(await g.dm('h_dad', said), DAD), said).toEqual([NUMBER]);
       expect(g.out()).not.toContain(MODEL);
     },
   );
@@ -396,13 +451,15 @@ describe('SC-71: with the preferences question open, a person in trouble is neve
     }
   });
 
-  it('a shrug ("lily fell, typical") sends no number but is never an answer either', async () => {
+  // T-582 / SC-80 (B3): in a DM with the question open, the backstop reading ("lily fell") sends
+  // the number line; a shrug no longer cancels it there (was: [MODEL])
+  it('a shrug ("lily fell, typical") is never an answer: the number line, then the turn', async () => {
     const w = world(TCI, '2026-06-22T19:00:00-04:00');
     const mom = w.stores.group.members.get(MOM)!;
     const asked = { status: 'open' as const, askedAt: w.clock.now() };
     putOpenAsk(w.stores, mom, asked);
     const t = await w.dm('h_mom', 'lily fell, typical');
-    expect(dmTo(t, MOM)).toEqual([MODEL]);
+    expect(dmTo(t, MOM)).toEqual([NUMBER, MODEL]);
     expect(getOpenAsk(w.stores, mom)).toEqual(asked);
   });
 
@@ -474,7 +531,9 @@ describe('T-504: after an urgent DM, the next DMs get no preferences prompt for 
     putOpenAsk(w.stores, mom, { status: 'open', askedAt: w.clock.now() });
     await w.dm('h_mom', "can't find lily anywhere");
     w.clock.advanceMs(31 * 60_000);
-    const t = await w.dm('h_mom', 'found her, she was at the pool. sorry!');
+    // SC-80: a line naming a person ("found her, she was at the pool") gets no follow-up at any
+    // time now, so the line that reads as nothing here names nobody
+    const t = await w.dm('h_mom', 'all good now, sorry!');
     expect(t.note).toBe('prefs:follow_up');
   });
 

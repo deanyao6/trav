@@ -21,6 +21,7 @@ import type * as ComposeModule from '../compose.js';
 import type * as DataModule from './data.js';
 import type { TurnResult } from '../loop.js';
 import { offlineModel, spyModel, tempStateDir } from '../runtime.testkit.js';
+import { OFFLINE_NOT_SURE_TEXT } from '../model/offline/client.js';
 
 const G = 'grp_e';
 const CONV = 'conv_e';
@@ -247,8 +248,9 @@ describe('r2: the number line first, then the turn as it was (offline)', () => {
       expect(texts[0], t).toBe(
         "if it's urgent, call 911 (999 works too) for police, ambulance or fire\nfrom my notes (dec 2026)",
       );
-      // the rest is the turn a country with no entry gets
-      expect(texts.slice(1), t).toEqual(base.texts);
+      // the rest is the turn a country with no entry gets, less the offline "not sure" line: after
+      // a number line no brush-off goes in the same turn (T-580 / T-590, SAFETY §2.7.1 E Backstop)
+      expect(texts.slice(1), t).toEqual(base.texts.filter((x) => x !== OFFLINE_NOT_SURE_TEXT));
       expect(turn.note, t).toBe(base.turn.note);
     }
     const bill = await h.say('h_dad', '@trav that dinner bill hurt');

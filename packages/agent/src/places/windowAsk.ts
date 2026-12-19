@@ -124,6 +124,42 @@ export function windowOutingAsk(text: string): boolean {
 }
 
 /**
+ * T-494 r1 #2: the venue fallback (the code-written options line) answers only a message with a
+ * venue, place or plan word in it. `REFERS_BACK` without the bare pronouns and motion words
+ * ("it", "there", "go", "going", "come"): "there was an explosion", "its taking water",
+ * "tsunami siren going off" have no venue word and get the window line, which carries the
+ * number.
+ */
+const VENUE_WORD =
+  /\b(?:pay|pays|paying|owe|cash|cards?|bill|free|eat|leave|that one|that place|this place|the place|the spot|that spot|\w+'s (?:spot|place)|venue|bar|bars|club|clubs|pub|restaurant|cafe|the door|lively|get in|go in|let\b.{0,30}\bin|entry|entrance|cover|bouncer|id|open|opens|close|closes|closing|late|tonight|later|after dark|join|(?:me|us|her|him|them|i|we|she|he|kids?) too|on the way|damage|per person|included|what about|how about|and after|after that|dress code|wear|pay(?:ing)? (?:by|with|in|at|there|cash|card)|by card|in cash|worth|menu|tickets?|price|prices|cost|directions|taxi|uber|walk|drive|(?:is|it's|its|how) (?:it |that |coco )?(?:far|near|nearby|close)|how (?:far|close|near|long) (?:from|away|of))\b/u;
+
+/** A question: a question mark, or a question word or verb first. */
+const ASKED =
+  /\?|^(?:(?:so|and|ok|okay|also|wait|hey|um)[\s,]+)?(?:how|what|when|where|who|which|why|is|are|was|do|does|did|can|could|should|shall|will|would|any|anyone)\b/u;
+
+/**
+ * T-494 r2 #4: a bare location adverb in a statement ("a bomb threat at the airport, we're
+ * inside", "we're stuck upstairs") is no venue word.
+ */
+const BARE_PLACE_ADVERB =
+  /\b(?:inside|outside|upstairs|downstairs|nearby|near\s+(?:here|us|by)|close\s+by|in\s+here|out\s+here)\b(?!\s+(?:the|that|this|coco|it)\b)/gu;
+
+export function windowVenueWord(text: string): boolean {
+  const f = fold(text);
+  const t = ASKED.test(f) ? f : f.replace(BARE_PLACE_ADVERB, ' ');
+  return (
+    VENUE_WORD.test(t) ||
+    OUTING_ASK.test(t) ||
+    PLAIN_VENUE.test(t) ||
+    BARE_FOLLOW_UP.test(t) ||
+    // a question that points back ("is it cash only?", "how do we get there?", "who pays for
+    // it", "can we all go?"): a statement with "there" or "its" ("there was an explosion") is not
+    (ASKED.test(t) && REFERS_BACK.test(t)) ||
+    /\bcan [\p{L}']+ (?:come|go|join)\b/u.test(t)
+  );
+}
+
+/**
  * T-511 (T-442's third point): an all-ages plan ask that names the family ("something for all of
  * us tonight?", "anything fun for the kids tonight?"). It is not about the held place, so in the
  * window it gets the window line, never "nothing on the plan … fits". The caller keeps the venue
