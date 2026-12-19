@@ -638,3 +638,44 @@ describe("T-290 r2 #3: descriptions the model writes (log_expense), the reviewer
     w.runtime.close();
   });
 });
+
+describe('T-336: fixes right after an expense, and undo of the latest change, in the family group', () => {
+  it('"no, 28 not 24" and "sorry, it was $28" fix the cocktails; undo puts them back; every line is sent', async () => {
+    for (const fixText of ['@trav no, 28 not 24', '@trav sorry, it was $28']) {
+      const w = world();
+      await w.say('Pat', '@trav 2 cocktails $24, me and dad');
+      const fix = await w.say('Pat', fixText);
+      expect(fix.note, fixText).toBe('correction:amount');
+      expect(oneLine(fix)).toBe('fixed: cocktails $24 → $28 · $28 so far');
+      const undo = await w.say('Pat', '@trav undo');
+      expect(oneLine(undo)).toBe('put back: cocktails $24 · $24 so far');
+      expect(w.expenses()).toEqual([{ d: 'cocktails', minor: 2400, status: 'logged' }]);
+      expect(w.suppressed()).toEqual([]);
+      expect(w.kitDms().filter((m) => DRINKY.test(m.text))).toEqual([]);
+      w.runtime.close();
+    }
+  });
+
+  it('after a delete and a money line Trav did not act on, "@trav undo" names the change and asks (a record, sent); a reply on the line puts it back', async () => {
+    const w = world();
+    await w.say('Pat', '@trav 2 cocktails $24, me and dad');
+    const del = await w.say('Pat', '@trav delete the cocktails');
+    expect(oneLine(del)).toBe("undone: $24 cocktails on Pat, it's off the tab · $0 so far");
+    const delLine = groupLines(del)[0]!;
+    await w.say('Robin', 'wait they were like $30 lol');
+    const ask = await w.say('Pat', '@trav undo');
+    expect(ask.note).toBe('undo:ask:said');
+    expect(ask.silent).toBe(false);
+    expect(oneLine(ask)).toBe(
+      "i didn't change anything since. the last change on the tab took $24 cocktails on Pat off. to put it back, reply undo on that line",
+    );
+    // sent with the drink word in a family-mode group: only a ledger record gets that through
+    expect(w.expenses()).toEqual([]); // still off the tab
+    const back = await w.say('Pat', 'undo', { replyTo: delLine.id });
+    expect(oneLine(back)).toBe('put back: $24 cocktails on Pat · $24 so far');
+    expect(w.expenses()).toEqual([{ d: 'cocktails', minor: 2400, status: 'logged' }]);
+    expect(w.suppressed()).toEqual([]);
+    expect(w.kitDms().filter((m) => DRINKY.test(m.text))).toEqual([]);
+    w.runtime.close();
+  });
+});

@@ -431,11 +431,13 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     expect(expenses(b).filter((e) => e.status === 'logged')).toHaveLength(2);
   }, 30_000);
 
-  it('an ordinary euro expense on a friends trip keeps its existing flow (no correction reader)', async () => {
+  it('T-336: an explicit fix of an ordinary euro expense on a friends trip edits it (never a second expense)', async () => {
     const b = await boot(true, LIVE, 'friends');
     await say(b, DEAN, '@trav I paid €40 for dinner, split with everyone');
     const out = await say(b, DEAN, '@trav actually dinner was €46');
-    expect(out.join('\n')).not.toMatch(/^fixed:/);
+    expect(out).toEqual(['fixed: dinner €40 → €46']);
+    const logged = expenses(b).filter((e) => e.status === 'logged');
+    expect(logged.map((e) => e.amount.amountMinor)).toEqual([4600]);
   }, 30_000);
 });
 
@@ -568,12 +570,14 @@ describe('T-261: startup rules and the doctor', () => {
 });
 
 describe('T-261 r2 #2: fixture conversions keep the friends flows', () => {
-  it('off a live line with the fixture table, a friends trip has no correction reader for a converted expense', async () => {
+  it('off a live line with the fixture table, an unmarked "<thing> was N" keeps the friends flows; an explicit fix (T-336) edits it', async () => {
     const b = await boot(false, {}, 'friends');
     await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
     expect(expenses(b)[0]!.original?.source).not.toBe(ECB_REFERENCE_SOURCE);
+    const plain = await say(b, DEAN, '@trav the museum was €37');
+    expect(plain).toEqual(["who's in on the €37 museum, everyone or just some of you?"]);
     const out = await say(b, DEAN, '@trav actually the museum was €37');
-    expect(out.join('\n')).not.toMatch(/^fixed:/);
+    expect(out).toEqual(['fixed: museum €36.90 → €37']);
   }, 30_000);
 });
 

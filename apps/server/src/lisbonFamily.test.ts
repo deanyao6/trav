@@ -533,13 +533,15 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     const reply = await w.say(DEAN, '@trav it was €40', undefined, card.id);
     expect(textOf(reply)).toBe('fixed: wine €30 → €40 · €144 of €1,500 so far');
     expect(logged()).toHaveLength(3);
-    // r4 #7: "make that" names nothing: asked unless it replies to the logged line
+    // r4 #7, narrowed by T-336: "make that" names nothing, so it is the expense
+    // just changed when that is the group's latest ledger change and Dean's own
+    // (the wine he just fixed); a reply to its line says so too
     expect(textOf(await w.say(DEAN, '@trav make that €35'))).toBe(
-      'which one? say it like "@trav the taxi was €40", or reply to its logged line',
-    );
-    expect(logged().map((e) => e.amount.amountMinor)).toEqual([4000, 6400, 4000]);
-    expect(textOf(await w.say(DEAN, '@trav make that €35', undefined, card.id))).toBe(
       'fixed: wine €40 → €35 · €139 of €1,500 so far',
+    );
+    expect(logged().map((e) => e.amount.amountMinor)).toEqual([4000, 6400, 3500]);
+    expect(textOf(await w.say(DEAN, '@trav make that €35', undefined, card.id))).toBe(
+      'wine is already €35',
     );
     expect(textOf(await w.say(DEAN, '@trav change the taxi to €42'))).toBe(
       'fixed: taxi €40 → €42 · €141 of €1,500 so far',
@@ -779,15 +781,21 @@ describe('T-226 r4: the correction reader never puts a wrong number on the tab',
     w.runtime.close();
   });
 
-  it('#7: "make it 8" names nothing: asked, unless it replies to the logged line', async () => {
+  it('#7 (T-336): "make it 8" right after the taxi fixes the taxi; once it is not the latest change, asked unless it replies to the logged line', async () => {
     const w = world();
     const taxi = await w.say(DEAN, '@trav I paid €9 for the taxi');
     expect(first(await w.say(DEAN, '@trav make it 8'))).toBe(
-      'which one? say it like "@trav the taxi was €40", or reply to its logged line',
-    );
-    expect(amounts(w)).toEqual({ taxi: 900 });
-    expect(textOf(await w.say(DEAN, '@trav make it 8', undefined, lineOf(taxi).id))).toBe(
       'fixed: taxi €9 → €8 · €8 of €1,500 so far',
+    );
+    expect(amounts(w)).toEqual({ taxi: 800 });
+    // Dad's lunch is now the latest change: Dean's "make it 7" is not his to aim, so asked
+    await w.say(DAD, '@trav I paid €20 for lunch');
+    expect(first(await w.say(DEAN, '@trav make it 7'))).toMatch(
+      /^you mean the lunch €20 on Dad, .*\? "yes" and i'll change that one$/,
+    );
+    expect(amounts(w)).toEqual({ taxi: 800, lunch: 2000 });
+    expect(textOf(await w.say(DEAN, '@trav make it 7', undefined, lineOf(taxi).id))).toBe(
+      'fixed: taxi €8 → €7 · €27 of €1,500 so far',
     );
     w.runtime.close();
   });

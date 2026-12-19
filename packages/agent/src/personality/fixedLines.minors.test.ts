@@ -135,6 +135,8 @@ const NOT_CALLED = [
   'matchLines',
   'morningHolidayLine',
   'myPositionText',
+  // T-336: needs an expense and members; friends trips only (screened in ingest/undoLatest.loop.test.ts)
+  'notYoursText',
   'offlineSuggestText',
   'parseExpenseText',
   'payerDmLines',

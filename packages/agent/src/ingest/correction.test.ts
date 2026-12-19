@@ -15,10 +15,7 @@ describe('parseCorrection', () => {
     ['@trav no, it was 40 euros', { kind: 'amount', amount: '40', currency: 'EUR' }],
     ['@trav actually it was €40', { kind: 'amount', amount: '40' }],
     ['@trav actually the fado tickets were €40', { kind: 'amount', subject: 'fado tickets' }],
-    [
-      '@trav actually the dinner was 84 not 48 lol',
-      { kind: 'unclear' },
-    ],
+    ['@trav actually the dinner was 84 not 48 lol', { kind: 'unclear' }],
     ['@trav actually the dinner and the taxi were 84 and 12', { kind: 'unclear' }],
     ['@trav make that €35.50', { kind: 'amount', amount: '35.50' }],
     [
@@ -54,4 +51,41 @@ describe('parseCorrection', () => {
   ])('not a correction: %s', (text) => {
     expect(parseCorrection(text)).toBeUndefined();
   });
+});
+
+// T-336 / T-302: "…not N" marks a correction and names the amount it replaces.
+describe('parseCorrection: the replaced amount (T-336)', () => {
+  it.each([
+    ['@trav no, 26 not 24', { kind: 'amount', amount: '26', not: '24' }],
+    ['@trav 26 not 24', { kind: 'amount', amount: '26', not: '24' }],
+    ['@trav €26 instead of €24', { kind: 'amount', amount: '26', currency: 'EUR', not: '24' }],
+    [
+      '@trav the wine was $50 not $45',
+      { kind: 'amount', amount: '50', currency: 'USD', subject: 'wine', not: '45' },
+    ],
+    [
+      '@trav the cocktails were 28 euros not 24',
+      { kind: 'amount', subject: 'cocktails', not: '24' },
+    ],
+    ["@trav it's €28 not €24", { kind: 'amount', amount: '28', not: '24' }],
+    ['@trav actually it was €26', { kind: 'amount', amount: '26', currency: 'EUR' }],
+    [
+      '@trav actually the cocktails were 28',
+      { kind: 'amount', amount: '28', subject: 'cocktails' },
+    ],
+  ])('%s', (text, want) => {
+    expect(parseCorrection(text)).toMatchObject(want);
+  });
+
+  it('without a correction word or "not", "<thing> was N" stays a maybe', () => {
+    expect(parseCorrection('@trav the cocktails were €28')).toMatchObject({ kind: 'maybe' });
+    expect(parseCorrection('@trav the cocktails were €28')).not.toHaveProperty('not');
+  });
+
+  it.each(['@trav meet at 9 not 10', '@trav 2 not 3 people', '@trav table for 4 not 5'])(
+    'not a correction: %s',
+    (text) => {
+      expect(parseCorrection(text)).toBeUndefined();
+    },
+  );
 });

@@ -174,13 +174,12 @@ import { createChatExpenseFlow } from './ingest/chatExpense.js';
 import {
   CORRECTION_NEW_FALLBACK_TEXT,
   correctionByLine,
+  correctionLineOf,
   createCorrectionFlow,
-  isLiveConverted,
-  latestCorrection,
+  isCorrectionEvent,
+  latestLedgerChange,
   mayChangeExpense,
   mayRevertCorrection,
-  latestIsRevert,
-  latestRevert,
   NOTHING_MORE_TO_UNDO_TEXT,
   parseCorrection,
   revertCorrection,
@@ -945,6 +944,12 @@ const UNDO_TEXT =
 /** The addressed form only ("@trav undo", "trav, undo"): a bare "undo" past the window is chat. */
 const EXPLICIT_UNDO = /^[\s(]*(?:@trav|(?:hey |ok |okay |yeah )?trav\s*[,:])/i;
 export const UNDO_WHICH_TEXT = 'which one? reply undo on the logged line you want gone';
+/** T-336: an "undo" after a line Trav didn't act on (a fix it didn't make). */
+export const UNDO_NOTHING_SINCE_TEXT = "i didn't change anything since.";
+/** T-336: an "undo" while Trav's expense or correction question is still open. */
+export const UNDO_NOTHING_YET_TEXT = "nothing's logged or changed for that one yet.";
+/** T-336: a line about money ("€28", "28 euros", "$50"): something an "undo" may be about. */
+const MONEY_WORDS = /[€$£]\s?\d|\d\s?(?:€|\b(?:eur|euros?|usd|dollars?|bucks|gbp|pounds?|quid)\b)/i;
 /** "cancel that" quoting a Trav card that is no proposal (T-137 r1 #1): nothing is dropped. */
 export const QUOTED_RECEIPT_CANCEL_TEXT =
   "that one's already booked, so there's nothing waiting to drop";
@@ -4869,71 +4874,48 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
     }
 
-    // 1b. "undo" (bare or "@trav undo") from a member: the quoted logged-expense
-    // card, else the latest logged-expense card in this group thread when it
-    // is still inside the reply window (VOICE §4.4). A quote-reply to any
-    // other card is not an undo of anything; past the window only 👎 or a
-    // reply on the card itself undoes.
+    // 1b. "undo" (bare or "@trav undo") from a member. A quote-reply names its
+    // target: the logged-expense card, or Trav's "fixed:" / "refund:" /
+    // "undone:" line (T-226 r4 #4); a reply to anything else undoes nothing.
+    // Without a reply, T-336: "undo" acts only on the group's most recent
+    // ledger change, read from the audit log (VOICE §4.4): a correction is put
+    // back; an expense logged by a card is taken off while that card is in the
+    // reply window; after an undo there is nothing more to undo (it never
+    // reaches further back). When that change may not be what the member
+    // means (someone wrote about money since and Trav changed nothing, or
+    // Trav's expense question to them is still open), Trav names it and asks.
     if (me !== null && UNDO_TEXT.test(rawText)) {
-      // T-226 r4 #4: "undo" on Trav's "fixed:" / "refund:" / "undone:" line,
-      // or a bare one while that correction is the group's latest ledger
-      // change, puts the expense back (bound through the audit log).
-      if (r.lane === 'group' && r.trip !== null && canRequest(r.identity)) {
-        const found =
-          event.replyToMessageId !== undefined
-            ? correctionByLine(stores, r.group.groupId, event.replyToMessageId)
-            : latestCorrection(stores, r.group.groupId);
-        // T-261 r3: on a friends trip only whoever logged or paid it may put it back.
-        const fix =
-          found !== undefined && mayRevertCorrection(stores, r.trip, me.memberId, found)
-            ? found
-            : undefined;
-        const inReach =
-          fix !== undefined &&
-          (event.replyToMessageId !== undefined ||
-            EXPLICIT_UNDO.test(rawText) ||
-            parseIso(r.now) - parseIso(fix.ts) <= REPLY_WINDOW_MS);
-        if (fix !== undefined && inReach) {
-          recordInbound();
-          return undoCorrectionTurn(r, me, fix, event.messageId);
-        }
-        // r5 #5: a second bare "undo" right after a correction was put back
-        // never reaches further back to void some other expense.
-        if (
-          event.replyToMessageId === undefined &&
-          latestIsRevert(stores, r.group.groupId) &&
-          // T-261 r3: on a friends trip, only for whoever logged or paid it
-          mayRevertCorrection(stores, r.trip, me.memberId, latestRevert(stores, r.group.groupId)!)
-        ) {
-          recordInbound();
-          const sent = await send(r, [message(r, NOTHING_MORE_TO_UNDO_TEXT)]);
-          return {
-            outbound: sent,
-            toolCalls: [],
-            auditEventIds: [],
-            silent: sent.length === 0,
-            modelSources: [],
-            note: 'undo:nothing_more',
-          };
-        }
-      }
-      // A reply names its target: "undo" on anything but a logged-expense
-      // card (a proposal, a plain Trav line, a member's message) undoes
-      // nothing, and never falls back to the latest expense (T-066).
+      const explicit = EXPLICIT_UNDO.test(rawText);
+      const groupOk = r.lane === 'group' && r.trip !== null && canRequest(r.identity);
       if (event.replyToMessageId !== undefined) {
+        if (groupOk && r.trip !== null) {
+          const found = correctionByLine(stores, r.group.groupId, event.replyToMessageId);
+          // T-261 r3: on a friends trip only whoever logged or paid it may put it back.
+          if (found !== undefined && mayRevertCorrection(stores, r.trip, me.memberId, found)) {
+            recordInbound();
+            return undoCorrectionTurn(r, me, found, event.messageId);
+          }
+        }
         recordInbound();
         return boundRef !== undefined && isLoggedExpenseCard(boundRef)
           ? undoExpense(r, boundRef, 'text', event.messageId)
           : silent('undo:not_expense');
       }
-      const latest = r.lane === 'group' ? latestExpenseCard(r.group.groupId) : undefined;
-      if (latest !== undefined && parseIso(r.now) - parseIso(latest.sentAt) <= REPLY_WINDOW_MS) {
+      // A guest-role member never undoes anything (as `undoExpense` says).
+      if (r.lane === 'group' && !canRequest(r.identity)) {
         recordInbound();
-        return undoExpense(r, latest, 'text', event.messageId);
+        return silent('undo:guest');
+      }
+      if (groupOk && r.trip !== null) {
+        const turn = await latestChangeUndo(r, me, event, explicit, groupKey);
+        if (turn !== undefined) {
+          recordInbound();
+          return turn;
+        }
       }
       // "@trav undo" with nothing in reach: one question (VOICE §4.11), not a
       // guess at an older line and not a model turn (there is no undo tool).
-      if (EXPLICIT_UNDO.test(rawText)) {
+      if (explicit) {
         recordInbound();
         const sent = await send(r, [message(r, UNDO_WHICH_TEXT)]);
         return {
@@ -5454,23 +5436,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // expense edits it in place (`ingest/correction.ts`), before any model
     // call and before the expense parser, so "actually the taxi was €40" is
     // never a second expense. An open expense question is answered first.
-    const familyGate =
-      r.lane === 'group' &&
-      r.trip !== null &&
-      ledger.isFamilyPot(r.trip) &&
-      canRequest(r.identity) &&
-      !chatExpenses.awaiting(r.group.groupId, me.memberId);
+    const awaitingExpense = chatExpenses.awaiting(r.group.groupId, me.memberId);
+    const familyBase =
+      r.lane === 'group' && r.trip !== null && ledger.isFamilyPot(r.trip) && canRequest(r.identity);
+    const familyGate = familyBase && !awaitingExpense;
     // T-261: on a friends trip, the same reader for an amount fix of an expense
     // converted at a reference rate ("actually the museum was €37"), so the
     // bank's number replaces the converted one instead of logging a second
-    // expense. `corrections.apply` only acts on converted expenses there.
-    const fxGate =
+    // expense. T-336 (T-302): and for an explicit fix of any expense the asker
+    // logged or paid ("actually the cocktails were €28", "no, 26 not 24"), so
+    // it is never read as a new expense; `corrections.apply` decides.
+    const fxBase =
       r.lane === 'group' &&
       r.trip !== null &&
       !ledger.isFamilyPot(r.trip) &&
       canRequest(r.identity) &&
-      !chatExpenses.awaiting(r.group.groupId, me.memberId) &&
-      stores.group.expenses.listByTrip(r.trip.tripId).some(isLiveConverted);
+      stores.group.expenses.listByTrip(r.trip.tripId).some((e) => e.status === 'logged');
+    const fxGate = fxBase && !awaitingExpense;
     const correctionTurn = async (
       produce: (ctx: CorrectionContext) => CorrectionOutcome | undefined,
     ): Promise<TurnResult | undefined> => {
@@ -5568,13 +5550,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       };
     }
 
-    if (familyGate || fxGate) {
+    if (familyBase || fxBase) {
       // r5 #2: the exact same message from the same person within a minute,
       // after the first one logged, is a double-send: asked, not logged twice.
-      const twice = await correctionTurn((ctx) => corrections.doubleSend(ctx, text));
-      if (twice !== undefined) return twice;
+      if (familyGate || fxGate) {
+        const twice = await correctionTurn((ctx) => corrections.doubleSend(ctx, text));
+        if (twice !== undefined) return twice;
+      }
       const repliedLogged = boundRef !== undefined && isLoggedExpenseCard(boundRef);
-      const intent = parseCorrection(text, { replyToLogged: repliedLogged });
+      const parsed = parseCorrection(text, { replyToLogged: repliedLogged });
+      // While Trav's expense question to this member is open, a short line may
+      // be its answer ("it was €40"); only a fix that names its expense
+      // ("actually the cocktails were €28") is read as one here (T-336).
+      const intent =
+        !awaitingExpense ||
+        (parsed?.kind === 'amount' && parsed.subject !== undefined && !repliedLogged)
+          ? parsed
+          : undefined;
       if (intent !== undefined) {
         const replied =
           repliedLogged && boundRef.card.type === 'expense_confirm'
@@ -6665,17 +6657,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
   }
 
-  function latestExpenseCard(groupId: GroupId): PendingCardRef | undefined {
-    let best: PendingCardRef | undefined;
-    for (const [id, ref] of cards) {
-      if (!isLoggedExpenseCard(ref) || cardGroupOf(id) !== groupId) continue;
-      // Same instant: the later-inserted card wins (T-226 r5), so "@trav undo"
-      // takes the newest of two lines logged in one turn.
-      if (best === undefined || parseIso(ref.sentAt) >= parseIso(best.sentAt)) best = ref;
-    }
-    return best;
-  }
-
   /**
    * Voids a chat-logged expense: `status: 'undone'`, no ledger entries (core
    * `ledger.buildLedgerEntries` yields none for an undone expense), one
@@ -6707,6 +6688,188 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       modelSources: [],
       note: out.note,
     };
+  }
+
+  /** T-336: the logged-expense card in this group that logged `expenseId` (alone or in a digest). */
+  function loggedCardFor(groupId: GroupId, expenseId: string): PendingCardRef | undefined {
+    let best: PendingCardRef | undefined;
+    for (const [id, ref] of cards) {
+      if (!isLoggedExpenseCard(ref) || cardGroupOf(id) !== groupId) continue;
+      if (ref.card.type !== 'expense_confirm') continue;
+      const ids = (ref.card.digestItems ?? []).map((d) => d.expenseId);
+      if (ref.card.expenseId !== expenseId && !ids.includes(expenseId)) continue;
+      if (best === undefined || parseIso(ref.sentAt) >= parseIso(best.sentAt)) best = ref;
+    }
+    return best;
+  }
+
+  /**
+   * T-336: whether the group's latest ledger change may not be what an
+   * "undo" means. `pending`: Trav's expense or correction question to this
+   * member is still open (nothing logged or changed for it yet). `said`:
+   * since Trav's line for that change (`anchorId`, else its time), a member
+   * wrote about money and Trav changed nothing, e.g. a fix Trav didn't make.
+   */
+  function undoDoubt(
+    r: Resolved,
+    me: Member,
+    groupKey: string,
+    anchorId: MessageId | undefined,
+    since: IsoDateTime,
+    currentId: MessageId,
+  ): 'pending' | 'said' | undefined {
+    if (
+      chatExpenses.awaiting(r.group.groupId, me.memberId) ||
+      corrections.awaiting(r.group.groupId, me.memberId, r.now)
+    )
+      return 'pending';
+    const thread = recent.get(groupKey) ?? [];
+    const at = anchorId === undefined ? -1 : thread.findIndex((m) => m.messageId === anchorId);
+    const after =
+      at >= 0 ? thread.slice(at + 1) : thread.filter((m) => parseIso(m.at) > parseIso(since));
+    const money = after.some(
+      (m) =>
+        !m.fromTrav &&
+        m.senderMemberId !== null &&
+        m.messageId !== currentId &&
+        (MONEY_WORDS.test(m.text) || parseCorrection(m.text) !== undefined),
+    );
+    return money ? 'said' : undefined;
+  }
+
+  /**
+   * T-336: a bare "undo" / "@trav undo" (no reply) acts on the group's most
+   * recent ledger change (the audit log), never on an older one. Undefined:
+   * nothing for it here (the caller asks "which one?" for "@trav undo").
+   */
+  async function latestChangeUndo(
+    r: Resolved,
+    me: Member,
+    event: InboundMessage,
+    explicit: boolean,
+    groupKey: string,
+  ): Promise<TurnResult | undefined> {
+    const trip = r.trip;
+    if (trip === null) return undefined;
+    const last = latestLedgerChange(stores, r.group.groupId);
+    if (last === undefined) return undefined;
+    const inWindow = (ts: IsoDateTime): boolean =>
+      parseIso(r.now) - parseIso(ts) <= REPLY_WINDOW_MS;
+    const expenseId = last.payload['expenseId'];
+    const expense =
+      typeof expenseId === 'string' ? stores.group.expenses.get(expenseId) : undefined;
+    const textTurn = async (
+      text: string,
+      note: string,
+      echoes?: readonly string[],
+      neutral?: string,
+    ): Promise<TurnResult> => {
+      const sent = await send(r, [
+        echoes === undefined
+          ? message(r, text)
+          : recordMessage(r, text, echoes, undefined, neutral),
+      ]);
+      return {
+        outbound: sent,
+        toolCalls: [],
+        auditEventIds: [],
+        silent: sent.length === 0,
+        modelSources: [],
+        note,
+      };
+    };
+
+    // The latest change was itself an undo (a correction put back, r5 #5, or
+    // an expense taken off): nothing more to undo, never a reach further back.
+    const isRevert = typeof last.payload['revertOf'] === 'string';
+    const isUndoDelete = last.type === 'ledger.entry_deleted' && !isCorrectionEvent(last);
+    if (isRevert || isUndoDelete) {
+      const may = isRevert
+        ? mayRevertCorrection(stores, trip, me.memberId, last)
+        : expense !== undefined && mayChangeExpense(expense, me.memberId);
+      if (!may || (isUndoDelete && !explicit && !inWindow(last.ts))) return undefined;
+      return textTurn(NOTHING_MORE_TO_UNDO_TEXT, 'undo:nothing_more');
+    }
+
+    // A correction ("fixed:", "refund:", "undone:" from a delete): put back.
+    if (isCorrectionEvent(last)) {
+      if (!explicit && !inWindow(last.ts)) return undefined;
+      // T-261 r3: on a friends trip only whoever logged or paid it may put it back.
+      if (!mayRevertCorrection(stores, trip, me.memberId, last)) return silent('undo:not_allowed');
+      const doubt = undoDoubt(r, me, groupKey, correctionLineOf(last), last.ts, event.messageId);
+      if (doubt !== undefined && expense !== undefined) {
+        const what = echoLabel(expense.description);
+        const payer = payerNameOf(r, expense);
+        const before = last.payload['before'] as
+          { amountMinor?: number; currency?: string } | undefined;
+        const head = doubt === 'pending' ? UNDO_NOTHING_YET_TEXT : UNDO_NOTHING_SINCE_TEXT;
+        const change = (name: string): string =>
+          last.type === 'ledger.entry_deleted'
+            ? `the last change on the tab took ${formatMoney(expense.amount)} ${name}on ${payer} off`
+            : `the last change on the tab is ${name}${typeof before?.amountMinor === 'number' ? `${formatMoney(money(before.amountMinor, before.currency ?? expense.amount.currency))} → ` : ''}${formatMoney(expense.amount)} on ${payer}`;
+        const tail = '. to put it back, reply undo on that line';
+        return textTurn(
+          `${head} ${change(`${what} `)}${tail}`,
+          `undo:ask:${doubt}`,
+          [...new Set([what, expense.description])],
+          `${head} ${change('')}${tail}`,
+        );
+      }
+      return undoCorrectionTurn(r, me, last, event.messageId);
+    }
+
+    // An expense logged with a card: taken off while that card is in the reply window.
+    if (last.type === 'ledger.entry_created' && typeof expenseId === 'string') {
+      const card = loggedCardFor(r.group.groupId, expenseId);
+      if (card === undefined || card.card.type !== 'expense_confirm' || !inWindow(card.sentAt))
+        return undefined;
+      const digest = card.card.digestItems ?? [];
+      const live = (digest.length > 0 ? digest.map((d) => d.expenseId) : [card.card.expenseId])
+        .map((id) => stores.group.expenses.get(id))
+        .filter((e): e is Expense => e !== undefined && e.status === 'logged');
+      // Not theirs (T-010 r1 #12), gone, or another trip: undoExpense says nothing, as before.
+      if (live.length === 0 || !live.every((e) => mayChangeExpense(e, me.memberId)))
+        return undoExpense(r, card, 'text', event.messageId);
+      const doubt = undoDoubt(r, me, groupKey, card.messageId, card.sentAt, event.messageId);
+      if (doubt !== undefined) {
+        const head = doubt === 'pending' ? UNDO_NOTHING_YET_TEXT : UNDO_NOTHING_SINCE_TEXT;
+        const them = live.length > 1 ? 'them' : 'it';
+        const line = (named: boolean): string =>
+          `${head} the last thing on the tab is ${undoWhat(r, live, named)}. to take ${them} off, reply undo on its logged line`;
+        return textTurn(
+          line(true),
+          `undo:ask:${doubt}`,
+          [...new Set(live.flatMap((e) => [echoLabel(e.description), e.description]))],
+          line(false),
+        );
+      }
+      return undoExpense(r, card, 'text', event.messageId);
+    }
+    return undefined;
+  }
+
+  function payerNameOf(r: Resolved, e: Expense): string {
+    return sanitizeInline(
+      r.members.find((m) => m.memberId === e.paidBy[0]?.memberId)?.displayName ?? 'someone',
+      40,
+    );
+  }
+
+  /** "€24 cocktails on Dean" (VOICE §3.4: a converted one shows what was paid first); `named: false` drops the descriptions. */
+  function undoWhat(r: Resolved, live: readonly Expense[], named = true): string {
+    const item = (e: Expense): string => {
+      const original = foreignOriginal(e);
+      const what = named ? ` ${echoLabel(e.description)}` : '';
+      return original === undefined
+        ? `${formatMoney(e.amount)}${what}`
+        : `${formatMoney(original)}${what} (≈${formatMoney(e.amount)})`;
+    };
+    const first = live[0];
+    const onePayer =
+      first !== undefined && live.every((e) => payerNameOf(r, e) === payerNameOf(r, first));
+    return onePayer
+      ? `${live.map(item).join(' and ')} on ${payerNameOf(r, first)}`
+      : live.map((e) => `${item(e)} on ${payerNameOf(r, e)}`).join(' and ');
   }
 
   async function undoExpense(
@@ -6767,23 +6930,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         },
       });
     }
-    const payerOf = (e: Expense): string =>
-      sanitizeInline(
-        r.members.find((m) => m.memberId === e.paidBy[0]?.memberId)?.displayName ?? 'someone',
-        40,
-      );
     // VOICE §3.4: a converted expense shows what was paid, then the trip amount (T-084 review).
-    const item = (e: Expense): string => {
-      const original = foreignOriginal(e);
-      const what = echoLabel(e.description);
-      return original === undefined
-        ? `${formatMoney(e.amount)} ${what}`
-        : `${formatMoney(original)} ${what} (≈${formatMoney(e.amount)})`;
-    };
-    const onePayer = live.every((e) => payerOf(e) === payerOf(expense));
-    const what = onePayer
-      ? `${live.map(item).join(' and ')} on ${payerOf(expense)}`
-      : live.map((e) => `${item(e)} on ${payerOf(e)}`).join(' and ');
+    const what = undoWhat(r, live);
     const sent = await send(r, [
       recordMessage(r, `undone: ${what}, ${live.length > 1 ? "they're" : "it's"} off the tab`, [
         ...new Set(live.flatMap((e) => [echoLabel(e.description), e.description])),

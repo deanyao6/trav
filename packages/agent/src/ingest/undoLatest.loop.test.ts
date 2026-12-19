@@ -1,0 +1,415 @@
+/**
+ * T-336 / T-302 (QA Q16, Q34): on the Barcelona friends trip (EUR, offline),
+ *  - a fix right after an expense ("actually the cocktails were €28", "no, 26
+ *    not 24", "actually it was €26") edits that expense in place, never a new
+ *    expense; someone else's expense is said, not logged again;
+ *  - "undo" (no reply) acts only on the group's most recent ledger change
+ *    (the audit log): a correction is put back, a logged expense is taken off,
+ *    and after an undo there is nothing more to undo. When Trav did not act on
+ *    the last money line (or its question is still open), it names the latest
+ *    change and asks instead of deleting.
+ * Balances are asserted after each sequence, in integer minor units.
+ */
+import { describe, expect, it } from 'vitest';
+import type { AuditEvent, OutboundMessage } from '@trav/core';
+import { isReaction, ledger } from '@trav/core';
+import { BARCELONA } from '../compose.js';
+import type { TurnResult } from '../loop.js';
+import { UNDO_NOTHING_SINCE_TEXT, UNDO_NOTHING_YET_TEXT } from '../loop.js';
+import { harness, type Harness } from '../runtime.testkit.js';
+import { NOTHING_MORE_TO_UNDO_TEXT, notYoursText } from './correction.js';
+
+const T = BARCELONA.tripId;
+const MIN = 60_000;
+
+function lines(r: TurnResult): OutboundMessage[] {
+  return r.outbound.filter((o): o is OutboundMessage => !isReaction(o));
+}
+function text(r: TurnResult): string {
+  return lines(r)
+    .map((m) => m.text)
+    .join('\n');
+}
+
+/** Each member's net in minor units (positive = is owed), only the non-zero ones. */
+function nets(h: Harness): Record<string, number> {
+  const order = BARCELONA.members.map((m) => m.memberId);
+  const entries = h.runtime.stores.group.expenses.listEntries(T);
+  const out: Record<string, number> = {};
+  let sum = 0;
+  for (const b of ledger.computeBalances(entries, 'EUR', order)) {
+    sum += b.net.amountMinor;
+    if (b.net.amountMinor !== 0) out[b.memberId.replace('mem_', '')] = b.net.amountMinor;
+  }
+  expect(sum).toBe(0);
+  return out;
+}
+
+function logged(h: Harness): [string, number][] {
+  return h.runtime.stores.group.expenses
+    .listByTrip(T)
+    .filter((e) => e.status === 'logged')
+    .map((e) => [e.description, e.amount.amountMinor]);
+}
+
+function ledgerChanges(h: Harness): AuditEvent[] {
+  return h
+    .audit()
+    .filter((e) =>
+      ['ledger.entry_created', 'ledger.entry_edited', 'ledger.entry_deleted'].includes(e.type),
+    ) as AuditEvent[];
+}
+
+/** One step, a minute apart (the QA journey's spacing). */
+async function say(
+  h: Harness,
+  who: string,
+  t: string,
+  opts?: { replyToMessageId?: string },
+): Promise<TurnResult> {
+  h.clock.advanceMs(MIN);
+  return h.say(who, t, opts);
+}
+
+const COCKTAILS = '@trav 2 cocktails €24, me and chase';
+
+async function withCocktails(): Promise<{ h: Harness; card: OutboundMessage }> {
+  const h = harness();
+  const log = await say(h, 'h_dean', COCKTAILS);
+  expect(log.note).toBe('expense:logged');
+  expect(nets(h)).toEqual({ dean: 1200, chase: -1200 });
+  return { h, card: lines(log)[0]! };
+}
+
+describe('T-336: the QA repro (Barcelona, F5): log, the € fix, undo', () => {
+  it('the fix edits the cocktails, and "@trav undo" puts the €24 back (it never takes the cocktails off)', async () => {
+    const { h } = await withCocktails();
+    const fix = await say(h, 'h_dean', '@trav actually the cocktails were €28');
+    expect(fix.note).toBe('correction:amount');
+    expect(fix.modelSources).toEqual([]);
+    expect(text(fix)).toBe('fixed: cocktails €24 → €28');
+    expect(logged(h)).toEqual([['cocktails', 2800]]);
+    expect(nets(h)).toEqual({ dean: 1400, chase: -1400 });
+
+    const undo = await say(h, 'h_dean', '@trav undo');
+    expect(undo.note).toBe('correction:undo');
+    expect(text(undo)).toBe('put back: cocktails €24');
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    expect(nets(h)).toEqual({ dean: 1200, chase: -1200 });
+    // the original was never taken off the tab
+    expect(h.audit().filter((e) => e.type === 'ledger.entry_deleted')).toEqual([]);
+    expect(ledgerChanges(h).map((e) => [e.type, e.payload['cause'] ?? null, e.actor.id])).toEqual([
+      ['ledger.entry_created', null, 'mem_dean'],
+      ['ledger.entry_edited', 'correction', 'mem_dean'],
+      ['ledger.entry_edited', 'undo', 'mem_dean'],
+    ]);
+  });
+
+  it.each([
+    '@trav actually the cocktails were 28',
+    '@trav actually the cocktails were 28 euros',
+    '@trav the cocktails were €28 not €24',
+    '@trav no, 28 not 24',
+    '@trav actually it was €28',
+    '@trav sorry, it was 28',
+    "@trav it's €28 not €24",
+    '@trav make it 28',
+  ])('EUR: "%s" right after the cocktails edits them', async (fixText) => {
+    const { h } = await withCocktails();
+    const fix = await say(h, 'h_dean', fixText);
+    expect(fix.note).toBe('correction:amount');
+    expect(text(fix)).toBe('fixed: cocktails €24 → €28');
+    expect(logged(h)).toEqual([['cocktails', 2800]]);
+    expect(nets(h)).toEqual({ dean: 1400, chase: -1400 });
+  });
+
+  it('none of the fix forms is ever queued or logged as a new expense', async () => {
+    const { h } = await withCocktails();
+    for (const t of [
+      '@trav actually the cocktails were €28',
+      '@trav actually the cocktails were 28',
+      '@trav actually the cocktails were 28 euros',
+    ]) {
+      const r = await say(h, 'h_dean', t);
+      expect(r.note, t).toMatch(/^correction:/);
+      expect(text(r), t).not.toMatch(/who's in|logged:/);
+    }
+    expect(logged(h)).toEqual([['cocktails', 2800]]);
+    expect(h.audit().filter((e) => e.type === 'ledger.entry_created')).toHaveLength(1);
+  });
+});
+
+describe('T-336: a fix while Trav waits on another expense question', () => {
+  it('a fix that names its expense is still a fix (never queued as a new expense); the open question stays', async () => {
+    const { h } = await withCocktails();
+    expect(text(await say(h, 'h_dean', '@trav €20 for snacks'))).toMatch(/who's in/);
+    for (const t of [
+      '@trav actually the cocktails were 28',
+      '@trav actually the cocktails were 28 euros',
+    ]) {
+      const r = await say(h, 'h_dean', t);
+      expect(r.note, t).toMatch(/^correction:(?:amount|same)$/);
+    }
+    expect(logged(h)).toEqual([['cocktails', 2800]]);
+    // a bare amount is still the answer to the open question, not a fix
+    const answer = await say(h, 'h_dean', 'me and piotr');
+    expect(answer.note).toMatch(/^expense:/);
+    expect(logged(h)).toEqual([
+      ['cocktails', 2800],
+      ['snacks', 2000],
+    ]);
+    expect(nets(h)).toEqual({ dean: 2400, chase: -1400, piotr: -1000 });
+  });
+});
+
+describe('T-336: undo acts on the most recent ledger change only', () => {
+  it('after a log: takes that one off, naming amount, thing and payer; a second undo has nothing more (never an older one)', async () => {
+    const h = harness();
+    await say(h, 'h_dean', '@trav i paid €60 for paella, split with everyone');
+    await say(h, 'h_dean', COCKTAILS);
+    const before = nets(h);
+    const undo = await say(h, 'h_dean', '@trav undo');
+    expect(undo.note).toBe('undo:done');
+    expect(text(undo)).toBe("undone: €24 cocktails on Dean, it's off the tab");
+    expect(logged(h)).toEqual([['paella', 6000]]);
+    expect(before).not.toEqual(nets(h));
+    expect(nets(h)).toEqual({
+      dean: 5000,
+      chase: -1000,
+      crowley: -1000,
+      piotr: -1000,
+      arjun: -1000,
+      henry: -1000,
+    });
+
+    for (const again of ['undo', '@trav undo']) {
+      const r = await h.say('h_dean', again);
+      expect(r.note, again).toBe('undo:nothing_more');
+      expect(text(r)).toBe(NOTHING_MORE_TO_UNDO_TEXT);
+    }
+    expect(logged(h)).toEqual([['paella', 6000]]);
+    expect(h.audit().filter((e) => e.type === 'ledger.entry_deleted')).toHaveLength(1);
+  });
+
+  it('after a correction: puts it back; undo again has nothing more; the ledger entries are exactly as logged', async () => {
+    const h = harness();
+    // €25 three ways does not divide: 834 / 833 / 833
+    await say(h, 'h_dean', '@trav i paid €25 for tapas, me chase and piotr');
+    const entries = h.runtime.stores.group.expenses.listEntries(T);
+    expect(nets(h)).toEqual({ dean: 1666, chase: -833, piotr: -833 });
+    const fix = await say(h, 'h_dean', '@trav no, 26 not 25');
+    expect(text(fix)).toBe('fixed: tapas €25 → €26');
+    // 26 three ways: 867 / 867 / 866, still summing to the total
+    expect(nets(h)).toEqual({ dean: 1733, chase: -867, piotr: -866 });
+    expect(text(await say(h, 'h_dean', '@trav undo'))).toBe('put back: tapas €25');
+    expect(h.runtime.stores.group.expenses.listEntries(T)).toEqual(entries);
+    expect(nets(h)).toEqual({ dean: 1666, chase: -833, piotr: -833 });
+    const again = await say(h, 'h_dean', '@trav undo');
+    expect(again.note).toBe('undo:nothing_more');
+    expect(logged(h)).toEqual([['tapas', 2500]]);
+  });
+
+  it('after a misread fix that was then fixed by name: undo puts back only the fix', async () => {
+    const { h } = await withCocktails();
+    // Chase's line is not his to change: said, nothing logged
+    const theirs = await say(h, 'h_chase', '@trav actually the cocktails were €28');
+    expect(theirs.note).toBe('correction:not_yours');
+    expect(text(theirs)).toBe('only Dean can change that one');
+    // Dean's undo now: Trav changed nothing since, so it asks and names the target
+    const ask = await say(h, 'h_dean', '@trav undo');
+    expect(ask.note).toBe('undo:ask:said');
+    expect(text(ask)).toBe(
+      `${UNDO_NOTHING_SINCE_TEXT} the last thing on the tab is €24 cocktails on Dean. to take it off, reply undo on its logged line`,
+    );
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    // Dean fixes it himself, then undoes the fix
+    expect(text(await say(h, 'h_dean', '@trav the cocktails were €28 not €24'))).toBe(
+      'fixed: cocktails €24 → €28',
+    );
+    expect(nets(h)).toEqual({ dean: 1400, chase: -1400 });
+    expect(text(await say(h, 'h_dean', 'undo'))).toBe('put back: cocktails €24');
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    expect(nets(h)).toEqual({ dean: 1200, chase: -1200 });
+  });
+
+  it('a fix Trav did not make: undo asks instead of deleting; a reply on the logged line still undoes', async () => {
+    const { h, card } = await withCocktails();
+    // a money line Trav does not turn into a ledger change (no rule reads it)
+    await say(h, 'h_dean', 'hmm i think the cocktails came to more like €28');
+    const ask = await say(h, 'h_dean', '@trav undo');
+    expect(ask.note).toBe('undo:ask:said');
+    expect(text(ask)).toContain('€24 cocktails on Dean');
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    // a bare "undo" inside the window asks the same
+    expect((await h.say('h_dean', 'undo')).note).toBe('undo:ask:said');
+    const reply = await say(h, 'h_dean', 'undo', { replyToMessageId: card.id });
+    expect(reply.note).toBe('undo:done');
+    expect(text(reply)).toBe("undone: €24 cocktails on Dean, it's off the tab");
+    expect(nets(h)).toEqual({});
+  });
+
+  it("while Trav's expense question is open, undo says nothing's logged for it and names the latest change", async () => {
+    const { h } = await withCocktails();
+    const q = await say(h, 'h_dean', '@trav €20 for snacks');
+    expect(text(q)).toMatch(/who's in/);
+    const ask = await say(h, 'h_dean', '@trav undo');
+    expect(ask.note).toBe('undo:ask:pending');
+    expect(text(ask)).toBe(
+      `${UNDO_NOTHING_YET_TEXT} the last thing on the tab is €24 cocktails on Dean. to take it off, reply undo on its logged line`,
+    );
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    expect(nets(h)).toEqual({ dean: 1200, chase: -1200 });
+  });
+
+  it("only whoever logged or paid it may undo: Chase cannot undo Dean's log or Dean's fix", async () => {
+    const { h } = await withCocktails();
+    expect((await say(h, 'h_chase', '@trav undo')).note).toBe('undo:not_allowed');
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    await say(h, 'h_dean', '@trav actually the cocktails were €28');
+    expect((await say(h, 'h_chase', '@trav undo')).note).toBe('undo:not_allowed');
+    expect(logged(h)).toEqual([['cocktails', 2800]]);
+    expect(nets(h)).toEqual({ dean: 1400, chase: -1400 });
+  });
+
+  it('past the reply window a bare "undo" does nothing; "@trav undo" still puts back the latest fix', async () => {
+    const { h } = await withCocktails();
+    await say(h, 'h_dean', '@trav actually the cocktails were €28');
+    h.clock.advanceMs(30 * MIN);
+    expect((await h.say('h_dean', 'undo')).note).not.toMatch(/^(?:undo|correction):/);
+    expect(logged(h)).toEqual([['cocktails', 2800]]);
+    expect(text(await h.say('h_dean', '@trav undo'))).toBe('put back: cocktails €24');
+  });
+});
+
+describe('T-336: when unsure which expense, ask', () => {
+  it('"…not 30" that matches no expense just changed: asked, nothing changes', async () => {
+    const { h } = await withCocktails();
+    const r = await say(h, 'h_dean', '@trav no, 26 not 30');
+    expect(r.note).toBe('correction:which');
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+  });
+
+  it('a named fix whose "not" amount is not that expense: confirms first', async () => {
+    const { h } = await withCocktails();
+    const r = await say(h, 'h_dean', '@trav the cocktails were €28 not €30');
+    expect(r.note).toBe('correction:confirm_one');
+    expect(text(r)).toMatch(
+      /^you mean the cocktails €24 on Dean, .+\? "yes" and i'll change that one$/,
+    );
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    expect(text(await say(h, 'h_dean', '@trav yes'))).toBe('fixed: cocktails €24 → €28');
+  });
+
+  it('nothing just changed (a later expense by someone else is the latest): "actually it was €26" asks', async () => {
+    const { h } = await withCocktails();
+    await say(h, 'h_chase', '@trav i paid €30 for the taxi, split with everyone');
+    const r = await say(h, 'h_dean', '@trav actually it was €26');
+    expect(r.note).toMatch(/^correction:(?:which|not_yours)$/);
+    expect(logged(h)).toEqual([
+      ['cocktails', 2400],
+      ['taxi', 3000],
+    ]);
+  });
+
+  it('two of the same name: "the wine was €50 not €45" picks the €45 one; without "not", asks which', async () => {
+    const h = harness();
+    await say(h, 'h_dean', '@trav i paid €45 for wine, me and chase');
+    await say(h, 'h_dean', '@trav i paid €40 for wine, me and piotr');
+    const which = await say(h, 'h_dean', '@trav actually the wine was €50');
+    expect(which.note).toBe('correction:which_list');
+    expect(
+      logged(h)
+        .map(([, m]) => m)
+        .sort(),
+    ).toEqual([4000, 4500]);
+    h.clock.advanceMs(20 * MIN); // let that question lapse
+    const fix = await say(h, 'h_dean', '@trav the wine was €50 not €45');
+    expect(text(fix)).toMatch(/^fixed: wine \(Dean's, .+\) €45 → €50$/);
+    expect(
+      logged(h)
+        .map(([, m]) => m)
+        .sort(),
+    ).toEqual([4000, 5000]);
+    expect(nets(h)).toEqual({ dean: 4500, chase: -2500, piotr: -2000 });
+  });
+});
+
+describe('T-336: USD', () => {
+  function usd(): Harness {
+    const h = harness();
+    const trip = h.runtime.stores.group.trips.get(T)!;
+    h.runtime.stores.group.trips.update({ ...trip, currency: 'USD' });
+    return h;
+  }
+
+  it.each([
+    '@trav the wine was $50 not $45',
+    '@trav actually the wine was $50',
+    '@trav no, 50 not 45',
+    '@trav actually it was 50 dollars',
+  ])('USD: "%s" edits the wine; undo puts it back', async (fixText) => {
+    const h = usd();
+    await say(h, 'h_dean', '@trav i paid $45 for the wine, me and chase');
+    const fix = await say(h, 'h_dean', fixText);
+    expect(text(fix)).toBe('fixed: wine $45 → $50');
+    expect(logged(h)).toEqual([['wine', 5000]]);
+    const order = BARCELONA.members.map((m) => m.memberId);
+    const net = (): number[] =>
+      ledger
+        .computeBalances(h.runtime.stores.group.expenses.listEntries(T), 'USD', order)
+        .map((b) => b.net.amountMinor);
+    expect(net().filter((n) => n !== 0)).toEqual([2500, -2500]);
+    expect(text(await say(h, 'h_dean', '@trav undo'))).toBe('put back: wine $45');
+    expect(net().filter((n) => n !== 0)).toEqual([2250, -2250]);
+  });
+
+  it('a $ fix on a euro trip asks for euros and changes nothing', async () => {
+    const { h } = await withCocktails();
+    const r = await say(h, 'h_dean', '@trav the cocktails were $30 not $24');
+    expect(r.note).toBe('correction:currency');
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+  });
+});
+
+describe('T-336: an undo after a fix, with a money line Trav did not act on since', () => {
+  // Every line here goes through the send path in strict voice mode (a VOICE violation throws).
+  it('names the fix and asks; a reply on the "fixed:" line puts it back', async () => {
+    const { h } = await withCocktails();
+    const fix = await say(h, 'h_dean', '@trav actually the cocktails were €28');
+    const fixLine = lines(fix)[0]!;
+    expect(text(await say(h, 'h_chase', '@trav no, the cocktails were €30'))).toBe(
+      notYoursText(
+        h.runtime.stores.group.expenses.listByTrip(T)[0]!,
+        h.runtime.stores.group.members.listByGroup(BARCELONA.groupId),
+      ),
+    );
+    const ask = await say(h, 'h_dean', '@trav undo');
+    expect(ask.note).toBe('undo:ask:said');
+    expect(text(ask)).toBe(
+      `${UNDO_NOTHING_SINCE_TEXT} the last change on the tab is cocktails €24 → €28 on Dean. to put it back, reply undo on that line`,
+    );
+    expect(logged(h)).toEqual([['cocktails', 2800]]);
+    const back = await say(h, 'h_dean', 'undo', { replyToMessageId: fixLine.id });
+    expect(text(back)).toBe('put back: cocktails €24');
+    expect(nets(h)).toEqual({ dean: 1200, chase: -1200 });
+  });
+});
+
+describe('T-336: a booking expense is never re-logged by a fix', () => {
+  it('"actually razzmatazz was €20" after the purchase: the booking line, nothing logged', async () => {
+    const h = harness({ autoBuyCapMinor: 50_000 });
+    const buy = await say(h, 'h_dean', "@trav get the 5 of us Razzmatazz tickets, Henry's sick");
+    expect(buy.note).toMatch(/book|purchase|auto/);
+    const before = logged(h);
+    expect(before.length).toBe(1);
+    for (const who of ['h_dean', 'h_chase']) {
+      const r = await say(h, who, '@trav actually razzmatazz was €20');
+      expect(r.note, who).toBe('correction:booking');
+    }
+    expect(logged(h)).toEqual(before);
+    // and a bare "@trav undo" never takes a booking's expense off
+    const undo = await say(h, 'h_dean', '@trav undo');
+    expect(undo.note).toBe('undo:which');
+    expect(logged(h)).toEqual(before);
+  });
+});
