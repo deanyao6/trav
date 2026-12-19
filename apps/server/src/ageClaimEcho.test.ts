@@ -330,10 +330,10 @@ describe('T-550: the outbound rule holds the model saying it, whatever was asked
   });
 
   it('an all-adult confirmed group is unchanged: "happy 30th, you\'re 30 now!" goes out', async () => {
-    // voice 'log': VOICE has no exclamation marks, and strict would throw on the "!" before sending.
+    // voice 'log' as before; T-560: the model's "!" is tidied off its prose before the send
     const w = world(adultsConfirmed(), "happy 30th, you're 30 now!", 'log');
     const r = await w.say('Dean', "@trav it's my birthday, i'm 30 today");
-    expect(laneTexts(r)).toEqual(["happy 30th, you're 30 now!"]);
+    expect(laneTexts(r)).toEqual(["happy 30th, you're 30 now"]);
   });
 
   it('one age line per turn, over two turns', async () => {

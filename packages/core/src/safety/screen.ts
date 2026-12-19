@@ -26,6 +26,10 @@
  *     ledger line (`OutboundMessage.ledgerRecord`, T-290) is scanned with the
  *     expense words it echoes masked out, like the "logged:" card (never in a
  *     minor's DM).
+ *     T-599: before it, in a family-mode group, a line that puts a drink or a
+ *     night out beside a minor's name or a child word ("Kit drank the most",
+ *     `minorDrinkNamed`) is suppressed whole (`minor_alcohol`, detail
+ *     `minor_drink_named`), whatever was asked; same drafts as the age line.
  *
  * Each suppression carries the audit event (`content.suppressed` /
  * `roast.suppressed`) and payload for the caller to append.
@@ -53,6 +57,7 @@ import {
   isMinor,
   RESTRICTED_TAGS,
 } from './minors.js';
+import { minorDrinkNamed } from './minorDrink.js';
 import type { RoastBlockCause, RoastBlocklistEntry } from './roast.js';
 import {
   DEFAULT_ROAST_BLOCKLIST,
@@ -1235,6 +1240,23 @@ function ageClaimScreened(draft: OutboundMessage, ctx: ScreenContext): boolean {
   );
 }
 
+/**
+ * T-599: the drafts read for a drink beside a minor's name: the text the age line reads
+ * (`ageClaimScreened`: no ledger record or line, no group notice, no code-rendered card but
+ * an options card), in a family-mode group only.
+ */
+function minorDrinkScreened(draft: OutboundMessage, ctx: ScreenContext): boolean {
+  if (!isFamilyMode(ctx.group, ctx.members, ctx.now)) return false;
+  if (draft.ledgerRecord !== undefined || draft.ledgerLine === true) return false;
+  if (draft.kind === 'system_notice') return false;
+  if (draft.card !== undefined && draft.card.type !== 'options') return false;
+  const minorNames = ctx.members
+    .filter((m) => m.active && m.leftAt === undefined && isMinor(m, ctx.now))
+    .flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]);
+  const texts = [draft.text, ...(draft.card ? cardTexts(draft.card) : [])];
+  return texts.some((t) => minorDrinkNamed(t, { minorNames, referents: true }));
+}
+
 /** T-505 r1: exported for tests. */
 export function assertsReaderAge(text: string): boolean {
   return AGE_ASSERTION.test(text.replace(/[‘’]/gu, "'"));
@@ -1270,6 +1292,12 @@ export function screenOutbound(draft: Outbound, ctx: ScreenContext): ScreenResul
       suppressed.push(suppression('age_claim_echo', draft.id));
       return { outbound: null, suppressed: dedupe(suppressed) };
     }
+  }
+
+  // 2c. T-599: a drink or a night out beside a minor's name, in a family-mode group.
+  if (minorDrinkScreened(afterRoast as OutboundMessage, ctx)) {
+    suppressed.push(suppression('minor_alcohol', draft.id, 'minor_drink_named'));
+    return { outbound: null, suppressed: dedupe(suppressed) };
   }
 
   // 3. Restricted content.

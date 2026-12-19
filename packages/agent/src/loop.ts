@@ -281,7 +281,13 @@ import {
   FAMILY_CHECK_TIMEOUT_MS,
 } from './outbound/familyCheck.js';
 import type { FamilyVerdict } from './outbound/familyCheck.js';
-import { composeWrapped } from './recaps/wrapped.js';
+import { composeWrapped, wrappedJobFor } from './recaps/wrapped.js';
+import {
+  parseRecapAsk,
+  presentsAsRecap,
+  recapAnswer,
+  WRAPPED_READY_TEXT,
+} from './recaps/recapAsk.js'; // T-599
 import { composeMorningAfter, nextMorningAfterJob, RECAP_STALE_MS } from './recaps/morningAfter.js';
 // T-232 (D-063): the morning message's ideas section and its chat controls.
 import * as ideasMod from './recaps/morningIdeas.js';
@@ -1351,12 +1357,15 @@ function webDegraded(done: AfterWebSearch | undefined): boolean {
   return done?.degraded === true;
 }
 
+/** The model's prose to VOICE: no markdown; T-560/T-575: no "!", only allowed emoji (`safety.tidyModelVoice`). */
 function stripMarkdown(text: string): string {
-  return text
-    .replace(/\*\*|__|`/g, '')
-    .replace(/^#+\s*/gm, '')
-    .replace(/^\s*[-*]\s+/gm, '· ')
-    .trim();
+  return safety.tidyModelVoice(
+    text
+      .replace(/\*\*|__|`/g, '')
+      .replace(/^#+\s*/gm, '')
+      .replace(/^\s*[-*]\s+/gm, '· ')
+      .trim(),
+  );
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -4963,6 +4972,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         text = fallback ?? (results.length > 0 ? NOTHING_TO_ADD_TEXT : '');
         note = fallback !== undefined ? 'tool:text' : 'model:empty';
       }
+      // T-599: a model reply that calls itself a Wrapped or a recap goes as the code line instead
+      const posed = note === 'model:text' ? presentsAsRecap(text) : undefined;
+      if (posed !== undefined) {
+        const ans = recapAnswer(posed, { ...r, mayRun: false });
+        text = ans.kind === 'line' ? ans.text : WRAPPED_READY_TEXT;
+        note = `${ans.note}:model_posed`;
+      }
       if (text.length > 0) {
         const draft = draftOf(text);
         // T-213: the model wrote this one; the group send guard holds it to the strict check.
@@ -6892,6 +6908,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         );
         const sent = await send(r, [message(r, out.text)]);
         return turnOf(r, sent, out.note, before);
+      }
+    }
+
+    // 4·0b. T-599: "@trav wrapped?" / "@trav recap?" get the real Wrapped or a code line, never model text.
+    if (canRequest(r.identity) && mention.addressed && mention.reason !== 'thanks') {
+      const kind = parseRecapAsk(text);
+      if (kind !== undefined) {
+        recordInbound();
+        const ans = recapAnswer(kind, { ...r, mayRun: r.lane === 'group' && r.trip !== null });
+        if (ans.kind === 'run_wrapped' && r.trip !== null)
+          return { ...(await runWrappedJob(wrappedJobFor(r.trip))), note: ans.note };
+        const before = snapshotAudit(r.group.groupId);
+        const line = ans.kind === 'line' ? ans.text : WRAPPED_READY_TEXT;
+        return turnOf(r, await send(r, [message(r, line)]), ans.note, before);
       }
     }
 

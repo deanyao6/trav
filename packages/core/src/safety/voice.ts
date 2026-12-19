@@ -381,3 +381,103 @@ export function lintVoice(text: string, kindOrOptions: MessageKind | LintOptions
 
   return { ok: violations.length === 0, violations };
 }
+
+// ---------- model prose tidy (T-560, T-575) ----------
+
+/**
+ * Emoji a model reply may carry that a screen or the family meaning check
+ * could read as a drink, nightlife, gambling or 18+ signal. The tidy never
+ * removes them (the screens see them as the model wrote them); the voice lint
+ * still reports them.
+ */
+export const SIGNAL_EMOJI: readonly string[] = [
+  '🍺',
+  '🍻',
+  '🍷',
+  '🥂',
+  '🍾',
+  '🍸',
+  '🍹',
+  '🥃',
+  '🍶',
+  '🔞',
+  '🎰',
+  '🪩',
+  '💃',
+];
+
+const SIGNAL_CANON: ReadonlySet<string> = new Set(SIGNAL_EMOJI.map(canonicalEmoji));
+
+/** Quoted human phrases ("double", “curly”, 'single' after a space): the tidy leaves them as written. */
+const QUOTED_SPAN = /"[^"\n]*"|“[^”\n]*”|(?<=^|[\s(])(?:'[^'\n]+'|‘[^’\n]+’)(?=[\s.,;:!?)]|$)/gmu;
+const BANG = /[!！]+/gu;
+
+function quotedMask(text: string): boolean[] {
+  const mask = new Array<boolean>(text.length).fill(false);
+  for (const m of text.matchAll(QUOTED_SPAN)) {
+    for (let i = m.index; i < m.index + m[0].length; i += 1) mask[i] = true;
+  }
+  return mask;
+}
+
+/** "not me! paella at 9" → "not me. paella at 9"; "listo!" → "listo"; "what?!" → "what?". */
+function tidyBangs(text: string): string {
+  const mask = quotedMask(text);
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(BANG)) {
+    const at = m.index;
+    if (mask[at] === true) continue;
+    // a "!" inside a link ("https://x.com/#!/menu") is part of the address
+    if (/https?:\/\/\S*$/u.test(text.slice(0, at))) continue;
+    out += text.slice(last, at);
+    last = at + m[0].length;
+    const before = out.trimEnd().at(-1) ?? '';
+    const rest = text.slice(last).split('\n')[0] ?? '';
+    const restWords = rest.replace(/[\s\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '');
+    const startsWord = /^\s+[\p{L}\p{N}]/u.test(rest);
+    if (/[?.…:;,]/u.test(before) || before === '' || restWords.length === 0 || !startsWord) {
+      continue; // dropped
+    }
+    out += '.';
+  }
+  return out + text.slice(last);
+}
+
+/**
+ * T-560, T-575: model-written prose brought to VOICE §1 rules 3 and 4 before
+ * it is sent (no exclamation marks outside a quoted phrase; at most one emoji,
+ * from `ALLOWED_EMOJI`). Tapback glyphs (👍 / 👎) and `SIGNAL_EMOJI` stay as
+ * written; any other emoji outside the set, and allowed ones past the first,
+ * are dropped. Words are never changed, and text with nothing to fix comes
+ * back as it was. For the model's words only: Trav's own templates are linted,
+ * never tidied, so a template slip still fails its tests.
+ */
+export function tidyModelVoice(text: string): string {
+  let allowedSeen = false;
+  let changed = false;
+  let out = '';
+  for (const { segment } of SEGMENTER.segment(tidyBangs(text))) {
+    if (!PICTOGRAPHIC.test(segment)) {
+      out += segment;
+      continue;
+    }
+    const canon = canonicalEmoji(segment);
+    if (TAPBACK_CANON.has(canon) || SIGNAL_CANON.has(canon)) {
+      out += segment;
+      continue;
+    }
+    if (ALLOWED_CANON.has(canon) && !allowedSeen) {
+      allowedSeen = true;
+      out += segment;
+      continue;
+    }
+    changed = true;
+  }
+  if (!changed && out === text) return text;
+  return out
+    .split('\n')
+    .map((l) => l.replace(/[ \t]{2,}/gu, ' ').trim())
+    .join('\n')
+    .trim();
+}
