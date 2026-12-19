@@ -263,6 +263,14 @@ export interface MyPositionInput {
   readonly members: readonly Member[];
   /** `safety.isMinor(me, now)`, decided by the caller. */
   readonly meIsMinor: boolean;
+  /**
+   * T-653: the age rules keep this asker (not a known minor) off the ledger
+   * (`ledgerAgeRefusal` is set: an age not confirmed in an age-restricted
+   * group). They hear only their own transfers: on a family pot the line a
+   * minor hears (no pot total, no budget, no payer), on a split tab their own
+   * transfers without the trip total. Decided by the caller.
+   */
+  readonly ageRefused?: boolean;
   /** A DM "who owes who": point at the group list (adults, split tab only). */
   readonly groupListHint?: boolean;
   /**
@@ -280,6 +288,12 @@ function joinNames(names: readonly string[], joiner: 'or' | 'and'): string {
   return `${names.slice(0, -1).join(', ')} ${joiner} ${names.at(-1)!}`;
 }
 
+/**
+ * A family pot, to someone who hears no pot numbers (a minor, VOICE §8; T-653:
+ * anyone the age rules keep off the ledger). True for everyone on a pot (D-060).
+ */
+export const FAMILY_TAB_MINE_TEXT = "you don't owe anything. it's all on the family tab";
+
 /** The last line of a DM "who owes who": the whole list belongs in the group. */
 export const GROUP_LIST_HINT_TEXT = 'everyone\'s transfers go in the group: "@trav settle now"';
 
@@ -295,13 +309,15 @@ export function myPositionText(input: MyPositionInput): string {
 
   if (meIsMinor) {
     const guardian = me.guardianMemberId;
-    if (b.mode === 'family_tab') return "you don't owe anything. it's all on the family tab";
+    if (b.mode === 'family_tab') return FAMILY_TAB_MINE_TEXT;
     // T-170 r2: an age told to Trav in a setup DM is never said in the group.
     if (me.ageSelfAttested === true && input.lane !== 'dm') return "you don't owe anyone";
     return guardian !== undefined && members.some((m) => m.memberId === guardian)
       ? `you don't owe anyone, under-18s never do. your share's on ${name(guardian)}'s tab`
       : "you don't owe anyone, under-18s never do";
   }
+  // T-653: an age-refused asker never hears the pot (its total, budget and payers)
+  if (input.ageRefused === true && b.mode === 'family_tab') return FAMILY_TAB_MINE_TEXT;
   // A minor with money and no guardian: the leads' question, never a guess (VOICE §8).
   // In a DM that is a personal line; the question itself stays in the group.
   if (b.needsGuardian !== undefined) {
@@ -345,7 +361,8 @@ export function myPositionText(input: MyPositionInput): string {
     );
   }
   if (lines.length === 0) lines.push("you're square, nothing to pay");
-  lines.push(total);
+  // T-653: the trip total is everyone's spend, so never to an age-refused asker
+  if (input.ageRefused !== true) lines.push(total);
   const mine = b.folded.filter((f) => f.guardian === me.memberId).map((f) => f.name);
   if (mine.length > 0) {
     lines.push(

@@ -1006,6 +1006,11 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
     assertsTabChange(input.ask, input.logged, names)
   )
     if (isBareAffirmative(input.reply, names)) return looseLedgerAsk(input.ask) ?? 'other';
+  // T-659: a minor's or age-refused asker's question putting an amount on a logged expense
+  // ("was the taxi really 25?"): the age line, whatever the reply. The model can't know the
+  // amount, and they never hear an expense's figures (their balance line is the read they get).
+  // An adult's is unchanged.
+  if (input.keptOff === true && asksLoggedAmount(input.ask, input.logged)) return 'fix';
   // SC-70: read on the reply. After an ask about the tab, a reply that is only a completion
   // ("done ✅ all sorted", "it's handled", "✅"; a lone 👍 only after "thanks for sorting the
   // taxi") is a claim, whatever the wording of the ask. Round 1 (C5): the plain line, since the
@@ -1168,6 +1173,27 @@ const PLAN_Q =
   /^(?:should|shall|can|could|would|will|wanna|want\s+to|do\s+we\s+(?:need|want))\b(?!\s+(?:you|u)\s+(?:please\s+)?(?:confirm|check|verify|double[- ]check)\b)|\bmistake\s+to\b/u;
 
 /** Round 2 (M1): the ask (a question) names a change or a state of the tab. */
+/**
+ * T-659: a question naming one logged expense with an amount beside it, the amount not part of
+ * the expense's own name ("was the taxi really 25?", "the taxi was €25 right?", "did the 2
+ * cocktails cost 30?"). Pure.
+ */
+export function asksLoggedAmount(ask: string, logged: readonly Expense[]): boolean {
+  if (!isQuestionAsk(ask)) return false;
+  const t = norm(commandText(ask, { dropEmoji: true }));
+  const e = namedLogged(t, logged);
+  if (e === undefined) return false;
+  const own = new Set(norm(e.description).split(/[^a-z0-9']+/u));
+  const rest = t
+    .split(/\s+/u)
+    .filter((w) => !own.has(w.replace(/[^a-z0-9']/gu, '')))
+    .join(' ');
+  return LOGGED_AMOUNT.test(rest);
+}
+/** T-659: a figure that reads as money: a currency sign, or a number that is no time, count or distance. */
+const LOGGED_AMOUNT =
+  /[€$£]\s?\d|(?<![\d:.,])\b\d+(?:[.,]\d{1,2})?\b(?![:.]\d)(?!\s?(?:am|pm|h|hrs?|hours?|mins?|minutes?|people|ppl|of\s+us|ways?|nights?|days?|km|miles?|times?|x)\b)/u;
+
 function assertsTabChange(
   ask: string,
   logged: readonly Expense[],

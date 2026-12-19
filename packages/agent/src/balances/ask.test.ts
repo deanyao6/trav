@@ -21,6 +21,7 @@ import { harness, RAZZMATAZZ_ASK, tempStateDir, type Harness } from '../runtime.
 import { createMemoryStores } from '@trav/core/storage';
 import type { BalancesResult } from '../tools/ledger.js';
 import {
+  FAMILY_TAB_MINE_TEXT,
   GROUP_LIST_HINT_TEXT,
   myPositionText,
   NO_TRIP_BALANCE_TEXT,
@@ -263,6 +264,82 @@ describe('myPositionText', () => {
     expect(
       myPositionText({ balances: q, me: DEAN, members: ALL, meIsMinor: false, lane: 'group' }),
     ).toBe(q.text);
+  });
+
+  it('T-653: an age-refused asker: own transfers, no trip total; on a family tab, no pot', () => {
+    const owe = myPositionText({
+      balances: result({ transfers }),
+      me: DEAN,
+      members: ALL,
+      meIsMinor: false,
+      ageRefused: true,
+    });
+    expect(owe).toBe('you owe Crowley €3.90');
+    expect(owe).not.toContain('Chase');
+    expect(
+      myPositionText({
+        balances: result({ transfers }),
+        me: CROWLEY,
+        members: ALL,
+        meIsMinor: false,
+        ageRefused: true,
+      }),
+    ).toBe("you're owed €15.90: Dean €3.90 · Chase €12");
+    expect(
+      myPositionText({
+        balances: result(),
+        me: CHASE,
+        members: ALL,
+        meIsMinor: false,
+        ageRefused: true,
+      }),
+    ).toBe("you're square, nothing to pay");
+    // the family tab: the line a minor hears, never the pot's own text
+    const fam = result({
+      mode: 'family_tab',
+      text: '$120 on the family tab so far, nothing to split',
+    });
+    expect(
+      myPositionText({
+        balances: fam,
+        me: CHASE,
+        members: ALL,
+        meIsMinor: false,
+        ageRefused: true,
+      }),
+    ).toBe(FAMILY_TAB_MINE_TEXT);
+    expect(
+      myPositionText({
+        balances: fam,
+        me: CHASE,
+        members: ALL,
+        meIsMinor: false,
+        lane: 'dm',
+        ageRefused: true,
+      }),
+    ).toBe(FAMILY_TAB_MINE_TEXT);
+    // a DM "who owes who" keeps its pointer to the group
+    expect(
+      myPositionText({
+        balances: result({ transfers }),
+        me: DEAN,
+        members: ALL,
+        meIsMinor: false,
+        ageRefused: true,
+        groupListHint: true,
+        lane: 'dm',
+      }),
+    ).toBe(`you owe Crowley €3.90\n${GROUP_LIST_HINT_TEXT}`);
+    // unset or false: unchanged
+    expect(
+      myPositionText({
+        balances: result({ transfers }),
+        me: DEAN,
+        members: ALL,
+        meIsMinor: false,
+        ageRefused: false,
+      }),
+    ).toBe('you owe Crowley €3.90\n€23.40 on the tab so far');
   });
 
   it('a guardian-less minor in a DM: a personal line, not the group question (r2 #2)', () => {

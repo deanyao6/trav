@@ -231,6 +231,9 @@ describe('seam 3: a status ask in an age-unconfirmed group gets no T-448 hint', 
     // the line is Chase's own share, the same line "what do i owe?" gives
     const own = await say(h, 'h_chase', '@trav what do i owe?');
     expect(texts(g)).toEqual(texts(own));
+    // T-653: nobody here is a confirmed adult, so no trip total ("on the tab so far") either
+    expect(texts(g)).toEqual(['you owe Dean €15']);
+    expect(texts(d)[0]).not.toMatch(/on the tab so far/u);
   });
 });
 

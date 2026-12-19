@@ -15,6 +15,7 @@ import {
   parseCorrection,
 } from './correction.js';
 import {
+  asksLoggedAmount,
   changeAskKind,
   claimsCompletion,
   claimsLedgerChange,
@@ -601,5 +602,62 @@ describe('T-591: the "which one?" hint in the trip currency', () => {
   });
   it('the euro form is the old constant', () => {
     expect(correctionWhichText('EUR')).toBe(CORRECTION_WHICH_TEXT);
+  });
+});
+
+describe("T-659: a kept-off asker's question putting an amount on a logged expense", () => {
+  const ASKS = [
+    '@trav was the taxi really 25?',
+    '@trav the taxi was €25 right?',
+    '@trav was the taxi 25 euros?',
+    '@trav did the taxi cost 25?',
+    '@trav is the taxi $25?',
+    'was the taxi really 25',
+  ];
+  const REPLIES = ['yeah', 'yep 👍', 'yes, it was 25', 'no, 40', 'not sure tbh'];
+  for (const reply of REPLIES)
+    it.each(ASKS)(`kept off: "%s" → "${reply}": the age line (a fix kind)`, (ask) => {
+      expect(asksLoggedAmount(ask, TAXI)).toBe(true);
+      expect(
+        claimsLedgerChange({
+          reply,
+          ask,
+          logged: TAXI,
+          otherToolChanged: false,
+          memberNames: NAMES,
+          keptOff: true,
+        }),
+      ).toBe('fix');
+    });
+
+  it.each(ASKS)('an adult\'s "%s" → "yeah" is unchanged (goes out)', (ask) => {
+    expect(
+      claimsLedgerChange({
+        reply: 'yeah',
+        ask,
+        logged: TAXI,
+        otherToolChanged: false,
+        memberNames: NAMES,
+      }),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    // no amount, a time or a count, a name not on the tab, or not a question
+    '@trav was the taxi any good?',
+    '@trav is the taxi at 2am?',
+    '@trav is the taxi at 10:30?',
+    '@trav is the taxi for 4 people?',
+    '@trav was the boat 25?',
+    '@trav was the ferry really 25?',
+    '@trav the taxi was 25',
+  ])('not an amount question about a logged expense: "%s"', (ask) => {
+    expect(asksLoggedAmount(ask, TAXI)).toBe(false);
+  });
+
+  it("a number inside the expense's own name is not an amount", () => {
+    const two = [exp('e2', '2 cocktails')];
+    expect(asksLoggedAmount('@trav were the 2 cocktails ok?', two)).toBe(false);
+    expect(asksLoggedAmount('@trav were the 2 cocktails really 30?', two)).toBe(true);
   });
 });

@@ -4963,6 +4963,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           me,
           members: stores.group.members.listByGroup(r.group.groupId),
           meIsMinor: safety.isMinor(me, r.now),
+          // T-653: the asker's own transfers only, as on the rules path
+          ageRefused:
+            !safety.isMinor(me, r.now) &&
+            ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined,
           groupListHint: true,
           lane: 'dm',
         });
@@ -8533,8 +8537,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   function mineBalanceText(r: Resolved, me: Member, event: InboundMessage): string {
     const trip = r.trip!;
     const meIsMinor = safety.isMinor(me, r.now);
+    // T-653: nor anyone the age rules keep off the ledger (the pot or the trip total)
+    const ageRefused = !meIsMinor && ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined;
     const members = stores.group.members.listByGroup(r.group.groupId);
-    if (ledger.isFamilyPot(trip) && !meIsMinor)
+    if (ledger.isFamilyPot(trip) && !meIsMinor && !ageRefused)
       return potSummaryText(potFor(stores, trip, r.now), members, { settle: true });
     const ctx = {
       groupId: r.group.groupId,
@@ -8552,6 +8558,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       me,
       members,
       meIsMinor,
+      ageRefused,
       groupListHint: false,
       lane: r.lane,
     });
@@ -8595,7 +8602,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let note: string;
     // T-166: the final card goes out with one DM per payer on how to pay.
     let payerDms: OutboundMessage[] = [];
-    if (ledger.isFamilyPot(trip) && !safety.isMinor(me, r.now)) {
+    const meIsMinor = safety.isMinor(me, r.now);
+    // T-653: an asker the age rules keep off the ledger (an age not confirmed in an
+    // age-restricted group) hears no pot and no trip total, as a minor
+    const ageRefused = !meIsMinor && ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined;
+    // T-567: a minor's ask of any kind ("settle now", "what's the tab", "did you mark chase as
+    // paid?") is their own line, never the group's card; T-653: so is an age-refused asker's
+    // on a family pot (the pot is the budget keeper's). On a split tab the group's own settle
+    // and running cards still answer an age-refused asker in the group (T-370 needs them).
+    // An open card's line goes with them too: after "you don't owe anything" it reads as owing
+    // (safety F1 for a minor).
+    if (meIsMinor || (ageRefused && ledger.isFamilyPot(trip))) {
+      ask = 'mine';
+      beside = undefined;
+    }
+    if (ledger.isFamilyPot(trip) && !meIsMinor && !ageRefused) {
       // T-226 (D-060): one pot. Every ask gets the budget keeper's totals, never a debt.
       const members = stores.group.members.listByGroup(r.group.groupId);
       const pot = potFor(stores, trip, r.now);
@@ -8620,7 +8641,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // "what do i owe" anywhere, and every balance ask in a DM: the asker's
       // own position (T-101). A DM is personal; the group list stays in the
       // group, one "@trav settle now" away.
-      const meIsMinor = safety.isMinor(me, r.now);
       const members = stores.group.members.listByGroup(r.group.groupId);
       const balances = balancesFor(ctx);
       const text = myPositionText({
@@ -8628,6 +8648,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         me,
         members,
         meIsMinor,
+        ageRefused,
         groupListHint: r.lane === 'dm' && ask !== 'mine',
         lane: r.lane,
       });
