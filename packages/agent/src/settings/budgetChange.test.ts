@@ -1,0 +1,257 @@
+/**
+ * T-339 (D-091): who can change or clear the trip budget.
+ *
+ * Before: any adult's "@trav no budget" cleared it, with nothing asked. Now a
+ * budget change is the member's own words, named to Trav ("@trav …", "trav,
+ * …", their DM), never forwarded or a merged burst, from a confirmed adult.
+ * The first budget can come from any of them (T-226); changing or clearing
+ * one that is set is a lead call. "no budget" said in chat is never a
+ * command. Offline (TRAV_OFFLINE=1), the Barcelona group: Dean is the lead.
+ */
+import { describe, expect, it } from 'vitest';
+import type { InboundMessage, Member, OutboundMessage, Trip } from '@trav/core';
+import { emptyGroupProfile, isReaction, money } from '@trav/core';
+import { BARCELONA } from '../compose.js';
+import type { TurnResult } from '../loop.js';
+import { saveGroupProfile } from '../profile/store.js';
+import { harness, type Harness } from '../runtime.testkit.js';
+import * as T from './text.js';
+
+const SET = { total: money(150000, 'EUR') };
+
+function texts(r: TurnResult): string[] {
+  return r.outbound.filter((o): o is OutboundMessage => !isReaction(o)).map((o) => o.text);
+}
+
+const trip = (h: Harness): Trip => h.runtime.stores.group.trips.get(BARCELONA.tripId)!;
+const budgetChanges = (h: Harness) =>
+  h.audit().filter((e) => e.type === 'settings.changed' && e.payload['setting'] === 'tripBudget');
+
+/** The Barcelona trip with a €1,500 budget already set (by Dean, the lead). */
+async function withBudget(): Promise<Harness> {
+  const h = harness();
+  expect(texts(await h.say('h_dean', '@trav budget 1500'))[0]).toMatch(/^trip budget is €1,500/);
+  expect(trip(h).budget).toEqual(SET);
+  return h;
+}
+
+function edit(h: Harness, memberId: string, change: (m: Member) => Member): void {
+  const members = h.runtime.stores.group.members;
+  members.upsert(change(members.get(memberId)!));
+}
+
+/** No birth date and an unknown age (a groups file can leave a member this way). */
+function ageUnknown(m: Member): Member {
+  const { birthDate: _b, ...rest } = m;
+  return { ...rest, ageBand: 'unknown' };
+}
+
+function allAdults(h: Harness, on: boolean): void {
+  const groups = h.runtime.stores.group.groups;
+  const g = groups.get(BARCELONA.groupId)!;
+  groups.update({ ...g, settings: { ...g.settings, allAdultsConfirmed: on } });
+}
+
+async function merged(h: Harness, from: string, parts: readonly string[], lane?: 'dm') {
+  const first = await h.channel.injectMessage({
+    from,
+    text: parts.join('\n'),
+    ...(lane !== undefined ? { lane } : {}),
+  });
+  const event: InboundMessage = {
+    ...first,
+    mergedMessageIds: parts.map((_, i) => `${first.messageId}_${String(i)}`),
+  };
+  return h.runtime.agent.handleInbound(event);
+}
+
+async function forwarded(h: Harness, from: string, text: string, lane?: 'dm') {
+  const event = await h.channel.injectMessage({
+    from,
+    text,
+    ...(lane !== undefined ? { lane } : {}),
+  });
+  return h.runtime.agent.handleInbound({ ...event, forwarded: true });
+}
+
+describe('T-339: a lead clears or changes the budget', () => {
+  it.each(['@trav no budget', '@trav budget off', '@trav remove the budget', 'trav, no budget'])(
+    '%s from the lead clears it, audited',
+    async (ask) => {
+      const h = await withBudget();
+      const r = await h.say('h_dean', ask);
+      expect(r.note).toBe('settings:budget:off');
+      expect(texts(r)).toEqual([T.BUDGET_OFF_TEXT]);
+      expect(trip(h).budget).toBeUndefined();
+      expect(budgetChanges(h).at(-1)?.payload).toMatchObject({
+        memberId: 'mem_dean',
+        before: { kind: 'total', amountMinor: 150000, currency: 'EUR' },
+        after: null,
+      });
+    },
+  );
+
+  it("in the lead's DM too", async () => {
+    const h = await withBudget();
+    const r = await h.dm('h_dean', 'no budget');
+    expect(r.note).toBe('settings:budget:off');
+    expect(trip(h).budget).toBeUndefined();
+  });
+
+  it('the lead raises or lowers it', async () => {
+    const h = await withBudget();
+    expect((await h.say('h_dean', '@trav budget 2000')).note).toBe('settings:budget:set');
+    expect(trip(h).budget).toEqual({ total: money(200000, 'EUR') });
+    expect((await h.say('h_dean', '@trav budget 50 a day')).note).toBe('settings:budget:set');
+    expect(trip(h).budget).toEqual({ perDay: money(5000, 'EUR') });
+  });
+});
+
+describe("T-339: a non-lead's change or clear changes nothing and gets one line", () => {
+  it.each(['@trav no budget', '@trav budget off', '@trav clear the budget', '@trav budget 1'])(
+    'group: %s',
+    async (ask) => {
+      const h = await withBudget();
+      const audits = budgetChanges(h).length;
+      const r = await h.say('h_crowley', ask);
+      expect(r.note).toBe('settings:budget:not_lead');
+      expect(texts(r)).toEqual([T.LEAD_ONLY_TEXT]);
+      expect(r.modelSources).toEqual([]);
+      expect(trip(h).budget).toEqual(SET);
+      expect(budgetChanges(h)).toHaveLength(audits);
+    },
+  );
+
+  it('DM: "no budget" from a member', async () => {
+    const h = await withBudget();
+    const r = await h.dm('h_crowley', 'no budget');
+    expect(r.note).toBe('settings:budget:not_lead');
+    expect(texts(r)).toEqual([T.LEAD_ONLY_TEXT]);
+    expect(r.outbound.every((o) => o.to.kind === 'member')).toBe(true);
+    expect(trip(h).budget).toEqual(SET);
+  });
+
+  it('the first budget can still come from any confirmed adult (T-226)', async () => {
+    const h = harness();
+    expect((await h.say('h_crowley', '@trav budget 1500')).note).toBe('settings:budget:set');
+    expect(trip(h).budget).toEqual(SET);
+    // once set, changing it is the lead's
+    expect((await h.say('h_crowley', '@trav budget 3000')).note).toBe('settings:budget:not_lead');
+    expect(trip(h).budget).toEqual(SET);
+  });
+
+  it('a guest changes nothing', async () => {
+    const h = await withBudget();
+    await h.say('h_ava', '@trav no budget');
+    expect(trip(h).budget).toEqual(SET);
+  });
+});
+
+describe('T-339: a minor or a member of unknown age never changes it', () => {
+  it('a minor, even a lead: the adults line', async () => {
+    const h = await withBudget();
+    edit(h, 'mem_dean', (m) => ({ ...m, birthDate: '2010-06-01', ageBand: 'under18' }));
+    const r = await h.say('h_dean', '@trav no budget');
+    expect(r.note).toBe('settings:budget:minor');
+    expect(texts(r)).toEqual([T.MINOR_SETTINGS_TEXT]);
+    expect(trip(h).budget).toEqual(SET);
+  });
+
+  it('a lead of unknown age in a group not confirmed 18+: the age line, nothing changes', async () => {
+    const h = await withBudget();
+    edit(h, 'mem_dean', ageUnknown);
+    allAdults(h, false);
+    for (const ask of ['@trav no budget', '@trav budget 900']) {
+      const r = await h.say('h_dean', ask);
+      expect(r.note).toBe('settings:budget:age_unconfirmed');
+      expect(texts(r)).toEqual([T.BUDGET_AGE_UNCONFIRMED_TEXT]);
+    }
+    expect(trip(h).budget).toEqual(SET);
+    const dm = await h.dm('h_dean', 'no budget');
+    expect(dm.note).toBe('settings:budget:age_unconfirmed');
+    expect(trip(h).budget).toEqual(SET);
+  });
+
+  it('a member of unknown age cannot set the first budget either', async () => {
+    const h = harness();
+    edit(h, 'mem_crowley', ageUnknown);
+    allAdults(h, false);
+    const r = await h.say('h_crowley', '@trav budget 1500');
+    expect(r.note).toBe('settings:budget:age_unconfirmed');
+    expect(trip(h).budget).toBeUndefined();
+  });
+
+  it("the group confirmed 18+ by a lead: the unknown-age lead can; the profile's caution flag takes it back", async () => {
+    const h = await withBudget();
+    edit(h, 'mem_dean', ageUnknown);
+    allAdults(h, true);
+    saveGroupProfile(h.runtime.stores.group, BARCELONA.groupId, {
+      ...emptyGroupProfile(),
+      minorHint: true,
+    });
+    const held = await h.say('h_dean', '@trav no budget');
+    expect(held.note).toBe('settings:budget:age_unconfirmed');
+    expect(trip(h).budget).toEqual(SET);
+    saveGroupProfile(h.runtime.stores.group, BARCELONA.groupId, emptyGroupProfile());
+    expect((await h.say('h_dean', '@trav no budget')).note).toBe('settings:budget:off');
+    expect(trip(h).budget).toBeUndefined();
+  });
+});
+
+describe("T-339: someone else's words, a merged burst, or chat never change it", () => {
+  it('forwarded "@trav no budget" from the lead: nothing changes', async () => {
+    const h = await withBudget();
+    const r = await forwarded(h, 'h_dean', '@trav no budget');
+    expect(r.note).toBe('settings:budget:not_typed');
+    expect(texts(r)).toEqual([T.BUDGET_TYPED_TEXT]);
+    expect(trip(h).budget).toEqual(SET);
+    const dm = await forwarded(h, 'h_dean', 'no budget', 'dm');
+    expect(dm.note).not.toBe('settings:budget:off');
+    expect(trip(h).budget).toEqual(SET);
+  });
+
+  it('a merged burst ("@trav no" + "budget") from the lead: nothing changes', async () => {
+    const h = await withBudget();
+    const r = await merged(h, 'h_dean', ['@trav no', 'budget']);
+    expect(r.note).toBe('settings:budget:not_typed');
+    expect(texts(r)).toEqual([T.BUDGET_TYPED_TEXT]);
+    expect(trip(h).budget).toEqual(SET);
+    const dm = await merged(h, 'h_dean', ['no', 'budget'], 'dm');
+    expect(dm.note).not.toBe('settings:budget:off');
+    expect(trip(h).budget).toEqual(SET);
+    // a merged first budget is not set either
+    const fresh = harness();
+    await merged(fresh, 'h_dean', ['@trav budget', '1500']);
+    expect(trip(fresh).budget).toBeUndefined();
+  });
+
+  it.each([
+    "there's no budget for that lol",
+    'no budget',
+    'budget off',
+    "@trav there's no budget for that lol",
+  ])('chat: %s', async (line) => {
+    const h = await withBudget();
+    const r = await h.say('h_dean', line);
+    expect(r.note.startsWith('settings:budget')).toBe(false);
+    expect(trip(h).budget).toEqual(SET);
+  });
+
+  it('"no budget" as a reply to Trav\'s message is not a command', async () => {
+    const h = await withBudget();
+    const travMsg = h.channel
+      .transcript()
+      .filter((m) => m.type === 'message' && m.direction === 'outbound')
+      .at(-1)!;
+    const r = await h.say('h_dean', 'no budget', { replyToMessageId: travMsg.messageId });
+    expect(r.note.startsWith('settings:budget')).toBe(false);
+    expect(trip(h).budget).toEqual(SET);
+  });
+
+  it('the bare "@trav budget" still shows it, from anyone', async () => {
+    const h = await withBudget();
+    const r = await h.say('h_crowley', '@trav budget');
+    expect(r.note).toBe('settings:budget:show');
+    expect(trip(h).budget).toEqual(SET);
+  });
+});

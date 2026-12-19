@@ -5571,7 +5571,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (canRequest(r.identity)) {
       const before = snapshotAudit(r.group.groupId);
       const out = settings.command(
-        settingsCtx(r, me, event, adultsAudience !== undefined),
+        settingsCtx(
+          r,
+          me,
+          event,
+          adultsAudience !== undefined,
+          ['at_mention', 'leading_name', 'dm_lane'].includes(mention.reason),
+        ),
         text,
         mention.addressed && mention.reason !== 'thanks',
       );
@@ -6925,6 +6931,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     me: Member,
     event: InboundMessage,
     adultsOnly = false,
+    /** T-339: named to Trav (`at_mention`, `leading_name`, `dm_lane`): a budget change can count. */
+    named = false,
   ): SettingsTurnContext {
     return {
       group: r.group,
@@ -6935,6 +6943,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       now: r.now,
       messageId: event.messageId,
       ...(adultsOnly ? { adultsOnly: true } : {}),
+      ...(named ? { named: true } : {}),
+      ...(event.forwarded === true ? { forwarded: true } : {}),
+      ...(isMergedBurst(event) ? { mergedBurst: true } : {}),
       ...(groupProfile.profileMinorHint(stores.group, r.group) ? { ageCaution: true } : {}), // T-304
     };
   }

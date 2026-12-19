@@ -89,6 +89,16 @@ export interface SettingsTurnContext {
    * person here as under 18). Only ever adds caution: roast mode stays off.
    */
   readonly ageCaution?: boolean;
+  /**
+   * T-339 (D-091): the member's own words, named to Trav ("@trav …", "trav,
+   * …", or their DM with Trav). Only then can a line change the trip budget:
+   * "no budget" in the reply window or a reply to Trav is never a command.
+   */
+  readonly named?: boolean;
+  /** T-339: the inbound message was forwarded (someone else's words). */
+  readonly forwarded?: boolean;
+  /** T-339: the relay's debounce joined 2+ messages into this one. */
+  readonly mergedBurst?: boolean;
 }
 
 export interface SettingsOutcome {
@@ -931,7 +941,27 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     );
   }
 
-  /** "@trav budget 1500" (any adult on the trip; it never blocks a purchase, VOICE §4.9). */
+  /**
+   * T-339 (D-091): a confirmed adult for a budget change. Not a minor, and
+   * the age is known (a readable birth date or an 'adult' band) or the group
+   * is confirmed all 18+. The profile's caution flag (T-304: someone spoke of
+   * a person here as under 18) cancels the group confirmation: chat only
+   * ever adds caution.
+   */
+  function budgetAgeConfirmed(ctx: SettingsTurnContext): boolean {
+    if (safety.isMinor(ctx.me, ctx.now) || isOnboardingPending(ctx.me)) return false;
+    if (!safety.isAgeUnknown(ctx.me, ctx.now)) return true;
+    return groupNow(ctx).settings.allAdultsConfirmed && ctx.ageCaution !== true;
+  }
+
+  /**
+   * "@trav budget 1500": sets the trip budget (it never blocks a purchase,
+   * VOICE §4.9). T-339 (D-091): only the member's own words, named to Trav,
+   * never forwarded or a merged burst, from a confirmed adult. The first
+   * budget can come from any of them; changing one that is set, or clearing
+   * it ("no budget"), is a lead call. A lead's change applies at once and is
+   * audited like any setting.
+   */
   function tripBudget(
     ctx: SettingsTurnContext,
     cmd: Extract<SettingsCommand, { kind: 'budget' }>,
@@ -944,8 +974,14 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
         ? say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none')
         : say(ctx, line, 'settings:budget:show');
     }
+    if (ctx.named !== true || ctx.forwarded === true || ctx.mergedBurst === true)
+      return say(ctx, T.BUDGET_TYPED_TEXT, 'settings:budget:not_typed');
     if (safety.isMinor(ctx.me, ctx.now))
       return say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:budget:minor');
+    if (!budgetAgeConfirmed(ctx))
+      return say(ctx, T.BUDGET_AGE_UNCONFIRMED_TEXT, 'settings:budget:age_unconfirmed');
+    if ((cmd.amount === null || trip.budget !== undefined) && !isLead(ctx.me))
+      return say(ctx, T.LEAD_ONLY_TEXT, 'settings:budget:not_lead');
     const record = (after: Trip['budget'] | null): void =>
       audit(ctx, {
         type: 'settings.changed',
@@ -1129,6 +1165,10 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       }
       return undefined;
     }
+    // T-339: a budget change is a command only when named to Trav. "no budget"
+    // in the reply window (or as a reply to Trav) is chat: the turn goes on
+    // as it would for any other line, and the budget stays.
+    if (cmd?.kind === 'budget' && cmd.amount !== undefined && ctx.named !== true) return undefined;
     if (cmd !== undefined) return dispatch(ctx, cmd, text);
     return roastRequest(ctx, text) ?? refusals(ctx, text);
   }

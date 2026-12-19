@@ -573,6 +573,20 @@ Card: `wrapped`. Notes: up to three emoji, the ones shown. Awards are generated 
 
 Card: none (text only). Notes: no emoji. "just saying" / "no action needed" are the standard de-escalators. Trav never blocks a purchase on budget alone; it warns and asks. Personal budgets go to DM; the group budget goes to the group.
 
+**Setting the trip budget (T-226, T-339).** "@trav budget 1500" sets the first trip budget, from any member whose age is confirmed. Changing one that is set ("@trav budget 2000") or clearing it ("@trav no budget", "@trav budget off") is a lead call. Only the member's own words named to Trav ("@trav …", "trav, …", their DM) count; "no budget" said in chat, as a reply to Trav, forwarded or inside a merged burst never changes it. One line each, nothing changes:
+> that's a lead call. ask one of them
+
+(a member changing or clearing it)
+> that's for the adults on the trip
+
+(a minor)
+> budget changes need a confirmed age, so i left it as is. a lead can make the change
+
+(a member whose age isn't confirmed; no age words, the line can reach a family group)
+> nothing changed. send the budget change yourself, on its own
+
+(forwarded, or joined to another message by the relay)
+
 ### 4.10 Errors and "nothing in budget"
 
 **Trigger:** provider failure, sold out, parse failure, or no inventory under the cap.
@@ -978,7 +992,7 @@ With web search off the last line is `web search is off`. Offline, a fourth line
 > heads up: my model budget on this machine is used up ($45.50 of $45, estimated)
 > i'm on fixed replies until it's raised. DM me "spend" any time
 
-Card: none. Notes: code-written, no model call and no web search. Every number comes from the spend guard's own record (`.trav/spend.json`) and the chats' search counters, in US dollars through `formatMoney` (whole dollars drop the cents), and always says it is an estimate and machine-wide. Rounding never flatters: spent rounds **up** to the cent, left rounds **down**, and the percentage rounds down (a total of $44.004 of $45 is `$44.01` spent and `$0.99 of $45 left`). "Today" and "since this trip began" are in the trip's time zone. Spend numbers never go to a group, to anyone but an operator, or to a log line. If the spend file can't be read: `can't read my spend count right now, so no numbers. @ me again in a minute`. The 80% and 100% DMs go to every distinct operator address once (with nobody flagged, the first adult lead in groups-file order), once per level per spend file and budget, whichever chat's turn crossed the line; never in a group. If the claims file (`.trav/spend-alerts.json`) is damaged, no budget DM goes out (never a repeat): the server logs one warning and `pnpm server:doctor` WARNs.
+Card: none. Notes: code-written, no model call and no web search. Every number comes from the spend guard's own record (`.trav/spend.json`) and the chats' search counters, in US dollars through `formatMoney` (whole dollars drop the cents), and always says it is an estimate and machine-wide. Rounding never flatters: spent rounds **up** to the cent, left rounds **down**, and the percentage rounds down (a total of $44.004 of $45 is `$44.01` spent and `$0.99 of $45 left`). "Today" and "since this trip began" are in the trip's time zone. Spend numbers never go to a group, to anyone but an operator, or to a log line. With nobody flagged (T-307), "operator" means a lead who is a confirmed adult as above; a lead of unknown age, a minor, a guest, an inactive or departed member, a forwarded line or a merged burst gets `what i cost to run goes to whoever set me up, so i keep it with them` and no numbers, and if no lead qualifies nobody gets the numbers or the budget DMs. If the spend file can't be read: `can't read my spend count right now, so no numbers. @ me again in a minute`. The 80% and 100% DMs go to every distinct operator address once (with nobody flagged, the first lead in groups-file order who is a confirmed adult: a birth date 18 or more years ago, or none in an `"allAdults": true` group; T-307), once per level per spend file and budget, whichever chat's turn crossed the line; never in a group. If the claims file (`.trav/spend-alerts.json`) is damaged, no budget DM goes out (never a repeat): the server logs one warning and `pnpm server:doctor` WARNs.
 
 ### 4.20 What Trav knows about the group (T-304, D-088)
 

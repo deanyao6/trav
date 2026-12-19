@@ -294,6 +294,15 @@ export function splitEvenlyText(hasMoney: boolean): string {
 export const UNREADABLE_BUDGET_TEXT = "didn't catch the amount. try '@trav budget 1500'";
 export const NO_BUDGET_TEXT = "no trip budget set. '@trav budget 1500' sets one";
 export const BUDGET_OFF_TEXT = "budget's off. i'll still keep the totals";
+/**
+ * T-339: a budget change from someone whose age isn't confirmed. Nothing
+ * changed; a lead can make it. No age words ("18+" is screened in a family
+ * group, and this line can go to one).
+ */
+export const BUDGET_AGE_UNCONFIRMED_TEXT =
+  'budget changes need a confirmed age, so i left it as is. a lead can make the change';
+/** T-339: a budget change that was forwarded or joined to another message. Nothing changed. */
+export const BUDGET_TYPED_TEXT = 'nothing changed. send the budget change yourself, on its own';
 
 export function budgetCurrencyText(current: string): string {
   return `the budget is in ${current}, the trip currency. give me the amount in ${current}`;
