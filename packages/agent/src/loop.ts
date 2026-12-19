@@ -210,14 +210,18 @@ import {
   claimsPaymentState,
   claimsState,
   isPlainNo,
+  missingChangeTarget, // SC-82
   placeReplyClaims, // T-492 (round 1)
   TAB_UNCHANGED_PLAIN_TEXT,
   tabUnchangedLine,
 } from './ingest/ledgerClaim.js'; // SC-61
 import {
+  changeCheckLine, // T-586
   type ExpenseStatusAsk,
   type ExpenseStatusLine,
   expenseStatusLine,
+  isChangeCheckAsk, // T-586
+  type RecentChange, // T-586
   parseExpenseStatusAsk,
   parseExpenseStatusClause, // T-491
   quotedExpenseStatusLine,
@@ -5214,11 +5218,33 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 : `ledger:status:${statusAsk.mode}`;
         }
       }
+      // T-586: "did that work?" right after a change (the turn before wrote it): that change, read
+      // from the ledger, never the model's word and never "i didn't change the tab"
+      const check =
+        wrote ||
+        statusAsk !== undefined ||
+        event.replyToMessageId !== undefined ||
+        !isChangeCheckAsk(text)
+          ? undefined
+          : recentChange(r);
+      if (check !== undefined) {
+        const keptOff =
+          safety.isMinor(me, r.now) ||
+          ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined;
+        const line: ExpenseStatusLine = keptOff
+          ? { text: mineBalanceText(r, me, event) }
+          : changeCheckLine(check, r.members);
+        replaceClaimed({
+          ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
+          to: claimed.to,
+        });
+        note = keptOff ? 'balances:mine' : 'ledger:status:check';
+      }
       const otherToolChanged = results.some(
         (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
       );
       const kind =
-        wrote || statusAsk !== undefined
+        wrote || statusAsk !== undefined || check !== undefined
           ? undefined
           : modelTextId === undefined
             ? // T-492 (round 1): a place answer: only a change Trav claims with the tab or a
@@ -5249,18 +5275,30 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           kind === 'add' || kind === 'other'
             ? undefined
             : ledgerAgeRefusal(r.group, r.members, me, r.now);
+        // SC-82: a delete, clear or take-off of a name not on the tab: "i can't find the cocktails…"
+        const missing =
+          ageNo !== undefined || kind === 'add'
+            ? undefined
+            : missingChangeTarget(
+                text,
+                logged,
+                r.members.map((m) => m.displayName),
+              );
         const line =
           ageNo !== undefined
             ? { text: ageNo.text }
             : kind === 'add'
               ? { text: LEDGER_RESTATE_TEXT }
-              : tabUnchangedLine(
-                  kind,
-                  text,
-                  logged,
-                  r.lane === 'dm' ? 'dm' : 'group',
-                  ledger.isFamilyPot(r.trip),
-                );
+              : missing !== undefined
+                ? expenseStatusLine({ mode: 'off', subject: missing }, allExp, r.members)
+                : tabUnchangedLine(
+                    kind,
+                    text,
+                    logged,
+                    r.lane === 'dm' ? 'dm' : 'group',
+                    ledger.isFamilyPot(r.trip),
+                    r.members.map((m) => m.displayName),
+                  );
         const swap: OutboundMessage = {
           ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
           to: claimed.to,
@@ -9041,17 +9079,32 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * on this trip: what "it" is in "did you take it off?".
    */
   function recentlyChanged(r: Resolved): Expense | undefined {
+    const c = recentChange(r);
+    return c !== undefined &&
+      (c.type === 'ledger.entry_deleted' || c.type === 'ledger.entry_edited')
+      ? c.expense
+      : undefined;
+  }
+
+  /**
+   * T-586: the group's latest ledger change of any kind (a log, a delete, a fix, a put-back),
+   * if it is recent (`RECENT_CHANGE_STATUS_MS`) and about an expense on this trip.
+   */
+  function recentChange(r: Resolved): RecentChange | undefined {
     if (r.trip === null) return undefined;
     const last = latestLedgerChange(stores, r.group.groupId);
-    if (
-      last === undefined ||
-      (last.type !== 'ledger.entry_deleted' && last.type !== 'ledger.entry_edited') ||
-      parseIso(r.now) - parseIso(last.ts) > RECENT_CHANGE_STATUS_MS
-    )
+    if (last === undefined || parseIso(r.now) - parseIso(last.ts) > RECENT_CHANGE_STATUS_MS)
       return undefined;
     const id = last.payload['expenseId'];
     const e = typeof id === 'string' ? stores.group.expenses.get(id) : undefined;
-    return e?.tripId === r.trip.tripId ? e : undefined;
+    if (e?.tripId !== r.trip.tripId) return undefined;
+    const before = last.payload['before'];
+    return {
+      type: last.type,
+      putBack: isRecord(before) && before['status'] === 'undone',
+      revert: typeof last.payload['revertOf'] === 'string',
+      expense: e,
+    };
   }
 
   /** T-510: the status line for an ask, "it" read as the latest change while it is recent. */

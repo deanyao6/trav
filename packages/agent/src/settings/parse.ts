@@ -85,9 +85,22 @@ const TRAILING_EMOJI =
   /(?:[\s.!?,;:)]|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u{FE0E}|\u{FE0F}|\u{200D}|\u{20E3})+$/u;
 
 /**
+ * T-583: an accent folded off its letter ("pastéis" → "pasteis", "plaça" → "placa", "jamón" →
+ * "jamon"): the combining marks NFD splits off Latin letters, nothing else (an emoji's variation
+ * selector is kept).
+ */
+export function foldAccents(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u{0300}-\u{036F}]/gu, '')
+    .normalize('NFC');
+}
+
+/**
  * Lowercased command text: `@trav` tokens and a leading "trav," removed,
  * curly quotes straightened, whitespace collapsed, trailing punctuation (and, opted in,
- * trailing emoji: SC-70) and a trailing "please"/"thanks" dropped.
+ * trailing emoji: SC-70) and a trailing "please"/"thanks" dropped. The ledger readers' option
+ * (`dropEmoji`) also folds accents (T-583: "delete the pastéis" names "pastéis de nata").
  */
 export function commandText(
   text: string,
@@ -110,7 +123,7 @@ export function commandText(
     .replace(/\s+(?:please|pls|thanks|thx|ty)$/u, '')
     .replace(TRAILING, '')
     .trim();
-  return t;
+  return opts.dropEmoji === true ? foldAccents(t) : t;
 }
 
 const ON = String.raw`(on|off)`;

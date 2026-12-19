@@ -59,7 +59,7 @@ import { LIVE_FX_SOURCES } from '@trav/adapters';
 import { familyPotFor } from '../balances/pot.js';
 import { echoLabel, sanitizeInline } from '../context/groupContext.js';
 import { potSoFar } from '../render/expenseConfirm.js';
-import { commandText } from '../settings/parse.js';
+import { commandText, foldAccents } from '../settings/parse.js';
 import { normalizeDecimal } from './expenseText.js';
 import { looseYes } from '../approval/whitelist.js';
 import { noAdultTabRefusal } from './noAdult.js';
@@ -205,13 +205,16 @@ export function parseCorrection(
   });
 
   // "<thing> was/were/should be N" (a named thing); "…, not M" marks it a correction (T-336)
-  let m = new RegExp(String.raw`^${THE}${SUBJ}\s+${WAS}\s+${AMT}${NOT_TAIL}$`).exec(core);
+  // SC-82: "the taxi was actually 30 not 40": "actually" before the amount marks it too
+  let m = new RegExp(
+    String.raw`^${THE}${SUBJ}\s+${WAS}\s+(actually\s+|really\s+)?${AMT}${NOT_TAIL}$`,
+  ).exec(core);
   if (m !== null) {
     const subject = subjectOf(m[1]);
-    const a = amountOf(m, 3);
-    const not = notOf(m[6]);
+    const a = amountOf(m, 4);
+    const not = notOf(m[7]);
     if (subject !== undefined && a !== undefined) {
-      if (marked || not !== undefined || /^should/.test(m[2]!))
+      if (marked || m[3] !== undefined || not !== undefined || /^should/.test(m[2]!))
         return with_('amount', a, subject, not);
       return { kind: 'maybe', ...a, subject };
     }
@@ -314,6 +317,16 @@ export function parseCorrection(
 
 export const CORRECTION_WHICH_TEXT =
   'which one? say it like "@trav the taxi was €40", or reply to its logged line';
+/** T-591: the "which one?" line with its example in the trip's currency ("$40" in a USD trip). */
+export function correctionWhichText(tripCurrency: string): string {
+  let example: string;
+  try {
+    example = formatMoney(parseDecimal('40', tripCurrency));
+  } catch {
+    example = formatMoney(money(4000, 'EUR'));
+  }
+  return `which one? say it like "@trav the taxi was ${example}", or reply to its logged line`;
+}
 export function correctionCurrencyText(tripCurrency: string): string {
   return `the tab's in ${tripCurrency}, so give me the new amount in ${tripCurrency}`;
 }
@@ -337,8 +350,8 @@ export const CORRECTION_CHANGED_SINCE_TEXT = 'that one changed again since, so i
 const STOP = new Set(['the', 'a', 'an', 'at', 'for', 'our', 'my', 'of', 'to', 'in', 'on']);
 
 function words(s: string): string[] {
-  return s
-    .toLowerCase()
+  // T-583: accents folded on both sides ("pastéis de nata" and "pasteis")
+  return foldAccents(s.toLowerCase())
     .split(/[^a-z0-9']+/)
     .filter((w) => w.length > 0 && !STOP.has(w))
     .map((w) => (w.length > 3 ? w.replace(/s$/, '') : w));
@@ -364,6 +377,15 @@ function loggedOf(stores: Stores, trip: Trip): Expense[] {
 }
 
 function pickBySubject(logged: readonly Expense[], subject: string): Picked {
+  const picked = pickByWords(logged, subject);
+  // T-583: "remove piotr's pastéis": a leading possessive names whose it is, not the thing
+  const owned = /^[a-z][a-z-]*'s\s+(.+)$/u.exec(subject.trim());
+  return picked.kind === 'none' && owned?.[1] !== undefined
+    ? pickByWords(logged, owned[1])
+    : picked;
+}
+
+function pickByWords(logged: readonly Expense[], subject: string): Picked {
   const ranked = logged.map((e) => ({ e, r: rank(e, subject) }));
   for (const r of [2, 1] as const) {
     const at = ranked.filter((x) => x.r === r).map((x) => x.e);
@@ -1272,7 +1294,7 @@ export function createCorrectionFlow(): CorrectionFlow {
       if (intent.kind === 'unclear')
         return fxOnly && logged.length === 0
           ? undefined
-          : say(CORRECTION_WHICH_TEXT, 'correction:unclear');
+          : say(correctionWhichText(trip.currency), 'correction:unclear');
       // T-336: on a friends trip, a fix of someone else's expense is never read
       // as a new one: it says who can change it.
       const anyoneMayByAge = (e: Expense): boolean =>
@@ -1432,7 +1454,7 @@ export function createCorrectionFlow(): CorrectionFlow {
         // r1 (correctness #1): only when said to Trav by name or as a reply to
         // Trav, never from the reply window or a follow-up.
         if (input.named !== true)
-          return fxOnly ? undefined : say(CORRECTION_WHICH_TEXT, 'correction:which');
+          return fxOnly ? undefined : say(correctionWhichText(trip.currency), 'correction:which');
         const mine = near.filter((e) => mayCorrect(input, e));
         if (near.length === 1 && mine.length === 1) {
           const e = mine[0]!;
@@ -1450,7 +1472,7 @@ export function createCorrectionFlow(): CorrectionFlow {
           if (was.length > 0) return ask(input, intent, was);
         }
         if (friendsNone) return undefined;
-        return say(CORRECTION_WHICH_TEXT, 'correction:which');
+        return say(correctionWhichText(trip.currency), 'correction:which');
       }
       const picked = pickBySubject(logged, subject);
       if (friendsNone || (fxOnly && picked.kind === 'none')) {
@@ -1476,7 +1498,8 @@ export function createCorrectionFlow(): CorrectionFlow {
         // asker's own "yes" answers it.
         return ask(input, intent, picked.kind === 'one' ? [picked.expense] : picked.expenses);
       }
-      if (picked.kind === 'none') return say(CORRECTION_WHICH_TEXT, 'correction:which');
+      if (picked.kind === 'none')
+        return say(correctionWhichText(trip.currency), 'correction:which');
       if (picked.kind === 'many') {
         // T-336: "the wine was $50 not $45" picks the $45 one of two wines.
         const was = not === undefined ? [] : picked.expenses.filter((e) => wasAmount(e, not, trip));
@@ -1768,10 +1791,11 @@ function applyCore(
   try {
     given = parseDecimal(intent.amount, trip.currency);
   } catch {
-    return say(CORRECTION_WHICH_TEXT, 'correction:amount');
+    return say(correctionWhichText(trip.currency), 'correction:amount');
   }
-  if (given.amountMinor <= 0) return say(CORRECTION_WHICH_TEXT, 'correction:amount');
-  if (target.amount.currency !== trip.currency) return say(CORRECTION_WHICH_TEXT, 'correction:fx');
+  if (given.amountMinor <= 0) return say(correctionWhichText(trip.currency), 'correction:amount');
+  if (target.amount.currency !== trip.currency)
+    return say(correctionWhichText(trip.currency), 'correction:fx');
   if (target.paidBy.length !== 1) return say(CORRECTION_SPLIT_TEXT, 'correction:payers');
 
   let after: Money;
