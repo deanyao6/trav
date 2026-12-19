@@ -9,8 +9,9 @@
  */
 import type { Expense } from '@trav/core';
 import { echoLabel } from '../context/groupContext.js';
-import { commandText } from '../settings/parse.js';
+import { commandText, foldAccents } from '../settings/parse.js';
 import {
+  expensesBySubject,
   isDeleteOfLogged,
   namesLoggedExpense,
   parseCorrection,
@@ -121,7 +122,7 @@ const LEDGER_WORD = new RegExp(
   'iu',
 );
 /** Verbs a reply uses to say it changed something. */
-const CHANGE_VERB = String.raw`(?:removed|deleted|scrapped|nixed|wiped|cleared|zeroed|reset|fixed(?!\s+(?:price|menu|rate|fee))|changed|updated|edited|corrected|adjusted|amended|marked|settled|squared|cancell?ed|undone|logged|added|recorded|noted|got\s+rid\s+of)`;
+const CHANGE_VERB = String.raw`(?:removed|deleted|scrapped|nixed|wiped|cleared|cleaned(?:\s+up)?|tidied(?:\s+up)?|zeroed|reset|fixed(?!\s+(?:price|menu|rate|fee))|changed|updated|edited|corrected|adjusted|amended|marked|settled|squared|cancell?ed|undone|logged|added|recorded|noted|got\s+rid\s+of)`;
 
 /**
  * A balance-state line: "chase owes you nothing", "you two are even", "balance is zero",
@@ -167,7 +168,9 @@ const STATE = new RegExp(
   'iu',
 );
 
-const norm = (s: string): string => s.replace(/[‘’]/gu, "'").replace(/[“”]/gu, '"').toLowerCase();
+// T-583: accents folded, so a logged "pastéis de nata" and the ask's "pasteis" read alike
+const norm = (s: string): string =>
+  foldAccents(s.replace(/[‘’]/gu, "'").replace(/[“”]/gu, '"').toLowerCase());
 
 /** The reply as read for claims: quotes (a how-to's "@trav delete …") and denials left out. */
 function readable(reply: string): string {
@@ -354,13 +357,22 @@ const COMPLETION_PHRASES = [
   String.raw`(?:all\s+)?sorted(?:\s+out)?`,
   String.raw`(?:all\s+)?handled`,
   String.raw`(?:all\s+)?taken\s+care\s+of`,
+  // SC-82: "took care of it!", "all fixed up", "cleaned up the tab", "poof", "bye bye taxi",
+  // "nobody owes for that now", "sure did"
+  String.raw`took\s+care(?:\s+of)?`,
+  String.raw`(?:all\s+)?(?:fixed|sorted|cleaned|tidied)\s+up`,
+  String.raw`poof`,
+  String.raw`bye[\s-]?bye`,
+  String.raw`(?:nobody|no\s+one|no-one)\s+owes`,
+  String.raw`(?:sure|yes|yep|yeah|yup)\s+(?:i\s+)?did`,
   String.raw`all\s+set`,
   String.raw`good\s+to\s+go`,
   String.raw`all\s+good`,
   String.raw`dealt\s+with`,
   String.raw`(?:is\s+|are\s+)?no\s+more`,
   String.raw`gone`,
-  String.raw`(?:took|taken)\s+(?:it\s+|that\s+|them\s+)?(?:off|out)`,
+  // T-584: "took dean off", "took the taxi off"
+  String.raw`(?:took|taken)\s+(?:[\w'-]+\s+){0,2}?(?:off|out)`,
   // round 1 (S3): "did it", "done deal", and the same in a few other languages
   String.raw`did\s+(?:it|that)`,
   String.raw`done\s+deal`,
@@ -761,7 +773,12 @@ export function strictLedgerAsk(
  * "don't count on the taxi" are not one).
  */
 const MORE_DELETE_LEAD =
-  /^(?:(?:pls|please|can\s+(?:you|u)|could\s+(?:you|u)|just|let'?s|go\s+ahead\s+and|ok|okay)\s+)*(?:undo|lose|ignore|zap|kill|bin|axe|erase|strike|cross\s+(?:off|out)|don'?t\s+count(?!\s+on\b))\s+(.+)$/u;
+  /^(?:(?:pls|please|can\s+(?:you|u)|could\s+(?:you|u)|just|let'?s|go\s+ahead\s+and|ok|okay)\s+)*(?:undo|lose|ignore|zap|kill|bin|axe|erase|strike|scratch|nuke|get\s+rid\s+of|cross\s+(?:off|out)|don'?t\s+count(?!\s+on\b))\s+(.+)$/u;
+/** SC-82: "make the taxi go away", "the taxi shouldn't be there": a delete of a logged name. */
+const MAKE_GO_AWAY =
+  /^(?:(?:pls|please|can\s+(?:you|u)|could\s+(?:you|u)|just|ok|okay)\s+)*make\s+(.+?)\s+(?:go\s+away|disappear|vanish)$/u;
+const SHOULDNT_BE_THERE =
+  /^(.+?)\s+(?:shouldn'?t|should\s+not|isn'?t\s+supposed\s+to|is\s+not\s+supposed\s+to)\s+be\s+(?:there|here|on\s+(?:there|here))$/u;
 const MORE_DELETE_ANY =
   /\btake\s+(?:[\w'-]+\s+){1,5}?out\b|\b(?:was|is|were|are|'s)\s+(?:a\s+|an\s+)?(?:duplicate|dupe|double|mistake|error)(?:\s+(?:entry|expense|charge|one|on\s+the\s+tab))?$|\b(?:doesn'?t|does\s+not|don'?t|do\s+not|shouldn'?t|should\s+not)\s+count\b(?!\s+on\b)|\blogged\s+(?:it\s+|that\s+)?twice\b/u;
 
@@ -770,7 +787,7 @@ function leadSubject(rest: string): string {
   return rest
     .replace(/^(?:the|our|my|that|this)\s+/u, '')
     .replace(/\s+(?:from|off)\s+(?:the|our)\s+(?:tab|bill|list)$/u, '')
-    .replace(/\s+(?:entry|expense|one|charge|line|item)$/u, '')
+    .replace(/\s+(?:entry|expense|one|charge|line|item|thing)$/u, '')
     .trim();
 }
 
@@ -820,7 +837,7 @@ function moreChangeWordings(
   if (!named && !pronoun) return undefined;
   if (memberOff(t, logged, memberNames)) return 'fix';
   if (SPLIT_WORD.test(t) && named) return 'split';
-  const lead = MORE_DELETE_LEAD.exec(t);
+  const lead = MORE_DELETE_LEAD.exec(t) ?? MAKE_GO_AWAY.exec(t) ?? SHOULDNT_BE_THERE.exec(t);
   if (lead !== null && namesLoggedExpense(leadSubject(lead[1] ?? ''), logged)) return 'delete';
   if (MORE_DELETE_ANY.test(t)) return 'delete';
   return undefined;
@@ -930,7 +947,52 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
           'iu',
         ).test(c),
       ));
-  if (claim) return looseLedgerAsk(input.ask) ?? 'other';
+  if (claim) return changeAskKind(input.ask) ?? 'other';
+  // SC-82 / T-584: an ask for a change to the tab (a delete, fix, take-off, clear or split the
+  // strict tier does not read, or of a name not on the tab), and nothing was written. A minor's
+  // or an age-refused asker's never gets the model's reply (withholding wins: the age line). An
+  // adult's keeps a natural reply unless it says a job is done anywhere ("took care of it!",
+  // "poof, gone", "ok i've adjusted things", "sure did"), tab word or not, and does not open
+  // with a denial ("no, i can't change it from here" goes out).
+  // A question from an adult ("how do i take the taxi off?") gets its answer as written.
+  // Never when the ask names another thing by its own noun ("ditch the plan, let's get
+  // cocktails" → "done, plan changed").
+  const tAsk = norm(commandText(input.ask, { dropEmoji: true }));
+  const change = OTHER_OBJECT.test(tAsk) ? undefined : changeAskKind(input.ask);
+  const question = isQuestionAsk(input.ask);
+  // review r1 (1): an adult's completion is read only when the ask names the tab or a logged
+  // expense ("scratch that, let's do tapas" → "done, tapas at 9" goes out), and never on a plan
+  // for a time ("change dinner to 10pm" → "done, 10pm")
+  // safety r1 (M1): "make the pastéis go away" / "scratch the pastéis" name a logged expense by
+  // part of its name; a kept-off asker's scratch / nuke / clear / make … go away is read anyway
+  const strictNamed = namesLoggedByWording(tAsk, input.logged);
+  const named = namesTab(input.ask, input.logged, names) || strictNamed;
+  const wide = input.keptOff === true && KEPT_OFF_VERB.test(tAsk);
+  if (
+    change !== undefined &&
+    (aboutTab || strictNamed || wide) &&
+    (input.keptOff === true || (named && !PLAN_TIME.test(tAsk)))
+  ) {
+    // a minor's or age-refused asker's request naming the tab or a thing on it: the age line
+    // whatever the reply ("split the pizza with me" still reads the reply)
+    if (input.keptOff === true && !question && named) return change;
+    if ((input.keptOff === true || !question) && claimsCompletion(input.reply))
+      // round 1 (C5): a bare "done" said nothing about what it did: the plain line, for an adult
+      return input.keptOff !== true && isBareCompletion(input.reply, names) ? 'other' : change;
+  }
+  // review r1 (1): a delete, remove, clear, scrap, erase or wipe (or a take-off) of a name not on
+  // the tab ("can you clear the cocktails" with none logged): a bare completion, or one that
+  // names the thing, is withheld (the loop says it can't find it); a minor's always is
+  const missing = question ? undefined : missingChangeTarget(input.ask, input.logged, names);
+  if (missing !== undefined) {
+    if (input.keptOff === true) return change ?? 'delete';
+    if (
+      isBareCompletion(input.reply, names, thanksForChange(input.ask, input.logged)) ||
+      (claimsCompletion(input.reply) &&
+        new RegExp(String.raw`\b${esc(missing)}\b`, 'u').test(norm(input.reply)))
+    )
+      return 'other';
+  }
   // round 2 (M1): a bare "yes" / "yep 👍" to a yes/no question that asserts a change or a state
   // of the tab ("did you split the taxi 3 ways?", "chase owes me nothing now right?")
   // round 3 (A): never a planning question ("should we cancel dinner?" → "yeah")
@@ -964,6 +1026,140 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
     )
   )
     return 'other';
+  return undefined;
+}
+
+/**
+ * SC-82: what a change ask wanted, read generously: `looseLedgerAsk`, or "sort / adjust / amend
+ * the taxi" (a fix), "scratch / nuke the taxi", "make the taxi go away" (a delete).
+ */
+export function changeAskKind(ask: string): Exclude<LedgerChangeAsk, 'add'> | undefined {
+  const t = norm(commandText(ask, { dropEmoji: true }));
+  // T-584: "take dean off the taxi" takes a person out of its split: a fix, as `memberOff`
+  if (
+    /\b(?:take|remove|drop)\s+(?!(?:it|that|this|them|those|the|our|my|your|a|an)\b)[\w'-]+\s+(?:off|out\s+of|from)\s+(?:the|that|this|our|my)\s+(?!(?:tab|ledger|bill|list|kitty)\b)\w/u.test(
+      t,
+    )
+  )
+    return 'fix';
+  const loose = looseLedgerAsk(ask);
+  if (loose !== undefined) return loose;
+  if (/\b(?:scratch|nuke)\b|\bmake\s+(?:[\w'-]+\s+){1,4}?(?:go\s+away|disappear|vanish)\b/u.test(t))
+    return 'delete';
+  if (/\b(?:sort|adjust|amend|tweak|redo)\b/u.test(t)) return 'fix';
+  return undefined;
+}
+
+/** SC-82: the ask names the tab ("the tab", "my share") or a logged expense. */
+function namesTab(ask: string, logged: readonly Expense[], names: readonly string[]): boolean {
+  const t = norm(commandText(ask, { dropEmoji: true }));
+  if (TAB_ASK_NOUN.test(t) || namedLogged(t, logged) !== undefined) return true;
+  const name = loggedNames(logged);
+  if (name !== undefined && new RegExp(String.raw`\b${name}\b`, 'iu').test(t)) return true;
+  // "take dean off the taxi" with "taxi from the airport" logged
+  const subject = changeTarget(ask, names);
+  return subject !== undefined && expensesBySubject(logged, subject).length > 0;
+}
+
+/** Safety r1 (M1): "make the pastéis go away", "scratch the pastéis": a lead naming a logged expense. */
+function namesLoggedByWording(t: string, logged: readonly Expense[]): boolean {
+  const lead = MORE_DELETE_LEAD.exec(t) ?? MAKE_GO_AWAY.exec(t) ?? SHOULDNT_BE_THERE.exec(t);
+  return lead?.[1] !== undefined && namesLoggedExpense(leadSubject(lead[1]), logged);
+}
+/** Safety r1 (M1): the change verbs review r1 took out of TAB_ASK_VERB, still read for kept-off askers. */
+const KEPT_OFF_VERB =
+  /\b(?:clear|scratch|nuke|get\s+rid\s+of|adjust|amend)\b|\bmake\s+(?:[\w'-]+\s+){1,4}?(?:go\s+away|disappear|vanish)\b|\bshouldn'?t\s+be\s+(?:there|here|on)\b/u;
+
+/** Review r1 (1): a plan for a time ("change dinner to 10pm", "sort dinner for tonight"). */
+const PLAN_TIME =
+  /\b(?:tonight|tomorrow|today|this\s+(?:morning|afternoon|evening|weekend))\b|\b(?:to|at|for)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm|h)?\b(?!\s*(?:€|eur|euros?|usd|dollars|bucks|quid|pounds|gbp))|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/u;
+
+/**
+ * SC-82: the reply opens with a denial or a plain no ("no, i can't change the tab from here",
+ * "i haven't touched it", "nope"). "no worries" and "no problem" are no denial.
+ */
+function leadsWithDenial(reply: string): boolean {
+  const r = norm(reply).trim();
+  if (/^no\s+(?:worries|problem|prob|probs|stress|sweat|biggie)\b/u.test(r)) return false;
+  const first = r.split(/[,;:.!?\n…—–]/u)[0] ?? '';
+  return PLAIN_NO.test(r) || DENIAL_LEAD.test(first);
+}
+
+/** The completion words as a plain (non-global) test. */
+const COMPLETION_ONE = new RegExp(COMPLETION.source, 'iu');
+const COMPLETION_EMOJI_ONE = new RegExp(COMPLETION_EMOJI.source, 'u');
+
+/**
+ * SC-82 / T-584: the reply says a job is done anywhere in a statement (questions, quotes, offers
+ * and denied spans left out): a completion word ("done", "took care of it", "fixed up", "gone",
+ * "removed", "took dean off", "nobody owes", "sure did", "bye bye taxi") or a done mark (✅),
+ * unless the reply opens with a denial.
+ */
+export function claimsCompletion(reply: string): boolean {
+  if (leadsWithDenial(reply)) return false;
+  // "it'll be gone once you confirm" is ahead too (here only: the other readers keep "you'll see
+  // it's off the tab" as a claim)
+  const ahead = (x: string): boolean => FUTURE.test(x) || /\b[a-z]+'ll\b/u.test(x);
+  if (clauses(reply).some((c) => !ahead(c) && COMPLETION_ONE.test(c))) return true;
+  return readable(reply)
+    .split(/(?<=[.!?\n…])/u)
+    .filter((x) => !/\?\s*$/u.test(x) && !ahead(x))
+    .some((x) => COMPLETION_EMOJI_ONE.test(x));
+}
+
+/** What a change ask's object can never be: the tab, a pronoun, a person, a plan. */
+/** Review r1 (1): chats, lists and parts of a day are no expense ("the group chat", "the afternoon"). */
+const NOT_A_THING =
+  /\b(?:chat|group|guest\s+list|list|afternoon|morning|evening|night|day|plan|attitude|hangover|rain)\b/u;
+const NOT_A_TARGET =
+  /^(?:the|it|that|this|them|those|these|one|everything|all|anything|something|me|myself|us|you|him|her|tab|tabs|ledger|bill|kitty|pot|balance|balances|expenses?|list|debts?|ious?|money|cash)$/u;
+
+/**
+ * SC-82: the thing a delete, clear or take-off ask names, when nothing logged goes by that
+ * name ("can you clear the cocktails", "take dean off the cocktails", "delete the boat tour"):
+ * the loop answers "i can't find the cocktails on the tab". Undefined when the ask names
+ * nothing, names a logged expense, a person, the tab itself or another thing (a booking, a plan).
+ */
+export function missingChangeTarget(
+  ask: string,
+  logged: readonly Expense[],
+  memberNames: readonly string[] = [],
+): string | undefined {
+  const subject = changeTarget(ask, memberNames);
+  return subject !== undefined && expensesBySubject(logged, subject).length === 0
+    ? subject
+    : undefined;
+}
+
+/** SC-82: the thing a delete, clear or take-off ask names (article dropped), if any. */
+function changeTarget(ask: string, memberNames: readonly string[]): string | undefined {
+  const t = norm(commandText(ask, { dropEmoji: true })).replace(
+    /^(?:(?:pls|please|can\s+(?:you|u)|could\s+(?:you|u)|just|let'?s|go\s+ahead\s+and|ok|okay|hey)\s+)+/u,
+    '',
+  );
+  const OFF_TAB = String.raw`(?:\s+(?:off|from|out\s+of)\s+(?:the|our|my)\s+(?:tab|bill|list|ledger))?`;
+  const people = firstNames(memberNames).map(esc);
+  const WHO = String.raw`(?:${[...people, 'me', 'him', 'her', 'them', 'us'].join('|')})`;
+  const shapes = [
+    new RegExp(String.raw`^(?:take|remove|drop|get)\s+${WHO}\s+(?:off|out\s+of|from)\s+(.+)$`, 'u'),
+    // someone not in the member list ("remove sarah from the beers")
+    /^(?:take|remove|drop)\s+(?!(?:it|that|this|them|those|the|our|my|your|a|an)\b)[\w'-]+\s+(?:off|out\s+of|from)\s+((?:the|that|this|our|my)\s+.+)$/u,
+    new RegExp(String.raw`^take\s+(.+?)\s+(?:off|out)${OFF_TAB}$`, 'u'),
+    // review r1 (1): the plain delete verbs only ("lose the attitude", "nuke it" are not)
+    new RegExp(String.raw`^(?:delete|remove|clear|scrap|erase|wipe)\s+(.+?)${OFF_TAB}$`, 'u'),
+  ];
+  for (const re of shapes) {
+    const m = re.exec(t);
+    if (m?.[1] === undefined) continue;
+    // review r1 (1): a trailing "lol" / "haha" is no part of the name
+    const subject = leadSubject(m[1].replace(/(?:\s+(?:lol|lmao|haha+|hehe|jk))+$/u, ''));
+    if (!/^[a-z][a-z '&-]*$/u.test(subject) || subject.split(' ').length > 4) return undefined;
+    if (/\s(?:from|off)\s/u.test(` ${subject} `)) return undefined;
+    if (NOT_A_TARGET.test(subject) || OTHER_OBJECT.test(subject) || NOT_A_THING.test(subject))
+      return undefined;
+    if (people.some((p) => new RegExp(String.raw`^${p}\b`, 'u').test(subject))) return undefined;
+    return subject;
+  }
   return undefined;
 }
 
@@ -1047,12 +1243,21 @@ export function tabUnchangedLine(
   lane: 'group' | 'dm',
   /** A family pot (D-060): no settle card. */
   pot = false,
+  /** T-584: the trip's members' display names (a person is never the thing taken off). */
+  memberNames: readonly string[] = [],
 ): TabUnchangedLine {
   if (kind === 'paid') return { text: pot ? POT_UNCHANGED_PAID_TEXT : TAB_UNCHANGED_PAID_TEXT };
   if (kind === 'clear') return { text: pot ? POT_UNCHANGED_CLEAR_TEXT : TAB_UNCHANGED_CLEAR_TEXT };
   // rule 5: nothing was asked of the tab, so no how-to
   if (kind === 'other') return { text: TAB_UNCHANGED_PLAIN_TEXT };
-  const e = namedLogged(ask, logged);
+  // T-584: else the one logged expense the ask's object names ("take dean off the taxi" → the
+  // taxi from the airport)
+  const e =
+    namedLogged(ask, logged) ??
+    ((subject) => {
+      const hits = subject === undefined ? [] : expensesBySubject(logged, subject);
+      return hits.length === 1 ? hits[0] : undefined;
+    })(changeTarget(ask, memberNames));
   if (e === undefined) return { text: TAB_UNCHANGED_TEXT };
   const what = echoLabel(e.description);
   return {

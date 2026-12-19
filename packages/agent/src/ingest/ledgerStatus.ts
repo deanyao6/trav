@@ -70,6 +70,11 @@ const SHAPES: readonly {
     ),
     mode: 'off',
   },
+  // T-586: is the taxi still on there (a logged name only: "is the boat still on there?" is not)
+  {
+    re: new RegExp(String.raw`^(?:is|are) (?<s>.+?) still (?:on|in) there${WHEN}$`),
+    mode: 'off',
+  },
   // did you fix the taxi (to €25) / has the taxi been updated
   {
     re: new RegExp(
@@ -319,4 +324,66 @@ export function expenseStatusLine(
     echoes: [what],
     neutral: TAB_STATUS_NEUTRAL_TEXT,
   };
+}
+
+/**
+ * T-586: "did that work?", "did it go through?", "is that done?": a check on the change just made,
+ * answered from that change (`changeCheckLine`) while it is recent, never "i didn't change the
+ * tab" (the turn changed nothing, the one before did).
+ */
+const CHECK_ASK =
+  /^(?:(?:so|and|ok|okay|hey|wait)[,\s]+)*(?:(?:did|has|have)\s+(?:that|it|this)\s+(?:work(?:ed)?|go(?:ne)?\s+through|stick|stuck|take|happen|land)|(?:is|was)\s+(?:that|it)\s+(?:done|through|in|sorted)|(?:did|have)\s+(?:you|u)\s+(?:do|done)\s+(?:it|that)|(?:it|that)\s+worked)(?:\s+(?:ok|okay|then|now|properly|yet))?$/u;
+
+export function isChangeCheckAsk(ask: string): boolean {
+  const t = commandText(ask, { dropEmoji: true }).replace(/\s+/gu, ' ').trim();
+  return CHECK_ASK.test(t);
+}
+
+/** T-586: the latest ledger change, as the check line reads it. */
+export interface RecentChange {
+  /** The audit row's type (`ledger.entry_created` / `_deleted` / `_edited`). */
+  readonly type: string;
+  /** When the change was written (the audit row's ts). */
+  readonly at?: string;
+  /** An edit that put a deleted expense back (`before.status` was `undone`). */
+  readonly putBack: boolean;
+  /** An undo of an earlier change (`revertOf`): a fix put back reads "back to". */
+  readonly revert?: boolean;
+  /** The expense as it is now. */
+  readonly expense: Expense;
+}
+
+/**
+ * T-586: "yes, the taxi $14 is back on the tab" (an undo of a delete), "yes, the taxi $14 is off
+ * the tab" (a delete), "yes, the taxi is $40 on the tab now" (a fix or its undo), "yes, the taxi
+ * $14 is on the tab" (a new log). If the expense moved on since (deleted after its fix, put back
+ * after its delete), where it stands now.
+ */
+export function changeCheckLine(
+  change: RecentChange,
+  members: readonly Member[],
+): ExpenseStatusLine {
+  const e = change.expense;
+  const what = echoLabel(e.description);
+  const amount = formatMoney(e.amount);
+  const be = isPluralLabel(what) ? 'are' : 'is';
+  const live = e.status === 'logged';
+  const echoes = [...new Set([what, e.description])];
+  const line = (text: string): ExpenseStatusLine => ({
+    text,
+    echoes,
+    neutral: TAB_STATUS_NEUTRAL_TEXT,
+  });
+  if (change.type === 'ledger.entry_deleted' && !live) return line(offTabText(what, amount));
+  if (change.type === 'ledger.entry_edited' && change.putBack && live)
+    return line(`yes, the ${what} ${amount} ${be} back on the tab`);
+  if (change.type === 'ledger.entry_edited' && live)
+    return line(
+      change.revert === true
+        ? `yes, the ${what} ${be} back to ${amount} on the tab`
+        : `yes, the ${what} ${be} ${amount} on the tab now`,
+    );
+  if (change.type === 'ledger.entry_created' && live)
+    return line(`yes, the ${what} ${amount} ${be} on the tab`);
+  return quotedExpenseStatusLine('off', [e], members);
 }

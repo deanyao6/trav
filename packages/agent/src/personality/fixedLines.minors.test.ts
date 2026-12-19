@@ -128,6 +128,7 @@ const NOT_CALLED = [
   'alreadyLoggedText',
   // T-385 r2 / T-380: need a card or an expense; swept in ledgerLines.minors.test.ts (safety F2)
   'bookingShareLine',
+  'changeCheckLine', // T-586: needs an expense; swept in ledgerLines.minors.test.ts
   'confirmOneText',
   'tabTotalText',
   'undoneText',
