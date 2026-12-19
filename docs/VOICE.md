@@ -588,7 +588,7 @@ Card: none (text only). Notes: no emoji. "just saying" / "no action needed" are 
 (forwarded, or joined to another message by the relay)
 > nothing changed. to set the budget, say "@trav budget 2000"
 
-(said to Trav without its name, as a quote-reply or in the reply window; the amount is what they wrote. For a clear: `nothing changed. to turn the budget off, say "@trav no budget"`. "no budget" with none set gets `no trip budget set. '@trav budget 1500' sets one`.)
+(said to Trav without its name, as a quote-reply or in the reply window, by someone who could make the change named; anyone else gets the refusal above that fits, and another currency gets the currency line. The amount is what they wrote. For a clear: `nothing changed. to turn the budget off, say "@trav no budget"`. "no budget" with none set gets `no trip budget set. '@trav budget 1500' sets one`.)
 
 ### 4.10 Errors and "nothing in budget"
 

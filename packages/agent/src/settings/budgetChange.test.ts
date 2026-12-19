@@ -220,18 +220,38 @@ describe('T-339 r1 #2: a budget line addressed to Trav without its name never be
     expect(trip(h).budget).toBeUndefined();
   });
 
-  const WHO: readonly [string, string, (h: Harness) => void][] = [
-    ['the lead', 'h_dean', () => undefined],
-    ['a member', 'h_crowley', () => undefined],
+  type Who = 'lead' | 'member' | 'unknown' | 'minor' | 'guardian';
+  const WHO: readonly [Who, string, (h: Harness) => void][] = [
+    ['lead', 'h_dean', () => undefined],
+    ['member', 'h_crowley', () => undefined],
     [
-      'a member of unknown age',
+      'unknown',
       'h_crowley',
       (h) => {
         edit(h, 'mem_crowley', ageUnknown);
         allAdults(h, false);
       },
     ],
-    ['a guardian', 'h_chase', (h) => edit(h, 'mem_chase', (m) => ({ ...m, role: 'guardian' }))],
+    [
+      'minor',
+      'h_crowley',
+      (h) => edit(h, 'mem_crowley', (m) => ({ ...m, birthDate: '2010-06-01', ageBand: 'under18' })),
+    ],
+    ['guardian', 'h_chase', (h) => edit(h, 'mem_chase', (m) => ({ ...m, role: 'guardian' }))],
+  ];
+  /** r2 #2: the named path's refusal when it is certain, otherwise the how-to. */
+  function expected(who: Who, budgetSet: boolean, clear: boolean): string {
+    if (who === 'minor') return 'settings:budget:minor';
+    if (who === 'unknown') return 'settings:budget:age_unconfirmed';
+    if (clear && !budgetSet) return 'settings:budget:none';
+    if ((clear || budgetSet) && who === 'member') return 'settings:budget:not_lead';
+    return 'settings:budget:not_named';
+  }
+  const LINES: readonly [string, boolean][] = [
+    ['our budget is 2000', false],
+    ['budget 100 a day', false],
+    ['no budget', true],
+    ['budget off', true],
   ];
   for (const [who, handle, setup] of WHO)
     for (const budgetSet of [false, true])
@@ -241,25 +261,76 @@ describe('T-339 r1 #2: a budget line addressed to Trav without its name never be
         setup(h);
         const before = trip(h).budget;
         const asked = await h.say(handle, '@trav what time is dinner?');
-        for (const line of ['our budget is 2000', 'budget 100 a day', 'no budget', 'budget off']) {
+        for (const [line, clear] of LINES) {
           const r = await h.say(handle, line, { replyToMessageId: travIdOf(asked) });
-          expect(r.note, line).toBe('settings:budget:not_named');
+          expect(r.note, line).toBe(expected(who, budgetSet, clear));
           expect(texts(r), line).toHaveLength(1);
+          expect(r.modelSources, line).toEqual([]);
         }
         expect(expenses(h)).toEqual([]);
         expect(trip(h).budget).toEqual(before);
       });
 
-  it('the reply window: "budget 1500" and "budget off" get the line, never a model turn', async () => {
+  it("the refusal lines are the named path's own", async () => {
     const h = await withBudget();
+    const asked = await h.say('h_crowley', '@trav what time is dinner?');
+    const r = await h.say('h_crowley', 'no budget', { replyToMessageId: travIdOf(asked) });
+    expect(texts(r)).toEqual([T.LEAD_ONLY_TEXT]);
+    const fresh = harness();
+    const q = await fresh.say('h_crowley', '@trav what time is dinner?');
+    const none = await fresh.say('h_crowley', 'budget off', { replyToMessageId: travIdOf(q) });
+    expect(texts(none)).toEqual([T.NO_BUDGET_TEXT]);
+  });
+
+  it('r2 #1: another currency gets the currency line, never a how-to without it', async () => {
+    for (const line of ['budget $500', 'budget 500 gbp']) {
+      const h = harness();
+      const asked = await h.say('h_dean', '@trav what time is dinner?');
+      const r = await h.say('h_dean', line, { replyToMessageId: travIdOf(asked) });
+      expect(r.note, line).toBe('settings:budget:currency');
+      expect(texts(r), line).toEqual([T.budgetCurrencyText('EUR')]);
+      expect(trip(h).budget).toBeUndefined();
+      expect(expenses(h)).toEqual([]);
+    }
+    // the trip's own currency keeps the how-to, with the amount
+    const h = harness();
+    const asked = await h.say('h_dean', '@trav what time is dinner?');
+    const r = await h.say('h_dean', 'budget €500', { replyToMessageId: travIdOf(asked) });
+    expect(texts(r)).toEqual(['nothing changed. to set the budget, say "@trav budget 500"']);
+  });
+
+  /** Dean's expense question opens the reply window; `handle` then speaks unnamed inside it. */
+  async function inWindow(h: Harness, handle: string, line: string) {
     const q = await h.say('h_dean', '@trav I paid €40 for the taxi');
     expect(texts(q).join('\n')).toMatch(/\?/);
+    return h.say(handle, line);
+  }
+
+  it('the reply window: the how-to for a lead, never a model turn', async () => {
     for (const line of ['budget 1500', 'budget off']) {
-      const r = await h.say('h_crowley', line);
+      const h = await withBudget();
+      edit(h, 'mem_chase', (m) => ({ ...m, role: 'guardian' }));
+      const r = await inWindow(h, 'h_chase', line);
       expect(r.note, line).toBe('settings:budget:not_named');
       expect(r.modelSources).toEqual([]);
+      expect(trip(h).budget).toEqual(SET);
     }
-    expect(trip(h).budget).toEqual(SET);
+  });
+
+  it.each([
+    ['a member, budget set', 'member', true, 'budget off', 'settings:budget:not_lead'],
+    ['a member, budget set, a change', 'member', true, 'budget 1500', 'settings:budget:not_lead'],
+    ['a member, no budget, a clear', 'member', false, 'budget off', 'settings:budget:none'],
+    ['a minor', 'minor', true, 'budget 1500', 'settings:budget:minor'],
+    ['unknown age', 'unknown', false, 'budget 1500', 'settings:budget:age_unconfirmed'],
+  ] as const)('the reply window, %s: the refusal', async (_n, who, budgetSet, line, note) => {
+    const h = budgetSet ? await withBudget() : harness();
+    WHO.find(([w]) => w === who)![2](h);
+    const before = trip(h).budget;
+    const r = await inWindow(h, 'h_crowley', line);
+    expect(r.note).toBe(note);
+    expect(r.modelSources).toEqual([]);
+    expect(trip(h).budget).toEqual(before);
   });
 
   it('unaddressed ordinary chat gets nothing at all', async () => {

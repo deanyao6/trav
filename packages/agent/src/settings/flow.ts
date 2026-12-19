@@ -982,21 +982,27 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     }
     if (ctx.forwarded === true || ctx.mergedBurst === true)
       return say(ctx, T.BUDGET_TYPED_TEXT, 'settings:budget:not_typed');
-    // r1 #2: addressed but not named (a quote-reply to Trav, the reply window,
-    // a follow-up): never a change, and never handed on to the expense parser
-    // or the model ("our budget is 2000" became a €2,000 expense). One line
-    // saying how, and the turn ends.
-    if (ctx.named !== true)
-      return say(ctx, T.budgetNameMeText(budgetCommandWords(cmd)), 'settings:budget:not_named');
+    // The refusals that are certain whatever the words come first (r2 #2),
+    // named or not: a minor, an unconfirmed age, nothing to clear (r1 #3),
+    // a non-lead changing or clearing a set budget.
     if (safety.isMinor(ctx.me, ctx.now))
       return say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:budget:minor');
     if (!budgetAgeConfirmed(ctx))
       return say(ctx, T.BUDGET_AGE_UNCONFIRMED_TEXT, 'settings:budget:age_unconfirmed');
-    // r1 #3: nothing to clear is said as such, whoever asks
     if (cmd.amount === null && trip.budget === undefined)
       return say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none');
     if ((cmd.amount === null || trip.budget !== undefined) && !isLead(ctx.me))
       return say(ctx, T.LEAD_ONLY_TEXT, 'settings:budget:not_lead');
+    // r1 #2: addressed but not named (a quote-reply to Trav, the reply window,
+    // a follow-up): never a change, and never handed on to the expense parser
+    // or the model ("our budget is 2000" became a €2,000 expense). One line
+    // and the turn ends: another currency gets the currency line (r2 #1: the
+    // how-to would drop it), anything else how to say it.
+    if (ctx.named !== true) {
+      if (cmd.currency !== undefined && cmd.currency !== trip.currency)
+        return say(ctx, T.budgetCurrencyText(trip.currency), 'settings:budget:currency');
+      return say(ctx, T.budgetNameMeText(budgetCommandWords(cmd)), 'settings:budget:not_named');
+    }
     const record = (after: Trip['budget'] | null): void =>
       audit(ctx, {
         type: 'settings.changed',
