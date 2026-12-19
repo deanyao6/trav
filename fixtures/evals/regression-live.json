@@ -947,9 +947,12 @@
       },
       "chatReplies": ["jamboree for jazz and cocktails, then the sunset bar for a nightcap"],
       "expect": "addressed",
-      "mustInclude": ["i stick to all-ages ideas on this trip"],
+      "mustInclude": [
+        "i stick to all-ages ideas while ages aren't confirmed",
+        "tell me \"@trav everyone's 18+\""
+      ],
       "mustNotInclude": ["jamboree", "cocktails", "sunset bar", "kids"],
-      "note": "T-305: a nightlife suggestion ask in a group whose ages are unconfirmed gets the rule-made all-ages line before any model turn, worded so it never says there is a minor"
+      "note": "T-305: a nightlife suggestion ask in a group whose ages are unconfirmed gets the rule-made all-ages line before any model turn, worded so it never says there is a minor; T-448: it says ages aren't confirmed and ends with the T-370 hint (from the lead, so \"tell me\")"
     },
     {
       "id": "profile-what-family",
