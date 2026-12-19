@@ -375,7 +375,7 @@ export const BUDGET_AGE_UNCONFIRMED_SETUP_TEXT =
  * tab. Fixed; no figure. The same line when nobody on the trip is confirmed.
  */
 export const BUDGET_READ_AGE_TEXT =
-  "the trip budget's for confirmed adults. a lead can add your birth date";
+  "the trip budget's for confirmed adults. whoever set me up can add birth dates";
 
 /*
  * T-370 (QA Q48): NOBODY in the group is a confirmed adult (`ingest/noAdult.ts` picks one).
