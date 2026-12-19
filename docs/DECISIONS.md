@@ -1286,7 +1286,7 @@ One entry per significant decision. Format: context, decision, alternatives, con
 - **Not done (follow-ups, in the backlog):** the setting is still called "family mode" in the notice and `@trav settings`; the flag does not block roast mode in an unconfirmed group or feed suggest/places family-safe checks beyond the place-kind filter; a lead or provisioning path to clear a wrong flag other than "everyone's 18+"; (pre-existing) an unconfirmed-age group gets no outbound nightlife screen on model text; no live read of the profile (rules miss paraphrase); no "stop learning about us" switch.
 - **Number:** D-088.
 
-## D-xxx (T-336, with T-302), number assigned at merge: a fix right after an expense edits it, and "undo" acts only on the group's latest ledger change (2026-12-18, builder)
+## D-090 (T-336, with T-302): a fix right after an expense edits it, and "undo" acts only on the group's latest ledger change (2026-12-18, builder)
 
 - **Context:** QA checkpoint Q16/Q34. On the Barcelona friends trip, `@trav actually the cocktails were €28` right after logging the €24 cocktails was read as a new expense ("who's in on the €28 actually the cocktails …?"), and live it went to the model. The next `@trav undo` then took the original €24 cocktails off the tab. Two causes. (1) On a friends trip the rule correction reader (T-226, T-261) only touched expenses converted at a live rate, so every other fix fell through to the expense parser. (2) A bare "undo" bound to the newest logged-expense card in the 2-minute window, whatever Trav had or had not done since, and a second "undo" after a card undo reached further back to an older card.
 - **Decision:**
@@ -1330,4 +1330,19 @@ One entry per significant decision. Format: context, decision, alternatives, con
   - `receipt.test.ts`: the itemized receipt with IVA and service, fixed then undone; shares sum exactly and the entries come back byte for byte.
   - `tciFamilyLedger.test.ts`: Kit's undo, reply and 👎; Kit's fix-shaped lines; the TCI sunset repro; refunds under $1.
   - `liveFx.test.ts` (existing): a fix of a live-converted expense.
-- **Number:** assigned at merge.
+- **Review round 2.**
+  1. **One "yes" that fits two questions acts on neither** (both reviewers' must-fix). The two questions are this member's correction question ("change the €24 cocktails on Dean to €8?") and another yes-question in the group.
+     - **The other question can be:** a pending booking card (any, cautiously, since approval binds a bare "yes" by itself), or this member's settings or who's-in question while it is Trav's latest question.
+     - **An unbound "yes" or "no" acts on neither.** "@trav yes", a bare "yes" and "no" all get `that could be the booking or the change to the tab, so i did neither. reply on the one you mean, or say "the booking" or "the change"` (`answer:which_question`). The loop checks for this before the settings, roster and approval steps.
+     - **Quote-replies still decide.** A quote-reply on the confirm line goes only to the correction flow (`answersCorrection` keeps it away from approval). A quote-reply or 👍 on the card goes through ApprovalPolicy as on main.
+     - **The next answer may name one.** "the change", "the cocktails" (an expense name) or "@trav the change" answers the correction question. "the booking" or "the tickets" sends the member's original "yes" message through `routeApproval`, unchanged: the same gate, normalizer whitelist and policy, never a synthesized approval.
+     - **Unchanged:** another member's or a minor's "yes" works as before (not their question, not their card). With only one question open, nothing changes.
+     - **Other yes-consumers checked:** the receipt card and expense-confirm card (👍 and taps are bound to their message), "looks shared" (DM lane, no correction there), and the ticket options card's "yes" (answered "which one?", changes nothing; it binds only while that card is the group's last message).
+  2. **A waiting "yes" never applies to what the expense holds now.**
+     - **Snapshot when asked.** Each correction question stores the expense's version (`versionOf`: status, amount, the id of its last ledger event).
+     - **Changed before the "yes":** an amount fix is asked again with the current amount. Anything else is said (`that one changed again since, so i left it as it is`). An expense taken off since is said too, and nothing changes.
+     - **Questions are dropped as soon as their expense moves.** Every change through the flow drops every member's question about that expense (`forgetExpense`), and so do the loop's card undo and put-back.
+     - **A member's new action drops their own older question.** A new fix (`apply`) or any undo from that member drops their older question.
+  3. **Refusals are said, never asked first.** `correctionRefusal` is a dry run of `applyTo`. It runs before any "change … ?" or "you mean the …?" and covers: €0 or less, another currency, under one unit for a non-payer, a booking, "already €N", and a split it can't rescale. So "@trav actually it was €0" gets the plain question, never "change … to €0?".
+  4. **Filed under Proposed:** T-343 (an unconfirmed-age member's ledger fixes and undos in an age-restricted group ask an adult).
+- **Number:** D-090 (D-089 is T-305's).
