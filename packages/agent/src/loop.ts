@@ -174,6 +174,7 @@ import {
 } from './context/groupContext.js';
 import { createChatExpenseFlow } from './ingest/chatExpense.js';
 import {
+  CORRECTION_ANSWER_HINT_TEXT,
   CORRECTION_NEW_FALLBACK_TEXT,
   CORRECTION_QUESTION_TTL_MS,
   correctionByLine,
@@ -1699,6 +1700,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * "the change" answers only that one. No approval answer is ever kept.
    */
   const yesCollisions = new Map<string, { at: IsoDateTime; questionId: string }>();
+  /** SC-34: the which-lines Trav sent, by message id: the member each one answered. In memory. */
+  const whichLines = new Map<string, MemberId>();
+  /** SC-30 r1 #2: fix questions that already got the answer hint (once per question). In memory. */
+  const hintedQuestions = new Set<string>();
+  /** SC-30 r1: Trav's lines that asked a member's open fix question again, by asker. In memory. */
+  const questionEchoes = new Map<string, MemberId>();
   const chatExpenses = createChatExpenseFlow({
     stores,
     model,
@@ -5069,34 +5076,39 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // "fixed:" line, an idea) is read here as the bare answer it is. A reply
     // on a card, on the correction question, or on the member's settings or
     // who's-in question keeps its own flow.
+    // SC-33: so is an addressed answer ("@trav yes") quoting a member's line
+    // or a message that can't be found; a plain "yes" quoting a member still
+    // answers that member (T-182).
     const unboundAnswer =
       event.replyToMessageId === undefined ||
       (boundRef === undefined &&
         !answersCorrection &&
-        isTravMessage(event.replyToMessageId) &&
+        (isTravMessage(event.replyToMessageId) ||
+          hasAtTrav(rawText) ||
+          TRAV_VOCATIVE_PREFIX.test(rawText)) &&
         event.replyToMessageId !== pendingSettings?.messageId &&
         rosterChecks.get(event.replyToMessageId) === undefined);
     // Would the approval step act on this unbound answer? The gate itself, in
     // dry form, with what step 1 would give it (SAFETY §2.1 binding).
+    const gateWouldTake = (i: ApprovalIntent): boolean =>
+      gateApproval({
+        identity: r.identity,
+        intent: i,
+        text: rawText,
+        members: r.members,
+        pending: pendingFor(r).filter((p) => delivered(p.proposalId)),
+        decisionFor,
+        ...(() => {
+          const id = cardIndexFor(r.group.groupId).lastTravQuestion(
+            r.lane,
+            me?.memberId,
+          )?.proposalId;
+          return id === undefined ? {} : { boundProposalId: id };
+        })(),
+        now: r.now,
+      }).kind !== 'ignored';
     const bookingTakes =
-      corrQ !== undefined && intent !== undefined && unboundAnswer
-        ? gateApproval({
-            identity: r.identity,
-            intent,
-            text: rawText,
-            members: r.members,
-            pending: pendingFor(r).filter((p) => delivered(p.proposalId)),
-            decisionFor,
-            ...(() => {
-              const id = cardIndexFor(r.group.groupId).lastTravQuestion(
-                r.lane,
-                me?.memberId,
-              )?.proposalId;
-              return id === undefined ? {} : { boundProposalId: id };
-            })(),
-            now: r.now,
-          }).kind !== 'ignored'
-        : false;
+      corrQ !== undefined && intent !== undefined && unboundAnswer ? gateWouldTake(intent) : false;
     // With a correction question open, an unbound answer the gate would refuse
     // goes to the correction (as with one question open), never to approval.
     const keepFromApproval =
@@ -5146,6 +5158,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           const sent = await send(r, [
             message(r, yesCollisionText(bookingTakes, settingsBare, rosterBare)),
           ]);
+          for (const o of sent) if (!isReaction(o)) whichLines.set(o.id, me.memberId);
           return {
             outbound: sent,
             toolCalls: [],
@@ -5155,6 +5168,77 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             note: 'answer:which_question',
           };
         }
+      }
+    }
+
+    // SC-34: the which-line answers one member. Anyone else's yes/no
+    // quote-reply on it is quiet: never the model (which holds booking and
+    // attendance tools), never a card, never the fix.
+    if (
+      me !== null &&
+      yesNoOnly &&
+      event.replyToMessageId !== undefined &&
+      whichLines.has(event.replyToMessageId) &&
+      whichLines.get(event.replyToMessageId) !== me.memberId
+    ) {
+      recordInbound();
+      return silent('answer:which_question_not_theirs');
+    }
+    // SC-30 r1 #4: Trav's latest group line is ANOTHER member's open fix
+    // question ("change the €24 cocktails on Dean to €28?"). An unquoted bare
+    // yes/no from someone with no question of their own is not an answer to
+    // it, and could be read as one, so it acts on neither: never their card
+    // either. With a card they could act on, the T-363 line points at the
+    // card; otherwise quiet (T-360). A reply or reaction on their card is
+    // untouched.
+    // SC-30 r1 #6: a member with an open question of their own (an expense
+    // question, a settings or who's-in question) answers that one; only a
+    // member with none is "not theirs" here.
+    const ownQuestionOpen = (): boolean =>
+      me !== null &&
+      (chatExpenses.awaiting(r.group.groupId, me.memberId) ||
+        pendingSettings !== undefined ||
+        rosterChecks.latest(r.group.groupId)?.askedBy === me.memberId);
+    // SC-30 r1: whose open fix question Trav's line `id` stands for, when it is
+    // another member's: the question itself, or a line that asked it again
+    // (the merged-burst line, the answer pointer, the on-card line sent while
+    // it was open).
+    const othersQuestionOwner = (id: string | undefined): MemberId | undefined => {
+      if (id === undefined || me === null) return undefined;
+      const direct = corrections.othersOpen(r.group.groupId, me.memberId, r.now).get(id);
+      if (direct !== undefined) return direct;
+      const owner = questionEchoes.get(id);
+      return owner !== undefined &&
+        owner !== me.memberId &&
+        corrections.awaiting(r.group.groupId, owner, r.now)
+        ? owner
+        : undefined;
+    };
+    if (
+      r.lane === 'group' &&
+      me !== null &&
+      r.trip !== null &&
+      corrQ === undefined &&
+      yesNoOnly &&
+      intent !== undefined &&
+      event.replyToMessageId === undefined &&
+      event.forwarded !== true &&
+      !ownQuestionOpen()
+    ) {
+      const lastTrav = (recent.get(groupKey) ?? []).filter((m) => m.fromTrav).at(-1)?.messageId;
+      const owner = othersQuestionOwner(lastTrav);
+      if (owner !== undefined) {
+        recordInbound();
+        if (canRequest(r.identity) && intent !== 'not_me' && gateWouldTake(intent)) {
+          const before = snapshotAudit(r.group.groupId);
+          const sent = await send(r, [
+            message(r, onCardReply(intent === 'decline' ? 'decline' : 'generic')),
+          ]);
+          // still about that open question: a bare yes right after it is no answer either
+          for (const o of sent) if (!isReaction(o)) questionEchoes.set(o.id, owner);
+          return turnOf(r, sent, 'correction:not_theirs_card', before);
+        }
+        return silent('correction:not_theirs');
       }
     }
 
@@ -5342,6 +5426,29 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         event.messageId,
         boundRef !== undefined || inReplyWindow(mentionCtx),
       );
+    }
+
+    // SC-30 r1 #3: a "yes" quote-replying a plain Trav line (no card there)
+    // never reaches a card (SC-30). With a card the sender could act on and no
+    // fix question open, Trav points at the card instead of the model
+    // guessing. Never for someone who could not act on any card.
+    if (
+      me !== null &&
+      r.lane === 'group' &&
+      canRequest(r.identity) &&
+      corrQ === undefined &&
+      intent === 'approve' &&
+      event.forwarded !== true &&
+      event.replyToMessageId !== undefined &&
+      boundRef === undefined &&
+      isTravMessage(event.replyToMessageId) &&
+      othersQuestionOwner(event.replyToMessageId) === undefined &&
+      gateWouldTake('approve')
+    ) {
+      recordInbound();
+      const before = snapshotAudit(r.group.groupId);
+      const sent = await send(r, [message(r, onCardReply('generic'))]);
+      return turnOf(r, sent, 'approval:off_card', before);
     }
 
     // 1·. a quote-reply on the final settle card (T-166): "sent", "got it", "undo".
@@ -6134,7 +6241,32 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             : {}),
         }),
       );
-      if (answered !== undefined) return answered;
+      if (answered !== undefined) {
+        if (answered.note === 'correction:merged')
+          for (const o of answered.outbound)
+            if (!isReaction(o)) questionEchoes.set(o.id, me.memberId);
+        return answered;
+      }
+      // SC-30 r1 #2: the asker's own yes/no that could not count as their
+      // answer (someone wrote in between, or it came late) gets one pointer
+      // per question; nothing changes and the question stays open. Never with
+      // a card open (the which-line covers that), never for a member the age
+      // rules keep off the ledger (their refusal stands), never a reply to a
+      // member's line.
+      if (
+        yesNoOnly &&
+        corrQ !== undefined &&
+        !hintedQuestions.has(corrQ.questionId) &&
+        (event.replyToMessageId === undefined || isTravMessage(event.replyToMessageId)) &&
+        pendingFor(r).filter((p) => delivered(p.proposalId)).length === 0 &&
+        ledgerAgeRefusal(r.group, r.members, me, r.now) === undefined
+      ) {
+        hintedQuestions.add(corrQ.questionId);
+        const before = snapshotAudit(r.group.groupId);
+        const sent = await send(r, [message(r, CORRECTION_ANSWER_HINT_TEXT)]);
+        for (const o of sent) if (!isReaction(o)) questionEchoes.set(o.id, me.memberId);
+        return turnOf(r, sent, 'correction:answer_hint', before);
+      }
     }
     // T-360: a "yes" or "no" right after Trav asked another member to confirm
     // their fix is not an answer to it (only the asker answers their own
@@ -6143,13 +6275,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (
       r.lane === 'group' &&
       yesNoOnly &&
-      !corrections.awaiting(r.group.groupId, me.memberId, r.now)
+      !corrections.awaiting(r.group.groupId, me.memberId, r.now) &&
+      !ownQuestionOpen()
     ) {
-      const others = corrections.othersOpen(r.group.groupId, me.memberId, r.now);
       const target =
         event.replyToMessageId ??
         (recent.get(groupKey) ?? []).filter((m) => m.fromTrav).at(-1)?.messageId;
-      if (target !== undefined && others.includes(target)) return silent('correction:not_theirs');
+      if (othersQuestionOwner(target) !== undefined) return silent('correction:not_theirs');
     }
     if (!mention.addressed) {
       // T-010 r1 #7: Trav's open expense question to this member stays

@@ -17,7 +17,11 @@ import { BARCELONA } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import { yesCollisionText } from '../loop.js';
 import { harness, RAZZMATAZZ_ASK, type Harness } from '../runtime.testkit.js';
-import { CORRECTION_MERGED_TEXT } from '../ingest/correction.js';
+import {
+  CORRECTION_ANSWER_HINT_TEXT,
+  CORRECTION_DECLINED_TEXT,
+  CORRECTION_MERGED_TEXT,
+} from '../ingest/correction.js';
 import { nearMissReply, onCardReply } from './whitelist.js';
 
 const T = BARCELONA.tripId;
@@ -461,5 +465,319 @@ describe('SC-30 / SC-31 / T-360 matrix', () => {
       )
         expect(row.note, row.key).toBe('answer:which_question');
     }
+  });
+});
+
+// ---------- SC-30 r1 (correctness and safety review of 3abb99d) ----------
+
+/** One step `ms` later (the reviewers' repros are seconds apart). */
+async function at(
+  h: Harness,
+  ms: number,
+  who: string,
+  t: string,
+  replyTo?: string,
+): Promise<TurnResult> {
+  h.clock.advanceMs(ms);
+  return h.say(who, t, replyTo === undefined ? {} : { replyToMessageId: replyTo });
+}
+async function fixAsked(h: Harness, to = '@trav make it 28'): Promise<OutboundMessage> {
+  expect((await at(h, 10_000, 'h_dean', COCKTAILS)).note).toBe('expense:logged');
+  const q = await at(h, 10_000, 'h_dean', to);
+  expect(q.note).toBe('correction:confirm_amount');
+  return lines(q)[0]!;
+}
+const FIXED_28 = 'fixed: cocktails €24 → €28 on Dean';
+
+describe('SC-30 r1 #1: after the merged-burst line, the asker\'s bare "yes" is their answer', () => {
+  it('merged "yes", then a bare "yes" 5 s later applies the fix through the usual checks', async () => {
+    const h = harness();
+    await fixAsked(h);
+    h.clock.advanceMs(5_000);
+    const ev = await h.channel.injectMessage({ from: 'h_dean', text: 'yes' });
+    const m = await h.runtime.agent.handleInbound({
+      ...ev,
+      mergedMessageIds: [`${ev.messageId}_0`, `${ev.messageId}_1`],
+    });
+    expect(m.note).toBe('correction:merged');
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    expect(text(await at(h, 5_000, 'h_dean', 'yes'))).toBe(FIXED_28);
+  });
+
+  it('after the merged line, another member\'s ordinary line still stops the bare "yes" (asked first, never applied)', async () => {
+    const h = harness();
+    await fixAsked(h);
+    await merged(h, 'h_dean', 'yes');
+    await at(h, 5_000, 'h_piotr', 'lol');
+    expect(text(await at(h, 5_000, 'h_dean', 'yes'))).not.toBe(FIXED_28);
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+  });
+});
+
+describe("SC-30 r1 #2: the asker's yes that cannot count gets one pointer, and nothing changes", () => {
+  it.each([
+    ['A: piotr "lol" in between', [['h_piotr', 'lol', 10_000]], 10_000],
+    [
+      'B: chase "yes" and piotr "lol" in between',
+      [
+        ['h_chase', 'yes', 10_000],
+        ['h_piotr', 'lol', 10_000],
+      ],
+      10_000,
+    ],
+    ['C: chase "yes" at +100 s, dean at +130 s', [['h_chase', 'yes', 100_000]], 30_000],
+  ] as const)('%s', async (_, between, wait) => {
+    const h = harness();
+    await fixAsked(h);
+    for (const [who, t, ms] of between) await at(h, ms, who, t);
+    const r = await at(h, wait, 'h_dean', 'yes');
+    expect(r.note).toBe('correction:answer_hint');
+    expect(text(r)).toBe(CORRECTION_ANSWER_HINT_TEXT);
+    expect(r.modelSources).toEqual([]);
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    // once per question: a second one is quiet
+    const again = await at(h, 5_000, 'h_dean', 'yes');
+    expect(again.note).not.toBe('correction:answer_hint');
+    expect(text(again)).not.toMatch(/^fixed:/);
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    // the question is still open: an addressed yes applies it
+    expect(text(await at(h, 5_000, 'h_dean', '@trav yes'))).toBe(FIXED_28);
+  });
+
+  it('never for another member, a minor, or with no question of theirs open', async () => {
+    const h = harness();
+    await fixAsked(h);
+    await at(h, 10_000, 'h_piotr', 'lol');
+    const crowley = h.runtime.stores.group.members.get('mem_crowley')!;
+    h.runtime.stores.group.members.upsert({ ...crowley, birthDate: '2012-01-01' });
+    for (const who of ['h_chase', 'h_crowley', 'h_arjun'])
+      expect((await at(h, 5_000, who, 'yes')).note, who).not.toBe('correction:answer_hint');
+    const fresh = harness();
+    await at(fresh, 10_000, 'h_dean', COCKTAILS);
+    await at(fresh, 10_000, 'h_piotr', 'lol');
+    expect((await at(fresh, 10_000, 'h_dean', 'yes')).note).not.toBe('correction:answer_hint');
+  });
+
+  it('never with a card open: the which-line answers instead', async () => {
+    const h = harness();
+    await at(h, 10_000, 'h_dean', RAZZMATAZZ_ASK);
+    await fixAsked(h);
+    await at(h, 10_000, 'h_piotr', 'lol');
+    const r = await at(h, 10_000, 'h_dean', 'yes');
+    expect(r.note).toBe('answer:which_question');
+    expect(cardMoves(h)).toEqual([]);
+  });
+});
+
+describe('SC-30 r1 #3: a yes on a plain Trav line, with a card the sender could act on, points at the card', () => {
+  it.each(['yes', '@trav yes'])(
+    'quoted "%s": the on-card line, no model call, nothing booked',
+    async (t) => {
+      const h = harness();
+      await at(h, 10_000, 'h_dean', RAZZMATAZZ_ASK);
+      const answer = lines(await at(h, 10_000, 'h_dean', '@trav what time does it open?'));
+      const plainId = answer.find((m) => m.card === undefined)!.id;
+      const r = await at(h, 10_000, 'h_dean', t, plainId);
+      expect(r.note).toBe('approval:off_card');
+      expect(text(r)).toBe(onCardReply('generic'));
+      expect(r.modelSources).toEqual([]);
+      expect(cardMoves(h)).toEqual([]);
+      expect(h.pending().map((p) => p.status)).toEqual(['pending']);
+    },
+  );
+
+  it('not for a member who could act on no card (a minor, or someone not on it)', async () => {
+    const h = harness();
+    await at(h, 10_000, 'h_dean', RAZZMATAZZ_ASK);
+    const plainId = lines(await at(h, 10_000, 'h_dean', '@trav what time does it open?')).find(
+      (m) => m.card === undefined,
+    )!.id;
+    const crowley = h.runtime.stores.group.members.get('mem_crowley')!;
+    h.runtime.stores.group.members.upsert({ ...crowley, birthDate: '2012-01-01' });
+    for (const who of ['h_crowley', 'h_henry']) {
+      const r = await at(h, 10_000, who, 'yes', plainId);
+      expect(r.note, who).not.toBe('approval:off_card');
+    }
+    expect(cardMoves(h)).toEqual([]);
+  });
+
+  it('unquoted "@trav yes" with only the card open still approves it (unchanged)', async () => {
+    const h = harness();
+    await at(h, 10_000, 'h_dean', RAZZMATAZZ_ASK);
+    await at(h, 10_000, 'h_dean', COCKTAILS);
+    expect((await at(h, 10_000, 'h_dean', '@trav yes')).note).toBe('approval:handled');
+    expect(h.auditTypes()).toEqual(expect.arrayContaining(['approval.granted']));
+  });
+});
+
+describe("SC-30 r1 #4: a bare yes while another member's fix question is Trav's latest line acts on neither", () => {
+  for (const cardFirst of [true, false]) {
+    it(`${cardFirst ? 'card older' : 'card newer'}: Chase's bare yes/no never moves his card; a reply on his card books it`, async () => {
+      for (const t of ['yes', 'no', '@trav yes']) {
+        const h = harness();
+        if (cardFirst) await at(h, 10_000, 'h_chase', RAZZMATAZZ_ASK);
+        await at(h, 10_000, 'h_dean', COCKTAILS);
+        if (!cardFirst) await at(h, 10_000, 'h_chase', RAZZMATAZZ_ASK);
+        expect((await at(h, 10_000, 'h_dean', '@trav make it 28')).note).toBe(
+          'correction:confirm_amount',
+        );
+        const r = await at(h, 10_000, 'h_chase', t);
+        expect(r.note, t).toBe('correction:not_theirs_card');
+        expect(text(r), t).toBe(onCardReply(t === 'no' ? 'decline' : 'generic'));
+        expect(cardMoves(h), t).toEqual([]);
+        expect(
+          h.pending().map((p) => p.status),
+          t,
+        ).toEqual(['pending']);
+        expect(logged(h), t).toEqual([['cocktails', 2400]]);
+        // Dean's question is untouched: his own yes applies it
+        expect(text(await at(h, 10_000, 'h_dean', '@trav yes')), t).toBe(FIXED_28);
+      }
+    });
+  }
+
+  it('the reply on his own card still books it through the policy', async () => {
+    const h = harness();
+    await at(h, 10_000, 'h_chase', RAZZMATAZZ_ASK);
+    const card = h.channel
+      .transcript()
+      .filter(
+        (e): e is Extract<typeof e, { type: 'message' }> =>
+          e.type === 'message' &&
+          e.direction === 'outbound' &&
+          e.outbound?.card?.type === 'booking_proposal',
+      )
+      .at(-1)!;
+    await at(h, 10_000, 'h_dean', COCKTAILS);
+    await at(h, 10_000, 'h_dean', '@trav make it 28');
+    await at(h, 10_000, 'h_chase', 'yes', card.messageId);
+    expect(h.auditTypes()).toEqual(
+      expect.arrayContaining(['approval.granted', 'booking.completed']),
+    );
+    expect(logged(h)).toEqual(expect.arrayContaining([['cocktails', 2400]]));
+  });
+
+  it("Trav's own pointer, the merged line and the answer hint keep the question in front: a second bare yes moves nothing either", async () => {
+    // after Trav's on-card line
+    const a = harness();
+    await at(a, 10_000, 'h_chase', RAZZMATAZZ_ASK);
+    await fixAsked(a);
+    expect((await at(a, 10_000, 'h_chase', 'yes')).note).toBe('correction:not_theirs_card');
+    expect((await at(a, 10_000, 'h_chase', 'yes')).note).toBe('correction:not_theirs_card');
+    expect(cardMoves(a)).toEqual([]);
+    // after Dean's merged burst got the merged line
+    const b = harness();
+    await at(b, 10_000, 'h_chase', RAZZMATAZZ_ASK);
+    await fixAsked(b);
+    expect((await merged(b, 'h_dean', 'yes')).note).toBe('correction:merged');
+    expect((await at(b, 5_000, 'h_chase', 'yes')).note).toBe('correction:not_theirs_card');
+    expect(cardMoves(b)).toEqual([]);
+    expect(logged(b)).toEqual([['cocktails', 2400]]);
+    // after Dean's answer hint (no card open, so Chase is quiet)
+    const c = harness();
+    await fixAsked(c);
+    await at(c, 10_000, 'h_piotr', 'lol');
+    expect((await at(c, 10_000, 'h_dean', 'yes')).note).toBe('correction:answer_hint');
+    expect((await at(c, 10_000, 'h_chase', 'yes')).note).toBe('correction:not_theirs');
+    expect(logged(c)).toEqual([['cocktails', 2400]]);
+  });
+
+  it("a minor's bare yes is quiet (not_theirs), and moves nothing", async () => {
+    const h = harness();
+    await at(h, 10_000, 'h_chase', RAZZMATAZZ_ASK);
+    await at(h, 10_000, 'h_dean', COCKTAILS);
+    await at(h, 10_000, 'h_dean', '@trav make it 28');
+    const crowley = h.runtime.stores.group.members.get('mem_crowley')!;
+    h.runtime.stores.group.members.upsert({ ...crowley, birthDate: '2012-01-01' });
+    const r = await at(h, 10_000, 'h_crowley', 'yes');
+    expect(r.note).toBe('correction:not_theirs');
+    expect(lines(r)).toEqual([]);
+    expect(cardMoves(h)).toEqual([]);
+  });
+});
+
+describe('SC-30 r1 #5: the asker\'s "no" closes their fix question', () => {
+  it.each([
+    ['bare, next message', 'no', false],
+    ['@trav no', '@trav no', false],
+    ['quote-reply', 'no', true],
+  ] as const)('%s: "ok, left it as is"; a later yes finds no question', async (_, t, quoted) => {
+    const h = harness();
+    const q = await fixAsked(h);
+    const r = await at(h, 10_000, 'h_dean', t, quoted ? q.id : undefined);
+    expect(r.note).toBe('correction:declined');
+    expect(text(r)).toBe(CORRECTION_DECLINED_TEXT);
+    await at(h, 10_000, 'h_dean', '@trav yes');
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+  });
+
+  it('with a card also open, a bare "no" is the which-line (unchanged)', async () => {
+    const h = harness();
+    await at(h, 10_000, 'h_dean', RAZZMATAZZ_ASK);
+    await fixAsked(h);
+    expect((await at(h, 10_000, 'h_dean', 'no')).note).toBe('answer:which_question');
+    expect(cardMoves(h)).toEqual([]);
+  });
+});
+
+describe('SC-30 r1 #6: a member with their own open question answers that one, never quieted', () => {
+  it("Chase's own fix question: his bare yes answers his, while Dean's question stays Dean's", async () => {
+    const h = harness();
+    await at(h, 10_000, 'h_chase', '@trav taxi €20, me and dean');
+    await at(h, 10_000, 'h_dean', COCKTAILS);
+    expect((await at(h, 10_000, 'h_chase', '@trav change the taxi to 2')).note).toBe(
+      'correction:confirm_amount',
+    );
+    expect((await at(h, 10_000, 'h_dean', '@trav make it 28')).note).toBe(
+      'correction:confirm_amount',
+    );
+    const chase = await at(h, 10_000, 'h_chase', '@trav yes');
+    expect(text(chase)).toMatch(/^fixed: taxi €20 → €2 on Chase/);
+    expect(text(await at(h, 10_000, 'h_dean', '@trav yes'))).toBe(FIXED_28);
+  });
+
+  it("Chase's own open expense question: his line is not quieted by Dean's question", async () => {
+    const h = harness();
+    await at(h, 10_000, 'h_dean', COCKTAILS);
+    const ask = await at(h, 10_000, 'h_chase', '@trav i paid 30 for the museum');
+    await at(h, 10_000, 'h_dean', '@trav make it 28');
+    const r = await at(h, 10_000, 'h_chase', 'yes');
+    // whatever his own question makes of it, it is never quieted as Dean's
+    if (ask.note !== 'expense:logged') expect(r.note).not.toBe('correction:not_theirs');
+    expect(logged(h).find(([d]) => d === 'cocktails')).toEqual(['cocktails', 2400]);
+  });
+});
+
+describe('SC-33: "@trav yes" quoting a member or a missing message, with a card and a fix open, is the which-line', () => {
+  it.each(['member', 'missing'])('%s', async (target) => {
+    const o = await bothOpen(true);
+    const chase = await o.h.channel.injectMessage({ from: 'h_chase', text: 'lol ok' });
+    await o.h.runtime.agent.handleInbound(chase);
+    const r = await say(
+      o.h,
+      'h_dean',
+      '@trav yes',
+      target === 'member' ? chase.messageId : 'msg_not_there',
+    );
+    expect(r.note).toBe('answer:which_question');
+    expectCardUntouched(o, 2400, target);
+  });
+});
+
+describe("SC-34: another member's yes/no on someone's which-line is quiet (no model)", () => {
+  it.each(['h_chase', 'h_crowley'])('%s', async (who) => {
+    const o = await bothOpen(true);
+    const which = lines(await say(o.h, 'h_dean', 'yes'))[0]!;
+    if (who === 'h_crowley') {
+      const crowley = o.h.runtime.stores.group.members.get('mem_crowley')!;
+      o.h.runtime.stores.group.members.upsert({ ...crowley, birthDate: '2012-01-01' });
+    }
+    for (const t of ['yes', 'no', '@trav yes']) {
+      const r = await say(o.h, who, t, which.id);
+      expect(r.note, t).toBe('answer:which_question_not_theirs');
+      expect(r.modelSources, t).toEqual([]);
+      expect(lines(r), t).toEqual([]);
+    }
+    expectCardUntouched(o, 2400, who);
   });
 });

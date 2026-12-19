@@ -411,6 +411,12 @@ interface Asked {
   readonly questionId: string;
   /** The group's message count when it was asked (see `note`). */
   readonly askSeq: number;
+  /**
+   * SC-30 r1 #1: when Trav last said this question's line (the ask, or the
+   * merged-burst line that asks for the answer again). The asker's very next
+   * message after it is read as their answer, within `CORRECTION_NEXT_MESSAGE_MS`.
+   */
+  readonly nextAt?: IsoDateTime;
 }
 
 type Pending = Asked &
@@ -486,6 +492,16 @@ export interface AnswerVia {
    */
   readonly merged?: boolean;
 }
+
+/** SC-30 r1 #5: the asker said no to Trav's fix question. Names nothing; nothing changed. */
+export const CORRECTION_DECLINED_TEXT = 'ok, left it as is';
+
+/**
+ * SC-30 r1 #2: the asker's bare yes or no that could not count as their answer
+ * (someone else wrote in between, or it came late). Once per question.
+ */
+export const CORRECTION_ANSWER_HINT_TEXT =
+  'not changed yet. reply on my question, or say "@trav yes" or "@trav no"';
 
 /** SC-31: a merged burst that reads as an answer to Trav's fix question. Names nothing. */
 export const CORRECTION_MERGED_TEXT =
@@ -615,9 +631,9 @@ export interface CorrectionFlow {
   ): OpenQuestion | undefined;
   /**
    * T-360: Trav's open questions in the group to members other than this one
-   * (their question line ids). Another member's "yes" never answers them.
+   * (their question line ids, by asker). Another member's "yes" never answers them.
    */
-  othersOpen(groupId: string, memberId: MemberId, now: IsoDateTime): readonly string[];
+  othersOpen(groupId: string, memberId: MemberId, now: IsoDateTime): ReadonlyMap<string, MemberId>;
   /** T-336 r2 #2: a new fix or undo from this member drops their older question. */
   clear(groupId: string, memberId: MemberId): void;
   /** T-336 r2 #2: the expense changed (an edit, delete or undo): no question about it stands. */
@@ -870,12 +886,12 @@ export function createCorrectionFlow(): CorrectionFlow {
     },
 
     othersOpen(groupId, memberId, now) {
-      const out: string[] = [];
+      const out = new Map<string, MemberId>();
       for (const k of [...pending.keys()]) {
         const [g, m] = k.split('|');
         if (g !== groupId || m === memberId) continue;
         const p = open(groupId, m as MemberId, now);
-        if (p !== undefined) out.push(p.questionId);
+        if (p !== undefined) out.set(p.questionId, m as MemberId);
       }
       return out;
     },
@@ -898,7 +914,7 @@ export function createCorrectionFlow(): CorrectionFlow {
       const next =
         via.replyToMessageId === undefined &&
         seqOf(g) === p.askSeq + 1 &&
-        parseIso(ctx.now) - parseIso(p.askedAt) <= CORRECTION_NEXT_MESSAGE_MS;
+        parseIso(ctx.now) - parseIso(p.nextAt ?? p.askedAt) <= CORRECTION_NEXT_MESSAGE_MS;
       if (!quoted && !via.addressed && !next) return undefined;
       const t = commandText(text)
         .replace(/[.!?]+$/, '')
@@ -920,7 +936,13 @@ export function createCorrectionFlow(): CorrectionFlow {
           NEW.test(t) ||
           ORDINAL[t] !== undefined ||
           matches(ctx, about, t).length > 0;
-        return answerShaped ? say(CORRECTION_MERGED_TEXT, 'correction:merged') : undefined;
+        if (!answerShaped) return undefined;
+        // SC-30 r1 #1: this line asks for the answer again, so the asker's very
+        // next message counts as their answer as it did right after the ask
+        // (the same checks apply; nothing is widened: still only their own
+        // next line, within the same short window, of the same open question).
+        pending.set(key(g, ctx.me.memberId), { ...p, askSeq: seqOf(g), nextAt: ctx.now });
+        return say(CORRECTION_MERGED_TEXT, 'correction:merged');
       }
       // T-343: a question asked before this member's age stopped counting
       // (someone new joined, the group flag changed): "a new one" still logs
@@ -972,6 +994,12 @@ export function createCorrectionFlow(): CorrectionFlow {
       if (p.orNew !== undefined && NEW.test(t)) {
         done();
         return logNew(p.orNew);
+      }
+      // SC-30 r1 #5: the asker's own "no" closes the question; nothing changes.
+      // Not when "a new one" is also an answer: there "no" could mean either.
+      if (p.orNew === undefined && NO.test(t)) {
+        done();
+        return say(CORRECTION_DECLINED_TEXT, 'correction:declined');
       }
       const candidates = p.expenseIds
         .map((id) => logged.find((e) => e.expenseId === id))
