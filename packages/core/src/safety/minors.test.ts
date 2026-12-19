@@ -565,6 +565,10 @@ describe('T-370 noLedgerAdult / leadCanConfirmAdults (read-only; who may is T-34
 
   it('a lead\'s "everyone\'s 18+" helps only outside family mode, with no newcomer, with a lead', () => {
     expect(leadCanConfirmAdults(group(), [lead, unknown], NOW)).toBe(true);
+    // T-370 r1: the T-304 caution flag (someone here may be under 18): never the lead's way
+    expect(leadCanConfirmAdults(group({ profileAgeCaution: true }), [lead, unknown], NOW)).toBe(
+      false,
+    );
     expect(leadCanConfirmAdults(group(), [unknown], NOW)).toBe(false);
     expect(leadCanConfirmAdults(group(), [lead, kid], NOW)).toBe(false);
     expect(leadCanConfirmAdults(group({ familyModeForced: true }), [lead, unknown], NOW)).toBe(

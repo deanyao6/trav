@@ -487,3 +487,23 @@ describe('T-370: nobody is a confirmed adult: the refusal says why and what fixe
     expect(lines(await h.react('h_dean', lines(log)[0]!.id, '👎'))).toEqual([]);
   });
 });
+
+describe('T-370 r1: never the lead\'s "everyone\'s 18+" once Trav has heard someone may be under 18', () => {
+  it("the review repro: Chase says Henry is 15, then Dean's undo gets the setup form", async () => {
+    const h = harness();
+    setAges(h, { strip: EVERYONE, allAdults: false });
+    await say(h, 'h_dean', COCKTAILS);
+    await say(h, 'h_chase', 'henry is only 16 so go easy on him');
+    await say(h, 'h_chase', "my little brother henry is 15, he's with us");
+    expect(h.runtime.stores.group.groups.get(G)!.settings.profileAgeCaution).toBe(true);
+    const before = h.audit().length;
+    const undo = await say(h, 'h_dean', '@trav undo');
+    expect(undo.note).toBe('undo:age');
+    expect(text(undo)).toBe(NO_ADULT_TAB_SETUP_TEXT);
+    expect(text(undo)).not.toMatch(/18|henry/iu);
+    const fix = await say(h, 'h_dean', '@trav actually the cocktails were €28');
+    expect(text(fix)).toBe(NO_ADULT_TAB_SETUP_TEXT);
+    expect(ledgerSince(h, before)).toEqual([]);
+    expect(logged(h)).toEqual([['cocktails', 2400, 'logged']]);
+  });
+});

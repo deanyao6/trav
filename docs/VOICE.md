@@ -592,10 +592,10 @@ Card: none (text only). Notes: no emoji. "just saying" / "no action needed" are 
 
 > nobody on the trip is a confirmed adult yet, so i can't change the tab. if everyone's 18+, tell me "@trav everyone's 18+"
 
-Otherwise (family mode, a newcomer in setup, no lead, or for the budget the chat's under-18 caution flag) only whoever runs Trav can fix it, and the line carries no "18+" (the family screen holds that token):
+Otherwise (family mode, a newcomer in setup, no lead, or the chat's under-18 caution flag, T-370 r1) only whoever runs Trav can fix it, and the line carries no "18+" (the family screen holds that token):
 > nobody on the trip is a confirmed adult yet, so i can't change the tab. whoever set me up can add birth dates
 
-The budget forms swap the middle for "so i left the budget as is". The tab line answers a fix, refund, delete, `@trav undo` or a reply "undo" (every time: each is an ask); on the settle card, Sent, Got it and Undo (tap, 👍/👎, or a "sent" reply) get it once per member per card and are silent after that. A bare "undo" and a 👎 on an expense card stay silent, a known minor keeps "an adult on the trip can change that", and where someone is a confirmed adult the T-343 line "a confirmed adult on the trip can change that" is unchanged.
+The budget forms swap the middle for "so i left the budget as is". The tab line answers a fix, refund, delete, `@trav undo` or a reply "undo" (every time: each is an ask); on the settle card, Sent, Got it and Undo (tap, 👍/👎, or a "sent" reply) get it once per member per card and are silent after that. A bare "undo" and a 👎 on an expense card stay silent, a known minor keeps "an adult on the trip can change that", and where someone is a confirmed adult the T-343 line "a confirmed adult on the trip can change that" is unchanged. The attestation itself has to be typed by the lead: a forwarded "@trav everyone's 18+", or one the relay joined to another message, changes nothing and gets the existing `that one has to come from a lead, typed like this: '@trav everyone's 18+'` (T-370 r1).
 > nothing changed. send the budget change yourself, on its own
 
 (forwarded, or joined to another message by the relay)

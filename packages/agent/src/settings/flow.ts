@@ -662,6 +662,10 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     if (!isLead(ctx.me)) return say(ctx, T.LEAD_ONLY_TEXT, 'settings:adults:not_lead');
     if (safety.groupHasMinor(ctx.members, ctx.now))
       return say(ctx, T.ADULTS_HAS_MINOR_TEXT, 'settings:adults:minor');
+    // T-370 r1: the lead's own typed words only, as a budget change (T-339): a forwarded line
+    // or one the relay joined to another is someone else's or not on its own; nothing changes
+    if (ctx.forwarded === true || ctx.mergedBurst === true)
+      return say(ctx, T.ADULTS_CONFIRM_TYPED_TEXT, 'settings:adults:not_typed');
     if (groupNow(ctx).settings.allAdultsConfirmed)
       return say(ctx, T.ALREADY_SET_TEXT, 'settings:adults:already');
     writeSetting(ctx, 'allAdultsConfirmed', true);

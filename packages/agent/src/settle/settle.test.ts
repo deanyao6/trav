@@ -900,6 +900,23 @@ describe('T-370: nobody is a confirmed adult: Sent / Got it / Undo say why once 
     });
   });
 
+  it("T-370 r1: with the caution flag set (someone may be under 18), the setup form, never the lead's way", async () => {
+    const h = harness();
+    const { id } = await finalCard(h);
+    ages(h, EVERYONE);
+    const g = h.runtime.stores.group.groups.get(GROUP)!;
+    h.runtime.stores.group.groups.update({
+      ...g,
+      settings: { ...g.settings, profileAgeCaution: true },
+    });
+    for (const who of ['h_chase', 'h_dean']) {
+      const r = await h.react(who, id, '👍');
+      expect(r.note, who).toMatch(/:no_adult$/u);
+      expect(texts(r), who).toEqual([NO_ADULT_TAB_SETUP_TEXT]);
+    }
+    expect(payments(h)).toEqual([]);
+  });
+
   it('allAdults with no birth dates: Sent works', async () => {
     const h = harness();
     const { id } = await finalCard(h);

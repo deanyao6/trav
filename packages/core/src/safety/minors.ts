@@ -245,6 +245,9 @@ export function leadCanConfirmAdults(
   now: IsoDateTime,
 ): boolean {
   if (isFamilyMode(group, members, now)) return false;
+  // T-370 r1: Trav has heard someone here may be under 18 (T-304's caution flag): never point
+  // at the lead's attestation then, only at birth dates from whoever runs Trav
+  if (group.settings.profileAgeCaution === true) return false;
   if (members.some((m) => isOnboardingPending(m))) return false;
   return activeMembers(members).some(
     (m) => (m.role === 'lead' || m.role === 'guardian') && !isMinor(m, now),
