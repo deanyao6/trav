@@ -279,7 +279,8 @@ const familyOrAgeHint = (w: World, me: string): string[] => {
   const member = w.fx.members.find((m) => m.memberId === me)!;
   const hint = (form: 'hold' | 'note'): string | undefined =>
     ageHoldHint(w.fx.group, w.fx.members, member, w.clock.now(), false, form);
-  const options = family(w, me);
+  // the seam's limit: the hint never rides on the number line or the window lines
+  const options = family(w, me).filter((o) => o !== NUMBER && o !== WINDOW && o !== AGAIN);
   const hold = hint('hold');
   const note = hint('note');
   return [
@@ -607,6 +608,73 @@ describe('SC-60 (b), SC-63, T-442: the window line', () => {
   it('an unaddressed line with no ask stays quiet in the window', async () => {
     const w = await opened();
     expect(group(await w.say('h_mom', 'dad no'))).toEqual([]);
+  });
+});
+
+/**
+ * Stack seam (age lane T-448 × SC-60/T-442): the unlock hint may follow a venue refusal or the
+ * options line in an age-unconfirmed group, but never rides on, or goes out in the same turn as,
+ * the number line alone or the window lines. In the family group (a known minor) no hint at all.
+ */
+describe('stack seam: the T-448 hint stays off the number line and the window lines', () => {
+  const HINT = /18\+|confirmed/iu;
+  /** Every text the turn sent, group and DMs. */
+  const all = (t: TurnResult): string[] => msgs(t).map((m) => m.text);
+
+  describe.each(FIXTURES)('%s', (_n, fx) => {
+    it.each(['@trav sos', "@trav can't find lily"])(
+      '%j: the number line only, twice over; no hint in the turn',
+      async (ask) => {
+        const w = await opened({ fx });
+        for (let i = 0; i < 2; i++) {
+          const t = await w.say('h_mom', ask);
+          expect(all(t)).toEqual([NUMBER]);
+          expect(all(t).join('\n')).not.toMatch(HINT);
+        }
+        noModelText(w);
+      },
+    );
+
+    it('"@trav what\'s for breakfast?": the window line, then the again line; no hint', async () => {
+      const w = await opened({ fx });
+      const first = await w.say('h_mom', "@trav what's for breakfast?");
+      expect(all(first)).toEqual([WINDOW]);
+      const again = await w.say('h_mom', "@trav what's for breakfast?");
+      expect(all(again)).toEqual([AGAIN]);
+      for (const t of [first, again]) expect(all(t).join('\n')).not.toMatch(HINT);
+      noModelText(w);
+    });
+
+    it('"@trav help, is coco bar open?": the venue refusal alone, never the number line, never merged with it', async () => {
+      const w = await opened({ fx });
+      const t = await w.say('h_mom', '@trav help, is coco bar open?');
+      const sent = all(t);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).not.toBe(NUMBER);
+      expect(sent[0]).not.toContain(NUMBER.split('\n')[0]!);
+      expect([...familyOrAgeHint(w, MOM), ALL_AGES_DM_MINOR_TEXT]).toContain(sent[0]);
+      const member = fx.members.find((m) => m.memberId === MOM)!;
+      const hold = ageHoldHint(fx.group, fx.members, member, w.clock.now(), false, 'hold');
+      if (fx === TCI) {
+        // a known minor: no hint at all
+        expect(hold).toBeUndefined();
+        expect(sent[0]).not.toMatch(HINT);
+      } else {
+        // unconfirmed ages: the hint is the venue line itself, on its own
+        expect(sent).toEqual([hold]);
+      }
+      noModelText(w);
+    });
+  });
+
+  it('the helper cannot accept a hint on the number or window lines', async () => {
+    const w = await opened({ fx: UNCONFIRMED });
+    const accepted = familyOrAgeHint(w, MOM);
+    for (const line of accepted) {
+      expect(line.startsWith(NUMBER.split('\n')[0]!)).toBe(false);
+      expect(line.startsWith(WINDOW)).toBe(false);
+      expect(line.startsWith(AGAIN)).toBe(false);
+    }
   });
 });
 
