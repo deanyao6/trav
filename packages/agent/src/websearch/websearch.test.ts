@@ -1652,6 +1652,29 @@ describe('screens (T-233)', () => {
     }
   });
 
+  // review of 4e7c7ac: "dress code" and an included tip are not payment asks
+  it('"dress code" and an included tip pass next to a price; a code number or a tip to someone does not', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. code 12345`,
+      `${door}. code: 4821`,
+      `${door}. use code 99`,
+      `${door}. tip dean`,
+      `${door}. tip included to dean`,
+      `${door}. plus tip to dean`,
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      `dress code is smart. ${door}`,
+      'expect to pay €15 to €20 at the door. dress code is smart',
+      'they charge you €20 each, tip included',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
   it('a long run of amounts screens fast (one pass over clause ends; long clauses are never excused)', () => {
     for (const text of [
       '€1 to '.repeat(8334),

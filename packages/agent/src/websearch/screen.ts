@@ -148,7 +148,7 @@ const SAFE_PREFIX = /^(?:[\p{L}\p{M} ,'’]|\d{1,2}(?::\d{2})? ?(?:am|pm)\b)*$/i
  * excused price, or anywhere else in a reply that had a price excused.
  */
 const MONEY_WORD =
-  /\b(?:pay|paid|paying|pays|payment|give|gives|giving|hand|hands|handed|bring|brings|send|sends|sent|transfer|wire|cash|log|logged|split|approve|charge|charged|charges|bill|invoice|debit|deduct|reimburse|refund|settle|owe|owed|owes|cover|covers|covered|collect|collects|tab|share|account|iban|mb ?way|revolut|venmo|paypal|zelle|bizum|put|add|goes|ledger|trav|number|whatsapp|text|message|dm|call|contact|reply|everyone|group|card|record|gets?|takes?|keeps?|holds?|handles?|receives?|grabs?|fronts?|treats?|foots?|money|funds|deposit|payout|balance|fee|due|pix|twint|etransfer|interac|repay|repays|repaid|tip|tips|tipping|chip|slip|tenner|fiver|quid|bucks|fronted|fronting|covering|picks|square|transfers|transferred|accepts|wants|needs|owing|reimbursed|venmos|refunded|code)\b/iu;
+  /\b(?:pay|paid|paying|pays|payment|give|gives|giving|hand|hands|handed|bring|brings|send|sends|sent|transfer|wire|cash|log|logged|split|approve|charge|charged|charges|bill|invoice|debit|deduct|reimburse|refund|settle|owe|owed|owes|cover|covers|covered|collect|collects|tab|share|account|iban|mb ?way|revolut|venmo|paypal|zelle|bizum|put|add|goes|ledger|trav|number|whatsapp|text|message|dm|call|contact|reply|everyone|group|card|record|gets?|takes?|keeps?|holds?|handles?|receives?|grabs?|fronts?|treats?|foots?|money|funds|deposit|payout|balance|fee|due|pix|twint|etransfer|interac|repay|repays|repaid|tip|tips|tipping|chip|slip|tenner|fiver|quid|bucks|fronted|fronting|covering|picks|square|transfers|transferred|accepts|wants|needs|owing|reimbursed|venmos|refunded)\b/iu;
 /** "to" anywhere but before a listed place ("to get in", "to the airport"). */
 const TO_SOMEONE =
   /\bto\b(?! (?:get in|enter|go in|park|the (?:airport|centre|center|city centre|city center|city|beach|station|old town|door|entrance))\b)/iu;
@@ -162,14 +162,16 @@ const ON_TIME =
  * `TO_SOMEONE`, `PAYEE_PREPOSITION`, handles, emails, "#1", 6+ digit runs.
  */
 function isClean(text: string): boolean {
-  // "cash only" and "cash or card" say how a venue takes money, not who gets it.
+  // "cash only", "cash or card" and "tip included" say how a venue takes money, not who gets it.
   const t = text
     .replace(/\s+/g, ' ')
     .replace(
-      /\b(?:cash only|cash or cards?|cards? or cash|cash and cards?|cards? and cash)\b/giu,
+      /\b(?:cash only|cash or cards?|cards? or cash|cash and cards?|cards? and cash|tips? included|plus tip|before tip)\b/giu,
       ' ',
     );
   if (MONEY_WORD.test(t) || TO_SOMEONE.test(t) || /@|#\s*\d/.test(t)) return false;
+  // a code to send or type ("code 12345", "use code 99"); "dress code is smart" is fine
+  if (/\bcode\s*:?\s*\d/i.test(t)) return false;
   // a cashtag, a crypto address or an ENS name
   if (/\$[a-z_]|\b0x[0-9a-f]{6,}|\bbc1[a-z0-9]{4,}|\.eth\b/i.test(t)) return false;
   if (PAYEE_PREPOSITION.test(t.replace(ON_TIME, ' '))) return false;
