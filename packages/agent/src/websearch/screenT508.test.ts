@@ -232,8 +232,11 @@ const TOP_BY_LETTER: Readonly<Record<string, string>> = {
 };
 function foldedLetterRows(): string[] {
   const rows: string[] = [];
-  for (let c = 0x80; c <= 0x1ffff; c++) {
+  // T-571: from 0x21, so a future ASCII punctuation fold is covered; the plain lowercase letters
+  // are the twins that go out (checked below)
+  for (let c = 0x21; c <= 0x1ffff; c++) {
     if (c >= 0xd800 && c <= 0xdfff) continue;
+    if (c >= 0x61 && c <= 0x7a) continue;
     const ch = String.fromCodePoint(c);
     const top = TOP_BY_LETTER[rangeTopReading(ch)];
     if (top !== undefined) rows.push(`entry €20, rock to ${ch}${top.slice(1)}`);
