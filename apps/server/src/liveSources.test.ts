@@ -89,6 +89,8 @@ interface Booted {
   readonly clock: SimulatedClock;
   readonly mirror: MockRelay;
   readonly port: number;
+  /** T-313: member messages the server has finished handling (see `boot`). */
+  readonly handled: () => number;
   readonly bb?: FakeBlueBubblesServer;
 }
 
@@ -143,12 +145,21 @@ async function boot(live: boolean, extraEnv: Record<string, string> = {}): Promi
     voice: 'strict',
   });
   cleanup.push(() => server.close());
+  // T-313: the relay hands each event to its handlers one at a time and awaits
+  // each, and the server's own handler (registered when it was created) runs
+  // the whole turn. So this one runs only once the server has finished with
+  // that message, whatever it sent and in how many pieces.
+  let handled = 0;
+  server.relay.onEvent((e) => {
+    if (e.type === 'message') handled += 1;
+  });
   const { port } = await server.listen();
   return {
     server,
     clock,
     mirror: live ? mirror : server.mock,
     port,
+    handled: () => handled,
     ...(bb !== undefined ? { bb } : {}),
   };
 }
@@ -162,6 +173,7 @@ async function say(
   dm = false,
 ): Promise<{ chat: string; text: string }[]> {
   const before = b.mirror.sends().length;
+  const seen = b.handled();
   seq += 1;
   const hook = await b.mirror.memberMessage({
     chat: dm ? { kind: 'dm', address: from } : { kind: 'group', chatId: CHAT },
@@ -180,11 +192,16 @@ async function say(
     const outcome = await b.server.relay.handleWebhook(hook);
     await outcome.delivered;
   }
-  for (let i = 0; i < 200 && b.mirror.sends().length === before; i += 1) {
+  // T-313: wait for this message's turn to be over, never just for a first
+  // send: one webhook can carry roster events whose own turn sends first (the
+  // family-mode notice when the chat's roster leaves out a provisioned member),
+  // and a turn can send several lines and write the ledger after the first.
+  // Stopping at the first send let the rest leak into the next `say`.
+  for (let i = 0; i < 1000 && b.handled() === seen; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 10));
-    await b.server.idle();
-    await b.server.tick();
   }
+  await b.server.idle();
+  await b.server.tick();
   return b.mirror
     .sends()
     .slice(before)
