@@ -974,3 +974,44 @@ describe('T-229 r2: a photo the line could not hand over, one past the vision li
     expect(only(gone).to).toEqual({ kind: 'member', memberId: 'mem_arjun' });
   });
 });
+
+describe('T-336 r1 probe: an itemized receipt (tax + service) fixed and undone through the loop', () => {
+  it('the fix keeps the shares summing exactly; undo restores the entries byte for byte', async () => {
+    const h = harness();
+    h.clock.set('2026-03-16T14:05:00+01:00');
+    addLunchPlan(h);
+    const f = fixture('rcpt_bcn_lunch_service');
+    await h.say('h_chase', f.chatText!, { attachments: photo('rcpt_bcn_lunch_service') });
+    const card = only(await h.say('h_chase', f.claimText!));
+    expect((await h.tap('h_chase', card.id, 'confirm')).note).toBe('receipt:logged');
+    const entries = JSON.stringify(h.runtime.stores.group.expenses.listEntries(T));
+    const before = sharesOf(h, expenses(h)[0]!);
+    expect(before).toEqual({ mem_dean: 3872, mem_chase: 3872, mem_arjun: 3146 });
+
+    // right after the logged line, nothing said since: the € fix edits it
+    h.clock.advanceMs(60_000);
+    const yes = await h.say('h_chase', '@trav actually it was €120');
+    expect(yes.note).toBe('correction:amount');
+    expect(only(yes).text).toBe('fixed: lunch at xiringuito mar blava €108.90 → €120 on Chase');
+    const [e] = expenses(h);
+    expect(e!.split.method).toBe('itemized');
+    const after = sharesOf(h, e!);
+    expect(Object.values(after).reduce((a, b) => a + b, 0)).toBe(12000);
+    expect(after['mem_crowley']).toBeUndefined();
+    expect(Object.keys(after).sort()).toEqual(['mem_arjun', 'mem_chase', 'mem_dean']);
+    // the ledger entries still balance to zero
+    const order = BARCELONA.members.map((m) => m.memberId);
+    const nets = ledger.computeBalances(
+      h.runtime.stores.group.expenses.listEntries(T),
+      'EUR',
+      order,
+    );
+    expect(nets.reduce((s, b) => s + b.net.amountMinor, 0)).toBe(0);
+
+    h.clock.advanceMs(60_000);
+    const undo = await h.say('h_chase', '@trav undo');
+    expect(only(undo).text).toBe('put back: lunch at xiringuito mar blava €108.90 on Chase');
+    expect(JSON.stringify(h.runtime.stores.group.expenses.listEntries(T))).toBe(entries);
+    expect(sharesOf(h, expenses(h)[0]!)).toEqual(before);
+  });
+});

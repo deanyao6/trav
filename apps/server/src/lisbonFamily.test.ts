@@ -449,7 +449,7 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     const card = taxi.outbound.find((o): o is OutboundMessage => !isReaction(o))!;
     w.clock.set('2026-04-15T16:00:00+01:00');
     const r = await w.say(DEAN, '€40', undefined, card.id);
-    expect(textOf(r)).toBe('fixed: taxi €45 → €40 · €40 of €1,500 so far');
+    expect(textOf(r)).toBe('fixed: taxi €45 → €40 on Dean · €40 of €1,500 so far');
     expect(
       w.runtime.stores.group.expenses.listByTrip(TRIP).filter((e) => e.status === 'logged'),
     ).toHaveLength(1);
@@ -512,7 +512,7 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     // a correction, before any model call
     const fix = await w.say(DEAN, '@trav actually the taxi was €40');
     expect(fix.modelSources).toEqual([]);
-    expect(textOf(fix)).toBe('fixed: taxi €45 → €40 · €40 of €1,500 so far');
+    expect(textOf(fix)).toBe('fixed: taxi €45 → €40 on Dean · €40 of €1,500 so far');
     expect(logged().map((e) => e.amount.amountMinor)).toEqual([4000]);
     const edit = w.runtime.stores.group.audit
       .listByGroup(GROUP)
@@ -525,26 +525,26 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     // a refund takes it off the dinner
     await w.say(DAD, '@trav I paid €84 for dinner');
     const refund = await w.say(DAD, '@trav got a €20 refund for the dinner');
-    expect(textOf(refund)).toBe('refund: dinner €84 → €64 · €104 of €1,500 so far');
+    expect(textOf(refund)).toBe('refund: dinner €84 → €64 on Dad · €104 of €1,500 so far');
     expect(logged().reduce((s, e) => s + e.amount.amountMinor, 0)).toBe(10400);
     // a reply to the logged line with "@trav it was €40" edits that line's expense
     const wine = await w.say(DEAN, '@trav I paid €30 for wine');
     const card = wine.outbound.find((o): o is OutboundMessage => !isReaction(o))!;
     const reply = await w.say(DEAN, '@trav it was €40', undefined, card.id);
-    expect(textOf(reply)).toBe('fixed: wine €30 → €40 · €144 of €1,500 so far');
+    expect(textOf(reply)).toBe('fixed: wine €30 → €40 on Dean · €144 of €1,500 so far');
     expect(logged()).toHaveLength(3);
     // r4 #7, narrowed by T-336: "make that" names nothing, so it is the expense
     // just changed when that is the group's latest ledger change and Dean's own
     // (the wine he just fixed); a reply to its line says so too
     expect(textOf(await w.say(DEAN, '@trav make that €35'))).toBe(
-      'fixed: wine €40 → €35 · €139 of €1,500 so far',
+      'fixed: wine €40 → €35 on Dean · €139 of €1,500 so far',
     );
     expect(logged().map((e) => e.amount.amountMinor)).toEqual([4000, 6400, 3500]);
     expect(textOf(await w.say(DEAN, '@trav make that €35', undefined, card.id))).toBe(
       'wine is already €35',
     );
     expect(textOf(await w.say(DEAN, '@trav change the taxi to €42'))).toBe(
-      'fixed: taxi €40 → €42 · €141 of €1,500 so far',
+      'fixed: taxi €40 → €42 on Dean · €141 of €1,500 so far',
     );
     // the pot's totals, categories and who paid still sum
     const balances = textOf(await w.say(DEAN, '@trav balances'));
@@ -565,7 +565,7 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
       'dinner was only €64. how much came back?',
     );
     expect(textOf(await w.say(DAD, '@trav got €64 back on the dinner'))).toBe(
-      "refund: dinner €64 back in full, it's off the tab · €35 of €1,500 so far",
+      "refund: dinner €64 on Dad back in full, it's off the tab · €35 of €1,500 so far",
     );
     // another currency: asked, nothing changes; nothing by that name: asked
     expect(textOf(await w.say(DEAN, '@trav actually the wine was $30'))).toBe(
@@ -617,8 +617,13 @@ describe('T-226 r4: the correction reader never puts a wrong number on the tab',
     await w.say(DEAN, '@trav I paid €30 for wine at the museum bar');
     expect(amounts(w)).toEqual({ museum: 1200, 'wine at the museum bar': 3000 });
     w.clock.set('2026-04-15T14:00:00+01:00');
+    // T-336 r1: no € and no "not N", so confirmed first
     expect(textOf(await w.say(DEAN, '@trav actually the museum was 10'))).toBe(
-      'fixed: museum €12 → €10 · €40 of €1,500 so far',
+      'change the €12 museum on Dad to €10? "yes" and i\'ll do it',
+    );
+    expect(amounts(w)).toEqual({ museum: 1200, 'wine at the museum bar': 3000 });
+    expect(textOf(await w.say(DEAN, 'yes'))).toBe(
+      'fixed: museum €12 → €10 on Dad · €40 of €1,500 so far',
     );
     expect(amounts(w)).toEqual({ museum: 1000, 'wine at the museum bar': 3000 });
     // two taxis
@@ -651,11 +656,15 @@ describe('T-226 r4: the correction reader never puts a wrong number on the tab',
     w.clock.set('2026-04-15T20:00:00+01:00');
     await w.say(DAD, '@trav I paid €64 for dinner');
     w.clock.set('2026-04-15T21:00:00+01:00');
+    // T-336 r1: a bare number is confirmed first; with € it edits
     expect(textOf(await w.say(DEAN, '@trav dinner was 46 actually'))).toBe(
-      'fixed: dinner €64 → €46 · €46 of €1,500 so far',
+      'change the €64 dinner on Dad to €46? "yes" and i\'ll do it',
     );
-    expect(textOf(await w.say(DEAN, '@trav sorry, dinner was 48'))).toBe(
-      'fixed: dinner €46 → €48 · €48 of €1,500 so far',
+    expect(textOf(await w.say(DEAN, 'yes'))).toBe(
+      'fixed: dinner €64 → €46 on Dad · €46 of €1,500 so far',
+    );
+    expect(textOf(await w.say(DEAN, '@trav sorry, dinner was €48'))).toBe(
+      'fixed: dinner €46 → €48 on Dad · €48 of €1,500 so far',
     );
     for (const t of [
       '@trav sorry, dinner was 46',
@@ -674,7 +683,7 @@ describe('T-226 r4: the correction reader never puts a wrong number on the tab',
     );
     expect(loggedOf(w)).toHaveLength(1);
     expect(textOf(await w.say(DEAN, 'change'))).toBe(
-      'fixed: dinner €48 → €46 · €46 of €1,500 so far',
+      'fixed: dinner €48 → €46 on Dad · €46 of €1,500 so far',
     );
     expect(textOf(await w.say(DEAN, '@trav dinner was 30'))).toBe(
       'change the €46 dinner to €30, or a new one?',
@@ -696,22 +705,22 @@ describe('T-226 r4: the correction reader never puts a wrong number on the tab',
     w.clock.set('2026-04-15T12:00:00+01:00');
     // "@trav undo" while the edit is the latest ledger change
     expect(textOf(await w.say(DEAN, '@trav actually the museum was €18'))).toBe(
-      'fixed: museum €12 → €18 · €18 of €1,500 so far',
+      'fixed: museum €12 → €18 on Dad · €18 of €1,500 so far',
     );
     expect(textOf(await w.say(DEAN, '@trav undo'))).toBe(
-      'put back: museum €12 · €12 of €1,500 so far',
+      'put back: museum €12 on Dad · €12 of €1,500 so far',
     );
     expect(amounts(w)).toEqual({ museum: 1200 });
     // a reply "undo" on the "fixed:" line, hours later
     const fix = await w.say(DEAN, '@trav actually the museum was €18');
     w.clock.set('2026-04-15T15:00:00+01:00');
     expect(textOf(await w.say(DEAN, 'undo', undefined, lineOf(fix).id))).toBe(
-      'put back: museum €12 · €12 of €1,500 so far',
+      'put back: museum €12 on Dad · €12 of €1,500 so far',
     );
     // 👎 on the "fixed:" line
     const fix2 = await w.say(DEAN, '@trav actually the museum was €18');
     expect(textOf(await w.react(DAD, lineOf(fix2).id, '👎'))).toBe(
-      'put back: museum €12 · €12 of €1,500 so far',
+      'put back: museum €12 on Dad · €12 of €1,500 so far',
     );
     // a second 👎 does nothing more
     expect(textOf(await w.react(DAD, lineOf(fix2).id, '👎'))).toBe('');
@@ -725,9 +734,9 @@ describe('T-226 r4: the correction reader never puts a wrong number on the tab',
     );
     // a refund, then 👎 on its line
     const refund = await w.say(DAD, '@trav got €2 back on the museum');
-    expect(textOf(refund)).toBe('refund: museum €12 → €10 · €10 of €1,500 so far');
+    expect(textOf(refund)).toBe('refund: museum €12 → €10 on Dad · €10 of €1,500 so far');
     expect(textOf(await w.react(DEAN, lineOf(refund).id, '👎'))).toBe(
-      'put back: museum €12 · €12 of €1,500 so far',
+      'put back: museum €12 on Dad · €12 of €1,500 so far',
     );
     // every undo is audited
     const undos = w.runtime.stores.group.audit
@@ -784,8 +793,13 @@ describe('T-226 r4: the correction reader never puts a wrong number on the tab',
   it('#7 (T-336): "make it 8" right after the taxi fixes the taxi; once it is not the latest change, asked unless it replies to the logged line', async () => {
     const w = world();
     const taxi = await w.say(DEAN, '@trav I paid €9 for the taxi');
+    // T-336 r1: no € and no "not N", so confirmed first even right after
     expect(first(await w.say(DEAN, '@trav make it 8'))).toBe(
-      'fixed: taxi €9 → €8 · €8 of €1,500 so far',
+      'change the €9 taxi on Dean to €8? "yes" and i\'ll do it',
+    );
+    expect(amounts(w)).toEqual({ taxi: 900 });
+    expect(first(await w.say(DEAN, 'yes'))).toBe(
+      'fixed: taxi €9 → €8 on Dean · €8 of €1,500 so far',
     );
     expect(amounts(w)).toEqual({ taxi: 800 });
     // Dad's lunch is now the latest change: Dean's "make it 7" is not his to aim, so asked
@@ -794,8 +808,15 @@ describe('T-226 r4: the correction reader never puts a wrong number on the tab',
       /^you mean the lunch €20 on Dad, .*\? "yes" and i'll change that one$/,
     );
     expect(amounts(w)).toEqual({ taxi: 800, lunch: 2000 });
+    // a reply names the taxi; the bare 7 is still confirmed first (T-336 r1)
     expect(textOf(await w.say(DEAN, '@trav make it 7', undefined, lineOf(taxi).id))).toBe(
-      'fixed: taxi €8 → €7 · €27 of €1,500 so far',
+      'change the €8 taxi on Dean to €7? "yes" and i\'ll do it',
+    );
+    expect(textOf(await w.say(DEAN, 'yes'))).toBe(
+      'fixed: taxi €8 → €7 on Dean · €27 of €1,500 so far',
+    );
+    expect(textOf(await w.say(DEAN, '@trav make it €6', undefined, lineOf(taxi).id))).toBe(
+      'fixed: taxi €7 → €6 on Dean · €26 of €1,500 so far',
     );
     w.runtime.close();
   });
@@ -862,20 +883,20 @@ describe('T-226 r5: an open question never takes chat meant for someone else', (
     const q = await w.say(DEAN, '@trav dinner was 46');
     await w.say(DAD, 'want gelato on the way back?');
     expect(textOf(await w.say(DEAN, 'change', undefined, lineOf(q).id))).toBe(
-      'fixed: dinner €64 → €46 · €46 of €1,500 so far',
+      'fixed: dinner €64 → €46 on Dad · €46 of €1,500 so far',
     );
     // (b) addressed to Trav, after someone else spoke
     await w.say(DEAN, '@trav dinner was 50');
     await w.say(DAD, 'shall we walk back?');
     expect(textOf(await w.say(DEAN, '@trav change'))).toBe(
-      'fixed: dinner €46 → €50 · €50 of €1,500 so far',
+      'fixed: dinner €46 → €50 on Dad · €50 of €1,500 so far',
     );
     // (c) the asker's very next message, nobody in between, inside 2 minutes
     expect(textOf(await w.say(DEAN, '@trav dinner was 52'))).toBe(
       'change the €50 dinner to €52, or a new one?',
     );
     expect(textOf(await w.say(DEAN, 'change'))).toBe(
-      'fixed: dinner €50 → €52 · €52 of €1,500 so far',
+      'fixed: dinner €50 → €52 on Dad · €52 of €1,500 so far',
     );
     // past 2 minutes, the next message alone is not an answer
     await w.say(DEAN, '@trav dinner was 55');
@@ -884,7 +905,7 @@ describe('T-226 r5: an open question never takes chat meant for someone else', (
     expect(amounts(w)).toEqual([['dinner', 5200]]);
     // "trav, …" still counts while the question is open
     expect(textOf(await w.say(DEAN, 'trav, change it'))).toBe(
-      'fixed: dinner €52 → €55 · €55 of €1,500 so far',
+      'fixed: dinner €52 → €55 on Dad · €55 of €1,500 so far',
     );
     w.runtime.close();
   });
@@ -942,7 +963,7 @@ describe('T-226 r5: an open question never takes chat meant for someone else', (
     await w.say(DEAN, '@trav I paid €4 for coffee');
     await w.say(DEAN, '@trav actually the museum was €18');
     expect(textOf(await w.say(DEAN, '@trav undo'))).toBe(
-      'put back: museum €12 · €16 of €1,500 so far',
+      'put back: museum €12 on Dad · €16 of €1,500 so far',
     );
     expect(textOf(await w.say(DEAN, '@trav undo'))).toBe(
       'nothing more to undo. reply undo on a logged line to take that one off',

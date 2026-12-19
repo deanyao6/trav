@@ -265,7 +265,7 @@ describe('T-261: TRAV_FX=live on a live line', () => {
     const b = await boot(true, LIVE);
     await say(b, DEAN, '@trav $40 for the museum');
     const fixed = await say(b, DEAN, '@trav actually the museum was €37');
-    expect(fixed.join('\n')).toMatch(/^fixed: museum €36\.89 → €37 · €37 so far/);
+    expect(fixed.join('\n')).toMatch(/^fixed: museum €36\.89 → €37 on Dean · €37 so far/);
     const [e] = expenses(b);
     expect(e!.amount).toEqual({ amountMinor: 3700, currency: 'EUR' });
     expect(e!.original).toBeUndefined();
@@ -381,7 +381,7 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     const b = await boot(true, LIVE, 'friends');
     await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
     const fixed = await say(b, DEAN, '@trav actually the museum was €37');
-    expect(fixed).toEqual(['fixed: museum €36.89 → €37']);
+    expect(fixed).toEqual(['fixed: museum €36.89 → €37 on Dean']);
     const live = expenses(b).filter((e) => e.status === 'logged');
     expect(live).toHaveLength(1);
     expect(live[0]!.amount).toEqual({ amountMinor: 3700, currency: 'EUR' });
@@ -394,7 +394,7 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     expect(shares).toHaveLength(2);
     expect(shares.reduce((n, l) => n + l.amount.amountMinor, 0)).toBe(3700);
     const undone = await say(b, DEAN, '@trav undo');
-    expect(undone).toEqual(['put back: museum €36.89']);
+    expect(undone).toEqual(['put back: museum €36.89 on Dean']);
     const back = expenses(b).filter((e) => e.status === 'logged');
     expect(back).toHaveLength(1);
     expect(back[0]!.amount.amountMinor).toBe(3689);
@@ -410,7 +410,7 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     const b = await boot(true, LIVE, 'friends');
     await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
     const fixed = await say(b, DEAN, '@trav the museum was 37 euros, my bank charged that');
-    expect(fixed).toEqual(['fixed: museum €36.89 → €37']);
+    expect(fixed).toEqual(['fixed: museum €36.89 → €37 on Dean']);
     expect(expenses(b).filter((e) => e.status === 'logged')).toHaveLength(1);
   }, 30_000);
 
@@ -435,7 +435,7 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     const b = await boot(true, LIVE, 'friends');
     await say(b, DEAN, '@trav I paid €40 for dinner, split with everyone');
     const out = await say(b, DEAN, '@trav actually dinner was €46');
-    expect(out).toEqual(['fixed: dinner €40 → €46']);
+    expect(out).toEqual(['fixed: dinner €40 → €46 on Dean']);
     const logged = expenses(b).filter((e) => e.status === 'logged');
     expect(logged.map((e) => e.amount.amountMinor)).toEqual([4600]);
   }, 30_000);
@@ -577,7 +577,7 @@ describe('T-261 r2 #2: fixture conversions keep the friends flows', () => {
     const plain = await say(b, DEAN, '@trav the museum was €37');
     expect(plain).toEqual(["who's in on the €37 museum, everyone or just some of you?"]);
     const out = await say(b, DEAN, '@trav actually the museum was €37');
-    expect(out).toEqual(['fixed: museum €36.90 → €37']);
+    expect(out).toEqual(['fixed: museum €36.90 → €37 on Dean']);
   }, 30_000);
 });
 
@@ -622,14 +622,14 @@ describe('T-261 r3: on a friends trip only whoever logged or paid a converted ex
     const b = await bootFour();
     await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
     expect(await say(b, DEAN, '@trav actually the museum was €37')).toEqual([
-      'fixed: museum €36.89 → €37',
+      'fixed: museum €36.89 → €37 on Dean',
     ]);
     const before = snapshot(b);
     const out = await say(b, CHASE, '@trav undo');
     expect(out.join('\n')).not.toMatch(/put back|undone|nothing more/);
     expect(snapshot(b)).toBe(before);
     // the payer still can
-    expect(await say(b, DEAN, '@trav undo')).toEqual(['put back: museum €36.89']);
+    expect(await say(b, DEAN, '@trav undo')).toEqual(['put back: museum €36.89 on Dean']);
     // and after that, a non-payer's bare undo still reaches nothing
     const again = snapshot(b);
     await say(b, CHASE, '@trav undo');
@@ -643,9 +643,9 @@ describe('T-261 r3: on a friends trip only whoever logged or paid a converted ex
     expect(e!.createdBy).toBe('mem_t261_chase');
     expect(e!.paidBy[0]!.memberId).toBe('mem_t261_dean');
     expect(await say(b, CHASE, '@trav actually the museum was €37')).toEqual([
-      'fixed: museum €36.89 → €37',
+      'fixed: museum €36.89 → €37 on Dean',
     ]);
-    expect(await say(b, CHASE, '@trav undo')).toEqual(['put back: museum €36.89']);
+    expect(await say(b, CHASE, '@trav undo')).toEqual(['put back: museum €36.89 on Dean']);
   }, 30_000);
 
   it('"which museum?" only lists the asker\'s own', async () => {

@@ -175,6 +175,8 @@ const NOT_CALLED = [
   'spendAnswerText',
   // T-271: needs a country entry; called with real inputs in T271_LINES below
   'urgentLine',
+  // T-336: needs a payer name and a Money unit; sent in ingest/undoLatest.loop.test.ts (strict voice)
+  'underUnitText',
   'withHolidayLine',
   'withJournalLine',
   'wrappedPlacesLine',

@@ -88,4 +88,4 @@ export {
   type InterpretCase,
 } from './interpret/cases.js';
 export { interpretSystemPrompt, type InterpretPromptInput } from './prompts/interpret.js';
-export { parseCorrection } from './ingest/correction.js';
+export { MINOR_LEDGER_TEXT, parseCorrection } from './ingest/correction.js';

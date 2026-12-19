@@ -15,7 +15,7 @@ import type { AuditEvent, Outbound, OutboundMessage } from '@trav/core';
 import { createDeterministicIdGenerator, createSimulatedClock, isReaction } from '@trav/core';
 import type { TranscriptMessage } from '@trav/adapters';
 import { createSimulatorChannel } from '@trav/adapters';
-import { createModelClient, createTravRuntime, readModelEnv } from '@trav/agent';
+import { createModelClient, createTravRuntime, MINOR_LEDGER_TEXT, readModelEnv } from '@trav/agent';
 import type { CompletionRequest, ModelClient, TurnResult } from '@trav/agent';
 import { parseGroupsFile, provisionGroups } from './provision.js';
 
@@ -156,12 +156,12 @@ describe('T-290: the QA repro (T7b/T8), TCI family group as shipped', () => {
     const fix = await w.say('Pat', '@trav actually the cocktails were $28');
     expect(fix.note).toBe('correction:amount');
     expect(fix.silent).toBe(false);
-    expect(oneLine(fix)).toBe('fixed: cocktails $24 → $28 · $28 so far');
+    expect(oneLine(fix)).toBe('fixed: cocktails $24 → $28 on Pat · $28 so far');
     expect(w.expenses()).toEqual([{ d: 'cocktails', minor: 2800, status: 'logged' }]);
 
     const undo = await w.say('Pat', '@trav undo');
     expect(undo.note).toBe('correction:undo');
-    expect(oneLine(undo)).toBe('put back: cocktails $24 · $24 so far');
+    expect(oneLine(undo)).toBe('put back: cocktails $24 on Pat · $24 so far');
     expect(w.expenses()).toEqual([{ d: 'cocktails', minor: 2400, status: 'logged' }]);
 
     expect(edits(w.audit())).toEqual([
@@ -183,9 +183,11 @@ describe('T-290: the QA repro (T7b/T8), TCI family group as shipped', () => {
     const w = world();
     await w.say('Sam', '@trav i paid $84 for lunch, split with everyone');
     expect(oneLine(await w.say('Sam', '@trav actually lunch was $90'))).toBe(
-      'fixed: lunch $84 → $90 · $90 so far',
+      'fixed: lunch $84 → $90 on Sam · $90 so far',
     );
-    expect(oneLine(await w.say('Sam', '@trav undo'))).toBe('put back: lunch $84 · $84 so far');
+    expect(oneLine(await w.say('Sam', '@trav undo'))).toBe(
+      'put back: lunch $84 on Sam · $84 so far',
+    );
     w.runtime.close();
   });
 });
@@ -198,12 +200,14 @@ describe('T-290: 👎, a second correction and undo twice on a drink-named expen
     const fixLine = groupLines(fix)[0]!;
     // 👎 on the "fixed:" line
     const down = await w.react('Pat', fixLine.id, '👎');
-    expect(oneLine(down)).toBe('put back: cocktails $24 · $24 so far');
+    expect(oneLine(down)).toBe('put back: cocktails $24 on Pat · $24 so far');
     // a second correction, then "@trav undo" twice
     expect(oneLine(await w.say('Pat', '@trav actually the cocktails were $30'))).toBe(
-      'fixed: cocktails $24 → $30 · $30 so far',
+      'fixed: cocktails $24 → $30 on Pat · $30 so far',
     );
-    expect(oneLine(await w.say('Pat', '@trav undo'))).toBe('put back: cocktails $24 · $24 so far');
+    expect(oneLine(await w.say('Pat', '@trav undo'))).toBe(
+      'put back: cocktails $24 on Pat · $24 so far',
+    );
     const again = await w.say('Pat', '@trav undo');
     expect(again.silent).toBe(false);
     expect(oneLine(again)).not.toMatch(/put back|fixed/);
@@ -252,7 +256,9 @@ describe('T-290: every other ledger line that names a drink-named expense is sen
     const change = await w.say('Pat', '@trav beers were 18');
     expect(change.note).toBe('correction:change_or_new');
     expect(oneLine(change)).toBe('change the $16 beers to $18, or a new one?');
-    expect(oneLine(await w.say('Pat', 'change it'))).toBe('fixed: beers $16 → $18 · $18 so far');
+    expect(oneLine(await w.say('Pat', 'change it'))).toBe(
+      'fixed: beers $16 → $18 on Pat · $18 so far',
+    );
     expect(w.suppressed()).toEqual([]);
     w.runtime.close();
   });
@@ -280,7 +286,7 @@ describe('T-290: every other ledger line that names a drink-named expense is sen
     expect(same.note).toBe('correction:same');
     expect(oneLine(same)).toBe('2 cocktails is already $30');
     const refund = await w.say('Pat', '@trav got $5 back on the cocktails');
-    expect(oneLine(refund)).toBe('refund: 2 cocktails $30 → $25 · $25 so far');
+    expect(oneLine(refund)).toBe('refund: 2 cocktails $30 → $25 on Pat · $25 so far');
     const near = await w.say('Pat', '@trav delete the cocktails');
     expect(near.note).toBe('correction:confirm_one');
     expect(oneLine(near)).toMatch(
@@ -299,7 +305,7 @@ describe('T-290: every other ledger line that names a drink-named expense is sen
     await w.say('Pat', '@trav i paid $30 for 2 cocktails');
     const full = await w.say('Pat', '@trav got $30 back on the cocktails');
     expect(oneLine(full)).toBe(
-      "refund: 2 cocktails $30 back in full, it's off the tab · $0 so far",
+      "refund: 2 cocktails $30 on Pat back in full, it's off the tab · $0 so far",
     );
     expect(w.suppressed()).toEqual([]);
     w.runtime.close();
@@ -415,11 +421,11 @@ describe('T-290: the minor herself', () => {
     };
     const drink = await run('rum punch');
     const food = await run('fries');
-    // Who may edit is T-279's: today Kit's "actually …" is a new expense, for fries as for a
-    // drink, and her "@trav undo" takes the newest line off. Only the words differ.
+    // T-336 r1 (safety #3): a minor's fix and undo change nothing on the tab, for fries as
+    // for a drink; both get the same neutral line. Only the logged line's words differ.
     expect(drink.notes).toEqual(food.notes);
-    expect(drink.notes.at(-1)).toBe('undo:done');
-    expect(drink.lines.at(-1)).toMatch(/^undone: .*rum punch on Kit, it's off the tab$/);
+    expect(drink.notes.slice(1)).toEqual(['correction:minor', 'undo:minor']);
+    expect(drink.lines.slice(1)).toEqual([MINOR_LEDGER_TEXT, MINOR_LEDGER_TEXT]);
     expect(drink.lines.map((l) => l.replaceAll('rum punch', 'X'))).toEqual(
       food.lines.map((l) => l.replaceAll('fries', 'X')),
     );
@@ -439,9 +445,11 @@ describe('T-290: unchanged elsewhere', () => {
     );
     await w.say('Pat', '@trav 2 cocktails $24, me and dad');
     expect(oneLine(await w.say('Pat', '@trav actually the cocktails were $28'))).toBe(
-      'fixed: cocktails $24 → $28 · $28 so far',
+      'fixed: cocktails $24 → $28 on Pat · $28 so far',
     );
-    expect(oneLine(await w.say('Pat', '@trav undo'))).toBe('put back: cocktails $24 · $24 so far');
+    expect(oneLine(await w.say('Pat', '@trav undo'))).toBe(
+      'put back: cocktails $24 on Pat · $24 so far',
+    );
     expect(w.suppressed()).toEqual([]);
     w.runtime.close();
   });
@@ -583,7 +591,7 @@ describe("T-290 r2 #3: descriptions the model writes (log_expense), the reviewer
         { d: 'rum punch', minor: 2400, status: 'logged' },
       ]);
       const fix = await w.say('Pat', '@trav actually the rum punch was $28');
-      expect(oneLine(fix), description).toBe('fixed: rum punch $24 → $28 · $28 so far');
+      expect(oneLine(fix), description).toBe('fixed: rum punch $24 → $28 on Pat · $28 so far');
       w.runtime.close();
     }
   });
@@ -595,9 +603,9 @@ describe("T-290 r2 #3: descriptions the model writes (log_expense), the reviewer
     expect(oneLine(log)).toMatch(/^logged: \$24 tequila shots for kit on Pat/);
     const fix = await w.say('Pat', '@trav actually the tequila shots for kit were $28');
     expect(fix.note).toBe('correction:amount');
-    expect(oneLine(fix)).toBe('fixed: $24 → $28 · $28 so far');
+    expect(oneLine(fix)).toBe('fixed: $24 → $28 on Pat · $28 so far');
     const undo = await w.say('Pat', '@trav undo');
-    expect(oneLine(undo)).toBe('put back: $24 · $24 so far');
+    expect(oneLine(undo)).toBe('put back: $24 on Pat · $24 so far');
     w.runtime.close();
   });
 
@@ -646,9 +654,9 @@ describe('T-336: fixes right after an expense, and undo of the latest change, in
       await w.say('Pat', '@trav 2 cocktails $24, me and dad');
       const fix = await w.say('Pat', fixText);
       expect(fix.note, fixText).toBe('correction:amount');
-      expect(oneLine(fix)).toBe('fixed: cocktails $24 → $28 · $28 so far');
+      expect(oneLine(fix)).toBe('fixed: cocktails $24 → $28 on Pat · $28 so far');
       const undo = await w.say('Pat', '@trav undo');
-      expect(oneLine(undo)).toBe('put back: cocktails $24 · $24 so far');
+      expect(oneLine(undo)).toBe('put back: cocktails $24 on Pat · $24 so far');
       expect(w.expenses()).toEqual([{ d: 'cocktails', minor: 2400, status: 'logged' }]);
       expect(w.suppressed()).toEqual([]);
       expect(w.kitDms().filter((m) => DRINKY.test(m.text))).toEqual([]);
@@ -676,6 +684,83 @@ describe('T-336: fixes right after an expense, and undo of the latest change, in
     expect(w.expenses()).toEqual([{ d: 'cocktails', minor: 2400, status: 'logged' }]);
     expect(w.suppressed()).toEqual([]);
     expect(w.kitDms().filter((m) => DRINKY.test(m.text))).toEqual([]);
+    w.runtime.close();
+  });
+});
+
+describe('T-336 r1: the family group (TCI, Kit is 13)', () => {
+  it("Kit's undo, reply undo and 👎 never put back an adult's fix", async () => {
+    const w = world();
+    await w.say('Pat', '@trav i paid $60 for dinner');
+    const fix = await w.say('Pat', '@trav actually the dinner was $64');
+    expect(oneLine(fix)).toBe('fixed: dinner $60 → $64 on Pat · $64 so far');
+    const line = groupLines(fix)[0]!;
+    const before = w.audit().length;
+    const undo = await w.say('Kit', '@trav undo');
+    expect(undo.note).toBe('undo:minor');
+    expect(oneLine(undo)).toBe(MINOR_LEDGER_TEXT);
+    const reply = await w.say('Kit', 'undo', { replyTo: line.id });
+    expect(reply.note).toBe('undo:minor');
+    expect(oneLine(reply)).toBe(MINOR_LEDGER_TEXT);
+    const down = await w.react('Kit', line.id, '👎');
+    expect(groupLines(down)).toEqual([]);
+    expect(w.expenses()).toEqual([{ d: 'dinner', minor: 6400, status: 'logged' }]);
+    expect(
+      w
+        .audit()
+        .slice(before)
+        .filter((e) => e.type.startsWith('ledger.')),
+    ).toEqual([]);
+    w.runtime.close();
+  });
+
+  it("Kit's fix-shaped lines change nothing and are never logged as her own expense", async () => {
+    const w = world();
+    await w.say('Pat', '@trav i paid $24 for lunch');
+    for (const t of [
+      '@trav actually it was $1',
+      '@trav no, 5 not 24',
+      '@trav actually the lunch was $1',
+    ]) {
+      const r = await w.say('Kit', t);
+      expect(r.note, t).toBe('correction:minor');
+      expect(oneLine(r), t).toBe(MINOR_LEDGER_TEXT);
+    }
+    expect(w.expenses()).toEqual([{ d: 'lunch', minor: 2400, status: 'logged' }]);
+    w.runtime.close();
+  });
+
+  it('the TCI repro: "@trav make it 8" after "@trav what time is sunset?" is confirmed first', async () => {
+    const w = world();
+    await w.say('Pat', '@trav i paid $60 for dinner');
+    await w.say('Pat', '@trav what time is sunset?');
+    for (const t of ['@trav make it 8', '@trav make it $58']) {
+      const r = await w.say('Pat', t);
+      expect(r.note, t).toBe('correction:confirm_amount');
+      expect(oneLine(r), t).toMatch(
+        /^change the \$60 dinner on Pat to \$\d+\? "yes" and i'll do it$/,
+      );
+    }
+    expect(w.expenses()).toEqual([{ d: 'dinner', minor: 6000, status: 'logged' }]);
+    w.runtime.close();
+  });
+
+  it('another adult may not refund it under $1; the payer may', async () => {
+    const w = world();
+    await w.say('Pat', '@trav i paid $24 for lunch');
+    for (const t of ['@trav got $23.50 back on the lunch', '@trav got $24 back on the lunch']) {
+      const r = await w.say('Sam', t);
+      expect(r.note, t).toBe('correction:under_unit');
+      expect(oneLine(r), t).toBe('only Pat can take that under $1');
+    }
+    expect(w.expenses()).toEqual([{ d: 'lunch', minor: 2400, status: 'logged' }]);
+    // another adult's fix above $1 still works on the pot, and names Pat
+    expect(oneLine(await w.say('Sam', '@trav actually the lunch was $20'))).toBe(
+      'fixed: lunch $24 → $20 on Pat · $20 so far',
+    );
+    expect(oneLine(await w.say('Pat', '@trav got $20 back on the lunch'))).toBe(
+      "refund: lunch $20 on Pat back in full, it's off the tab · $0 so far",
+    );
     w.runtime.close();
   });
 });

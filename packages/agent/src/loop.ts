@@ -180,6 +180,7 @@ import {
   latestLedgerChange,
   mayChangeExpense,
   mayRevertCorrection,
+  MINOR_LEDGER_TEXT,
   NOTHING_MORE_TO_UNDO_TEXT,
   parseCorrection,
   revertCorrection,
@@ -4892,12 +4893,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         return silent('undo:forwarded');
       }
       const explicit = EXPLICIT_UNDO.test(rawText);
+      // T-336 safety #3: a minor never changes the ledger by an undo.
+      if (r.lane === 'group' && canRequest(r.identity) && safety.isMinor(me, r.now)) {
+        recordInbound();
+        if (!explicit && event.replyToMessageId === undefined) return silent('undo:minor');
+        return textOnlyTurn(r, MINOR_LEDGER_TEXT, 'undo:minor');
+      }
       const groupOk = r.lane === 'group' && r.trip !== null && canRequest(r.identity);
       if (event.replyToMessageId !== undefined) {
         if (groupOk && r.trip !== null) {
           const found = correctionByLine(stores, r.group.groupId, event.replyToMessageId);
           // T-261 r3: on a friends trip only whoever logged or paid it may put it back.
-          if (found !== undefined && mayRevertCorrection(stores, r.trip, me.memberId, found)) {
+          if (
+            found !== undefined &&
+            mayRevertCorrection(stores, r.trip, me.memberId, found, r.now)
+          ) {
             recordInbound();
             return undoCorrectionTurn(r, me, found, event.messageId);
           }
@@ -5589,6 +5599,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         (parsed?.kind === 'amount' && parsed.subject !== undefined && !repliedLogged)
           ? parsed
           : undefined;
+      // T-336 safety #3: a minor's fix changes nothing and is never logged as a new expense.
+      if (intent !== undefined && safety.isMinor(me, r.now))
+        return textOnlyTurn(r, MINOR_LEDGER_TEXT, 'correction:minor');
       if (intent !== undefined) {
         const replied =
           repliedLogged && boundRef.card.type === 'expense_confirm'
@@ -5603,6 +5616,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ...ctx,
             intent,
             text,
+            named:
+              mention.reason === 'at_mention' ||
+              mention.reason === 'leading_name' ||
+              mention.reason === 'reply_to_trav',
+            quiet: quietSinceLatestChange(r, groupKey, event.messageId),
             ...(replied !== undefined ? { repliedExpenseId: replied } : {}),
           }),
         );
@@ -6712,6 +6730,49 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
   }
 
+  /**
+   * T-336 r1: nobody (a member or Trav) has written since the line for the
+   * group's latest ledger change: its card, Trav's "fixed:" line, or the undo
+   * message and Trav's answer to it. Unknown: not quiet.
+   */
+  function quietSinceLatestChange(r: Resolved, groupKey: string, currentId: MessageId): boolean {
+    const last = latestLedgerChange(stores, r.group.groupId);
+    if (last === undefined) return false;
+    const expenseId = last.payload['expenseId'];
+    let anchor: string | undefined;
+    let inbound = false;
+    if (isCorrectionEvent(last)) anchor = correctionLineOf(last);
+    else if (last.type === 'ledger.entry_created' && typeof expenseId === 'string')
+      anchor = loggedCardFor(r.group.groupId, expenseId)?.messageId;
+    else if (typeof last.payload['messageId'] === 'string') {
+      anchor = last.payload['messageId'];
+      inbound = true;
+    }
+    if (anchor === undefined) return false;
+    const thread = recent.get(groupKey) ?? [];
+    const at = thread.findIndex((m) => m.messageId === anchor);
+    if (at < 0) return false;
+    let after = thread.slice(at + 1).filter((m) => m.messageId !== currentId);
+    if (inbound) {
+      const firstOther = after.findIndex((m) => !m.fromTrav);
+      after = firstOther < 0 ? [] : after.slice(firstOther);
+    }
+    return after.length === 0;
+  }
+
+  /** One plain Trav line as the whole turn. */
+  async function textOnlyTurn(r: Resolved, text: string, note: string): Promise<TurnResult> {
+    const sent = await send(r, [message(r, text)]);
+    return {
+      outbound: sent,
+      toolCalls: [],
+      auditEventIds: [],
+      silent: sent.length === 0,
+      modelSources: [],
+      note,
+    };
+  }
+
   /** T-336: the logged-expense card in this group that logged `expenseId` (alone or in a digest). */
   function loggedCardFor(groupId: GroupId, expenseId: string): PendingCardRef | undefined {
     let best: PendingCardRef | undefined;
@@ -6807,8 +6868,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const isUndoDelete = last.type === 'ledger.entry_deleted' && !isCorrectionEvent(last);
     if (isRevert || isUndoDelete) {
       const may = isRevert
-        ? mayRevertCorrection(stores, trip, me.memberId, last)
-        : expense !== undefined && mayChangeExpense(expense, me.memberId);
+        ? mayRevertCorrection(stores, trip, me.memberId, last, r.now)
+        : expense !== undefined && mayChangeExpense(expense, me.memberId, r.now);
       if (!may || (isUndoDelete && !explicit && !inWindow(last.ts))) return undefined;
       return textTurn(NOTHING_MORE_TO_UNDO_TEXT, 'undo:nothing_more');
     }
@@ -6817,7 +6878,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (isCorrectionEvent(last)) {
       if (!explicit && !inWindow(last.ts)) return undefined;
       // T-261 r3: on a friends trip only whoever logged or paid it may put it back.
-      if (!mayRevertCorrection(stores, trip, me.memberId, last)) return silent('undo:not_allowed');
+      if (!mayRevertCorrection(stores, trip, me.memberId, last, r.now))
+        return silent('undo:not_allowed');
       const doubt = undoDoubt(r, me, groupKey, correctionLineOf(last), last.ts, event.messageId);
       if (doubt !== undefined && expense !== undefined) {
         const what = echoLabel(expense.description);
@@ -6850,7 +6912,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         .map((id) => stores.group.expenses.get(id))
         .filter((e): e is Expense => e !== undefined && e.status === 'logged');
       // Not theirs (T-010 r1 #12), gone, or another trip: undoExpense says nothing, as before.
-      if (live.length === 0 || !live.every((e) => mayChangeExpense(e, me.memberId)))
+      if (live.length === 0 || !live.every((e) => mayChangeExpense(e, me.memberId, r.now)))
         return undoExpense(r, card, 'text', event.messageId);
       const doubt = undoDoubt(r, me, groupKey, card.messageId, card.sentAt, event.messageId);
       if (doubt !== undefined) {
@@ -6903,6 +6965,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (ref.card.type !== 'expense_confirm' || !isLoggedExpenseCard(ref))
       return silent('undo:not_expense');
     if (r.me === null || !canRequest(r.identity)) return silent('undo:guest');
+    if (safety.isMinor(r.me, r.now)) return silent('undo:minor'); // T-336 safety #3
     if (cardGroupOf(ref.messageId) !== r.group.groupId) return silent('undo:wrong_group');
     // One message that logged several expenses (T-010) carries them all in
     // `digestItems`; its one 👎 undoes every one still logged.
@@ -6923,7 +6986,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // in render/expenseConfirm.ts); a 👎, a tap or "undo" from anyone else does
     // nothing (T-010 r1 #12).
     const me = r.me;
-    const mayUndo = (e: Expense): boolean => mayChangeExpense(e, me.memberId);
+    const mayUndo = (e: Expense): boolean => mayChangeExpense(e, me.memberId, r.now);
     if (!live.every(mayUndo)) return silent('undo:not_allowed');
 
     const before = snapshotAudit(r.group.groupId);
@@ -7798,7 +7861,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           if (
             fix !== undefined &&
             canRequest(r.identity) &&
-            mayRevertCorrection(stores, r.trip, r.me.memberId, fix) // T-261 r3
+            mayRevertCorrection(stores, r.trip, r.me.memberId, fix, r.now) // T-261 r3
           )
             return undoCorrectionTurn(r, r.me, fix, event.messageId);
         }
