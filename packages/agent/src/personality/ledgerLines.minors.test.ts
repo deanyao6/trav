@@ -54,6 +54,8 @@ import {
   renderExpenseNotice,
 } from '../render/expenseNotice.js';
 import { renderLastAction } from '../render/lastAction.js';
+import { DELETE_KEPT_TEXT, keptOnText, replacedQuestionText } from '../ingest/correction.js';
+import { tabUnchangedLine } from '../ingest/ledgerClaim.js';
 import { renderExpenseLogged } from '../render/expenseConfirm.js';
 import { renderExpenseLoggedText } from '../tools/ledger.js';
 import type { RenderContext } from '../render/common.js';
@@ -101,7 +103,9 @@ const LEDGER_BUILDERS = [
   'renderExpenseLoggedText',
   'renderExpenseNotice',
   'renderLastAction',
+  'replacedQuestionText',
   'tabTotalText',
+  'tabUnchangedLine',
   'undoneText',
 ];
 
@@ -278,6 +282,16 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
           [e.description],
         ],
       ];
+      // T-449, T-446, SC-61: the kept-on line, the replaced-question line, the tab-unchanged how-to
+      const q = replacedQuestionText([label]);
+      lines.push(['keptOnText', keptOnText(label), [label, e.description]]);
+      lines.push(['replacedQuestionText', q.text, q.echoes ?? []]);
+      for (const kind of ['delete', 'fix'] as const)
+        for (const lane of ['group', 'dm'] as const) {
+          const t = tabUnchangedLine(kind, `@trav bin the ${d}`, [e], lane);
+          expect(t.text, `${kind} ${lane}`).toMatch(/^i didn't change the tab/);
+          lines.push([`tabUnchangedLine(${kind}, ${lane})`, t.text, t.echoes ?? []]);
+        }
       for (const [name, text, echoes] of lines) {
         expect(await delivered(textMessage(text, echoes)), name).toBe(text);
         // without the mark the drink word is held: the mark is what carries it
@@ -295,6 +309,9 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
         postedUpdatedText('', e.amount, e.amount),
         postedAskText('', e.amount, e.amount),
         refundTooBigText('that one', e.amount),
+        DELETE_KEPT_TEXT, // T-449
+        replacedQuestionText([d, 'taxi']).text, // T-446
+        tabUnchangedLine('delete', `@trav bin the ${d}`, [e], 'group').neutral!, // SC-61
       ]) {
         expect(text, d).not.toMatch(new RegExp(d.split(' ').at(-1)!, 'i'));
         expect(await delivered(textMessage(text)), `${d}: ${text}`).toBe(text);

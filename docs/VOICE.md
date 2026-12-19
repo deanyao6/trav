@@ -343,10 +343,20 @@ Variants (`packages/agent/src/render/receiptRead.ts`): a low-confidence read add
 Card: `expense_confirm` with `status: "logged"` for chat text (A, B) and for the line after a receipt 👍; `status: "pending"` for the "read it" card. Notes: the arrow `→ €16.80 each` reads left to right. Rounding remainders go to the payer, silently. Trav never comments on the amount here (that's recap territory). The description is the noun the sender used, cleaned ("waters", "taxi"), never a chunk of their sentence ("2 waters in here"), and it never starts with a number that runs into the amount ("€28 2 waters").
 
 **Answering Trav's fix question** (`change the €24 cocktails on Dean to €28? "yes" and i'll do it`, D-090). Only the member it asked answers it. Lines that name nothing and change nothing:
-- `ok, left it as is`: their "no" (bare as the next message, "@trav no", or a reply on the question). The question closes (SC-30 r1 #5).
+- `ok, left it as is`: their "no" (bare as the next message, "@trav no", or a reply on the question). "never mind", "nvm", "keep it", "leave it", "cancel" and "don't" count as a no too. The question closes (SC-30 r1 #5).
+- `ok, the dinner stays on`: the same "no" to a delete question (`you mean the dinner €45 on Dad, 11:09am? "yes" and i'll take off that one`), naming the expense as the question did. When the question was about several expenses, it says `ok, nothing comes off` (T-449).
+- `that question's closed. the open one is about the taxi: reply on it, or say "@trav yes" or "@trav no"`: their yes or no quoting one of their earlier fix questions that a newer one replaced, once the pointer below has gone out. Said every time. A reply on this line counts as a reply on the open question (T-446).
 - `not changed yet. reply on my question, or say "@trav yes" or "@trav no"`: their bare yes or no that can't count as the answer, because someone wrote in between or it came late. Once per question, then quiet, with or without a booking card open (when they could act on the card the which-line says it instead); a reply on this line counts as a reply on the question (SC-30 r2). Never to a member the age rules keep off the ledger (SC-30 r1 #2).
 - `nothing changed on the tab yet. send your answer as its own message`: a merged burst that reads as an answer (SC-31). Their next line counts as the answer again.
 - Anyone else's "yes" or "no" while that question is Trav's latest line, or on the which-line meant for someone else, gets nothing (T-360, SC-34). If they have a booking card they could act on, they get `not booked. 👍 the card or reply "yes" on it to book it` (or the "no" form, §6.2) and nothing moves (SC-30 r1 #4).
+
+**Nothing changed on the tab** (SC-61). Trav never says it changed the tab when it didn't. A model reply like "done, took it off the tab" in a turn where nothing on the tab changed is replaced by one code line that says so and how to make the change:
+- `i didn't change the tab. a payment clears on the settle card: whoever paid taps Sent, whoever got it taps Got it`: "mark chase as paid up", "chase paid me back".
+- `i didn't change the tab. to take one off, say "@trav delete" and its name. to square up, say "@trav settle up"`: "clear the tab".
+- `i didn't change the tab. to take the taxi off, say "@trav delete the taxi"`: a delete of a logged expense that the delete question didn't take, such as one asked in a DM. The DM form ends with "in the group". An ask naming a logged expense without a delete word gets `i didn't change the tab. to fix the taxi, say "@trav the taxi was" and the right amount. to take it off, "@trav delete the taxi"`.
+- `i didn't change the tab. to take one off, say "@trav delete" and its name, or reply undo on its logged line`: anything else.
+- An expense the model didn't log gets the restate line (`didn't log that one. tell me in one line …`). A minor gets `an adult on the trip can change that`, and anyone else the age rules keep off the tab gets their T-343 / T-370 line.
+"scrap / nix / wipe / get rid of / forget the taxi", "cancel the taxi expense" and "the cocktails shouldn't be on there" name a logged expense, so they get the delete question like "delete the taxi".
 
 ### 4.5 "looks shared?" (card transaction / email receipt, private DM)
 

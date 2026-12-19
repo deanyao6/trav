@@ -97,6 +97,11 @@ export {
   parseCorrection,
 } from './ingest/correction.js';
 export {
+  TAB_UNCHANGED_CLEAR_TEXT,
+  TAB_UNCHANGED_PAID_TEXT,
+  TAB_UNCHANGED_TEXT,
+} from './ingest/ledgerClaim.js'; // SC-61
+export {
   NO_ADULT_BUDGET_LEAD_TEXT,
   NO_ADULT_BUDGET_SETUP_TEXT,
   NO_ADULT_BUDGET_YOU_TEXT,

@@ -195,10 +195,13 @@ import {
   mayRevertCorrection,
   NOTHING_MORE_TO_UNDO_TEXT,
   parseCorrection,
+  replacedQuestionText,
   revertCorrection,
+  softDeleteOf,
   type CorrectionContext,
   type CorrectionOutcome,
 } from './ingest/correction.js';
+import { claimsLedgerChange, tabUnchangedLine } from './ingest/ledgerClaim.js'; // SC-61
 import { parseExpenseText } from './ingest/expenseText.js'; // SC-51
 import { foreignOriginal } from './render/expenseConfirm.js';
 import {
@@ -915,6 +918,14 @@ function noAskIn(text: string): boolean {
  */
 export const LEDGER_RESTATE_TEXT =
   "didn't log that one. tell me in one line what it was, how much, and who was in";
+/** SC-61: tools that change something other than the tab ("done, henry's out tonight"). */
+const STATE_TOOLS: ReadonlySet<string> = new Set([
+  'remember',
+  'set_attendance',
+  'cancel_proposal',
+  'request_settings_change',
+  'propose_booking',
+]);
 /** T-364 r1 #1: a restaurant-shaped name ("coco bistro", "the deck cafe"): a place of its own. */
 const FOOD_PLACE_NAME =
   /\b[a-z][\w'’-]*(?: [a-z][\w'’-]*)? (?:bistro|cafe|café|grill|kitchen|restaurant|bakery|deli|diner|pizzeria|trattoria|eatery|creperie|bagels|coffee house|coffee shop|ice cream)\b/u;
@@ -4629,6 +4640,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * by the keyword screen as model-written, as family mode reads every line.
      */
     const toolEchoIds = new Set<string>();
+    /** SC-61: the model's own reply text (the not-split draft), for the ledger-claim check. */
+    let modelTextId: string | undefined;
     let note = 'model:text';
     if (terminal !== undefined) {
       note = `tool:${terminal.name}:${String((terminal.value as Record<string, unknown>)['kind'])}`;
@@ -4763,6 +4776,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // T-213: the model wrote this one; the group send guard holds it to the strict check.
         if (note === 'model:text' && draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (note === 'model:text') modelDraftIds.add(draft.id);
+        if (note === 'model:text') modelTextId = draft.id; // SC-61
         if (note === 'tool:text') toolEchoIds.add(draft.id); // T-305 (safety review #2)
         // SC-20: the places the reply marked (names and kinds), for the meaning check
         if (note === 'model:text') {
@@ -4878,6 +4892,48 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       } else {
         drafts.push(message(r, LEDGER_RESTATE_TEXT));
         note = 'ledger:restate';
+      }
+    }
+    // SC-61 (T-380's fallback): the model's reply claims a tab change ("done, took it off the
+    // tab") in a turn that wrote no `ledger.*` row: never sent. A code line says nothing changed
+    // and how to change it; a sender the age rules keep off the ledger gets that refusal.
+    const claimAt = drafts.findIndex((d) => d.id === modelTextId && !isReaction(d));
+    if (claimAt >= 0 && r.trip !== null) {
+      const claimed = drafts[claimAt] as OutboundMessage;
+      const wrote = stores.group.audit
+        .listByGroup(r.group.groupId)
+        .some((e) => !before.has(e.id) && e.type.startsWith('ledger.'));
+      const logged = stores.group.expenses
+        .listByTrip(r.trip.tripId)
+        .filter((e) => e.status === 'logged');
+      const kind = wrote
+        ? undefined
+        : claimsLedgerChange({
+            reply: claimed.text,
+            ask: text,
+            logged,
+            otherToolChanged: results.some(
+              (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
+            ),
+          });
+      if (kind !== undefined) {
+        const ageNo = ledgerAgeRefusal(r.group, r.members, me, r.now);
+        const line =
+          ageNo !== undefined
+            ? { text: ageNo.text }
+            : kind === 'add'
+              ? { text: LEDGER_RESTATE_TEXT }
+              : tabUnchangedLine(kind, text, logged, r.lane === 'dm' ? 'dm' : 'group');
+        const swap: OutboundMessage = {
+          ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
+          to: claimed.to,
+        };
+        drafts.splice(claimAt, 1, swap);
+        modelReplyIds.delete(claimed.id);
+        modelDraftIds.delete(claimed.id);
+        placeNotes.delete(claimed.id);
+        webReplyIds.delete(claimed.id);
+        note = ageNo !== undefined ? `correction:${ageNo.cause}` : `ledger:claim_withheld:${kind}`;
       }
     }
     // T-311 (item 3): a venue ask held or refused starts (or restarts) the lane's window and
@@ -6907,6 +6963,27 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           }
         return turnOf(r, sent, 'correction:answer_hint', before);
       }
+      // T-446: a quote-reply yes/no on one of this member's earlier fix questions (replaced or
+      // closed) or a line about one, once the pointer was used: a code line, never the model.
+      // It stands for the open question, as the pointer does.
+      if ((yesNoOnly || looseYesSaid) && staleQuote && corrQ !== undefined) {
+        const echo = {
+          groupId: r.group.groupId,
+          memberId: me.memberId,
+          questionId: corrQ.questionId,
+        };
+        const line = replacedQuestionText(corrQ.labels);
+        const before = snapshotAudit(r.group.groupId);
+        const sent = await send(r, [
+          recordMessage(r, line.text, line.echoes, undefined, line.neutral),
+        ]);
+        for (const o of sent)
+          if (!isReaction(o)) {
+            questionEchoes.set(o.id, echo);
+            askerEchoes.set(o.id, echo);
+          }
+        return turnOf(r, sent, 'correction:replaced_question', before);
+      }
     }
     // T-360: a "yes" or "no" right after Trav asked another member to confirm
     // their fix is not an answer to it (only the asker answers their own
@@ -6962,7 +7039,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         if (twice !== undefined) return twice;
       }
       const repliedLogged = boundRef !== undefined && isLoggedExpenseCard(boundRef);
-      const parsed = parseCorrection(text, { replyToLogged: repliedLogged });
+      // SC-61: "scrap / nix / get rid of the taxi", "the cocktails shouldn't be on there"
+      const parsed =
+        parseCorrection(text, { replyToLogged: repliedLogged }) ??
+        (r.trip === null
+          ? undefined
+          : softDeleteOf(
+              text,
+              stores.group.expenses.listByTrip(r.trip.tripId).filter((e) => e.status === 'logged'),
+            ));
       // While Trav's expense question to this member is open, a short line may
       // be its answer ("it was €40"); only a fix that names its expense
       // ("actually the cocktails were €28") is read as one here (T-336).
