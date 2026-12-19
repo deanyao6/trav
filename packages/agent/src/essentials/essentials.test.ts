@@ -207,7 +207,7 @@ describe('essentialsLine: the lines', () => {
   it('Turks and Caicos, exactly', () => {
     expect(lines('TC')).toEqual([
       'emergency in Turks and Caicos: call 911 (999 works too) for police, ambulance or fire\nfrom my notes (dec 2026). the TCI police site lists it',
-      "tipping in Turks and Caicos: restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual\nfrom my notes (dec 2026)",
+      "tipping in Turks and Caicos: restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual. taxi drivers: about 10 to 15% of the fare\nfrom my notes (dec 2026)",
       'plugs in Turks and Caicos: type A and B (the US kind), 120V. chargers marked 100-240V work fine\nfrom my notes (dec 2026). the IEC world plugs page lists it',
       "can't look up the nearest pharmacy from here. your host or the hotel front desk will know\nif it's urgent, call 911 (999 works too) for police, ambulance or fire\nfrom my notes (dec 2026)",
       "if it's urgent, call 911 (999 works too) for police, ambulance or fire\ncan't look up the nearest hospital from here. your host or the hotel front desk will know\nfrom my notes (dec 2026)",

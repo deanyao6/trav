@@ -6790,7 +6790,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 ageRestricted:
                   safety.isFamilyMode(r.group, r.members, r.now) ||
                   safety.groupAgeUnconfirmed(r.group, r.members, r.now),
-                askerAdult: isConfirmedAdultForAsk(me, r.now),
+                // T-329 (D-093): the owner's allAdults counts for the link, never a minor
+                askerAdult: ridesMod.mayGetRideLink({
+                  group: r.group,
+                  members: r.members,
+                  me,
+                  now: r.now,
+                  ...(deps.spendPeople?.allAdultsGroups !== undefined
+                    ? { fileAllAdultsGroups: deps.spendPeople.allAdultsGroups }
+                    : {}),
+                }),
                 lane: r.lane,
                 stays: () => lodgingOf(r), // T-321: "from the airport to the hotel"
               },

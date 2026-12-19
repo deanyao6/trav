@@ -29,6 +29,8 @@ export { ridesPromptRules } from './prompt.js';
 export * from './cityFares.js';
 export * from './cityRides.js';
 export * from './uberLink.js';
+// T-329: who may get the Uber link (the owner's allAdults counts)
+export * from './linkAge.js';
 
 /**
  * The ride ask in an addressed line, or undefined. On top of the whole-line
@@ -87,7 +89,10 @@ export function rideTurnText(ask: RideAsk, input: RideTurnInput): RideTurnText |
     return undefined;
   const table = fareTableFor(input.trip);
   if (table === undefined) {
-    if (ask.kind !== 'fare' || input.searchOffered?.() === true) return undefined;
+    // T-330: an app fare ask ("how much is an uber to …") where Trav has no table is the
+    // turn it was: the no-figure line is about taxis
+    if (ask.kind !== 'fare' || ask.app === true || input.searchOffered?.() === true)
+      return undefined;
     return { text: noTableText(input.trip.city), note: 'rides:no_table' };
   }
   const riders: RiderCount =

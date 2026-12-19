@@ -152,6 +152,13 @@ export const UBER_LINK_LEAD = 'an Uber link with the dropoff set, you book it in
 
 const CANT_BOOK = "i can't book rides, nothing's booked or on its way";
 
+/**
+ * T-330 (QA Q28): the first line for a fare ask about an app ("how much is
+ * an uber to alfama"): Trav has no app's price and never states or compares
+ * one; the figure that follows is the taxi's, and says so.
+ */
+export const APP_FARE_LEAD = 'no app prices from me, the app shows its own. for a taxi:';
+
 /** The Uber dropoff nickname: the airport is named with its city. */
 function nickname(p: RidePlace, city: CityRides): string {
   return p.kind === 'airport' ? `${city.name} airport` : p.name;
@@ -180,10 +187,31 @@ function restrictedPlace(
 }
 
 /**
+ * T-330: a street named after an area runs outside it ("Passeig de Gràcia" is
+ * in the Eixample, "Carrer de Sant Antoni Maria Claret" by the Sagrada
+ * Família), so an area named right after a street word does not place a
+ * stay. A square ("Praça do Rossio", "Plaça de Catalunya") is a point and
+ * still does.
+ */
+const STREET_BEFORE =
+  /(?:^|\s)(?:carrer|calle|passeig|paseo|rua|avinguda|avenida|av|ronda|travessera|travessa|rambla|via|gran via|estrada|calcada|calcadinha|beco|escadinhas)(?:\s(?:de|del|dels|de la|de les|da|do|dos|das|d'))?\s$/u;
+
+/** Whether `needle` (space-padded) is in `text` other than as part of a street name. */
+function namesArea(text: string, needle: string): boolean {
+  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
+    const before = text.slice(0, i + 1);
+    const segment = before.slice(before.lastIndexOf('|') + 1);
+    if (!STREET_BEFORE.test(segment)) return true;
+  }
+  return false;
+}
+
+/**
  * T-321: the one bundled place the trip's lodging names as whole words
- * ("Hotel Avenida Palace, Baixa" is Rossio), or undefined: none, or more than
+ * ("Hotel Avenida Palace, Baixa" is Baixa), or undefined: none, or more than
  * one. Never the airport (an "Hotel BCN …" is not at the airport) and never a
- * nightlife place. Aliases under 4 letters are skipped.
+ * nightlife place. Aliases under 4 letters are skipped, and (T-330) so is an
+ * area named inside a street name (`STREET_BEFORE`).
  */
 export function stayRidePlace(stays: readonly string[], city: CityRides): RidePlace | undefined {
   const words = (s: string) =>
@@ -197,7 +225,7 @@ export function stayRidePlace(stays: readonly string[], city: CityRides): RidePl
       pl.kind !== 'nightlife' &&
       [...pl.aliases, foldPlace(pl.name)].some((a) => {
         const bare = a.replace(/^the\s+/u, '');
-        return bare.length >= 4 && text.includes(words(bare));
+        return bare.length >= 4 && namesArea(text, words(bare));
       }),
   );
   return hits.length === 1 ? hits[0] : undefined;
@@ -299,8 +327,9 @@ export function cityRideTurn(ask: RideAsk, input: CityRideInput): CityRideTurn |
   }
 
   const start = from ?? centreOf(city);
-  const head = ask.kind === 'ride_action' ? [CANT_BOOK] : [];
-  if (start.id === to.id) {
+  const head = ask.kind === 'ride_action' ? [CANT_BOOK] : ask.app === true ? [APP_FARE_LEAD] : [];
+  // T-330: no start named and a downtown beside the centre (Baixa) is the same "where from?"
+  if (start.id === to.id || (from === undefined && to.kind === 'centre')) {
     // r2 #7: a fare ask: "where from?", no figure, no link
     if (ask.kind === 'fare') return { messages: [CITY_WHERE_FROM_TEXT], note };
     // an ask to act or an app question: the can't-book or apps line, then the link where allowed

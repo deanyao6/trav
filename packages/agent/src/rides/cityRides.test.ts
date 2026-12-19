@@ -744,11 +744,12 @@ describe('T-321 (QA Q19): "the hotel" in Lisbon and Barcelona is the group\'s st
     'which part of Lisbon are you staying in? ask me with it, like a taxi from the airport to the centre';
   const BCN_Q =
     'which part of Barcelona are you staying in? ask me with it, like a taxi from the airport to the centre';
-  const ROSSIO_LINK =
-    'https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.7139&dropoff%5Blongitude%5D=-9.1394&dropoff%5Bnickname%5D=Rossio';
+  /** T-330 (QA Q28): a stay in Baixa is said as Baixa, never as Rossio. */
+  const BAIXA_LINK =
+    'https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.7105&dropoff%5Blongitude%5D=-9.1369&dropoff%5Bnickname%5D=Baixa';
 
   it('stayRidePlace: the one area the lodging names, never the airport or a club', () => {
-    expect(stayRidePlace(LIS_STAY, LISBON_RIDES)?.name).toBe('Rossio');
+    expect(stayRidePlace(LIS_STAY, LISBON_RIDES)?.name).toBe('Baixa');
     expect(stayRidePlace(BCN_STAY, BARCELONA_RIDES)?.name).toBe('the Gothic Quarter');
     expect(stayRidePlace([], BARCELONA_RIDES)).toBeUndefined();
     expect(stayRidePlace(['Hotel 1898, La Rambla 109'], BARCELONA_RIDES)).toBeUndefined();
@@ -772,11 +773,11 @@ describe('T-321 (QA Q19): "the hotel" in Lisbon and Barcelona is the group\'s st
       input({ trip: LIS, now: LIS_NOV, going: 4, stays: () => LIS_STAY }),
     );
     expect(r?.messages).toEqual([
-      'taxi from the airport to your hotel near Rossio: about €16 to €23 at the fixed fare, if offered\nairport fixed fares (since oct 2026) vary by zone and time. not a quote',
-      `${stayLinkLead('your hotel', 'Rossio')}\n${ROSSIO_LINK}`,
+      'taxi from the airport to your hotel near Baixa: about €16 to €23 at the fixed fare, if offered\nairport fixed fares (since oct 2026) vary by zone and time. not a quote',
+      `${stayLinkLead('your hotel', 'Baixa')}\n${BAIXA_LINK}`,
     ]);
     expect(r?.messages[1]).toBe(
-      `an Uber link to Rossio, near your hotel. set the exact dropoff in the app:\n${ROSSIO_LINK}`,
+      `an Uber link to Baixa, near your hotel. set the exact dropoff in the app:\n${BAIXA_LINK}`,
     );
     expect(r?.note).toBe('rides:links:fare');
   });
@@ -835,7 +836,7 @@ describe('T-321 (QA Q19): "the hotel" in Lisbon and Barcelona is the group\'s st
     );
     expect(act?.messages).toEqual([
       "i can't book rides, nothing's booked or on its way",
-      `${stayLinkLead('your hotel', 'Rossio')}\n${ROSSIO_LINK}`,
+      `${stayLinkLead('your hotel', 'Baixa')}\n${BAIXA_LINK}`,
     ]);
   });
 

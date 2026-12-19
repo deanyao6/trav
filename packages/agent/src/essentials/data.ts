@@ -76,7 +76,7 @@ export const ESSENTIALS: readonly CountryEssentials[] = [
     },
     tipping: {
       custom:
-        "restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual",
+        "restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual. taxi drivers: about 10 to 15% of the fare",
       asOf: WRITTEN,
     },
     plugs: { types: ['A', 'B'], looks: 'the US kind', volts: 120, checkAt: IEC, asOf: WRITTEN },

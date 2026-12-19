@@ -38,7 +38,9 @@ export interface RidePlace {
   readonly lon: number;
   /**
    * `nightlife`: never offered in an age-restricted group (the turn is the
-   * one it was). `airport` adds the supplement and the minimum.
+   * one it was). `airport` adds the supplement and the minimum. `centre`:
+   * the city's centre or a downtown beside it (T-330: Baixa); a ride there
+   * with no start named starts and ends in the centre ("where from?").
    */
   readonly kind: 'airport' | 'centre' | 'place' | 'nightlife';
   /** Inside the city (Lisbon's airport fixed fares cover the city only). */
@@ -226,6 +228,70 @@ export const BARCELONA_RIDES: CityRides = {
       kind: 'place',
       inCity: true,
     },
+    // T-330 (QA Q28): the main barrios, each at a central point of its own
+    {
+      id: 'bcn_born',
+      name: 'El Born',
+      aliases: ['el born', 'born', 'la ribera', 'el born ribera'],
+      lat: 41.3851,
+      lon: 2.1823,
+      kind: 'place',
+      inCity: true,
+    },
+    {
+      id: 'bcn_raval',
+      name: 'El Raval',
+      aliases: ['el raval', 'raval'],
+      lat: 41.3797,
+      lon: 2.1682,
+      kind: 'place',
+      inCity: true,
+    },
+    {
+      id: 'bcn_eixample',
+      name: 'Eixample',
+      aliases: ['eixample', "l'eixample", 'the eixample', 'ensanche'],
+      lat: 41.3917,
+      lon: 2.1649,
+      kind: 'place',
+      inCity: true,
+    },
+    {
+      id: 'bcn_gracia',
+      name: 'Gràcia',
+      aliases: ['gracia', 'vila de gracia'],
+      lat: 41.4025,
+      lon: 2.1566,
+      kind: 'place',
+      inCity: true,
+    },
+    {
+      id: 'bcn_poblenou',
+      name: 'Poblenou',
+      aliases: ['poblenou', 'poble nou', 'el poblenou'],
+      lat: 41.4005,
+      lon: 2.2015,
+      kind: 'place',
+      inCity: true,
+    },
+    {
+      id: 'bcn_poblesec',
+      name: 'Poble-sec',
+      aliases: ['poble sec', 'el poble sec'],
+      lat: 41.374,
+      lon: 2.16,
+      kind: 'place',
+      inCity: true,
+    },
+    {
+      id: 'bcn_santantoni',
+      name: 'Sant Antoni',
+      aliases: ['sant antoni'],
+      lat: 41.3784,
+      lon: 2.1612,
+      kind: 'place',
+      inCity: true,
+    },
     {
       id: 'bcn_razzmatazz',
       name: 'Razzmatazz',
@@ -272,10 +338,48 @@ export const LISBON_RIDES: CityRides = {
     {
       id: 'lis_rossio',
       name: 'Rossio',
-      aliases: ['rossio', 'baixa', 'centre', 'center', 'city centre', 'city center'],
+      // T-330 (QA Q28): "baixa" is its own entry, so the line names the area asked about
+      aliases: ['rossio', 'centre', 'center', 'city centre', 'city center'],
       lat: 38.7139,
       lon: -9.1394,
       kind: 'centre',
+      inCity: true,
+    },
+    {
+      id: 'lis_baixa',
+      name: 'Baixa',
+      aliases: ['baixa', 'the baixa', 'baixa pombalina'],
+      lat: 38.7105,
+      lon: -9.1369,
+      // the downtown, next to Rossio: with no start named, a ride there is "where from?"
+      kind: 'centre',
+      inCity: true,
+    },
+    {
+      id: 'lis_chiado',
+      name: 'Chiado',
+      aliases: ['chiado'],
+      lat: 38.7107,
+      lon: -9.1424,
+      kind: 'place',
+      inCity: true,
+    },
+    {
+      id: 'lis_graca',
+      name: 'Graça',
+      aliases: ['graca'],
+      lat: 38.7166,
+      lon: -9.1306,
+      kind: 'place',
+      inCity: true,
+    },
+    {
+      id: 'lis_principe_real',
+      name: 'Príncipe Real',
+      aliases: ['principe real'],
+      lat: 38.7166,
+      lon: -9.1485,
+      kind: 'place',
       inCity: true,
     },
     {

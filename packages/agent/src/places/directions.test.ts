@@ -470,3 +470,96 @@ describe('T-254 r3', () => {
     expect(travelModeOf('a cab if you want to save your legs')).toBeUndefined();
   });
 });
+
+describe('T-325 (QA Q23): the link mode follows the answer, never against it', () => {
+  const QA_REPLY = [
+    'about 20 min by car from grace bay, taxi or rental:',
+    '[map: Chalk Sound National Park, Chalk Sound, park]',
+    'chalk sound: park at sapodilla bay and walk down',
+  ].join('\n');
+
+  it('the QA repro: a drive, then a short walk from the parking, is a drive', () => {
+    const got = dirMessages(QA_REPLY)!;
+    expect(got).toHaveLength(1);
+    expect(got[0]!.split('\n').at(-1)).toBe(
+      `${DIR}Chalk+Sound+National+Park,+Chalk+Sound,+park,+Providenciales&travelmode=driving`,
+    );
+    // the same in a family group, where the kind is taken off the marker first
+    const family = dirMessages(QA_REPLY, { ageRestricted: true })!;
+    expect(family.join('\n')).toMatch(/&travelmode=driving$/u);
+    expect(family.join('\n')).not.toContain('travelmode=walking');
+  });
+
+  it.each([
+    'park at sapodilla bay and walk down',
+    'park up and walk in, 5 min',
+    'just park by the gate then a short walk',
+    'parking at the lot, then walk to the sand',
+    'drive over, you can park near the jetty and walk',
+  ])('park and walk is a drive: %s', (line) => {
+    expect(travelModeOf(line)).toBe('driving');
+  });
+
+  it.each([
+    'a 10 min walk through the park and along the beach',
+    'Park Güell is a 15 min walk from the metro exit, uphill',
+    'walk past the car park at the end of the road',
+  ])('a park as a place is not a drive: %s', (line) => {
+    expect(travelModeOf(line)).not.toBe('driving');
+  });
+
+  it('a caution between park and walk still means no mode', () => {
+    expect(travelModeOf("park at the top, it's not a long walk down")).toBeUndefined();
+  });
+
+  it('the lead names a different mode than the place line: no mode', () => {
+    const got = dirMessages(
+      [
+        'about 20 min by car, taxi is easiest:',
+        '[map: Chalk Sound, Chalk Sound]',
+        'chalk sound: a 10 min walk along the water',
+      ].join('\n'),
+    )!;
+    expect(got[0]!.split('\n').at(-1)).toBe(`${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales`);
+  });
+
+  it('a caution in the lead: no mode, even when the place line names one', () => {
+    const got = dirMessages(
+      [
+        "don't walk it in the heat:",
+        '[map: Chalk Sound, Chalk Sound]',
+        'chalk sound: 20 min by taxi',
+      ].join('\n'),
+    )!;
+    expect(got[0]!.split('\n').at(-1)).toBe(`${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales`);
+  });
+
+  it('the lead and the place line agree: that mode', () => {
+    const got = dirMessages(
+      [
+        'easy by taxi from the strip:',
+        '[map: Chalk Sound, Chalk Sound]',
+        'chalk sound: 20 min drive west',
+      ].join('\n'),
+    )!;
+    expect(got[0]!.split('\n').at(-1)).toBe(
+      `${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales&travelmode=driving`,
+    );
+  });
+
+  it('with two places, a lead mode that only one of them shares keeps the other modeless', () => {
+    const two = dirMessages(
+      [
+        'both a short walk from the villa:',
+        '[map: Grace Bay Beach, Grace Bay]',
+        'grace bay: 5 min walk',
+        '[map: Chalk Sound, Chalk Sound]',
+        'chalk sound: 20 min by car',
+      ].join('\n'),
+    )!;
+    expect(two.map((m) => m.split('\n').at(-1))).toEqual([
+      `${DIR}Grace+Bay+Beach,+Grace+Bay,+Providenciales&travelmode=walking`,
+      `${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales`,
+    ]);
+  });
+});

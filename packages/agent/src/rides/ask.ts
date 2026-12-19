@@ -36,6 +36,12 @@ export interface RideAsk {
   /** Lowercase "from …" text, if any. */
   readonly from?: string;
   readonly party?: PartySpec;
+  /**
+   * T-330 (QA Q28): a fare ask about a ride app ("how much is an uber to
+   * alfama"). Trav has no app's price and never states or compares one; it
+   * answers with the taxi figure, said as such.
+   */
+  readonly app?: true;
 }
 
 const MAX_CHARS = 120;
@@ -69,6 +75,8 @@ interface Template {
   readonly kind: RideAskKind;
   /** The template needs a "to …" part ("how do we get"). */
   readonly needsTo?: boolean;
+  /** T-330: a fare ask about an app (`RideAsk.app`). */
+  readonly app?: true;
 }
 
 /** Each is the whole line before the from / to / for parts. */
@@ -89,6 +97,19 @@ const TEMPLATES: readonly Template[] = [
   },
   { re: `${A}${VEHICLE}\\s+(?:fare|fares|price|prices|cost|costs)`, kind: 'fare' },
   { re: `how\\s+(?:expensive|pricey)\\s+(?:is|are)\\s+${A}${VEHICLE}`, kind: 'fare' },
+  // T-330 (QA Q28): the same fare asks about an app, answered with the taxi figure
+  {
+    re: `how\\s+much\\s+(?:is|are|would|will|does|do)\\s+${A}${APP}(?:\\s+(?:ride|rides|fare|fares))?(?:\\s+(?:be|cost))?`,
+    kind: 'fare',
+    app: true,
+  },
+  { re: `how\\s+much\\s+(?:for|to\\s+take)\\s+${A}${APP}`, kind: 'fare', app: true },
+  {
+    re: `(?:what's|whats|what\\s+is|what\\s+does|what\\s+would|what\\s+do)\\s+${A}${APP}(?:\\s+(?:ride|rides))?(?:\\s+(?:fare|fares|price|prices|cost|costs))?(?:\\s+(?:be|cost|run))?`,
+    kind: 'fare',
+    app: true,
+  },
+  { re: `${A}${APP}\\s+(?:fare|fares|price|prices|cost|costs)`, kind: 'fare', app: true },
   // getting there
   {
     re: `how\\s+(?:do|can|should|would|will|are)\\s+${WE}\\s+(?:get|getting|go|going|head|heading)`,
@@ -292,11 +313,15 @@ export function rideAskOf(text: string, memberNames: readonly string[] = []): Ri
       tpl.kind === 'fare' &&
       parts.to === undefined &&
       parts.from === undefined &&
-      /\bthe\s+(?:taxi|taxis|cab|cabs)\b/u.test(body)
+      /\bthe\s+(?:taxi|taxis|cab|cabs|uber|ubers|lyft|lyfts)\b/u.test(body)
     )
       continue;
+    // T-330: an app fare ask names a place: "how much is an uber" alone may be
+    // the ledger or the app's own price, which Trav doesn't have
+    if (tpl.app === true && parts.to === undefined) continue;
     return {
       kind: tpl.kind,
+      ...(tpl.app === true ? { app: true as const } : {}),
       ...(parts.to !== undefined ? { to: parts.to } : {}),
       ...(parts.from !== undefined ? { from: parts.from } : {}),
       ...(parts.party !== undefined ? { party: parts.party } : {}),
