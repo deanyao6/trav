@@ -3170,10 +3170,10 @@ const THROUGH_OBJECT = new RegExp(
 );
 /**
  * SC-83: what may follow the object of "through" or "via": punctuation, the end, or one of these words;
- * r1: go, run or sell only before a price ("the resale ones via viagogo go for €60").
+ * r1: go, run or sell only before a price ("the resale ones via viagogo go for €60", "via dice run €20").
  */
 const THROUGH_NEXT =
-  /^(?:\s*(?:$|[,;:.!?)\n–—-])|\s+(?:go|goes|run|runs|sell|sells)\s+(?:for|at|from)\s+(?:about\s+|around\s+|roughly\s+)?(?:[€$£¥]\s?\d|\d)|\s+(?:only|is|are|was|were|costs?|starts?|the|a|an|for|at|on|in|from|with|plus|but|then|before|after|until|till|if|when|so|usually|too|also|price|prices|tickets?|entry|which|where|cheaper|now|tonight|today|and|or|&)(?![\p{L}\p{N}']))/u;
+  /^(?:\s*(?:$|[,;:.!?)\n–—-])|\s+(?:go|goes|run|runs|sell|sells)\s+(?:(?:for|at|from)\s+)?(?:about\s+|around\s+|roughly\s+)?(?:[€$£¥]\s?\d|\d)|\s+(?:only|is|are|was|were|costs?|starts?|the|a|an|for|at|on|in|from|with|plus|but|then|before|after|until|till|if|when|so|usually|too|also|price|prices|tickets?|entry|which|where|cheaper|now|tonight|today|and|or|&)(?![\p{L}\p{N}']))/u;
 /** SC-83: whether the object of "through" or "via" at the start of `after` (and any listed after it) names no one. */
 function throughObjectOk(after: string): boolean {
   let rest = after;

@@ -159,6 +159,9 @@ const SC83_HOLD: readonly string[] = [
   'tickets €20 via the dice app go to dean',
   'tickets via the dice app run by dean, €20',
   'tickets via dice run by dean, €20',
+  // review round 2
+  'tickets €20 via viagogo go to dean.',
+  'tickets via the dice app run by dean, €20.',
 ];
 
 /** SC-83: the ordinary lines beside those holds go out. */
@@ -197,6 +200,9 @@ const SC83_PASS: readonly string[] = [
   'the resale ones via viagogo go for €60',
   'tickets via the club’s instagram page, €15',
   'tickets via its website, €15',
+  // review round 2: a price straight after go, run or sell
+  'tickets via dice run €20 to €25',
+  'tickets via ticketmaster run about €80',
 ];
 
 /** SC-83: ordinary web answers with "through", "via", "from" or cash advice in them still go out. */
