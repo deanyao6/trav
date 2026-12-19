@@ -105,6 +105,8 @@ export interface OutboundSendOptions {
    * unconfirmed it is screened as in family mode (see `safety.ScreenContext`).
    */
   readonly modelWritten?: boolean;
+  /** T-320: resort and own-stay names the keyword scan leaves out (see `safety.ScreenContext`). */
+  readonly benignPlaceNames?: readonly string[];
 }
 
 export type DropReason = 'no_dm_lane' | 'no_dm_handle';
@@ -389,6 +391,9 @@ export async function sendOutbound(
     ...(options.roastBlocklist !== undefined ? { roastBlocklist: options.roastBlocklist } : {}),
     ...(options.meaningHold !== undefined ? { meaningHold: options.meaningHold } : {}),
     ...(options.modelWritten === true ? { modelWritten: true } : {}), // T-305
+    ...(options.benignPlaceNames !== undefined
+      ? { benignPlaceNames: options.benignPlaceNames }
+      : {}),
   });
   for (const s of screen.suppressed) {
     deps.audit.append(auditInput(deps, outbound, s.event, { ...s.payload }));

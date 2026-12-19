@@ -14,7 +14,7 @@ import { isOnboardingPending } from '../domain/group.js';
 import type { ContentTag } from '../domain/trip.js';
 import { TravError } from '../errors.js';
 import { drinkFlavoured } from './drinkFlavour.js';
-import { normalizeText, termRegex, termsRegex } from './text.js';
+import { excuseTermRegex, normalizeText, termsRegex } from './text.js';
 
 export const ADULT_AGE = 18;
 
@@ -190,7 +190,7 @@ export function groupAgeUnconfirmed(
 }
 
 /**
- * T-343 (SAFETY §2.7.1 F, D-0xx): may this member change or undo an EXISTING
+ * T-343 (SAFETY §2.7.1 F, D-092): may this member change or undo an EXISTING
  * ledger entry (a fix, a refund, a delete, an undo, a put-back, a "yes" to a
  * fix Trav asked about)? Unknown age only adds caution, as T-305 does for the
  * screens:
@@ -550,7 +550,9 @@ const PUNCH_SPIKED =
  */
 const GUARDED_BENIGN: readonly RegExp[] = [
   new RegExp(
-    `(?<![\\p{L}\\p{N}])(?<!${PUNCH_SPIKED}[\\s-]+)fruit[\\s-]+punch(?:es)?(?![\\p{L}\\p{N}])`,
+    // T-320 r1 #1: the excused phrase is one phrase (`fruit punch`, `fruit-punch`); the
+    // spiking word before it is read loosely (a hold)
+    `(?<![\\p{L}\\p{N}])(?<!${PUNCH_SPIKED}[\\s-]+)fruit(?:[ \\t]+|-)punch(?:es)?(?![\\p{L}\\p{N}])`,
     'giu',
   ),
 ];
@@ -607,7 +609,20 @@ export const BENIGN_PHRASES: readonly string[] = [
   'wasted time',
 ];
 
-const COMPILED_BENIGN = BENIGN_PHRASES.map((p) => new RegExp(termRegex(p).source, 'giu'));
+// T-320 r1 #1: a safe phrase excuses its words only written as one phrase (never across a
+// sentence or line break: "for the kids\nclub tonight" is not "kids club")
+const COMPILED_BENIGN = BENIGN_PHRASES.map((p) => excuseTermRegex(p));
+
+/**
+ * T-320 r2 #3: `text` (normalised) with every `BENIGN_PHRASES` phrase blanked
+ * to a space ("snack bar", "root beer"), for a reader that looks for venue
+ * cues next to a name and must not take a snack bar for a bar.
+ */
+export function blankBenignPhrases(text: string): string {
+  let out = normalizeText(text);
+  for (const re of COMPILED_BENIGN) out = out.replace(re, ' ');
+  return out;
+}
 
 /**
  * "rosé" folds to "rose" (a flower, a name), so the accented spelling is

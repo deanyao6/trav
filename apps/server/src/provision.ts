@@ -620,20 +620,27 @@ function checkOperators(
  * (`@trav/agent` `SpendPeople`). `operators`: members flagged
  * `"operator": true`, in file order. `leads`: members whose file role is
  * `lead` (the first member when no role is given), in file order, the
- * fallback when nobody is flagged.
+ * fallback when nobody is flagged. `allAdultsGroups` (T-307): the groups the
+ * file marks `"allAdults": true`, the only way a lead with no birth date
+ * counts as a confirmed adult for the fallback (never "everyone's 18+" said
+ * in the chat).
  */
 export function spendPeopleOf(groups: readonly ProvisionedGroup[]): {
   readonly operators: readonly string[];
   readonly leads: readonly string[];
+  readonly allAdultsGroups: readonly string[];
 } {
   const operators: string[] = [];
   const leads: string[] = [];
-  for (const g of groups)
+  const allAdultsGroups: string[] = [];
+  for (const g of groups) {
+    if (g.allAdults === true) allAdultsGroups.push(g.groupId);
     for (const [i, pm] of g.members.entries()) {
       if (pm.operator === true) operators.push(pm.memberId);
       if ((pm.role ?? (i === 0 ? 'lead' : 'member')) === 'lead') leads.push(pm.memberId);
     }
-  return { operators, leads };
+  }
+  return { operators, leads, allAdultsGroups };
 }
 
 /**

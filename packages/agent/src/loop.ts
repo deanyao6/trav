@@ -278,7 +278,14 @@ import {
   screenPlaceKinds,
   stripPlaceMarkers,
 } from './places/maps.js';
-import { namesDroppedPlace, type DroppedNameContext } from './places/restrictedVenues.js'; // SC-25
+import {
+  namesDroppedPlace, // SC-25
+  namesAdultsOnlyStay,
+  shortVenueFormIn, // T-324
+  withoutBenignPlaces, // T-320
+  type DroppedNameContext,
+} from './places/restrictedVenues.js';
+import { benignPlaceNamesOf, screenBenignNamesOf } from './places/ownStays.js'; // T-320
 import { fareTableFor } from './rides/fares.js'; // SC-25 r2: the fare zones are areas
 // T-243: tickets and prices (read-only information plus code-screened links)
 import {
@@ -1862,11 +1869,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         me,
         text: joined,
         now: r.now,
+        ownPlaces: ownStaysOf(r), // T-320
       }) !== undefined
     )
       return undefined;
     return joined;
   };
+
+  /**
+   * T-320 (SAFETY §2.7.1 E): the group's own lodging names that count as
+   * benign place names (`places/ownStays.ts`): never what makes an ask or a
+   * reply read as a club.
+   */
+  const ownStaysOf = (r: Resolved): string[] => benignPlaceNamesOf(stores.group, r.trip);
 
   /** T-254: the trip's lodging (names, venues, addresses): never a directions destination. */
   const lodgingOf = (r: Resolved): string[] =>
@@ -2202,6 +2217,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       trip: r.trip,
       consent: (memberId: MemberId) => stores.private.getConsent(memberId, r.group.groupId),
       now: r.now,
+      benignPlaceNames: screenBenignNamesOf(r.trip), // T-320
     };
   }
 
@@ -2372,7 +2388,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             me,
           },
           // the adults line (DM routing) exists only in family mode
-          family && nightlifeOrDrinkAsk(held.text) ? {} : { optionsOnly: true },
+          family && nightlifeOrDrinkAsk(held.text, ownStaysOf(r)) ? {} : { optionsOnly: true },
         ),
       ),
     ]);
@@ -2426,10 +2442,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     optionsFor?: TurnSendContext['optionsFor'],
   ): Promise<readonly Outbound[]> {
     if (drafts.length === 0) return [];
-    const outcomes = await deps.sendTurn(drafts, {
-      ...sendCtx(r),
-      ...(optionsFor !== undefined ? { optionsFor } : {}),
-    });
+    // T-320: the screen's keyword scan never reads a resort or the group's own stay as a club
+    const benignPlaceNames = screenBenignNamesOf(r.trip);
+    const withBenign = (o: Outbound): OutboundSendOptions | undefined => {
+      const base = optionsFor?.(o);
+      return { ...(base ?? {}), benignPlaceNames };
+    };
+    const outcomes = await deps.sendTurn(drafts, { ...sendCtx(r), optionsFor: withBenign });
     const sent: Outbound[] = [];
     for (const o of outcomes) {
       if (o.suppressed || o.sent === null) continue;
@@ -2578,7 +2597,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     return message(
       r,
       text,
-      echoes !== undefined && echoes.length > 0
+      echoes !== undefined && (echoes.length > 0 || neutral !== undefined)
         ? { ledgerRecord: { echoes, ...(neutral !== undefined ? { neutral } : {}) } }
         : {},
       id,
@@ -3465,6 +3484,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       stores,
       ...(deps.fx !== undefined ? { fx: deps.fx } : {}),
       messageId: event.messageId,
+      memberText: text, // SC-28 (T-320 r1 #5): the member's own words, never the model's
       settings: {
         run(cmd) {
           if (settingsOutcome !== undefined) {
@@ -3982,8 +4002,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // family-safe kind may get a link.
     // SC-25: member names, areas and the lodging never stand alone for a dropped place
     const dropCtx = ageRestricted ? dropContextOf(r) : {};
+    /** T-320: the group's own benign stay names (not a club in the ask or the reply). */
+    const ownPlaces = ageRestricted ? ownStaysOf(r) : [];
     const kinds =
-      placeTurn && ageRestricted ? screenPlaceKinds(stripMarkdown(rawReply), dropCtx) : undefined;
+      placeTurn && ageRestricted
+        ? screenPlaceKinds(stripMarkdown(rawReply), { ...dropCtx, ownPlaces })
+        : undefined;
     /**
      * SC-25 (§2.7.1 E): the places the age rules dropped from this reply (as
      * marked), and how many lines naming one were removed outside their block.
@@ -4012,6 +4036,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ...(kinds !== undefined ? { linkable: kinds.linkable } : {}),
             privateLeak: (t) => laneText.leaks(r.group.groupId, t, 'strict').length > 0,
             ask: placeAsk, // T-276: both member lines on an inherited turn
+            ownPlaces, // T-320
             ...(alreadyDone.length > 0
               ? { skipPlace: (p: string) => isAlreadyDone(p, alreadyDone) }
               : {}),
@@ -4062,9 +4087,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * place the member said they already did, by marker or by name.
      */
     const notSplitText = (given: string): string => {
-      const ageRule = placeNameRestore(ageRestricted);
+      const ageRule = placeNameRestore(ageRestricted, ownPlaces);
       // T-240 (§2.7.1 E): a place marked with a restricted kind never goes out
-      const screened = ageRestricted ? screenPlaceKinds(given, dropCtx) : undefined;
+      const screened = ageRestricted
+        ? screenPlaceKinds(given, { ...dropCtx, ownPlaces })
+        : undefined;
       if ((screened?.dropped ?? 0) > 0) placesDropped = true;
       // the same reply may be screened twice (the split, then this): counted once
       placesDroppedCount = Math.max(placesDroppedCount, screened?.dropped ?? 0);
@@ -4277,7 +4304,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let heldByName = 0;
     if (ageRestricted && leftOutPlaces.length > 0) {
       const forms = droppedNameForms(leftOutPlaces, dropCtx);
-      const askNamesOne = namesDroppedPlace(placeAsk, droppedNameForms(rememberedPlaces, dropCtx));
+      // T-320: a benign place in the ask ("how far is grace bay club?") is not a remembered bar,
+      // unless the bar's own name holds it (a dropped "Grace Bay Club Lounge")
+      const askNamesOne = namesDroppedPlace(
+        withoutBenignPlaces(placeAsk, { own: ownPlaces, keep: rememberedPlaces }),
+        droppedNameForms(rememberedPlaces, dropCtx),
+      );
       for (let i = drafts.length - 1; i >= 0; i -= 1) {
         const d = drafts[i]!;
         if (isReaction(d) || !modelDraftIds.has(d.id)) continue;
@@ -4331,11 +4363,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // T-278 r2 (review r1 #4): a nightlife venue the inventories know, named
       // with no marker ("razzmatazz is about 20 min by metro"), is held too
       if (namesNightlifeVenue(o.text)) return { ...(base ?? {}), contentTags: ['nightlife'] };
+      // T-320 r2 #1: an adults-only resort ("Hedonism II", "Club Med Turkoise") is never
+      // suggested to a family group, named in prose or not
+      if (namesAdultsOnlyStay(o.text)) return { ...(base ?? {}), contentTags: ['nightlife'] };
+      // T-324: a listed venue's short form next to a venue cue ("danny's is the irish one",
+      // "d. buoy's tonight"); never a member's name alone ("Danny's coming too" goes)
+      if (shortVenueFormIn(o.text, { memberNames: shapeNames }) !== undefined)
+        return { ...(base ?? {}), contentTags: ['nightlife'] };
       // SC-20: the member's ask named a listed nightlife venue ("how far is danny buoys from
       // the hotel?"): whatever the model wrote back is about that venue, named or not ("about a
       // 10 minute walk, easy with the kids"), so it is held and the family answer goes instead.
       // Never on a routed adults-only answer (its own DM, explicit and adults only).
-      if (!routed && namesNightlifeVenue(text))
+      if (
+        !routed &&
+        (namesNightlifeVenue(text) ||
+          shortVenueFormIn(text, { memberNames: shapeNames }) !== undefined) // T-324
+      )
         return { ...(base ?? {}), contentTags: ['nightlife'] };
       return base;
     };
@@ -4706,8 +4749,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
     if (kind === 'clarify') {
       const q = typeof value['question'] === 'string' ? value['question'] : "who's in?";
-      // T-290: the log_expense tool's question names the expense (a ledger record)
-      return recordMessage(r, q, recordEchoesOf(value));
+      // T-290: the log_expense tool's question names the expense (a ledger record).
+      // SC-28: with no echoes (the model's own description), only its neutral form is trusted
+      const neutral =
+        typeof value['recordNeutral'] === 'string' ? value['recordNeutral'] : undefined;
+      return recordMessage(r, q, recordEchoesOf(value), undefined, neutral);
     }
     if (kind === 'already_logged') {
       const text = resultText(value);
@@ -5511,7 +5557,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // no numbers (an operator's DM was answered in `handleInbound`, before routing).
     if (canRequest(r.identity) && event.forwarded !== true) {
       const named = ['at_mention', 'leading_name', 'dm_lane'].includes(mention.reason);
-      const spent = spendTurnFor(r, me, text, named);
+      const spent = spendTurnFor(r, me, text, named, isMergedBurst(event));
       if (spent !== undefined) {
         recordInbound();
         return bookingsOffTurn(r, spent.text, spent.note);
@@ -5556,6 +5602,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                     .listActivities(r.trip.tripId)
                     .map((a) => a.venue ?? '')
                     .filter((x) => x.length > 0),
+                  ownPlaces: ownStaysOf(r), // T-320
                 }
               : {}),
           }
@@ -5576,7 +5623,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (canRequest(r.identity)) {
       const before = snapshotAudit(r.group.groupId);
       const out = settings.command(
-        settingsCtx(r, me, event, adultsAudience !== undefined),
+        settingsCtx(
+          r,
+          me,
+          event,
+          adultsAudience !== undefined,
+          ['at_mention', 'leading_name', 'dm_lane'].includes(mention.reason),
+        ),
         text,
         mention.addressed && mention.reason !== 'thanks',
       );
@@ -6161,7 +6214,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               // unconfirmed age ("how do we get to danny buoys"): the model turn holds it
               ...(safety.isFamilyMode(r.group, r.members, r.now) ||
               safety.groupAgeUnconfirmed(r.group, r.members, r.now)
-                ? { blockedPlace: familyBlockedDestination }
+                ? {
+                    // T-320: the group's own stay ("to the sunset beach club") is no bar
+                    blockedPlace: (p: string) => familyBlockedDestination(p, ownStaysOf(r)),
+                  }
                 : {}),
               stays: () => lodgingOf(r), // T-293: "from the airport to the villa"
               // r2 #2: mirrors `webTurn` in modelTurn (switch, live, group lane,
@@ -6523,13 +6579,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     me: Member,
     text: string,
     named: boolean,
+    /** T-307: a debounce-merged burst never gets the numbers when nobody is flagged. */
+    mergedBurst: boolean,
   ): spendMod.SpendTurn | undefined {
     if (!named || spendMod.parseSpendAsk(text) === undefined) return undefined; // the cheap check first
     return spendMod.spendTurn({
       text,
       lane: r.lane,
       named,
-      sees: spendMod.seesSpend(me, deps.spendPeople, spendDirectory, r.now),
+      sees: spendMod.seesSpend(me, deps.spendPeople, spendDirectory, r.now, { mergedBurst }),
       trip: r.trip,
       now: r.now,
       reader: deps.spend,
@@ -6557,7 +6615,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   function operatorSpendDm(r: Resolved, me: Member, event: InboundMessage, text: string): boolean {
     if (event.forwarded === true || !canRequest(r.identity)) return false;
     if (r.lane !== 'dm' || spendMod.parseSpendAsk(text) === undefined) return false; // the cheap check first
-    const sees = spendMod.seesSpend(me, deps.spendPeople, spendDirectory, r.now);
+    const sees = spendMod.seesSpend(me, deps.spendPeople, spendDirectory, r.now, {
+      mergedBurst: isMergedBurst(event),
+    });
     return spendMod.isOperatorSpendDm({ text, lane: r.lane, sees });
   }
   // ---- end T-244 ----
@@ -6931,6 +6991,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     me: Member,
     event: InboundMessage,
     adultsOnly = false,
+    /** T-339: named to Trav (`at_mention`, `leading_name`, `dm_lane`): a budget change can count. */
+    named = false,
   ): SettingsTurnContext {
     return {
       group: r.group,
@@ -6941,6 +7003,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       now: r.now,
       messageId: event.messageId,
       ...(adultsOnly ? { adultsOnly: true } : {}),
+      ...(named ? { named: true } : {}),
+      ...(event.forwarded === true ? { forwarded: true } : {}),
+      ...(isMergedBurst(event) ? { mergedBurst: true } : {}),
       ...(groupProfile.profileMinorHint(stores.group, r.group) ? { ageCaution: true } : {}), // T-304
     };
   }
@@ -8519,7 +8584,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         event.forwarded !== true &&
         r.me !== null
       ) {
-        const spent = spendTurnFor(r, r.me, stripInvisible(event.text), true);
+        const spent = spendTurnFor(r, r.me, stripInvisible(event.text), true, isMergedBurst(event));
         if (spent?.note === 'spend:answer' || spent?.note === 'spend:unavailable')
           return await bookingsOffTurn(r, spent.text, spent.note);
       }

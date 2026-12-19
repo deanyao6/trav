@@ -164,6 +164,67 @@ const TERM_BEFORE = '(?<![\\p{L}\\p{N}])';
 const TERM_AFTER = '(?![\\p{L}\\p{N}])';
 
 /**
+ * T-320 r1 #1 (SAFETY §2.7.1 E): the words a name may be written with, for a
+ * match that EXCUSES text (a benign place name, a safe phrase): a word before
+ * one of these may carry an abbreviation dot and a space ("st. regis").
+ */
+const NAME_ABBREVIATIONS = ['st', 'mt', 'ft', 'dr', 'jr', 'sr'];
+
+/**
+ * T-320 r1 #1: the one separator allowed between two words of a phrase whose
+ * match EXCUSES text: one run of spaces or tabs, a single hyphen, or a dot
+ * inside a word ("st.regis"; after an abbreviation, a dot and spaces: "st.
+ * regis"). Never a sentence or clause break (". , ; : / ! ?" before a space),
+ * a line break, an emoji or two separators: "grace bay. club tonight" is not
+ * "grace bay club". A match that makes a HOLD may stay loose.
+ */
+export function nameSeparatorPattern(prevWord: string): string {
+  return NAME_ABBREVIATIONS.includes(prevWord.toLowerCase())
+    ? '(?:[ \\t]+|-|\\.(?=\\p{L})|\\.[ \\t]+)'
+    : '(?:[ \\t]+|-|\\.(?=\\p{L}))';
+}
+
+/** `nameSeparatorPattern` as a test of the text between two tokens (`between`), after `prevWord`. */
+export function nameSeparatorOk(between: string, prevWord: string): boolean {
+  return new RegExp(`^${nameSeparatorPattern(prevWord)}$`, 'u').test(between);
+}
+
+/**
+ * T-320 r1 #1: a pattern for an EXCUSING phrase (words separated by single
+ * spaces, already folded or plain): each word as written, an apostrophe
+ * allowed between its letters ("buoy's"), and `nameSeparatorPattern` between
+ * words. No boundary checks (the caller adds them).
+ */
+export function namePhrasePattern(phrase: string): string {
+  const words = phrase
+    .trim()
+    .split(/\s+/u)
+    .filter((w) => w.length > 0);
+  return words
+    .map((w, i) => {
+      const body = [...w].map((c) => escapeRegExp(c)).join("['`´]?");
+      return i === 0 ? body : `${nameSeparatorPattern(words[i - 1]!)}${body}`;
+    })
+    .join('');
+}
+
+/**
+ * T-320 r1 #1: `termRegex` for a phrase that EXCUSES text (`BENIGN_PHRASES`):
+ * the same boundaries and plural, global, with one run of spaces or tabs or
+ * one hyphen between words instead of any run of whitespace or hyphens.
+ * r2 #2: never a dot ("the kids.club", "the root.beer" are not excused).
+ */
+export function excuseTermRegex(term: string): RegExp {
+  const t = normalizeText(term).trim().toLowerCase();
+  const body = t
+    .split(/\s+/u)
+    .map((w) => escapeRegExp(w))
+    .join('(?:[ \\t]+|-)');
+  const plural = /^[a-z]+$/.test(t.split(/\s+/).at(-1) ?? '') ? '(?:e?s)?' : '';
+  return new RegExp(`${TERM_BEFORE}${body}${plural}${TERM_AFTER}`, 'giu');
+}
+
+/**
  * Case-insensitive whole-term matcher. Terms may be phrases ("can't afford");
  * whitespace inside a term matches any run of whitespace or hyphens. A term
  * matches only when not glued to another letter/digit on either side (so "bar"

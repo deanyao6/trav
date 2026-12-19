@@ -537,3 +537,90 @@ describe('T-244: no spend ask and spend under 80%: byte-identical to no feature'
     );
   });
 });
+
+describe('T-307: nobody flagged, the numbers go only to a lead who is a confirmed adult', () => {
+  /** Dean (the lead) with no birth date and an unknown age, as a groups file can leave him. */
+  function deanAgeUnknown(h: ReturnType<typeof harness>): void {
+    const members = h.runtime.stores.group.members;
+    const { birthDate: _b, ...dean } = members.get('mem_dean')!;
+    members.upsert({ ...dean, ageBand: 'unknown' });
+  }
+  const NONE: SpendPeople = { operators: [], leads: ['mem_dean'], allAdultsGroups: [] };
+  const GROUP = 'grp_barcelona';
+
+  /** A member's burst as the relay's debounce delivers it: 2+ ids on one event. */
+  async function merged(h: ReturnType<typeof harness>, from: string, parts: readonly string[]) {
+    const first = await h.channel.injectMessage({ from, text: parts.join('\n'), lane: 'dm' });
+    return h.runtime.agent.handleInbound({
+      ...first,
+      mergedMessageIds: parts.map((_, i) => `${first.messageId}_${String(i)}`),
+    });
+  }
+
+  it('a lead of unknown age gets the not-for-you line; the stored "everyone\'s 18+" is not the file', async () => {
+    const h = build(fakeReader(), { spendPeople: NONE });
+    deanAgeUnknown(h);
+    expect(h.runtime.stores.group.groups.get(GROUP)!.settings.allAdultsConfirmed).toBe(true);
+    const turn = await h.dm('h_dean', 'spend');
+    expect(turn.note).toBe('spend:not_for_you');
+    expect(texts(turn.outbound)).toEqual([SPEND_NOT_FOR_YOU_TEXT]);
+    expect(texts(turn.outbound).join('\n')).not.toMatch(/\$\d/);
+  });
+
+  it('the groups file says allAdults: the same lead sees them', async () => {
+    const h = build(fakeReader(), { spendPeople: { ...NONE, allAdultsGroups: [GROUP] } });
+    deanAgeUnknown(h);
+    expect((await h.dm('h_dean', 'spend')).note).toBe('spend:answer');
+  });
+
+  it('a lead of unknown age gets no budget DM: nobody does, a warning event once', async () => {
+    const reader = fakeReader(record({ estimatedUsd: 38 }));
+    const events: SpendAlertEvent[] = [];
+    const h = build(reader, {
+      spendAlerts: true,
+      spendPeople: NONE,
+      onSpendAlert: (e) => events.push(e),
+    });
+    deanAgeUnknown(h);
+    await h.say('h_chase', '@trav who owes who');
+    expect(events).toEqual([{ type: 'spend.alert_no_lane', level: 80, count: 0 }]);
+    expect(reader.claims).toEqual([]);
+    expect(
+      h.channel.transcript().some((m) => m.type === 'message' && m.text.startsWith('heads up')),
+    ).toBe(false);
+  });
+
+  it('a minor lead never; the adult lead in file order does', async () => {
+    const h = build(fakeReader(), { spendPeople: NONE });
+    const members = h.runtime.stores.group.members;
+    members.upsert({ ...members.get('mem_dean')!, birthDate: '2010-01-01', ageBand: 'under18' });
+    expect((await h.dm('h_dean', 'spend')).note).toBe('spend:not_for_you');
+  });
+
+  it('a merged burst gets no numbers with nobody flagged; with an operator flagged it is unchanged', async () => {
+    const h = build(fakeReader(), { spendPeople: { ...NONE, allAdultsGroups: [GROUP] } });
+    const burst = await merged(h, 'h_dean', ['@trav', 'spend']);
+    expect(burst.note).toBe('spend:not_for_you');
+    expect(texts(burst.outbound).join('\n')).not.toMatch(/\$\d/);
+    expect((await h.dm('h_dean', 'spend')).note).toBe('spend:answer');
+    const flagged = build(fakeReader(), { spendPeople: CROWLEY_RUNS_IT });
+    expect((await merged(flagged, 'h_crowley', ['@trav', 'spend'])).note).toBe('spend:answer');
+  });
+
+  it('a forwarded "spend" from the confirmed lead gets no numbers', async () => {
+    const h = build(fakeReader(), { spendPeople: NONE });
+    const event = await h.channel.injectMessage({ from: 'h_dean', text: 'spend', lane: 'dm' });
+    const turn = await h.runtime.agent.handleInbound({ ...event, forwarded: true });
+    expect(turn.note.startsWith('spend:answer')).toBe(false);
+    expect(texts(turn.outbound).join('\n')).not.toMatch(/\$\d/);
+  });
+
+  it('a lead turned guest never', async () => {
+    const h = build(fakeReader(), { spendPeople: { ...NONE, allAdultsGroups: [GROUP] } });
+    const members = h.runtime.stores.group.members;
+    members.upsert({ ...members.get('mem_dean')!, role: 'guest' });
+    const turn = await h.dm('h_dean', 'spend');
+    expect(turn.note).not.toBe('spend:answer');
+    expect(texts(turn.outbound).join('\n')).not.toMatch(/\$\d/);
+  });
+});

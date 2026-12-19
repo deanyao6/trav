@@ -9,6 +9,7 @@ import { fakeReader, record, SPEND_NOW } from './spend.testkit.js';
 import type { SpendDirectory, SpendPeople } from './index.js';
 import {
   alertRecipients,
+  confirmedAdultForSpend,
   dueSpendAlert,
   leftUsdText,
   parseSpendAsk,
@@ -344,6 +345,142 @@ describe('T-244: who is an operator', () => {
       ).map((m) => m.memberId),
     ).toEqual(['mem_mom']);
     expect(alertRecipients(undefined, dir, NOW).map((m) => m.memberId)).toEqual(['mem_dean_a']);
+  });
+});
+
+describe('T-307: nobody flagged, only a lead who is a confirmed adult sees the numbers', () => {
+  // A directory whose groups carry settings (the stores' shape), for the no-file path.
+  function dirWith(
+    groups: Record<string, { readonly allAdultsConfirmed: boolean; readonly members: Member[] }>,
+  ): SpendDirectory {
+    const all = Object.values(groups).flatMap((g) => g.members);
+    return {
+      groups: () =>
+        Object.entries(groups).map(
+          ([groupId, g]) =>
+            ({ groupId, settings: { allAdultsConfirmed: g.allAdultsConfirmed } }) as Group,
+        ),
+      membersOf: (groupId) => groups[groupId]?.members ?? [],
+      member: (id) => all.find((m) => m.memberId === id),
+    };
+  }
+  const { birthDate: _b, ...noDate } = member();
+  const unknownLead: Member = { ...noDate, memberId: 'mem_u', senderId: 'h_u', ageBand: 'unknown' };
+  const datedLead = member({ memberId: 'mem_d', senderId: 'h_d' });
+  const none = (allAdultsGroups?: string[]): SpendPeople => ({
+    operators: [],
+    leads: ['mem_u', 'mem_d'],
+    ...(allAdultsGroups !== undefined ? { allAdultsGroups } : {}),
+  });
+
+  it('a lead of unknown age never sees them, and never gets the budget DM', () => {
+    const dir = dirWith({ grp: { allAdultsConfirmed: false, members: [unknownLead] } });
+    expect(seesSpend(unknownLead, none([]), dir, NOW)).toBe(false);
+    expect(seesSpend(unknownLead, undefined, dir, NOW)).toBe(false);
+    expect(alertRecipients(none([]), dir, NOW)).toEqual([]);
+    expect(alertRecipients(undefined, dir, NOW)).toEqual([]);
+    // the ask gets the existing line, never numbers
+    const turn = spendTurn({
+      text: 'spend',
+      lane: 'dm',
+      named: true,
+      sees: seesSpend(unknownLead, none([]), dir, NOW),
+      trip: null,
+      now: NOW,
+      reader: fakeReader(),
+      searches: OFF_SEARCH,
+      offline: true,
+    });
+    expect(turn).toEqual({ text: SPEND_NOT_FOR_YOU_TEXT, note: 'spend:not_for_you' });
+  });
+
+  it('the budget DM skips an unknown-age lead for the first confirmed adult lead', () => {
+    const dir = dirWith({ grp: { allAdultsConfirmed: false, members: [unknownLead, datedLead] } });
+    expect(alertRecipients(none([]), dir, NOW).map((m) => m.memberId)).toEqual(['mem_d']);
+    expect(seesSpend(datedLead, none([]), dir, NOW)).toBe(true);
+  });
+
+  it('an "adult" band with no birth date (a self-attested answer) is not enough', () => {
+    const selfSaid: Member = { ...unknownLead, ageBand: 'adult', ageSelfAttested: true };
+    const dir = dirWith({ grp: { allAdultsConfirmed: false, members: [selfSaid] } });
+    expect(confirmedAdultForSpend(selfSaid, none([]), dir, NOW)).toBe(false);
+    expect(seesSpend(selfSaid, none([]), dir, NOW)).toBe(false);
+  });
+
+  it('no birth date counts only in a group the groups file marks allAdults', () => {
+    const dir = dirWith({ grp: { allAdultsConfirmed: true, members: [unknownLead] } });
+    expect(seesSpend(unknownLead, none(['grp']), dir, NOW)).toBe(true);
+    expect(alertRecipients(none(['grp']), dir, NOW).map((m) => m.memberId)).toEqual(['mem_u']);
+    // stored "everyone's 18+" (said in the chat) never widens it when a groups file is read
+    expect(seesSpend(unknownLead, none([]), dir, NOW)).toBe(false);
+    expect(seesSpend(unknownLead, none(['other']), dir, NOW)).toBe(false);
+    // no groups file at all (the simulator): the stored setting
+    expect(seesSpend(unknownLead, undefined, dir, NOW)).toBe(true);
+    const unconfirmed = dirWith({ grp: { allAdultsConfirmed: false, members: [unknownLead] } });
+    expect(seesSpend(unknownLead, undefined, unconfirmed, NOW)).toBe(false);
+  });
+
+  it('an unreadable or under-18 birth date is never an adult, allAdults or not', () => {
+    const typo = member({ memberId: 'mem_t', senderId: 'h_t', birthDate: '1800-01-01' });
+    const kid = member({ memberId: 'mem_k', senderId: 'h_k', birthDate: '2010-01-01' });
+    const dir = dirWith({ grp: { allAdultsConfirmed: true, members: [typo, kid] } });
+    for (const m of [typo, kid]) {
+      expect(confirmedAdultForSpend(m, none(['grp']), dir, NOW)).toBe(false);
+      expect(seesSpend(m, none(['grp']), dir, NOW)).toBe(false);
+    }
+    expect(alertRecipients(none(['grp']), dir, NOW)).toEqual([]);
+  });
+
+  it('a guest, member, guardian, inactive or departed row is never a viewer', () => {
+    const rows = [
+      member({ memberId: 'mem_g', senderId: 'h_g', role: 'guest' }),
+      member({ memberId: 'mem_m', senderId: 'h_m', role: 'member' }),
+      member({ memberId: 'mem_gd', senderId: 'h_gd', role: 'guardian' }),
+      member({ memberId: 'mem_off', senderId: 'h_off', active: false }),
+      member({ memberId: 'mem_left', senderId: 'h_left', leftAt: NOW }),
+      member({ memberId: 'mem_new', senderId: 'h_new', onboarding: 'pending' }),
+    ];
+    const dir = dirWith({ grp: { allAdultsConfirmed: true, members: rows } });
+    const people: SpendPeople = {
+      operators: [],
+      leads: rows.map((m) => m.memberId),
+      allAdultsGroups: ['grp'],
+    };
+    for (const m of rows) expect(seesSpend(m, people, dir, NOW), m.memberId).toBe(false);
+    expect(alertRecipients(people, dir, NOW)).toEqual([]);
+  });
+
+  it('the same address with an unknown age in another chat is not enough from that chat', () => {
+    const inA = member({ memberId: 'mem_a', groupId: 'a', senderId: 'h_x' });
+    const { birthDate: _x, ...inBRest } = member({
+      memberId: 'mem_b',
+      groupId: 'b',
+      senderId: 'h_x',
+      role: 'member',
+    });
+    const inB: Member = { ...inBRest, ageBand: 'unknown' };
+    const dir = dirWith({
+      a: { allAdultsConfirmed: false, members: [inA] },
+      b: { allAdultsConfirmed: false, members: [inB] },
+    });
+    const people: SpendPeople = { operators: [], leads: ['mem_a'], allAdultsGroups: [] };
+    expect(seesSpend(inA, people, dir, NOW)).toBe(true);
+    expect(seesSpend(inB, people, dir, NOW)).toBe(false);
+  });
+
+  it('a merged burst never gets the numbers with nobody flagged; flagged is unchanged', () => {
+    const dir = dirWith({ grp: { allAdultsConfirmed: false, members: [datedLead] } });
+    expect(seesSpend(datedLead, none([]), dir, NOW, { mergedBurst: true })).toBe(false);
+    expect(seesSpend(datedLead, undefined, dir, NOW, { mergedBurst: true })).toBe(false);
+    const flagged: SpendPeople = { operators: ['mem_d'], leads: [] };
+    expect(seesSpend(datedLead, flagged, dir, NOW, { mergedBurst: true })).toBe(true);
+  });
+
+  it('flagged: an operator with no birth date (the file allowed it with allAdults) still sees them', () => {
+    const dir = dirWith({ grp: { allAdultsConfirmed: false, members: [unknownLead] } });
+    const flagged: SpendPeople = { operators: ['mem_u'], leads: [], allAdultsGroups: [] };
+    expect(seesSpend(unknownLead, flagged, dir, NOW)).toBe(true);
+    expect(alertRecipients(flagged, dir, NOW).map((m) => m.memberId)).toEqual(['mem_u']);
   });
 });
 
