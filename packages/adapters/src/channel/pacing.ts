@@ -15,6 +15,17 @@
  *   (deduplicated by message id). A member's reply raises the limit, and the
  *   queue drains before that reply reaches the agent, so a prompt held by the
  *   ratio always goes out before Trav handles the answer to it;
+ * - **ledger and safety lines over the ratio** (T-500): a record
+ *   (`pacingRecord`: an urgent safety line, a code-written ledger line
+ *   (`ledgerLine`), a group ledger notice, or a booking proposal, receipt,
+ *   ticket, expense or settle-up card) is never held by the ratio. It still
+ *   counts toward it (so model text and proactive DMs get less room after it)
+ *   and toward the daily cap, and it has its own bound: records may take the
+ *   sends in the ratio window at most `recordHeadroom` (default 10) past the
+ *   ratio limit. Otherwise a group's opening burst (six preferences DMs and the
+ *   payment-app asks) used up the allowance and the third expense's "logged:"
+ *   line waited for another member to write. Model text and proactive
+ *   messages stay under the ratio;
  * - **tapback over text**: a group reply that carries no information ("got
  *   it", "done", "👍") goes out as a 👍 tapback on the message it answers when
  *   the channel has reactions.
@@ -67,6 +78,8 @@ export const DEFAULT_MAX_SENDS_PER_DAY = 500;
 export const DEFAULT_CRITICAL_RESERVE = 20;
 export const DEFAULT_MAX_SEND_TO_RECEIVE_RATIO = 3;
 export const DEFAULT_RATIO_ALLOWANCE = 10;
+/** T-500: how far past the ratio limit records may go in one ratio window. */
+export const DEFAULT_RECORD_HEADROOM = 10;
 export const DEFAULT_MAX_PACING_QUEUE = 200;
 export const DEFAULT_MAX_PACING_QUEUE_TOTAL = 1000;
 export const DEFAULT_MAX_SEND_ATTEMPTS = 3;
@@ -112,6 +125,11 @@ export interface OutboundPacingOptions {
   readonly ratioAllowance?: number;
   /** Default 24h. */
   readonly ratioWindowMs?: number;
+  /**
+   * T-500: sends past the ratio limit that only records (`pacingRecord`) may
+   * use in one ratio window. Default 10; 0 holds records by the ratio as well.
+   */
+  readonly recordHeadroom?: number;
   /** Default 200 queued messages; past it proactive ones are dropped. */
   readonly maxQueue?: number;
   /** Default 1000 critical + normal entries; past it the oldest normal one is dropped. */
@@ -144,6 +162,8 @@ export interface QueuedSend {
   readonly lane: 'group' | 'dm';
   readonly priority: PacingPriority;
   readonly attempts: number;
+  /** T-500: a record (`pacingRecord`), held only by the daily cap and its own headroom. */
+  readonly record: boolean;
 }
 
 export interface PacedChannel extends ChannelAdapter {
@@ -163,6 +183,33 @@ export function pacingPriority(message: OutboundMessage): PacingPriority {
   if (message.card !== undefined && isAnswerCard(message.card)) return 'critical';
   if (message.proactive === true && message.replyTo === undefined) return 'low';
   return 'normal';
+}
+
+/**
+ * T-500: card types that are ledger or booking records (an approval card, a
+ * purchase receipt, a ticket, an expense or settle-up card). An options card
+ * is not one: it is a pick list, often from the chat model.
+ */
+const RECORD_CARDS: ReadonlySet<string> = new Set([
+  'booking_proposal',
+  'receipt',
+  'ticket',
+  'expense_confirm',
+  'settle_up',
+]);
+
+/**
+ * T-500: a message the send-to-receive ratio never holds (it has its own bound,
+ * `recordHeadroom`): an urgent safety line, a code-written ledger line
+ * (`ledgerLine`), a group ledger notice, or a record card. Model text and
+ * proactive messages are never records.
+ */
+export function pacingRecord(message: OutboundMessage): boolean {
+  if (message.proactive === true && message.urgent !== true) return false;
+  if (message.urgent === true) return true;
+  if (message.ledgerLine === true) return true;
+  if (message.kind === 'system_notice') return true;
+  return message.card !== undefined && RECORD_CARDS.has(message.card.type);
 }
 
 /** When a queued message stops being worth sending: its actions' or its hold's end. */
@@ -246,6 +293,8 @@ function boundedMap<K, V>(limit: number): { get(k: K): V | undefined; set(k: K, 
 interface Pending {
   readonly seq: number;
   readonly priority: PacingPriority;
+  /** T-500: `pacingRecord(message)`. */
+  readonly record: boolean;
   readonly message: OutboundMessage;
   readonly send: () => Promise<Result<SentMessage>>;
   readonly lane: 'group' | 'dm';
@@ -289,6 +338,10 @@ export function withOutboundPacing(
   const allowance = nonNegativeInt(
     'ratioAllowance',
     options.ratioAllowance ?? DEFAULT_RATIO_ALLOWANCE,
+  );
+  const recordHeadroom = nonNegativeInt(
+    'recordHeadroom',
+    options.recordHeadroom ?? DEFAULT_RECORD_HEADROOM,
   );
   const ratioWindowMs = options.ratioWindowMs ?? DAY_MS;
   if (!(ratioWindowMs > 0)) throw new Error('withOutboundPacing: ratioWindowMs must be positive');
@@ -345,13 +398,15 @@ export function withOutboundPacing(
     const n = Math.floor(options.wireSendsOf(message));
     return Math.min(Math.max(1, Number.isFinite(n) ? n : 1), Math.max(1, maxPerDay - reserve));
   };
-  const hasCapacity = (priority: PacingPriority, cost = 1): boolean => {
+  const hasCapacity = (priority: PacingPriority, cost = 1, record = false): boolean => {
     const now = clock.nowMs();
     prune(now);
     // The day cap counts wire sends (what the line's volume is judged on); the
     // send-to-receive ratio counts messages (one reply is one reply, QR or not).
+    // T-500: a record may go up to `recordHeadroom` past the ratio limit.
     return (
-      wireIn(now, DAY_MS) + cost <= dayLimit(priority) && sentIn(now, ratioWindowMs) < ratioLimit()
+      wireIn(now, DAY_MS) + cost <= dayLimit(priority) &&
+      sentIn(now, ratioWindowMs) < ratioLimit() + (record ? recordHeadroom : 0)
     );
   };
   /** Reserve the slots before awaiting so concurrent sends can't both take the last one. */
@@ -519,7 +574,7 @@ export function withOutboundPacing(
       expireDue();
       const now = clock.nowMs();
       const next = queued.find(
-        (q) => q.retryAtMs <= now && hasCapacity(q.priority, costOf(q.message)),
+        (q) => q.retryAtMs <= now && hasCapacity(q.priority, costOf(q.message), q.record),
       );
       if (next === undefined) break;
       queued.splice(queued.indexOf(next), 1);
@@ -582,11 +637,15 @@ export function withOutboundPacing(
     if (after !== undefined) return after;
 
     const priority = pacingPriority(message);
-    const ahead = queued.some((q) => RANK[q.priority] <= RANK[priority]);
+    const record = pacingRecord(message);
+    // T-500: a record waits only behind queued records of its class or above
+    // (they keep their order); never behind model text or proactive DMs the
+    // ratio holds.
+    const ahead = queued.some((q) => RANK[q.priority] <= RANK[priority] && (!record || q.record));
     let attempts = 0;
     let retryAtMs = 0;
     const cost = costOf(message);
-    if (!ahead && hasCapacity(priority, cost)) {
+    if (!ahead && hasCapacity(priority, cost, record)) {
       const t = take(cost);
       const result = await sendTracked(message.id, send);
       if (result.ok) sent.set(message.id, result.value);
@@ -602,6 +661,7 @@ export function withOutboundPacing(
     const kept = enqueue({
       seq: ++seq,
       priority,
+      record,
       message,
       send,
       lane,
@@ -733,6 +793,7 @@ export function withOutboundPacing(
         lane: q.lane,
         priority: q.priority,
         attempts: q.attempts,
+        record: q.record,
       }));
     },
 

@@ -279,6 +279,24 @@ function partsOf(rest: string): Parts | undefined {
 }
 
 /**
+ * T-506 (QA run 6, FARE): an arrival line before the ask ("we just landed in
+ * provo! how much is a taxi …", "landed! …", "just landed, …"). Only these: a
+ * lead-in that asks for something else is not dropped (a missed ride ask costs
+ * a normal turn; a wrongly taken one drops what they asked for).
+ */
+const ARRIVAL_LEAD_IN =
+  /^(?:(?:we|i)(?:'ve|'re| have| are)?\s+)?(?:just\s+|finally\s+)?(?:landed|arrived|touched down|got in|got here|made it|here)(?:\s+(?:in|at|on)(?:\s+[a-z']+){1,3})?\s*[!.,]+\s*/u;
+
+/**
+ * T-506: "taxi from the airport to grace bay club, how much?": the ride first,
+ * "how much" after a comma. Read as "how much is a taxi from …".
+ */
+const TRAILING_HOW_MUCH = new RegExp(
+  `^(?<head>${A}(?:${VEHICLE}|${APP})(?:\\s+.+?)?)\\s*,\\s*how\\s+much(?:\\s+(?:is\\s+(?:it|that)|would\\s+(?:it|that)\\s+be|does\\s+(?:it|that)\\s+cost))?$`,
+  'u',
+);
+
+/**
  * The ride ask in one member line, or undefined. `memberNames`: a line
  * naming anyone in the group is never a ride ask (who's riding is for the
  * roster and the normal turn).
@@ -287,6 +305,10 @@ export function rideAskOf(text: string, memberNames: readonly string[] = []): Ri
   const t = normalizeRideAsk(text);
   if (t.length === 0 || t.length > MAX_CHARS || t.includes('\n')) return undefined;
   let body = t.replace(/\s*[?.]+$/u, '').trim();
+  // T-506: an arrival line before the ask, and the ride named before "how much"
+  body = body.replace(ARRIVAL_LEAD_IN, '').trim();
+  const trailing = TRAILING_HOW_MUCH.exec(body);
+  if (trailing !== null) body = `how much is ${trailing.groups!['head']!}`;
   body = body
     .replace(/^please\s+/u, '')
     .replace(/\s+please$/u, '')

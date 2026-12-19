@@ -288,14 +288,19 @@ function neutralOf(draft: Outbound): OutboundMessage | undefined {
   const text = mark.neutral ?? safety.ledgerRecordNeutralText(draft.text, mark.echoes);
   if (text.trim().length === 0 || text === draft.text) return undefined;
   const { ledgerRecord: _mark, card: _card, ...rest } = draft;
-  return { ...rest, text };
+  // T-500: still a code-written ledger line for the pacing.
+  return { ...rest, text, ledgerLine: true };
 }
 
-/** The mark is for the screen only; the channel never sees it. */
+/**
+ * The mark is for the screen only; the channel never sees it. T-500: the
+ * channel sees `ledgerLine` instead, so the pacing never holds a ledger line
+ * behind the send-to-receive ratio.
+ */
 function stripRecordMark<T extends Outbound>(o: T): T {
   if (isReaction(o) || o.ledgerRecord === undefined) return o;
   const { ledgerRecord: _mark, ...rest } = o;
-  return rest as T;
+  return { ...rest, ledgerLine: true } as T;
 }
 
 function outcome(outbound: Outbound, fields: Partial<Omit<SendOutcome, 'outbound'>>): SendOutcome {

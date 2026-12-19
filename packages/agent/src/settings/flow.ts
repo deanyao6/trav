@@ -63,7 +63,7 @@ import {
 } from '../personality/refusals.js';
 import { changeConsent, optedOutOfRoasts, readConsent } from './consent.js';
 import type { CapSetting, SettingChange, SettingsCommand } from './parse.js';
-import { commandText, findMember, parseSettingsCommand } from './parse.js';
+import { commandText, findMember, isOwnAgeClaim, parseSettingsCommand } from './parse.js';
 import type { TurnSender } from '../loop.js';
 import { benignPlaceNamesOf } from '../places/ownStays.js'; // T-320
 import * as T from './text.js';
@@ -1296,7 +1296,17 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       return undefined;
     }
     if (cmd !== undefined) return dispatch(ctx, cmd, text);
-    return roastRequest(ctx, text) ?? refusals(ctx, text);
+    return roastRequest(ctx, text) ?? refusals(ctx, text) ?? ageClaim(ctx, text);
+  }
+
+  /**
+   * T-505: a known minor's own age claim gets a code line, never the chat model
+   * (which could say "got it, you're 18" in a family chat). Nothing changes; no
+   * audit row, like the other refusals here. An adult's keeps today's path.
+   */
+  function ageClaim(ctx: SettingsTurnContext, text: string): SettingsOutcome | undefined {
+    if (!safety.isMinor(ctx.me, ctx.now) || !isOwnAgeClaim(text)) return undefined;
+    return say(ctx, T.AGE_CLAIM_TEXT, 'settings:age_claim');
   }
 
   function dispatch(

@@ -382,3 +382,52 @@ export function parseSettingsCommand(text: string): SettingsCommand | undefined 
   }
   return undefined;
 }
+
+// ---------- T-505: a member's own age claim ----------
+
+/** Words that may open a claim or stand alone beside it ("actually i'm 19", "lol"). */
+const CLAIM_FILLER = String.raw`(?:actually|honestly|seriously|btw|lol|lmao|fr|ok|okay|um+|well|wait|hey|no|nah|trav|fyi)`;
+const I_AM = String.raw`(?:i'?m|i am|ima)`;
+/** One clause of an own age claim, whole (see `isOwnAgeClaim`). */
+const AGE_CLAIM_CLAUSES: readonly RegExp[] = [
+  // "i'm 18 actually", "im 18", "i am 18 now", "actually i'm 19", "i'm 18+", "i'm 17 years old"
+  new RegExp(
+    String.raw`^(?:${CLAIM_FILLER}\s+)*${I_AM}\s+(?:(?:actually|now|already|really|literally|legit)\s+)*[1-9]\d\+?(?:\s+(?:now|actually|already|too|tho|though|btw|lol|fr|years? old|yrs? old|y\/?o))*$`,
+    'u',
+  ),
+  // "i turned 18", "i just turned 18 last week", "turned 19 in march"
+  new RegExp(
+    String.raw`^(?:${CLAIM_FILLER}\s+)*(?:i\s+)?(?:(?:just|already|actually)\s+)?turned\s+[1-9]\d(?:\s+(?:last\s+\w+|in\s+\w+|this\s+\w+|yesterday|today|already|lol|btw))*$`,
+    'u',
+  ),
+  // "i'm not a kid", "i'm an adult", "i'm over 18", "i'm of age", "i'm old enough"
+  new RegExp(
+    String.raw`^(?:${CLAIM_FILLER}\s+)*${I_AM}\s+(?:(?:actually|really|literally)\s+)?(?:not (?:a )?(?:kid|child|minor|baby)|an adult|a grown ?up|grown|over (?:1[89]|2\d)|of age|old enough|legal)(?:\s+(?:anymore|lol|btw|tho|though|now))*$`,
+    'u',
+  ),
+  // "my birthday was wrong", "my birth date is wrong in the setup"
+  /^(?:my )?(?:birthday|birth ?date|date of birth|dob|age) (?:is|was|'s) (?:wrong|off|a typo|not right|incorrect)(?: in (?:the|your) (?:setup|system))?$/u,
+];
+const CLAIM_FILLER_CLAUSE = new RegExp(String.raw`^${CLAIM_FILLER}$`, 'u');
+
+/**
+ * T-505: the whole line is the sender's own claim about their age ("i'm 18
+ * actually", "im 18 now, my birthday was wrong", "i turned 18", "i'm not a
+ * kid"). A line that also asks for something ("i'm 18 now, bar for me and
+ * dean") is not: its ask keeps its own path (and its refusal). Never
+ * "everyone's 18+" (a settings command) or someone else's age ("kit's 14").
+ */
+export function isOwnAgeClaim(text: string): boolean {
+  const t = commandText(text);
+  if (t.length === 0 || t.length > 120) return false;
+  const clauses = t
+    .split(/\s*[,.!;:]+\s*|\s+(?:and|but)\s+/u)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+  let claims = 0;
+  for (const c of clauses) {
+    if (AGE_CLAIM_CLAUSES.some((re) => re.test(c))) claims += 1;
+    else if (!CLAIM_FILLER_CLAUSE.test(c)) return false;
+  }
+  return claims > 0;
+}

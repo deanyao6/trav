@@ -150,7 +150,15 @@ export interface WrappedAwardsInput {
   readonly familyMode?: boolean;
   /** One family pot (T-226, D-060): no award about who covered whom. */
   readonly familyPot?: boolean;
+  /**
+   * T-509: Uber and Lyft don't run at the destination (Provo: Trav's own fare
+   * line says so), so the rides award is `NO_RIDE_HAIL_RIDES_TITLE`.
+   */
+  readonly noRideHailing?: boolean;
 }
+
+/** T-509: the rides award where there is no ride-hailing (taxis only). */
+export const NO_RIDE_HAIL_RIDES_TITLE = 'Taxi Captain';
 
 export interface WrappedAward {
   readonly id: AwardId | 'pick';
@@ -420,7 +428,10 @@ export function computeAwards(input: WrappedAwardsInput): WrappedAwardsResult {
     const w = tally.get(winner)!;
     awards.push({
       id,
-      title: AWARD_TITLES[id],
+      title:
+        id === 'uber_captain' && input.noRideHailing === true
+          ? NO_RIDE_HAIL_RIDES_TITLE
+          : AWARD_TITLES[id],
       memberId: winner,
       value: w.value,
       evidence: evidenceFor(id, w, input, expenses),

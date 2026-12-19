@@ -41,7 +41,12 @@ import { rosterMembers } from '../roster/index.js';
 import { parseBalanceAsk } from '../balances/ask.js';
 import { parseMorningCommand } from '../recaps/morningCommand.js';
 import { parseSpendAsk } from '../spend/ask.js';
-import { commandText, findMember, parseSettingsCommand } from '../settings/parse.js';
+import {
+  commandText,
+  findMember,
+  isOwnAgeClaim, // T-505
+  parseSettingsCommand,
+} from '../settings/parse.js';
 import { lossReport, urgentAsk } from '../essentials/urgent.js'; // T-440
 import { blendIsEmpty, blendPrefs, publicPart, soleSource } from './blend.js';
 import type { Blend } from './blend.js';
@@ -634,6 +639,9 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       }
       case 'set':
       case 'edit': {
+        // T-505: a minor's "actually i'm 19" is an age claim, not a taste: the settings
+        // flow's code line answers it
+        if (minor && cmd.kind === 'edit' && isOwnAgeClaim(input.text)) return undefined;
         // SAFETY §2.7 rule 5: an under-18's preferences only from the group thread.
         if (minor && !inGroup) return reply(input, T.MINOR_SAY_IN_GROUP_TEXT, 'prefs:minor_dm');
         // A taste said to Trav in the group by someone Trav asked (or could not

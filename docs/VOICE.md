@@ -571,6 +571,8 @@ On a family pot, "yesterday" is the whole day before (06:00 to 06:00): spend log
 > awards 🏆 Uber Captain: Arjun · Receipt Hoarder: Dean (14 photos) · Most Dinners Paid: Piotr
 > final settle is in the card, 4 transfers and you're done 💸
 
+Where the destination has no ride-hailing (Provo: Trav's own fare line says "no Uber or Lyft on Provo"), the rides award is "Taxi Captain", never "Uber Captain" (T-509). Everywhere else it is unchanged.
+
 **Example B (Lisbon, two people):**
 
 > **trav:**
@@ -653,6 +655,12 @@ The budget forms swap the middle for "so i left the budget as is". The tab line 
 > nothing changed. to set the budget, say "@trav budget 2000"
 
 (said to Trav without its name, as a quote-reply or in the reply window, by someone who could make the change named; anyone else gets the refusal above that fits, and another currency gets the currency line. The amount is what they wrote. For a clear: `nothing changed. to turn the budget off, say "@trav no budget"`. "no budget" with none set gets `no trip budget set. '@trav budget 1500' sets one`.)
+
+**A known minor's own age claim (T-505).** "@trav i'm 18 actually", "im 18", "i turned 18", "actually i'm 19", "i'm not a kid", "my birthday was wrong", in the group or their DM, gets one code line and never the chat model, so nothing like "got it, you're 18" can reach a family chat. Nothing changes (ages come only from the birth dates in the setup):
+
+> ages come from the trip setup, so nothing changed. whoever set me up can fix a birth date
+
+An adult's "i'm 18 actually" keeps the ordinary turn. A line that also asks for something ("i'm 18 now, bar for me and dean") keeps that ask's own path and its refusal (the family answer).
 
 ### 4.10 Errors and "nothing in budget"
 

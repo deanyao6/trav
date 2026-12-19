@@ -8274,6 +8274,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         payerDms = guardianDmMessages(rctx, { group: text, dm: guardianDm });
       note = 'balances:mine';
     }
+    // T-500: a code-written balance answer is a ledger line (the pacing never holds it)
+    draft = { ...draft, ledgerLine: true };
     if (beside !== undefined) {
       draft = { ...draft, text: `${draft.text}\n${beside.line}` };
       note = beside.total ? 'balances:total_beside_card' : 'balances:mine_beside_card';
@@ -9818,6 +9820,43 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const addressedText = (event: InboundMessage, text: string): boolean =>
     event.platformMention === true || hasAtTrav(text) || TRAV_VOCATIVE_PREFIX.test(text);
 
+  /** T-503: the prefs turns whose DM reply acks a saved answer ("got it: …", "added: …"). */
+  const PREFS_ACK_NOTES: ReadonlySet<string> = new Set([
+    'prefs:answered',
+    'prefs:added',
+    'prefs:set',
+    'prefs:edit',
+  ]);
+
+  /**
+   * T-503: the DM acks of this prefs turn the minors screen held (a `content.suppressed`
+   * with a `minor_` cause since `before`), as the neutral ack. Same id: the channel never
+   * saw the held one.
+   */
+  function heldByMinorsScreen(
+    r: Resolved,
+    drafts: readonly Outbound[],
+    sent: readonly Outbound[],
+    before: ReadonlySet<string>,
+  ): OutboundMessage[] {
+    const held = new Set(
+      stores.group.audit
+        .listByGroup(r.group.groupId)
+        .filter(
+          (e) =>
+            !before.has(e.id) &&
+            e.type === 'content.suppressed' &&
+            /^minor_/u.test(String(e.payload['cause'] ?? '')),
+        )
+        .map((e) => String(e.payload['messageDraftId'] ?? '')),
+    );
+    return drafts.flatMap((d) =>
+      !isReaction(d) && d.to.kind === 'member' && held.has(d.id) && !wentOut(sent, d.id)
+        ? [{ ...d, text: PREFS_SAVED_NEUTRAL_TEXT }]
+        : [],
+    );
+  }
+
   /**
    * T-230: "@trav prefs" and friends, and the answer to Trav's one "what do
    * you like on a trip?" DM. Before the turn's own flows, so an answer in the
@@ -9908,10 +9947,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
     }
     // T-277: "what does everyone like" lists the blend (members' stored tastes)
-    const sent =
+    let sent =
       out.note === 'prefs:group_blend'
         ? await sendStoredWords(r, me, drafts, { kind: 'tastes' })
         : await send(r, drafts, ackOptions);
+    // T-503: in a family-mode group the minors screen also reads an adult's own DM, so an
+    // ack that repeats "a night out" or "a beach bar" was held and the answer heard nothing.
+    // A held DM ack goes out as the neutral one (none of their words), never silence.
+    if (r.lane === 'dm' && PREFS_ACK_NOTES.has(out.note ?? ''))
+      sent = [...sent, ...(await send(r, heldByMinorsScreen(r, drafts, sent, before)))];
     const first = drafts[0];
     if (appsAsk !== undefined && first !== undefined && wentOut(sent, first.id)) appsAsk.commit();
     return { ...turnOf(r, sent, out.note, before), modelSources: [...out.modelSources] };

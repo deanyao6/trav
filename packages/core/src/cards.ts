@@ -47,6 +47,14 @@ export interface OutboundMessage {
    * See `LedgerRecordMark`. The send path strips it before the channel sees it.
    */
   readonly ledgerRecord?: LedgerRecordMark;
+  /**
+   * T-500: a code-written ledger line (a `ledgerRecord` line after the send
+   * path strips its mark, a balance answer). Channel-visible on purpose: the
+   * T-071 pacing never holds it behind the send-to-receive ratio (it has its
+   * own small bound instead; `packages/adapters/src/channel/pacing.ts`).
+   * Never set on model-written text.
+   */
+  readonly ledgerLine?: true;
   readonly id: MessageId;
   readonly groupId: GroupId;
   readonly to: OutboundTarget;
