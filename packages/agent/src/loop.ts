@@ -1783,6 +1783,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const whichLines = new Map<string, QuestionEcho>();
   /** SC-30 r1 #2: fix questions that already got the answer hint (once per question). In memory. */
   const hintedQuestions = new Map<string, QuestionEcho>();
+  /** T-382: "proposal|member" pairs already pointed at the card once. In memory. */
+  const cardPointers = new Set<string>();
   /**
    * SC-30 r1: Trav's lines that asked a member's open fix question again, by
    * message id. SC-50: keyed to the question too, so a line counts only for
@@ -3020,6 +3022,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         gate.cause === 'not_requester' && r.me !== null && text.length > 0
           ? detectClaimedApproval(text, r.members, r.me.memberId)
           : undefined;
+      // T-382: an addressed text "yes" from a member whose 👍 on a card would
+      // count (a required approver who hasn't approved yet) gets one pointer at
+      // the card; it never approves by itself. Everyone else stays quiet.
+      const pointTo =
+        gate.cause === 'not_requester' &&
+        via === 'text' &&
+        intent === 'approve' &&
+        bookingsOn &&
+        r.me !== null &&
+        claim === undefined &&
+        (hasAtTrav(text) || TRAV_VOCATIVE_PREFIX.test(text))
+          ? pending.find(
+              (p) =>
+                decisionFor(p.proposalId)?.requiredApprovers.includes(r.me!.memberId) === true &&
+                !grantedBy(p.proposalId).has(r.me!.memberId) &&
+                !cardPointers.has(`${p.proposalId}|${r.me!.memberId}`),
+            )
+          : undefined;
       invalid(
         gate.cause,
         boundProposalId ?? pending[0]?.proposalId,
@@ -3033,6 +3053,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               ...(claim.kind === 'with_self' ? { group: claim.group } : {}),
             },
       );
+      if (pointTo !== undefined && r.me !== null) {
+        cardPointers.add(`${pointTo.proposalId}|${r.me.memberId}`);
+        const sent = await send(r, [message(r, onCardReply('generic'))]);
+        return finish(sent, 'approval:point_to_card');
+      }
       return finish([], `approval:${gate.cause}`);
     }
 
@@ -6538,12 +6563,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // not for me", "i don't approve", "oh yeah sure"), said to Trav (quote-
       // reply, reply window, @trav): never an approval, one question back. The
       // gate binds it like a "yes" and the whitelist then refuses it.
-      const nearMiss = addressed
-        ? nearMissKind(
-            text,
-            r.members.map((m) => m.displayName),
-          )
-        : undefined;
+      // T-382: the requester's own unaddressed "ok do it" / "go for it" to their
+      // card gets the same question back as when said to Trav (never a booking)
+      const ownCardOpen =
+        /\b(?:do it|go for it|go ahead|book it)\b/i.test(text) &&
+        pending.some((p) => p.requestedBy === me.memberId && delivered(p.proposalId));
+      const nearMiss =
+        addressed || (ownCardOpen && event.forwarded !== true)
+          ? nearMissKind(
+              text,
+              r.members.map((m) => m.displayName),
+            )
+          : undefined;
       if (nearMiss !== undefined && pending.some((p) => delivered(p.proposalId))) {
         recordInbound();
         return routeApproval(
@@ -6554,7 +6585,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           'text',
           boundProposalId,
           event.messageId,
-          addressed,
+          // T-382: the requester's own near miss to their card is for Trav
+          addressed || ownCardOpen,
           nearMiss,
         );
       }
@@ -7089,6 +7121,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
     }
     if (balanceAsk !== undefined) return withResumed(await balanceTurn(r, me, event, balanceAsk));
+    // T-385: a personal or total ask next to an open proposal card, which
+    // T-362 leaves to the booking (the ticket share, not the tab), says so in
+    // one code line instead of a miss: the asker's share or the total, and that
+    // it isn't on the tab yet. Never the ledger here, never the card moved.
+    const openCard =
+      canRequest(r.identity) && r.trip !== null && r.lane === 'group' && boundRef === undefined
+        ? pendingFor(r).find((p) => delivered(p.proposalId))
+        : undefined;
+    if (openCard !== undefined && parseBalanceAsk(text) !== undefined) {
+      const share = openCard.payers.find((p) => p.memberId === me.memberId)?.shareMinor;
+      const what = bookingHeadline(openCard);
+      const line =
+        share === undefined
+          ? `${what} is ${formatMoney(money(openCard.totalMinor, openCard.currency))} total if it's booked. it isn't on the tab yet`
+          : `your ${what} share is ${formatMoney(money(share, openCard.currency))} if it's booked. it isn't on the tab yet`;
+      return withResumed(await bookingsOffTurn(r, line, 'booking:share_ask'));
+    }
 
     // 5d. place suggestions and Trav's one "fancy or casual tonight?" (T-167,
     // `tiers/suggest.ts`): rules, never the model, and never a booking. The

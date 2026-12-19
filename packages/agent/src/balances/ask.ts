@@ -131,6 +131,8 @@ function normalize(text: string): string {
   // Leading politeness: "pls settle up", "can you tell me who owes who".
   t = t.replace(/^(?:please |pls |plz )/, '');
   t = t.replace(/^(?:can|could) you (?:tell me |show me |check )/, '');
+  // T-385: "whats the tab", "wheres", "hows" typed without the apostrophe
+  t = t.replace(/^(what|where|how|who)s\b/, "$1's");
   return t.replace(/\s+/g, ' ').trim();
 }
 
