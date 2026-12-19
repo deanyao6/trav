@@ -1,0 +1,200 @@
+/**
+ * SC-61 r3 (rule 2): "did you take the taxi off?", "is the taxi off the tab?", "has the taxi
+ * been removed?", "did you fix the taxi?". Where an expense stands is read from the ledger and
+ * answered by code before the model: the model never says whether Trav changed the tab.
+ *
+ * Payments and the whole tab ("did chase settle up?", "is the tab clear?") are balance asks
+ * (`balances/ask.ts`); this file is about one expense by its name.
+ *
+ * Pure. The loop routes a minor, or anyone the age rules keep off the ledger, to the balance
+ * answer they already get (`balanceTurn`), never to these lines.
+ */
+import type { Expense, Member } from '@trav/core';
+import { formatMoney } from '@trav/core';
+import { echoLabel, sanitizeInline } from '../context/groupContext.js';
+import { commandText } from '../settings/parse.js';
+import { expensesBySubject } from './correction.js';
+
+export interface ExpenseStatusAsk {
+  /** `off`: is it still on the tab; `fix`: what it is on the tab now. */
+  readonly mode: 'off' | 'fix';
+  /** The thing named, article dropped; undefined for "it" / "that". */
+  readonly subject: string | undefined;
+}
+
+/** "the tab", "off the ledger", "from our list". */
+const TAB = String.raw`(?:(?:off |out )?(?:of |from |on |in )?(?:the |our |my )?(?:tab|ledger|bill|list|expenses))`;
+const WHEN = String.raw`(?: (?:yet|already|then|now|earlier|still|today|properly))?`;
+const AMOUNT = String.raw`(?: to [€$£]?\s?\d[\d.,]*\s?(?:€|eur|euros?|usd|dollars|bucks)?)?`;
+const YOU = String.raw`(?:you|u|trav|anyone|someone|somebody|we)`;
+const ADV = String.raw`(?:(?:already|actually|ever|really|definitely) )?`;
+
+const SHAPES: readonly {
+  readonly re: RegExp;
+  readonly mode: 'off' | 'fix';
+  readonly off?: true;
+}[] = [
+  // did you take the taxi off (the tab) / did you remove the taxi (from the tab)
+  {
+    re: new RegExp(
+      String.raw`^(?:did|have|has) ${YOU} ${ADV}(?<verb>take|took|taken|knock|knocked) (?<s>.+?) (?:off|out)(?<tab> ${TAB})?${WHEN}$`,
+    ),
+    mode: 'off',
+    off: true,
+  },
+  {
+    re: new RegExp(
+      String.raw`^(?:did|have|has) ${YOU} ${ADV}(?:remove|removed|delete|deleted|scrap|scrapped|drop|dropped|clear|cleared|wipe|wiped|nix|nixed|ditch|ditched|get rid of|got rid of|gotten rid of) (?<s>.+?)(?<tab> ${TAB})?${WHEN}$`,
+    ),
+    mode: 'off',
+  },
+  // is the taxi off (the tab) / is the taxi gone / was the taxi removed
+  {
+    re: new RegExp(
+      String.raw`^(?:is|are|was|were) (?<s>.+?) (?:still )?(?:off|gone|deleted|removed|taken off|scrapped|cleared|dropped|out)(?<tab> ${TAB})?${WHEN}$`,
+    ),
+    mode: 'off',
+  },
+  // has the taxi been removed / have the cocktails been taken off
+  {
+    re: new RegExp(
+      String.raw`^(?:has|have) (?<s>.+?) (?:been |gone |come )?(?:taken off|removed|deleted|scrapped|cleared|dropped|wiped|off)(?<tab> ${TAB})?${WHEN}$`,
+    ),
+    mode: 'off',
+  },
+  // is the taxi (still) on the tab
+  {
+    re: new RegExp(
+      String.raw`^(?:is|are) (?<s>.+?) (?:still )?(?<tab>(?:on|in) (?:the |our |my )?(?:tab|ledger|bill|list))${WHEN}$`,
+    ),
+    mode: 'off',
+  },
+  // did you fix the taxi (to €25) / has the taxi been updated
+  {
+    re: new RegExp(
+      String.raw`^(?:did|have|has) ${YOU} ${ADV}(?:fix|fixed|change|changed|update|updated|correct|corrected|edit|edited|adjust|adjusted)(?: out)? (?<s>.+?)${AMOUNT}(?<tab> ${TAB})?${WHEN}$`,
+    ),
+    mode: 'fix',
+  },
+  {
+    re: new RegExp(
+      String.raw`^(?:has|have|was|were|is|are) (?<s>.+?) (?:been )?(?:fixed|changed|updated|corrected|edited|adjusted)${AMOUNT}(?<tab> ${TAB})?${WHEN}$`,
+    ),
+    mode: 'fix',
+  },
+];
+
+const ARTICLE = /^(?:the|our|my|that|this|those|these|your)\s+/u;
+const PRONOUN = /^(?:it|that|this|them|those|these|one|that one|this one|the one)$/u;
+/** Never an expense's name here: people, the trip, the plan, a card or a booking. */
+const NOT_AN_EXPENSE =
+  /^(?:me|myself|us|you|him|her|everyone|everybody|anyone|anything|everything|all|it all|the trip|trip|plan|the plan|card|booking|proposal|the card|budget|cap)$/u;
+
+/**
+ * The ask's shape, when it asks where one expense stands. `all` is the trip's expenses
+ * (logged and undone); `memberNames` the group's display names, lowercase (a person is
+ * never an expense). A shape that names neither the tab nor an expense on record ("is the
+ * beach day off?", "did you delete the photo?") is not one, and stays the model's.
+ */
+export function parseExpenseStatusAsk(
+  ask: string,
+  all: readonly Expense[],
+  memberNames: readonly string[] = [],
+): ExpenseStatusAsk | undefined {
+  const t = commandText(ask)
+    .replace(/[‘’]/gu, "'")
+    .replace(/^(?:(?:hey|so|ok|okay|wait|quick question|quick check|just checking)[,:]?\s+)+/u, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (t.length === 0 || t.length > 100) return undefined;
+  for (const shape of SHAPES) {
+    const m = shape.re.exec(t);
+    if (m?.groups === undefined) continue;
+    const raw = (m.groups.s ?? '').trim();
+    const tab = m.groups.tab !== undefined;
+    if (raw.length === 0 || raw.split(' ').length > 6) return undefined;
+    const bare = raw.replace(ARTICLE, '').trim();
+    if (PRONOUN.test(raw) || PRONOUN.test(bare)) {
+      // "did you take it off" is about the tab; "did you delete it" may be anything
+      return tab || shape.off === true ? { mode: shape.mode, subject: undefined } : undefined;
+    }
+    if (NOT_AN_EXPENSE.test(bare) || NOT_AN_EXPENSE.test(raw)) return undefined;
+    if (memberNames.some((n) => n.length > 0 && (bare === n || bare.split(' ')[0] === n)))
+      return undefined;
+    if (!/^[a-z0-9][a-z0-9 '&-]*$/u.test(bare)) return undefined;
+    const named = expensesBySubject(all, bare).length > 0;
+    if (!tab && !named) return undefined;
+    return { mode: shape.mode, subject: bare };
+  }
+  return undefined;
+}
+
+/** "say its name…": a status ask about "it" with nothing to tell which. Names nothing. */
+export const TAB_STATUS_WHICH_TEXT =
+  'say its name, like "@trav is the taxi still on the tab", or "@trav what\'s the tab" to see all of it';
+/** The neutral form of a line that names an expense (a screen holds the name). */
+export const TAB_STATUS_NEUTRAL_TEXT = '"@trav what\'s the tab" shows all of it as it is now';
+
+/** "still on the tab: taxi €20 on Chase" (`off`) / "on the tab now: …" (`fix`). */
+export function stillOnTabText(
+  mode: 'off' | 'fix',
+  items: readonly { readonly what: string; readonly amount: string; readonly payer: string }[],
+): string {
+  const shown = items.slice(0, 3).map((i) => `${i.what} ${i.amount} on ${i.payer}`);
+  const more = items.length > 3 ? ` · and ${items.length - 3} more` : '';
+  return `${mode === 'off' ? 'still on the tab' : 'on the tab now'}: ${shown.join(' · ')}${more}`;
+}
+
+/** Nothing of that name is logged now, and one was: "no taxi on the tab now". */
+export function notOnTabText(what: string): string {
+  return `no ${what} on the tab now`;
+}
+
+/** Nothing of that name was ever logged this trip. */
+export function notFoundOnTabText(what: string): string {
+  return `i can't find the ${what} on the tab. "@trav what's the tab" shows all of it`;
+}
+
+export interface ExpenseStatusLine {
+  readonly text: string;
+  /** The expense words the line echoes (a ledger record, T-290). */
+  readonly echoes?: readonly string[];
+  /** The line without them, if a screen holds the name. */
+  readonly neutral?: string;
+}
+
+/** The code answer to an `ExpenseStatusAsk`, from the trip's expenses. */
+export function expenseStatusLine(
+  ask: ExpenseStatusAsk,
+  all: readonly Expense[],
+  members: readonly Member[],
+): ExpenseStatusLine {
+  if (ask.subject === undefined) return { text: TAB_STATUS_WHICH_TEXT };
+  const logged = all.filter((e) => e.status === 'logged');
+  const hits = expensesBySubject(logged, ask.subject);
+  if (hits.length > 0) {
+    const items = hits.map((e) => ({
+      what: echoLabel(e.description),
+      amount: formatMoney(e.amount),
+      payer: sanitizeInline(
+        members.find((m) => m.memberId === e.paidBy[0]?.memberId)?.displayName ?? 'someone',
+        40,
+      ),
+    }));
+    return {
+      text: stillOnTabText(ask.mode, items),
+      echoes: [...new Set(hits.flatMap((e) => [echoLabel(e.description), e.description]))],
+      neutral: TAB_STATUS_NEUTRAL_TEXT,
+    };
+  }
+  const undone = expensesBySubject(
+    all.filter((e) => e.status !== 'logged'),
+    ask.subject,
+  );
+  const what = echoLabel(undone[0]?.description ?? ask.subject);
+  return {
+    text: undone.length > 0 ? notOnTabText(what) : notFoundOnTabText(what),
+    echoes: [what],
+    neutral: TAB_STATUS_NEUTRAL_TEXT,
+  };
+}

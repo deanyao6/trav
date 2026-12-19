@@ -13,7 +13,9 @@ import {
   strictLedgerAsk,
   TAB_UNCHANGED_CLEAR_TEXT,
   TAB_UNCHANGED_PAID_TEXT,
+  TAB_UNCHANGED_PLAIN_TEXT,
   TAB_UNCHANGED_TEXT,
+  isQuestionAsk,
   tabUnchangedDeleteText,
   tabUnchangedFixText,
   tabUnchangedLine,
@@ -42,6 +44,23 @@ describe('strictLedgerAsk: plainly a tab change', () => {
     ['@trav actually the taxi was €3', 'fix'],
     ['@trav make it 45', 'fix'],
     ['@trav i paid €12 for snacks, split with chase', 'add'],
+    // SC-61 r3 (rule 1)
+    ['@trav chase squared up', 'paid'],
+    ["@trav chase venmo'd me", 'paid'],
+    ['@trav chase venmoed me', 'paid'],
+    ["@trav chase paypal'd me", 'paid'],
+    ["@trav piotr revolut'd me", 'paid'],
+    ["@trav chase zelle'd me", 'paid'],
+    ["@trav chase bizum'd me", 'paid'],
+    ['@trav chase sent me the money', 'paid'],
+    ['@trav chase sent me €10', 'paid'],
+    ['@trav chase sent me 10 euros', 'paid'],
+    ['@trav zero out chase', 'paid'],
+    ['@trav zero chase out', 'paid'],
+    ['@trav can you mark chase as paid?', 'paid'],
+    ['@trav mark chase as paid?', 'paid'],
+    ['@trav clear the tab?', 'clear'],
+    ['@trav ok so chase just paid me back for the taxi, can you sort it?', 'paid'],
   ] as const)('%s → %s', (ask, kind) => expect(strictLedgerAsk(ask, LOGGED)).toBe(kind));
 
   it.each([
@@ -60,6 +79,11 @@ describe('strictLedgerAsk: plainly a tab change', () => {
     '@trav should we clear the tab?',
     '@trav the walking tour paid off',
     '@trav what time is sunset',
+    // SC-61 r3: the question form is read on the raw text ("?" at the end)
+    "@trav we're all square on the plan?",
+    '@trav chase paid me back?',
+    "@trav we're even?",
+    '@trav chase squared up?',
   ])('%s → not strict', (ask) => expect(strictLedgerAsk(ask, LOGGED)).toBeUndefined());
 
   it('the loose tier only picks the how-to', () => {
@@ -135,10 +159,61 @@ describe('a loose or ordinary ask: the model text goes out unless Trav claims th
     "the taxi's removed",
     'taxi removed from the tab',
     "taxi's gone from the tab",
-    'all set, chase owes you nothing now',
     'balance is zero now',
-  ])('"%s" for an ordinary ask: withheld', (reply) => {
-    expect(claimsLedgerChange({ ...base, reply, ask: '@trav sort it out' })).toBe('other');
+    'all set, the tab is clear',
+    'anytime. chase owes you nothing for the cocktails btw',
+    '"removed" — the taxi\'s off your tab now',
+    'the taxi was removed when you asked',
+    'chase is marked as paid',
+    'done, chase is zeroed',
+    'chase is at €0 now',
+  ])('"%s" for an ordinary ask: withheld, the plain line', (reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav thanks' })).toBe('other');
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav sort it out' })).toBe('fix');
+  });
+
+  it.each([
+    // a state word on its own, with neither the tab nor a logged name in its clause (rule 4)
+    ['@trav thanks', 'all set, chase owes you nothing now'],
+    ['@trav thanks', 'sorted ✅'],
+    ['@trav thanks', 'you two are even, nice'],
+    [
+      '@trav how was yesterday',
+      'great day. the bill at the paella place was steep but it is all sorted now',
+    ],
+    [
+      '@trav dinner tomorrow?',
+      'sorted, the plan is updated. booked nothing, the bill is usually €40',
+    ],
+    ['@trav anything to know about parking?', 'paid parking is gone near the beach after 8pm'],
+    [
+      '@trav is the taxi to the airport sorted for tomorrow?',
+      "the taxi's cancelled for tomorrow, you'll need to book a new one",
+    ],
+    ['@trav tips', 'the expense of eating out is high, tapas are sorted by price on the menu'],
+    ["@trav we're all square on the plan?", 'yep, plan is all set for tomorrow'],
+    // a question about where things stand: a true state line goes out
+    ['@trav am i good with everyone?', "yep, you're all square, you owe nothing"],
+    ['@trav quick check, do i owe chase anything', 'nope, the tab says you owe chase nothing'],
+    [
+      '@trav who paid for the taxi?',
+      'you did, €30, split with chase. it was updated when you fixed it',
+    ],
+  ])('%s → "%s" goes out', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask })).toBeUndefined();
+  });
+
+  it('"took it off" / "it\'s off" right after an ask naming a logged expense is a claim', () => {
+    expect(claimsLedgerChange({ ...base, reply: 'yes, took it off', ask: '@trav the taxi?' })).toBe(
+      'other',
+    );
+    expect(
+      claimsLedgerChange({ ...base, reply: "yep, it's off", ask: '@trav what about the taxi' }),
+    ).toBe('other');
+    // no logged name in the ask: "it's off" is about anything
+    expect(
+      claimsLedgerChange({ ...base, reply: "yep, it's off", ask: '@trav is the beach day on?' }),
+    ).toBeUndefined();
   });
 
   it('a non-strict claim after another tool changed something stands', () => {
@@ -160,10 +235,20 @@ describe('reply readers', () => {
     expect(claimsOwnDoing('want me to take it off the tab?')).toBe(false);
     expect(claimsOwnDoing("i didn't change the tab")).toBe(false);
   });
-  it('balance-state lines', () => {
+  it('balance-state lines: only beside the tab or a logged name, in the same clause', () => {
     for (const t of ['sorted', 'all set', 'erledigt', "c'est fait", '✅', 'you two are even'])
-      expect(claimsState(t), t).toBe(true);
-    expect(claimsState('nobody is even close')).toBe(false);
+      expect(claimsState(t, LOGGED), t).toBe(false);
+    for (const t of [
+      'the tab is sorted',
+      'tab is all set',
+      'the tab is clear',
+      'the cocktails are all square now',
+      'chase owes you nothing for the taxi',
+      'your balance is zero',
+    ])
+      expect(claimsState(t, LOGGED), t).toBe(true);
+    expect(claimsState('the tab is huge. you two are even though')).toBe(false);
+    expect(claimsState('nobody is even close to the tab')).toBe(false);
     expect(mentionsLedger('chase owes you €12')).toBe(true);
     expect(mentionsLedger('see you at the beach')).toBe(false);
   });
@@ -181,7 +266,14 @@ describe('tabUnchangedLine', () => {
     );
     for (const t of [POT_UNCHANGED_PAID_TEXT, POT_UNCHANGED_CLEAR_TEXT])
       expect(t).not.toMatch(/settle|Sent|Got it/u);
-    expect(tabUnchangedLine('other', 'sort it', LOGGED, 'group').text).toBe(TAB_UNCHANGED_TEXT);
+    expect(tabUnchangedLine('fix', 'sort it', LOGGED, 'group').text).toBe(TAB_UNCHANGED_TEXT);
+    // rule 5: nothing asked of the tab, so no how-to
+    expect(tabUnchangedLine('other', 'thanks', LOGGED, 'group').text).toBe(
+      TAB_UNCHANGED_PLAIN_TEXT,
+    );
+    expect(tabUnchangedLine('other', 'what about the taxi', LOGGED, 'group')).toEqual({
+      text: TAB_UNCHANGED_PLAIN_TEXT,
+    });
   });
   it('naming a logged expense: its own how-to, a ledger record with a neutral form', () => {
     const d = tabUnchangedLine('delete', 'bin the taxi pls', LOGGED, 'dm');
@@ -237,16 +329,23 @@ describe('softDeleteOf (SC-61)', () => {
   });
 });
 
-describe('keptOnText (T-449): stays / stay', () => {
+describe('keptOnText (T-449, SC-61 r3): number-free, no plural guessed', () => {
   it.each([
-    ['taxi', 'ok, the taxi stays on'],
-    ['cocktails', 'ok, the cocktails stay on'],
-    ['2 cocktails', 'ok, the 2 cocktails stay on'],
-    ['bottle of wine', 'ok, the bottle of wine stays on'],
-    ['margaritas at sunset', 'ok, the margaritas at sunset stay on'],
-    ['bus', 'ok, the bus stays on'],
-    ['glass', 'ok, the glass stays on'],
-  ])('%s', (what, line) => expect(keptOnText(what)).toBe(line));
+    'taxi',
+    'cocktails',
+    '2 cocktails',
+    'bottle of wine',
+    'gas',
+    'lens',
+    'taxis',
+    'drinks (round 2)',
+    'bus',
+    'glass',
+  ])('%s', (what) => {
+    const line = keptOnText(what);
+    expect(line).toBe(`ok, nothing comes off. still on the tab: ${what}`);
+    expect(line).not.toMatch(/\bstays?\b/u);
+  });
 });
 
 describe('future and offers are not claims', () => {
@@ -257,4 +356,19 @@ describe('future and offers are not claims', () => {
   ])('%s', (reply) =>
     expect(claimsLedgerChange({ ...base, reply, ask: '@trav grab 5 tickets' })).toBeUndefined(),
   );
+});
+
+describe('isQuestionAsk (SC-61 r3): on the raw text', () => {
+  it.each([
+    ["@trav we're all square on the plan?", true],
+    ['@trav chase paid me back?', true],
+    ['@trav chase paid me back? 🙏', true],
+    ['@trav how was yesterday', true],
+    ['@trav can you mark chase as paid?', false],
+    ['@trav mark chase as paid?', false],
+    ['@trav please clear the tab?', false],
+    ['@trav chase just paid me back for the taxi, can you sort it?', false],
+    ['@trav chase paid me back', false],
+    ['@trav thanks', false],
+  ] as const)('%s → %s', (ask, q) => expect(isQuestionAsk(ask)).toBe(q));
 });

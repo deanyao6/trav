@@ -5,7 +5,8 @@
  * the taxi", "cancel the taxi expense", "the cocktails shouldn't be on there") go to the
  * delete question; "mark chase as paid up", "chase paid me back" and "clear the tab" get a
  * code line saying nothing changed and how to change it. A minor gets their refusal.
- * T-449: "no" / "never mind" calls off a delete question: "ok, the taxi stays on".
+ * T-449: "no" / "never mind" calls off a delete question: "ok, nothing comes off. still on
+ * the tab: taxi".
  * T-446: a quote-reply "yes" on a replaced fix question gets a code line, never the model.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -222,7 +223,7 @@ describe('SC-61 controls', () => {
 
 describe('T-449: calling off a delete question', () => {
   it.each(['no', 'never mind', '@trav nvm', 'keep it', 'cancel'])(
-    '"%s": ok, the taxi stays on',
+    '"%s": the taxi is still on the tab',
     async (answer) => {
       const h = await barcelona();
       await say(h, 'h_dean', '@trav delete the taxi');
@@ -380,7 +381,7 @@ describe('SC-61 r2 (correctness 1): ordinary answers go out as the model wrote t
 
 describe('T-449 r2: "undo" with a delete question open', () => {
   it.each(['@trav undo', 'trav, undo that', 'undo'])(
-    '"%s": ok, the taxi stays on; nothing deleted',
+    '"%s": the taxi is still on the tab; nothing deleted',
     async (u) => {
       const h = await barcelona();
       await say(h, 'h_dean', '@trav delete the taxi');
@@ -400,10 +401,12 @@ describe('T-449 r2: "undo" with a delete question open', () => {
     expect(logged(h)).toEqual(BEFORE);
   });
 
-  it('plural: "ok, the cocktails stay on"', async () => {
+  it('plural: number-free, "still on the tab: cocktails"', async () => {
     const h = await barcelona();
     await say(h, 'h_dean', '@trav delete the cocktails');
-    expect(text(await say(h, 'h_dean', '@trav undo'))).toBe('ok, the cocktails stay on');
+    expect(text(await say(h, 'h_dean', '@trav undo'))).toBe(
+      'ok, nothing comes off. still on the tab: cocktails',
+    );
     expect(logged(h)).toEqual(BEFORE);
   });
 

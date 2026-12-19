@@ -202,6 +202,7 @@ import {
   type CorrectionOutcome,
 } from './ingest/correction.js';
 import { claimsLedgerChange, tabUnchangedLine } from './ingest/ledgerClaim.js'; // SC-61
+import { expenseStatusLine, parseExpenseStatusAsk } from './ingest/ledgerStatus.js'; // SC-61 r3
 import { parseExpenseText } from './ingest/expenseText.js'; // SC-51
 import { foreignOriginal } from './render/expenseConfirm.js';
 import {
@@ -457,6 +458,7 @@ import {
   myPositionText,
   NO_TRIP_BALANCE_TEXT,
   parseBalanceAsk,
+  parseBalanceQuestion,
   type BalanceAskKind,
 } from './balances/ask.js';
 import type { ToolRegistry } from './tools/registry.js';
@@ -4917,8 +4919,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ),
           });
       if (kind !== undefined) {
-        // a new expense is anyone's to log (the restate line); changes keep the age rule
-        const ageNo = kind === 'add' ? undefined : ledgerAgeRefusal(r.group, r.members, me, r.now);
+        // a new expense is anyone's to log (the restate line); changes keep the age rule.
+        // SC-61 r3: an ask that asked nothing of the tab gets the plain line at any age.
+        const ageNo =
+          kind === 'add' || kind === 'other'
+            ? undefined
+            : ledgerAgeRefusal(r.group, r.members, me, r.now);
         const line =
           ageNo !== undefined
             ? { text: ageNo.text }
@@ -6232,7 +6238,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // means (someone wrote about money since and Trav changed nothing, or
     // Trav's expense question to them is still open), Trav names it and asks.
     // T-449: with this member's delete question open, their own "undo" (said to Trav, a reply on
-    // that question, or their very next message) calls it off: "ok, the dinner stays on".
+    // that question, or their very next message) calls it off: "ok, nothing comes off. still on the tab: dinner".
     // Nothing changes. A reply on any other line keeps its undo meaning below.
     const openDeleteQ =
       me !== null && r.lane === 'group' && r.trip !== null && canRequest(r.identity)
@@ -7417,7 +7423,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // tab") is answered whatever card is open; it reads the ledger and never touches the card.
     const balanceAsk =
       !besideCard && canRequest(r.identity) && (!aboutBooking || ledgerOnlyBalanceAsk(text))
-        ? parseBalanceAsk(text)
+        ? (parseBalanceAsk(text) ?? parseBalanceQuestion(text)) // SC-61 r3: "chase paid me back?"
         : undefined;
     if (balanceAsk !== undefined && r.trip === null) {
       const sent = await send(r, [message(r, NO_TRIP_BALANCE_TEXT)]);
@@ -7455,6 +7461,38 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           total,
         }),
       );
+    }
+    // SC-61 r3 (rule 2): "did you take the taxi off?", "is the taxi off the tab?", "did you
+    // fix the taxi?": where the expense stands, from the ledger, never the model's word. A
+    // minor, or anyone the age rules keep off the ledger, gets the balance answer they
+    // already get (no expense line, no amounts beyond it).
+    if (canRequest(r.identity) && r.trip !== null) {
+      const all = stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true });
+      const status = parseExpenseStatusAsk(
+        text,
+        all,
+        r.members.map((m) => m.displayName.toLowerCase()),
+      );
+      if (status !== undefined) {
+        if (
+          safety.isMinor(me, r.now) ||
+          ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined
+        )
+          return withResumed(await balanceTurn(r, me, event, 'mine'));
+        const line = expenseStatusLine(status, all, r.members);
+        const statusBefore = snapshotAudit(r.group.groupId);
+        const sent = await send(r, [
+          recordMessage(r, line.text, line.echoes, undefined, line.neutral),
+        ]);
+        return withResumed({
+          outbound: sent,
+          toolCalls: [],
+          auditEventIds: auditIdsSince(r.group.groupId, statusBefore),
+          silent: sent.length === 0,
+          modelSources: [],
+          note: `ledger:status:${status.mode}`,
+        });
+      }
     }
 
     // 5d. place suggestions and Trav's one "fancy or casual tonight?" (T-167,

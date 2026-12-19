@@ -101,8 +101,16 @@ export {
   POT_UNCHANGED_PAID_TEXT,
   TAB_UNCHANGED_CLEAR_TEXT,
   TAB_UNCHANGED_PAID_TEXT,
+  TAB_UNCHANGED_PLAIN_TEXT,
   TAB_UNCHANGED_TEXT,
 } from './ingest/ledgerClaim.js'; // SC-61
+export {
+  TAB_STATUS_NEUTRAL_TEXT,
+  TAB_STATUS_WHICH_TEXT,
+  notFoundOnTabText,
+  notOnTabText,
+  stillOnTabText,
+} from './ingest/ledgerStatus.js'; // SC-61 r3
 export {
   NO_ADULT_BUDGET_LEAD_TEXT,
   NO_ADULT_BUDGET_SETUP_TEXT,

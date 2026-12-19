@@ -47,6 +47,31 @@ const MINE: readonly RegExp[] = [
   /^what(?:'s| is) my (?:balance|position|tab)(?: (?:so far|right now|now|at))?$/,
   /^where do i stand(?: (?:money wise|moneywise|on money|on the tab))?$/,
   /^am i (?:square|even|all square|settled|settled up)$/,
+  // SC-61 r3 (rule 3): "am i good with everyone", "do i owe chase anything", "is chase
+  // square with me now", "does chase owe me anything", "did chase pay me back". The
+  // asker's own position from the ledger, never the model's balance statement. "am i
+  // good / ok / fine" on its own may be about anything, so it needs "with …".
+  /^am i (?:square|even|all square|settled|settled up|clear|good|ok|okay|all good|fine|all set) (?:with|w) (?:everyone|everybody|people|the group|you guys|y'all|all of you|[a-z][\w'-]*)(?: (?:now|then|still|money wise|moneywise|on money|on the tab))?$/,
+  /^am i (?:square|even|all square|settled|settled up|clear|all good|good|ok|okay|all set) (?:money wise|moneywise|on money|on the tab|now)$/,
+  /^do i (?:still )?owe (?!for\b|on\b|in\b|at\b)[a-z][\w'-]*(?: (?:anything|any money|money))?(?: (?:still|now|so far|right now|atm))?$/,
+  /^(?:is|are) (?!it\b|that\b|this\b|the\b|we\b|everyone\b|everybody\b)[a-z][\w'-]* (?:all )?(?:square|even|settled(?: up)?|good|ok|okay|clear|paid up) with me(?: (?:now|yet|still))?$/,
+  /^are (?!we\b)[a-z][\w'-]* and i (?:all )?(?:square|even|settled(?: up)?|good|ok|okay|clear)(?: (?:now|yet|still))?$/,
+  /^(?:does|do) (?!i\b|you\b|we\b)[a-z][\w'-]* (?:still )?owe me(?: (?:anything|money|any money))?(?: (?:now|still|so far|atm))?$/,
+  /^(?:did|has|have) (?!i\b|you\b|we\b)[a-z][\w'-]* (?:already |actually |finally )?(?:pa(?:y|id) me(?: back)?|settled? up with me|squared? up with me)(?: (?:yet|already|now))?$/,
+];
+
+/**
+ * SC-61 r3 (rule 2): "did chase settle up", "has everyone paid up", "did you mark chase as
+ * paid", "is the tab clear", "did you clear the tab", "are we all square". Where things
+ * stand, read from the ledger (the running tab), never the model's word that it changed.
+ */
+const TAB_STATUS: readonly RegExp[] = [
+  /^(?:did|has|have) (?!i\b|you\b)[a-z][\w'-]* (?:already |actually |finally )?(?:settled?|squared?|pa(?:y|id)) up(?: (?:yet|already|now))?$/,
+  /^(?:did|have) (?:you|u|trav) (?:already |actually )?mark(?:ed)? (?:[a-z][\w'-]* ){1,3}?(?:as )?(?:paid|paid up|settled|settled up|square|even|done|clear)(?: (?:yet|already|now))?$/,
+  /^(?:is|are|has|have) (?!it\b|that\b|this\b|the\b)[a-z][\w'-]* (?:been )?marked (?:as )?(?:paid|paid up|settled|square|even|clear)(?: (?:yet|already|now))?$/,
+  /^(?:is|has) (?:the |our )?(?:tab|ledger|balance|balances) (?:been )?(?:clear|cleared|empty|emptied|zero|zeroed|at zero|reset|wiped|settled|squared|paid off)(?: (?:out|up))?(?: (?:yet|already|now))?$/,
+  /^(?:did|have) (?:you|u|trav) (?:already |actually )?(?:clear|cleared|reset|wipe|wiped|zero|zeroed|empty|emptied|settle|settled) (?:out )?(?:the |our )?(?:tab|ledger|balances?)(?: (?:out|yet|already|now))?$/,
+  /^(?:are|is) (?:we|everyone|everybody|we all) (?:all )?(?:square|even|settled|settled up|squared up|paid up|clear)(?: (?:now|yet|then))?$/,
 ];
 
 const TAB: readonly RegExp[] = [
@@ -88,7 +113,49 @@ export function parseBalanceAsk(text: string): BalanceAskKind | undefined {
   if (SETTLE.some((re) => re.test(t))) return 'settle';
   if (MINE.some((re) => re.test(t))) return 'mine';
   if (TAB.some((re) => re.test(t))) return 'tab';
+  if (TAB_STATUS.some((re) => re.test(t))) return 'tab';
   return undefined;
+}
+
+/**
+ * SC-61 r3 (rule 1): a payment statement asked as a question ("chase paid me back?", "we're
+ * even?", "chase squared up?"). Without the "?" it is a change ask (the strict tier: the
+ * model's text never goes out); with it, the answer is where things stand, from the ledger.
+ * The whole message must be the shape: "we're all square on the plan?" is not one.
+ */
+const PAYMENT_QUESTION: readonly { readonly re: RegExp; readonly kind: BalanceAskKind }[] = [
+  {
+    re: /^(?!i\b|you\b|we\b)[a-z][\w'-]* (?:just |finally |already )?(?:paid|sent|payed) (?:me|us) back(?: (?:yet|already|now))?(?: for (?:the |our |my |that )?[a-z][\w' -]{0,30})?$/,
+    kind: 'mine',
+  },
+  {
+    re: /^(?!i\b|you\b|we\b)[a-z][\w'-]* (?:just |finally |already )?(?:settled|squared) up with me(?: (?:yet|already|now))?$/,
+    kind: 'mine',
+  },
+  {
+    re: /^(?!i\b|you\b|we\b)[a-z][\w'-]* (?:just |finally |already )?(?:venmo|paypal|revolut|zelle|bizum|cashapp)(?:'?d|ed|'ed) me(?: (?:yet|already|back))?(?: for (?:the |our |my |that )?[a-z][\w' -]{0,30})?$/,
+    kind: 'mine',
+  },
+  {
+    re: /^(?:i'?m|i am) (?:all )?(?:square|even|settled(?: up)?|good|all good|clear)(?: with (?:everyone|everybody|[a-z][\w'-]*))?(?: now)?$/,
+    kind: 'mine',
+  },
+  {
+    re: /^(?!i\b|you\b|we\b)[a-z][\w'-]* (?:just |finally |already )?(?:settled|squared|paid) up(?: (?:yet|already|now))?$/,
+    kind: 'tab',
+  },
+  {
+    re: /^(?:we'?re|we are|everyone'?s|everyone is|everybody'?s|everybody is) (?:all )?(?:square|even|settled(?: up)?|squared up|paid up|clear)(?: now)?$/,
+    kind: 'tab',
+  },
+];
+
+/** SC-61 r3: `PAYMENT_QUESTION`'s kind when the raw message ends in "?", else undefined. */
+export function parseBalanceQuestion(text: string): BalanceAskKind | undefined {
+  if (!/\?[\s\p{Extended_Pictographic}️]*$/u.test(text)) return undefined;
+  const t = normalize(text);
+  if (t.length === 0 || t.length > 80) return undefined;
+  return PAYMENT_QUESTION.find((q) => q.re.test(t))?.kind;
 }
 
 /**
@@ -174,6 +241,11 @@ function normalize(text: string): string {
   }
   // Leading politeness: "pls settle up", "can you tell me who owes who".
   t = t.replace(/^(?:please |pls |plz )/, '');
+  // SC-61 r3: "quick check, do i owe chase anything" / "just checking: am i square"
+  t = t.replace(
+    /^(?:quick (?:check|question|q)|just checking|real quick|sanity check)[,:;.!-]* /,
+    '',
+  );
   t = t.replace(/^(?:can|could) you (?:tell me |show me |check )/, '');
   // T-385: "whats the tab", "wheres", "hows" typed without the apostrophe
   t = t.replace(/^(what|where|how|who)s\b/, "$1's");

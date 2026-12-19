@@ -438,6 +438,17 @@ export function namesLoggedExpense(subject: string, logged: readonly Expense[]):
   return pickBySubject(logged, subject).kind !== 'none';
 }
 
+/**
+ * SC-61 r3: the expenses `subject` names (`pickBySubject`'s best rank), newest first;
+ * empty when it names none. For a status question ("is the taxi still on the tab?").
+ */
+export function expensesBySubject(list: readonly Expense[], subject: string): Expense[] {
+  const picked = pickBySubject(list, subject);
+  if (picked.kind === 'one') return [picked.expense];
+  if (picked.kind === 'many') return [...picked.expenses];
+  return [];
+}
+
 function newestFirst(list: readonly Expense[]): Expense[] {
   return [...list].sort(
     (a, b) =>
@@ -572,17 +583,13 @@ export interface AnswerVia {
 export const CORRECTION_DECLINED_TEXT = 'ok, left it as is';
 /** T-449: the asker called off a delete question about several expenses. Names nothing. */
 export const DELETE_KEPT_TEXT = 'ok, nothing comes off';
-/** T-449: the asker called off a delete question: "ok, the dinner stays on". */
+/**
+ * T-449: the asker called off a delete question about one expense: "ok, nothing comes off.
+ * still on the tab: dinner". SC-61 r3: number-free, so no plural is guessed from the name
+ * ("gas", "lens", "taxis", "drinks (round 2)").
+ */
 export function keptOnText(what: string): string {
-  // the head noun ("margaritas at sunset", "bottle of wine") decides stays / stay
-  const head =
-    what
-      .split(/\s+(?:at|of|for|from|with|in|on)\s+/u)[0]!
-      .trim()
-      .split(/\s+/u)
-      .at(-1) ?? '';
-  const plural = /s$/u.test(head) && !/(?:ss|us|is)$/u.test(head);
-  return `ok, the ${what} ${plural ? 'stay' : 'stays'} on`;
+  return `ok, nothing comes off. still on the tab: ${what}`;
 }
 
 /**

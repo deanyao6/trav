@@ -20,6 +20,8 @@ import {
 /** What the ask wanted done to the tab, if it asked for a change. */
 export type LedgerChangeAsk = 'clear' | 'paid' | 'delete' | 'fix' | 'add';
 
+/** SC-61 r3 (rule 5): a claim withheld after an ask that asked for no change. */
+export const TAB_UNCHANGED_PLAIN_TEXT = "i didn't change the tab";
 /** Nothing changed; the generic how-to (names nothing). */
 export const TAB_UNCHANGED_TEXT =
   'i didn\'t change the tab. to take one off, say "@trav delete" and its name, or reply undo on its logged line';
@@ -60,6 +62,15 @@ const DENIAL = new RegExp(
 
 /** The tab itself, as the object of a claim. */
 const TAB_NOUN = String.raw`(?:tab|tabs|ledger|bill|kitty|pot|balances?|expenses?|iou)`;
+/**
+ * SC-61 r3 (rule 4): the words that make a balance-state line ("the tab is clear") about the
+ * tab. Narrower than `TAB_NOUN`: "the bill at the paella place", "the expense of eating out"
+ * and "the family pot" are other things in ordinary talk.
+ */
+const TAB_WORD = new RegExp(
+  String.raw`\b(?:tab|tabs|ledger|balance|balances|kitty|iou|ious)\b`,
+  'iu',
+);
 /** Words that put a reply on the tab (a balance-state line needs one, off the strict tier). */
 const LEDGER_WORD = new RegExp(
   String.raw`\b(?:${TAB_NOUN}|owes?|owed|owing|paid|payments?|settle(?:d|s|ment)?)\b`,
@@ -107,15 +118,22 @@ function clauses(reply: string): string[] {
     readable(reply)
       .split(/(?<=[.!?\n…])/u)
       .filter((s) => !/\?\s*$/u.test(s))
-      .flatMap((s) => s.split(/[,;:.!\n…]|\s[-–—]\s/u))
+      .flatMap((s) => s.split(/[,;:.!\n…]|\s[-–—]\s|\s(?:but|though|although)\s/u))
       .map((c) => c.trim())
       // an offer, a condition or a how-to is not a claim ("i'll take it off the tab once…")
       .filter((c) => c.length > 0 && !FUTURE.test(c))
   );
 }
 
+// SC-61 r3: "when" is not one ("the taxi was removed when you asked" is a claim)
 const FUTURE =
-  /\b(?:i'll|ill|i\s+will|will|i\s+can|can|could|would|want\s+me\s+to|once|if|when|say|reply|tell\s+me|going\s+to|gonna)\b/u;
+  /\b(?:i'll|ill|i\s+will|will|i\s+can|can|could|would|want\s+me\s+to|once|if|say|reply|tell\s+me|going\s+to|gonna)\b/u;
+/**
+ * SC-61 r3: a booking or plan ahead ("the taxi's cancelled for tomorrow", "booked for 9pm"):
+ * "cancelled", "booked" and "off" there are about the plan, not the tab.
+ */
+const AHEAD =
+  /\b(?:tomorrow|tonight|later|next|upcoming|this\s+(?:morning|afternoon|evening|weekend)|on\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day|for\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day|at\s+\d|book(?:ing|ed)?|reservation|ride|pick-?up|flight|need\s+to)\b/u;
 
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
@@ -138,7 +156,12 @@ function loggedNames(logged: readonly Expense[]): string | undefined {
  * taxi", "i've cleared the tab", "the taxi's removed", "it's off the tab now"). A bare "done"
  * or a verb with another object ("done, plan changed", "the hours changed") is not one.
  */
-export function claimsOwnDoing(reply: string, logged: readonly Expense[] = []): boolean {
+export function claimsOwnDoing(
+  reply: string,
+  logged: readonly Expense[] = [],
+  /** The ask named a logged expense: "took it off" / "it's off" then mean that expense. */
+  askNamed = false,
+): boolean {
   const name = loggedNames(logged);
   const ART = String.raw`(?:(?:the|our|your|that|this|my)\s+)?`;
   const NAME = name === undefined ? undefined : String.raw`(?:[€$£]?\d[\d.,]*\s+)?${name}\b`;
@@ -154,24 +177,56 @@ export function claimsOwnDoing(reply: string, logged: readonly Expense[] = []): 
     'iu',
   );
   const TOOK_OFF = /\b(?:took|taken|taking|knocked)\b.*\boff\b/u;
-  const OFF_TAB = new RegExp(String.raw`\boff\s+(?:of\s+)?(?:the\s+)?(?:${TAB_NOUN})\b`, 'iu');
+  const OFF_TAB = new RegExp(
+    String.raw`\boff\s+(?:of\s+)?(?:(?:the|your|our|my|their|his|her)\s+)?(?:${TAB_NOUN})\b`,
+    'iu',
+  );
   const OFF_NAME =
     name === undefined
       ? undefined
       : new RegExp(String.raw`\b${name}\b.*\boff\b|\boff\b.*\b${name}\b`, 'iu');
-  return clauses(reply).some(
-    (c) =>
+  // "the taxi's off", "it's off now" (after an ask naming a logged expense)
+  const offSubjects = [
+    ...(name === undefined ? [] : [name]),
+    ...(askNamed ? ['it', 'that', 'they', 'those', 'them'] : []),
+  ];
+  const IS_OFF =
+    offSubjects.length === 0
+      ? undefined
+      : new RegExp(
+          String.raw`\b(?:${offSubjects.join('|')})(?:'s|'re|\s+is|\s+are|\s+was|\s+were)\s+(?:now\s+|all\s+)?(?:off|gone)\b(?!\s+(?:to|for|at|until|till|by|with|on)\b)`,
+          'iu',
+        );
+  const TOOK_IT_OFF = /\b(?:took|taken|knocked)\s+(?:it|that|them|those)\s+off\b/u;
+  // "marked as paid", "chase is marked paid", "zeroed", "at €0 now": a payment Trav recorded
+  const MARKED_PAID =
+    /\bmarked\s+(?:[\w'-]+\s+){0,3}?(?:as\s+)?(?:paid|settled|square|even|clear)\b|\bzeroed\b|\bat\s+[€$£]\s?0(?:[.,]00)?\b(?!\s*[.,]?\d)/u;
+  const AHEAD_VERB = /\b(?:cancell?ed|booked|off)\b/u;
+  return clauses(reply).some((c) => {
+    const hit =
       VERB_OBJ.test(c) ||
       OBJ_VERB.test(c) ||
       OFF_TAB.test(c) ||
-      (TOOK_OFF.test(c) && OFF_NAME?.test(c) === true),
-  );
+      IS_OFF?.test(c) === true ||
+      MARKED_PAID.test(c) ||
+      (TOOK_OFF.test(c) && (OFF_NAME?.test(c) === true || (askNamed && TOOK_IT_OFF.test(c))));
+    if (!hit) return false;
+    // a plan ahead: "the taxi's cancelled for tomorrow" is about the booking, not the tab
+    if (AHEAD.test(c) && AHEAD_VERB.test(c) && !OFF_TAB.test(c) && !TAB_WORD.test(c)) return false;
+    return true;
+  });
 }
 
-/** A balance-state line (`STATE`), once quotes and denials are left out. */
-export function claimsState(reply: string): boolean {
-  const r = readable(reply);
-  return r.split(/(?<=[.!?\n])/u).some((s) => !/\?\s*$/u.test(s) && STATE.test(s.trim()));
+/**
+ * SC-61 r3 (rule 4): a balance-state line (`STATE`) in the same clause as the tab
+ * (`TAB_WORD`) or a logged expense's whole name ("the tab is clear", "chase owes you nothing
+ * for the cocktails"), once quotes and denials are left out. A state word on its own
+ * ("sorted", "all set", "gone", ✅) is not one.
+ */
+export function claimsState(reply: string, logged: readonly Expense[] = []): boolean {
+  const name = loggedNames(logged);
+  const NAME = name === undefined ? undefined : new RegExp(String.raw`\b${name}\b`, 'iu');
+  return clauses(reply).some((c) => STATE.test(c) && (TAB_WORD.test(c) || NAME?.test(c) === true));
 }
 
 /** The reply speaks of the tab: a tab word, or a logged expense's whole name. */
@@ -186,14 +241,39 @@ export function mentionsLedger(reply: string, logged: readonly Expense[] = []): 
 
 /** A question ("should we…", "is €30 fair?", "worth it?"): never a tab change of its own. */
 const QUESTION =
-  /\?\s*$|^(?:should|shall|can|could|would|will|is|are|was|were|do|does|did|has|have|how|what|why|when|where|who|which|any)\b|\b(?:worth\s+it|fair\s+price|should\s+we|thoughts|any\s+idea)\b/u;
+  /^(?:should|shall|can|could|would|will|is|are|was|were|do|does|did|has|have|how|what|why|when|where|who|which|any)\b|\b(?:worth\s+it|fair\s+price|should\s+we|thoughts|any\s+idea)\b/u;
+/** A request even with a "?" ("can you mark chase as paid?", "mark chase as paid?"). */
+const REQUEST_LEAD =
+  /^\s*(?:@?trav\b[\s,:]*)?(?:(?:hey|ok|okay|so|yo)[\s,]+)?(?:(?:can|could|would|will)\s+(?:you|u)\b|please\b|pls\b|plz\b)/u;
+/** A request anywhere ("…for the taxi, can you sort it?", "…please?"): not a question. */
+const REQUEST_ANY = /\b(?:can|could|would|will)\s+(?:you|u)\b|\b(?:please|pls|plz)\b/u;
+const IMPERATIVE =
+  /^(?:mark|clear|delete|remove|zero|take|scrap|wipe|reset|settle|log|add|put|fix|change|update|undo|nix|ditch|drop|cancel|split|square)\b/u;
+
+/**
+ * SC-61 r3 (rule 1): the ask is a question, read on the raw text (`commandText` drops the
+ * "?"): a "?" at the end, or a question word first. A request with a "?" ("can you mark
+ * chase as paid?", "mark chase as paid?") is not one.
+ */
+export function isQuestionAsk(ask: string): boolean {
+  const raw = norm(ask).trim();
+  const t = norm(commandText(ask)).replace(
+    /^(?:quick (?:check|question|q)|just checking|real quick|sanity check)[,:;.!-]*\s+/u,
+    '',
+  );
+  if (REQUEST_LEAD.test(raw) || REQUEST_ANY.test(raw) || IMPERATIVE.test(t)) return false;
+  return /\?[\s\p{Extended_Pictographic}️]*$/u.test(raw) || QUESTION.test(t);
+}
 const CLEAR_ASK =
   /\b(?:clear|wipe|reset|zero|empty|scrap|delete|erase)\s+(?:out\s+)?(?:the|our|my|this|that)\s+(?:whole\s+|entire\s+)?(?:tab|ledger|balances?|bill|expenses|debts?)\b|\bstart\s+(?:the\s+)?tab\s+(?:over|again|fresh)\b|\bclean\s+slate\b/u;
 const PAID_ASK =
-  /\bmark(?:ed)?\s+(?:[\w'-]+\s+){1,4}?(?:as\s+)?(?:paid|settled|squared?|even|done|clear)\b|\bpaid\s+(?:(?:me|us|him|her|them|you|[\w'-]+)\s+)?back\b|\bpaid\s+(?:up|in\s+full)\b|\b(?:we'?re|we\s+are|they'?re|[\w'-]+\s+(?:is|are))\s+(?:all\s+)?(?:square|even|settled\s+up|paid\s+up)\b|\b[\w'-]+\s+settled\s+up\b|\bsent\s+(?:me|you|him|her|them|[\w'-]+)\s+(?:the\s+)?(?:money|cash)\b/u;
+  /\bmark(?:ed)?\s+(?:[\w'-]+\s+){1,4}?(?:as\s+)?(?:paid|settled|squared?|even|done|clear)\b|\bpaid\s+(?:(?:me|us|him|her|them|you|[\w'-]+)\s+)?back\b|\bpaid\s+(?:up|in\s+full)\b|\b(?:we'?re|we\s+are|they'?re|[\w'-]+\s+(?:is|are))\s+(?:all\s+)?(?:square|even|settled\s+up|paid\s+up)\b|\b[\w'-]+\s+settled\s+up\b|\bsent\s+(?:me|you|him|her|them|us|[\w'-]+)\s+(?:the\s+)?(?:money|cash|[€$£]\s?\d|\d[\d.,]*\s?(?:€|eur|euros?|usd|dollars|bucks|quid))|\b(?:just\s+|finally\s+|already\s+)?squared\s+(?:up|me|us)\b|\b(?:venmo|paypal|revolut|zelle|bizum|cashapp|wise)(?:'?d|ed|'ed)\s+(?:me|us|him|her|them|you|[\w'-]+)\b|\bzero\s+(?:out\s+)?(?!the\b|our\b|my\b|it\b)[\w'-]+(?:\s+out)?\b/u;
 /** "i paid €12 for snacks", "we spent 40 on the boat": a first-person expense with an amount. */
 const ADD_ASK =
   /^(?:i|we)\s+(?:just\s+|also\s+)?(?:paid|spent|covered|bought|got|grabbed)\b.*(?:[€$£]\s?\d|\d)/u;
+/** SC-61 r3: "sort out / fix / change the taxi": a change asked for, the fix how-to. */
+const FIX_WORD =
+  /\b(?:fix|sort\s+out|sort\s+(?:[\w'-]+\s+){1,3}?out|correct|change|update|adjust|edit|amend)\b/u;
 const DELETE_WORD =
   /\b(?:delete|remove|scrap|nix|wipe|ditch|bin|axe|erase|clear|cancel|get\s+rid\s+of)\b|\btake\s+(?:[\w'-]+\s+){1,5}?off\b|\b(?:shouldn'?t|should\s+not|isn'?t\s+supposed\s+to|doesn'?t\s+belong)\b/u;
 
@@ -217,7 +297,7 @@ export function strictLedgerAsk(
     const subject = 'subject' in parsed ? parsed.subject : undefined;
     if (subject === undefined || namesLoggedExpense(subject, logged)) return 'fix';
   }
-  if (QUESTION.test(t)) return undefined;
+  if (isQuestionAsk(ask)) return undefined;
   if (CLEAR_ASK.test(t)) return 'clear';
   if (PAID_ASK.test(t)) return 'paid';
   if (ADD_ASK.test(t)) return 'add';
@@ -233,6 +313,7 @@ export function looseLedgerAsk(ask: string): Exclude<LedgerChangeAsk, 'add'> | u
   if (CLEAR_ASK.test(t)) return 'clear';
   if (PAID_ASK.test(t)) return 'paid';
   if (DELETE_WORD.test(t)) return 'delete';
+  if (FIX_WORD.test(t)) return 'fix';
   return undefined;
 }
 
@@ -279,8 +360,12 @@ export interface LedgerClaimInput {
  * Whether the reply must be withheld (the caller has checked no `ledger.*` row was written):
  *  - a strict ask (`strictLedgerAsk`): always, whatever the reply says;
  *  - otherwise, unless another tool changed something: the reply says Trav changed the tab
- *    itself (`claimsOwnDoing`), or states a settled balance beside a tab word (`claimsState`
- *    and `mentionsLedger`: "taxi's gone from the tab", "chase owes you nothing").
+ *    itself (`claimsOwnDoing`: a change verb with the tab or a logged expense's name as its
+ *    object in one clause), or, when the ask was no question (`isQuestionAsk`), states a
+ *    settled balance in the same clause as the tab or a logged name (`claimsState`: "the tab
+ *    is clear", "chase owes you nothing for the cocktails").
+ * Status and balance questions ("did you take the taxi off?", "am i good with everyone?")
+ * never get here: the loop answers them from the ledger first (SC-61 r3).
  * Ordinary answers that happen to share a word ("the forecast changed", "noted, the tab's at
  * €54", "done, plan changed") go out as written.
  */
@@ -288,9 +373,11 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
   const strict = strictLedgerAsk(input.ask, input.logged);
   if (strict !== undefined) return strict;
   if (input.otherToolChanged) return undefined;
+  const askNamed = namedLogged(input.ask, input.logged) !== undefined;
   const claim =
-    claimsOwnDoing(input.reply, input.logged) ||
-    (claimsState(input.reply) && mentionsLedger(input.reply, input.logged));
+    claimsOwnDoing(input.reply, input.logged, askNamed) ||
+    // a state line counts only when the ask was not a question about where things stand
+    (!isQuestionAsk(input.ask) && claimsState(input.reply, input.logged));
   if (!claim) return undefined;
   return looseLedgerAsk(input.ask) ?? 'other';
 }
@@ -317,6 +404,8 @@ export function tabUnchangedLine(
 ): TabUnchangedLine {
   if (kind === 'paid') return { text: pot ? POT_UNCHANGED_PAID_TEXT : TAB_UNCHANGED_PAID_TEXT };
   if (kind === 'clear') return { text: pot ? POT_UNCHANGED_CLEAR_TEXT : TAB_UNCHANGED_CLEAR_TEXT };
+  // rule 5: nothing was asked of the tab, so no how-to
+  if (kind === 'other') return { text: TAB_UNCHANGED_PLAIN_TEXT };
   const e = namedLogged(ask, logged);
   if (e === undefined) return { text: TAB_UNCHANGED_TEXT };
   const what = echoLabel(e.description);

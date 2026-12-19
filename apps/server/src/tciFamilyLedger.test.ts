@@ -22,6 +22,7 @@ import {
   readModelEnv,
   POT_UNCHANGED_CLEAR_TEXT,
   POT_UNCHANGED_PAID_TEXT,
+  TAB_UNCHANGED_PLAIN_TEXT,
 } from '@trav/agent';
 import type { CompletionRequest, ModelClient, TurnResult } from '@trav/agent';
 import { parseGroupsFile, provisionGroups } from './provision.js';
@@ -1015,5 +1016,27 @@ describe('SC-61: TCI family pot, a scripted "done, took it off the tab"', () => 
       expect(w.expenses()).toEqual([{ d: 'taxi', minor: 4000, status: 'logged' }]);
       w.runtime.close();
     }
+  });
+
+  it('SC-61 r3: "did you take the taxi off?" is answered from the ledger; Kit gets the minor balance line', async () => {
+    const w = await setup();
+    const rows = ledgerRows(w);
+    const p = await w.say('Pat', '@trav did you take the taxi off?');
+    expect(oneLine(p)).toBe('still on the tab: taxi $40 on Sam');
+    expect(p.note).toBe('ledger:status:off');
+    const k = await w.say('Kit', '@trav is the taxi off the tab?');
+    expect(k.note).toBe('balances:mine');
+    expect(oneLine(k)).not.toMatch(/taxi|\$|off|done/u);
+    expect(w.expenses()).toEqual([{ d: 'taxi', minor: 4000, status: 'logged' }]);
+    expect(ledgerRows(w)).toBe(rows);
+    w.runtime.close();
+  });
+
+  it('SC-61 r3: "thanks" answered "done, took it off the tab": the plain line, Pat and Kit', async () => {
+    const w = await setup();
+    expect(oneLine(await w.say('Pat', '@trav thanks'))).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+    expect(oneLine(await w.say('Kit', '@trav thanks'))).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+    expect(w.expenses()).toEqual([{ d: 'taxi', minor: 4000, status: 'logged' }]);
+    w.runtime.close();
   });
 });

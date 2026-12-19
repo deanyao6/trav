@@ -126,6 +126,9 @@ const NOT_CALLED = [
   'tabTotalText',
   'undoneText',
   'tabUnchangedLine', // SC-61
+  // SC-61 r3: need expenses; swept in ledgerLines.minors.test.ts
+  'expenseStatusLine',
+  'stillOnTabText',
   'classifyApprovalText',
   'closestSlotText',
   'correctionByLine',
