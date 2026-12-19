@@ -292,6 +292,21 @@ const CANT_WAIT = /\b(?:can'?t|cant|cannot) wait\b/g;
 /** A no in a near miss. */
 const NEGATED = /\b(?:don'?t|dont|do not|doesn'?t|never|no|not|won'?t|can'?t|cant)\b/;
 
+/**
+ * T-363: the same lines while the member's fix question is also open. A bare
+ * "yes" is refused then (the T-336 which-line, D-090), so every line points at
+ * a reply on the card itself. No new way to approve: only what the card took.
+ */
+export function onCardReply(kind: NearMissKind | 'merged', forOthers = false): string {
+  if (kind === 'not_me')
+    return 'not booked. reply "not me" on the card to drop out, or "yes" on it to book it';
+  if (kind === 'decline')
+    return 'not booked. reply "no" on the card to drop it, or "yes" on it to book it';
+  if (forOthers)
+    return 'not booked. everyone approves for themselves: 👍 the card or reply "yes" on it';
+  return 'not booked. 👍 the card or reply "yes" on it to book it';
+}
+
 /** Trav's question back for a near miss or a non-whitelisted approval (VOICE §6.2). */
 export function nearMissReply(kind: NearMissKind, forOthers = false): string {
   if (kind === 'not_me') return 'not booked. reply "not me" to drop out, or "yes" to book it';

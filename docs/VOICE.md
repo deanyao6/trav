@@ -341,6 +341,12 @@ Variants (`packages/agent/src/render/receiptRead.ts`): a low-confidence read add
 
 Card: `expense_confirm` with `status: "logged"` for chat text (A, B) and for the line after a receipt 👍; `status: "pending"` for the "read it" card. Notes: the arrow `→ €16.80 each` reads left to right. Rounding remainders go to the payer, silently. Trav never comments on the amount here (that's recap territory). The description is the noun the sender used, cleaned ("waters", "taxi"), never a chunk of their sentence ("2 waters in here"), and it never starts with a number that runs into the amount ("€28 2 waters").
 
+**Answering Trav's fix question** (`change the €24 cocktails on Dean to €28? "yes" and i'll do it`, D-090). Only the member it asked answers it. Lines that name nothing and change nothing:
+- `ok, left it as is`: their "no" (bare as the next message, "@trav no", or a reply on the question). The question closes (SC-30 r1 #5).
+- `not changed yet. reply on my question, or say "@trav yes" or "@trav no"`: their bare yes or no that can't count as the answer, because someone wrote in between or it came late. Once per question, then quiet, with or without a booking card open (when they could act on the card the which-line says it instead); a reply on this line counts as a reply on the question (SC-30 r2). Never to a member the age rules keep off the ledger (SC-30 r1 #2).
+- `nothing changed on the tab yet. send your answer as its own message`: a merged burst that reads as an answer (SC-31). Their next line counts as the answer again.
+- Anyone else's "yes" or "no" while that question is Trav's latest line, or on the which-line meant for someone else, gets nothing (T-360, SC-34). If they have a booking card they could act on, they get `not booked. 👍 the card or reply "yes" on it to book it` (or the "no" form, §6.2) and nothing moves (SC-30 r1 #4).
+
 ### 4.5 "looks shared?" (card transaction / email receipt, private DM)
 
 **Trigger:** a card transaction or email receipt arrived for a member, and the classifier says shared with confidence ≥ threshold. Always a DM to the owner. Batched (§2).
@@ -1239,6 +1245,7 @@ Trav never spends without an approval event that passes `ApprovalPolicy`. The po
   - `not booked. reply "no" to drop it, or "yes" to book it` (a no: "i don't approve", "don't do it")
   - A change to who's going ("book me too", "book it for henry too", "without chase", "only me") is never answered with these lines: it goes on to the roster and proposal flows.
   - `not booked. everyone approves for themselves: 👍 the card or reply "yes"` (an approval said for others)
+  - While the member's own fix question is also open (T-363), a bare "yes" gets the which-line (D-090), so these lines point at the card instead: `not booked. 👍 the card or reply "yes" on it to book it`, `not booked. reply "not me" on the card to drop out, or "yes" on it to book it`, `not booked. reply "no" on the card to drop it, or "yes" on it to book it`, `not booked. everyone approves for themselves: 👍 the card or reply "yes" on it`. A merged burst that reads as a yes gets the first of these too, never "send "yes" on its own". The first line also answers a "yes" quote-replying a plain Trav line (not the card) from someone who could act on a card, with no fix question open (SC-30 r1 #3).
 
 - The approval must come from a member in `policy.requiresApprovalFrom`. A 👍 from anyone else is **ignored silently** (no "you can't approve this" message; the proposal just stays pending). Exception: if the only 👍s are from non-approvers after 5 minutes, Trav posts once: "need a 👍 from @Dean on this one".
 - Default policy (T-168, D-044): an explicit, unambiguous ask (D-042) for tickets or an "other" purchase, at or under the group's auto-buy cap (default €500), is bought with no tap; a pick on the options card is its own approval. Everything else is **one tap** at least: the requester approves if they're charged and the purchase is refundable and under the caps; otherwise a lead.

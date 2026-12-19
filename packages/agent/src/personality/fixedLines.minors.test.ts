@@ -43,6 +43,7 @@ import * as profileMod from '../profile/index.js'; // T-304
 import { spendAlertText, spendAnswerText } from '../spend/index.js'; // T-244
 import { CITY_RIDES, cityRideFor } from '../rides/index.js'; // T-274
 import { factsOnlyMorning, plainMorningHeader } from '../recaps/morningIdeas.js'; // T-299
+import { onCardReply } from '../approval/whitelist.js'; // SC-30
 
 interface GroupFixture {
   readonly group: Group;
@@ -548,6 +549,17 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
   it('T-339 r1 #2: the budget name-me line, with real inputs, is never held', () => {
     for (const words of ['budget 2000', 'budget 100 a day', 'budget 1500.50', 'no budget'])
       expect(held(settingsText.budgetNameMeText(words)), words).toEqual([]);
+  });
+
+  it('SC-30: the on-card lines (onCardReply, not named like a builder) are never held', () => {
+    const seen = new Set<string>();
+    for (const kind of ['generic', 'not_me', 'decline', 'merged'] as const)
+      for (const forOthers of [false, true]) {
+        const t = onCardReply(kind, forOthers);
+        seen.add(t);
+        expect(held(t), `${kind} ${forOthers}`).toEqual([]);
+      }
+    expect(seen.size).toBe(4);
   });
 
   it('T-274: every Lisbon and Barcelona ride line, as a family group gets it, is never held', () => {
