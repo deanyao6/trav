@@ -60,6 +60,26 @@ const DENIAL = new RegExp(
   'giu',
 );
 
+/** review r3 (safety): a reply that opens as a plain "no / not yet / X is still / X isn't". */
+const PLAIN_NO =
+  /^\s*(?:no(?!\s+(?:longer|more)\b)|nope|nah|not\s+yet|not\s+(?:booked|done)|nothing(?!\s+(?:left|there|remains)\b)|still|it'?s\s+still|that'?s\s+still|(?:(?!(?:removed|deleted|gone|off|cleared|done|handled|sorted|taken|took)\b)[\w']+\s+){1,4}(?:is\s+still|isn'?t|hasn'?t|wasn'?t)|hasn'?t|isn'?t|wasn'?t)\b/iu;
+/** A denial in the reply's opening words ("i haven't touched it", "nothing changed"). */
+const DENIAL_LEAD = new RegExp(
+  String.raw`^\s*(?:(?:i|it|that|this|we|so|sorry|honestly)\s+){0,2}(?:${DENIAL.source})`,
+  'iu',
+);
+
+/**
+ * review r3 (safety): the allow-list for a model reply to an unnamed quote-reply status ask
+ * on anything but a logged line: it opens with a plain no or a denial. A denial later in the
+ * reply ("deleted it, wasn't hard") does not count. The caller still withholds it when a
+ * claim reader fires.
+ */
+export function isPlainNo(reply: string): boolean {
+  const first = reply.split(/[,;:.!?\n…—–]/u)[0] ?? '';
+  return PLAIN_NO.test(reply) || DENIAL_LEAD.test(first);
+}
+
 /** The tab itself, as the object of a claim. */
 const TAB_NOUN = String.raw`(?:tab|tabs|ledger|bill|kitty|pot|balances?|expenses?|iou)`;
 /**

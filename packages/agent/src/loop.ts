@@ -207,7 +207,8 @@ import {
   claimsOwnDoing,
   claimsPaymentState,
   claimsState,
-  TAB_UNCHANGED_TEXT,
+  isPlainNo,
+  TAB_UNCHANGED_PLAIN_TEXT,
   tabUnchangedLine,
 } from './ingest/ledgerClaim.js'; // SC-61
 import {
@@ -4995,8 +4996,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         const ageNo = ledgerAgeRefusal(r.group, r.members, me, r.now);
         const keptOff = safety.isMinor(me, r.now) || ageNo !== undefined;
         // review r3 (B, C): "it" in a quote-reply is what the quote is. A logged line: that
-        // expense's status. Anything else (a card, a question): the model's text, unless it
-        // says yes or claims a change, which gets the unchanged-tab line.
+        // expense's status. Anything else (a card, a question): an allow-list. A minor or an
+        // age-refused asker never gets the model's text; an adult gets it only for a plain no
+        // that no claim reader fires on, else the plain unchanged-tab line.
         const quotedId = statusAsk.subject === undefined ? event.replyToMessageId : undefined;
         const quotedRef = quotedId === undefined ? undefined : cards.get(quotedId);
         const quotedLine =
@@ -5013,11 +5015,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               )
                 .map((id) => stores.group.expenses.get(id))
                 .filter((e): e is Expense => e !== undefined);
-        const falseYes =
-          /^\s*(?:(?:yes|yep|yeah|yup|done|sure|ok|okay)\b|👍)/iu.test(claimed.text) ||
-          claimsOwnDoing(claimed.text, logged, true) ||
-          claimsState(claimed.text, logged) ||
-          claimsPaymentState(claimed.text, logged);
+        const plainNo =
+          isPlainNo(claimed.text) &&
+          !claimsOwnDoing(claimed.text, logged, true) &&
+          !claimsState(claimed.text, logged) &&
+          !claimsPaymentState(claimed.text, logged);
         const line: ExpenseStatusLine | undefined =
           quotedId === undefined
             ? keptOff
@@ -5027,9 +5029,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               ? keptOff
                 ? { text: mineBalanceText(r, me, event) }
                 : quotedExpenseStatusLine(statusAsk.mode, quotedExpenses, r.members)
-              : falseYes
-                ? { text: ageNo?.text ?? TAB_UNCHANGED_TEXT }
-                : undefined;
+              : keptOff
+                ? { text: ageNo?.text ?? mineBalanceText(r, me, event) }
+                : plainNo
+                  ? undefined
+                  : { text: TAB_UNCHANGED_PLAIN_TEXT };
         if (line !== undefined) {
           const swap: OutboundMessage = {
             ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),

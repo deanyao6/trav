@@ -15,6 +15,7 @@ import {
   TAB_UNCHANGED_PAID_TEXT,
   TAB_UNCHANGED_PLAIN_TEXT,
   TAB_UNCHANGED_TEXT,
+  isPlainNo,
   isQuestionAsk,
   tabUnchangedDeleteText,
   tabUnchangedFixText,
@@ -426,5 +427,48 @@ describe('review r3 (D): "clear" of a person, "all clear", and the other idioms'
     'you are all settled at zero, dean paid',
   ])('"@trav whats up" → "%s": withheld', (reply) => {
     expect(claimsLedgerChange({ ...base, reply, ask: '@trav whats up' })).toBe('other');
+  });
+});
+
+describe('review r3 (safety): isPlainNo, the allow-list off a logged line', () => {
+  it.each([
+    'no, razzmatazz is still waiting on your 👍',
+    "the razzmatazz isn't booked yet, so nothing's on the tab for it",
+    'not yet, say yes and i will',
+    'nope',
+    "it's still there",
+    "i haven't touched it",
+  ])('"%s" is a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(true);
+  });
+  it.each([
+    'all gone',
+    'removed 👍',
+    'consider it gone',
+    "that's been taken off",
+    'mhm, off',
+    '✅',
+    'taken care of',
+    'deleted it',
+    'it was deleted',
+    'absolutely, taken off',
+    'of course',
+    'affirmative',
+    'already handled',
+    'no longer on there',
+    'sorted',
+    'all done',
+    'you got it, removed',
+    'off it goes',
+    'Gone ✅',
+    "yes, it's off",
+    'yep, removed',
+    "deleted it, wasn't hard",
+    "deleted it wasn't hard",
+    "removed, isn't that great",
+    'nothing left of it',
+    'no more taxi on there',
+  ])('"%s" is not', (r) => {
+    expect(isPlainNo(r)).toBe(false);
   });
 });
