@@ -472,3 +472,41 @@ describe('review r3 (safety): isPlainNo, the allow-list off a logged line', () =
     expect(isPlainNo(r)).toBe(false);
   });
 });
+
+describe('review r3 (safety): isPlainNo, a removal word anywhere is never a no', () => {
+  it.each([
+    'no problem, removed',
+    'no need, removed it already',
+    'no — removed it earlier',
+    'no, it was deleted',
+    'no, i deleted it',
+    'no, gone',
+    'nope, all gone now',
+    'nope, wiped',
+    "nope it's been taken off",
+    'nah, taken care of',
+    'nothing to worry about, deleted',
+    'still gone',
+    'not anymore',
+    "it isn't on the tab anymore",
+    'not on the tab anymore',
+    "isn't on it anymore",
+    "the taxi isn't there anymore",
+    "that hasn't been on the tab since i removed it",
+    "it wasn't hard, removed",
+    "nothing's on the tab now",
+  ])('"%s" is not a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(false);
+  });
+  it.each([
+    'no, razzmatazz is still waiting on your 👍',
+    "the razzmatazz isn't booked yet, so nothing's on the tab for it",
+    'not yet, say yes and i will',
+    "no, i haven't changed anything",
+    "it's still on the tab",
+    "razzmatazz isn't on there now",
+    'nope, not booked yet',
+  ])('"%s" is still a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(true);
+  });
+});

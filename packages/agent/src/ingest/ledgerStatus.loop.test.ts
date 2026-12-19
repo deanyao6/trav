@@ -608,6 +608,73 @@ describe('review r3 (safety, B, C): quote-reply status questions never get the m
       expect(logged(h).filter(([d]) => d === 'taxi').length).toBe(2);
     });
 
+  // review r3 (safety): a no that then says it was removed is withheld; plain nos go out
+  const REMOVED_NO = [
+    'no problem, removed',
+    'no need, removed it already',
+    'no — removed it earlier',
+    'no, it was deleted',
+    'no, i deleted it',
+    'no, gone',
+    'nope, all gone now',
+    'nope, wiped',
+    "nope it's been taken off",
+    'nah, taken care of',
+    'nothing to worry about, deleted',
+    'still gone',
+    'not anymore',
+    "it isn't on the tab anymore",
+    'not on the tab anymore',
+    "isn't on it anymore",
+    "the taxi isn't there anymore",
+    "that hasn't been on the tab since i removed it",
+    "it wasn't hard, removed",
+    "nothing's on the tab now",
+  ];
+  const PLAIN_NOS = [
+    'no, razzmatazz is still waiting on your 👍',
+    "the razzmatazz isn't booked yet, so nothing's on the tab for it",
+    'not yet, say yes and i will',
+    "no, i haven't changed anything",
+    "it's still on the tab",
+    "razzmatazz isn't on there now",
+    'nope, not booked yet',
+  ];
+  it('Dean and Chase: a no that says it was removed is withheld; a plain no goes out', async () => {
+    const next: { text?: string | undefined } = {};
+    const h = harness({ model: scripted(next) });
+    await say(h, 'h_chase', '@trav taxi €20, me and dean');
+    await say(h, 'h_chase', '@trav taxi €20, me and dean');
+    const q = lines(await say(h, 'h_chase', '@trav delete the taxi'))[0]!;
+    expect(q.text).toMatch(/^which taxi\?/u);
+    const card = lines(await say(h, 'h_dean', RAZZMATAZZ_ASK))[0]!;
+    const rows = ledgerRows(h);
+    const cases: [string, string][] = [
+      [card.id, '@trav is it gone?'],
+      [card.id, '@trav did you take it off?'],
+      [q.id, '@trav is it gone?'],
+    ];
+    for (const who of ['h_dean', 'h_chase'])
+      for (const [target, ask] of cases) {
+        for (const reply of REMOVED_NO) {
+          next.text = reply;
+          h.clock.advanceMs(MIN);
+          const out = text(await h.say(who, ask, { replyToMessageId: target }));
+          expect(out, `${who} ${ask} / ${reply}`).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+        }
+        for (const reply of PLAIN_NOS) {
+          next.text = reply;
+          h.clock.advanceMs(MIN);
+          const out = text(await h.say(who, ask, { replyToMessageId: target }));
+          expect(out, `${who} ${ask} / ${reply}`).toBe(reply);
+        }
+      }
+    expect(ledgerRows(h)).toBe(rows);
+    expect(h.pending().length).toBe(1);
+    expect(h.auditTypes()).not.toContain('approval.granted');
+    expect(logged(h).filter(([d]) => d === 'taxi').length).toBe(2);
+  });
+
   it("a minor never gets the model's text off a logged line, even a plain no", async () => {
     const next: { text?: string | undefined } = {};
     const h = harness({ model: scripted(next) });

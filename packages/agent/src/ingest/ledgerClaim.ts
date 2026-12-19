@@ -69,13 +69,19 @@ const DENIAL_LEAD = new RegExp(
   'iu',
 );
 
+/** review r3 (safety): a removal said anywhere in the reply ("no problem, removed"). */
+const REMOVAL_ANYWHERE =
+  /\b(?:remov\w*|delet\w*|gone|wiped|wipe|cleared|scrapped|nixed|ditched|dropped|zeroed|taken\s+(?:care\s+of|off)|took\b|handled|sorted|anymore|no\s+longer|since\s+i|off\s+(?:the|your|our)\s+tab|nothing'?s\s+on\s+(?:the|your|our)\s+tab\s+(?:now|anymore))/iu;
+
 /**
  * review r3 (safety): the allow-list for a model reply to an unnamed quote-reply status ask
  * on anything but a logged line: it opens with a plain no or a denial. A denial later in the
- * reply ("deleted it, wasn't hard") does not count. The caller still withholds it when a
+ * reply ("deleted it, wasn't hard") does not count, and no removal word may appear anywhere
+ * (`REMOVAL_ANYWHERE`). The caller still withholds it when a
  * claim reader fires.
  */
 export function isPlainNo(reply: string): boolean {
+  if (REMOVAL_ANYWHERE.test(reply)) return false;
   const first = reply.split(/[,;:.!?\n…—–]/u)[0] ?? '';
   return PLAIN_NO.test(reply) || DENIAL_LEAD.test(first);
 }
