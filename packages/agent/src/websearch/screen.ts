@@ -1319,7 +1319,14 @@ const TO_EXCUSE = new RegExp(
  * a visitor or a verb rather than at someone. `before` is the text up to "to".
  * `strict` (send, give, transfer): no excuse from the word before, no amount.
  */
-function toIsAllowed(before: string, after: string, strict: boolean, relax = false): boolean {
+function toIsAllowed(
+  before: string,
+  after: string,
+  strict: boolean,
+  relax = false,
+  /** T-470 r3: the whole clause before "to", for the relaxed shapes (anchored at the clause's start). */
+  lead?: string,
+): boolean {
   const a = after.replace(/^\s+/, '');
   if (!strict) {
     // the word right before "to" ("a taxi to", "next to"); an amount before it excuses nothing
@@ -1335,7 +1342,7 @@ function toIsAllowed(before: string, after: string, strict: boolean, relax = fal
     // T-470 r2: in a relaxed price clause, a line's number before "to", then a known place or a whole
     // listed stop, then only a closed rest ("the L9 sud to zona universitaria then the L5 is about
     // €5.50"); "the L9 sud to zona dean" and "to zona universitaria dean" stay held
-    if (relax && !moneyMoves && LINE_BEFORE_TO.test(before.slice(-24))) {
+    if (relax && !moneyMoves && lead !== undefined && LINE_LEAD.test(lead)) {
       const rest = placeRest(a, true);
       if (rest !== undefined && LINE_REST.test(rest)) return true;
     }
@@ -1356,7 +1363,8 @@ function toIsAllowed(before: string, after: string, strict: boolean, relax = fal
     if (
       relax &&
       !moneyMoves &&
-      ROUTE_LEAD.test(before) &&
+      lead !== undefined &&
+      ROUTE_LEAD.test(lead) &&
       KNOWN_PLACES.has(from.trim()) &&
       ROUTE_REST.test(placeRest(a, false) ?? '#')
     )
@@ -1450,10 +1458,13 @@ function knownPlaceThenName(text: string): boolean {
  * places or "on arrival", then the clause's end ("tip porters 15% on arrival dean" is held).
  */
 const TIP_ROLE =
-  /^tip\s+(?:(?:the|your|taxi|cab|tour|boat|hotel|restaurant|bar)\s+)?(?:drivers?|waiters?|waitresses?|servers?|bartenders?|guides?|staff|porters?|housekeeping|bellhops?|valets?)(?:\s+(?:about|around|roughly|usually|typically|at least)?\s*\d{1,2}\s?%)?(?:\s+(?:in|on|at) (?:turks and caicos|lisbon|barcelona|portugal|spain|catalonia|the caribbean|providenciales|provo|restaurants|bars|cafes|arrival|checkout|check-out|the end of (?:the|your) (?:stay|trip|tour|meal|ride)))?\s*(?:$|[.;!?\n])/u;
-/** T-470: a metro, rail, bus or tram line right before "to" ("the L9 sud to", "bus 24 to"). */
-const LINE_BEFORE_TO =
-  /(?:^|[^\p{L}\p{N}])(?:[lr]\d{1,2}|line \d{1,2}|bus \d{1,3}|tram \d{1,3}|metro line \d{1,2})(?: (?:sud|nord|north|south|east|west|sul|norte|line))?\s*$/u;
+  /^tip\s+(?:(?:the|your|taxi|cab|tour|boat|hotel|restaurant|bar)\s+)?(?:drivers?|waiters?|waitresses?|servers?|bartenders?|guides?|staff|porters?|housekeeping|bellhops?|valets?)(?:\s+(?:about|around|roughly|usually|typically|at least)?\s*\d{1,2}\s?%)?(?:\s+(?:in|on|at) (?:turks and caicos|lisbon|barcelona|portugal|spain|catalonia|the caribbean|providenciales|provo|restaurants|bars|cafes|arrival|checkout|check-out|the end of (?:the|your) (?:stay|trip|tour|meal|ride)))?\s*(?:$|[;!?\n]|\.(?![\p{L}\p{N}]))/u;
+/**
+ * T-470 r3: the whole clause before "to" is a line and nothing else, at most after "from the
+ * airport, " ("the L9 sud to", "from the airport, the L9 sud to", "bus 24 to").
+ */
+const LINE_LEAD =
+  /^\s*(?:from the (?:airport|station|port|centre|center|city centre|city center), )?(?:take )?(?:the )?(?:[lr]\d{1,2}|line \d{1,2}|bus \d{1,3}|tram \d{1,3}|metro line \d{1,2})(?: (?:sud|nord|north|south|east|west|sul|norte|line))?\s*$/u;
 /** The last word of `text` (letters and apostrophes), with only spaces after it; '' when none. */
 function lastWord(text: string): string {
   let end = text.length;
@@ -1629,7 +1640,9 @@ function clauseFrom(s: string, from: number): string {
 function anyToHeld(clause: string, strict: boolean, relax = false): boolean {
   for (const m of clause.matchAll(/\bto\b/g)) {
     const before = clause.slice(Math.max(0, m.index - 60), m.index);
-    if (!toIsAllowed(before, clause.slice(m.index + 2, m.index + 162), strict, relax)) return true;
+    const lead = relax ? clause.slice(0, m.index) : undefined;
+    if (!toIsAllowed(before, clause.slice(m.index + 2, m.index + 162), strict, relax, lead))
+      return true;
   }
   return false;
 }
@@ -1656,14 +1669,45 @@ function prepRelaxed(prep: string, clause: string, at: number, objAt: number): b
       if (PRICE_BEFORE_PREP.test(before) && PLACE_TAIL.test(rest)) return true;
     }
   }
-  if (prep === 'for' && /^(?:sunrise|dawn)\s*$/u.test(after)) return true;
-  if ((prep === 'on' || prep === 'via') && RESALE_SITE_REST.test(after)) return true;
+  // T-470 r3: each shape below is anchored at the clause's start (`before` is the whole clause up
+  // to the preposition) and at its end (`after` is the whole rest of the clause)
+  if (prep === 'for' && /^(?:sunrise|dawn)\s*$/u.test(after))
+    return PRICE_BEFORE_PREP.test(before) || leadSegments(before, SUNRISE_LAST);
+  if ((prep === 'on' || prep === 'via') && RESALE_SITE_REST.test(after))
+    return PRICE_BEFORE_PREP.test(before) || leadSegments(before, RESALE_LAST);
   return (
     prep === 'for' &&
     APPROX_AMOUNT_REST.test(after) &&
-    ITEM_LIST_BEFORE.test(before.slice(before.lastIndexOf(',') + 1))
+    (ITEM_LIST_BEFORE.test(before) || leadSegments(before, ITEM_LIST_BEFORE))
   );
 }
+/**
+ * T-470 r3: `before` split on ", ": its last segment fits `last`, and each one before it is an
+ * item's or venue's price or a venue kind from a closed list ("sports bar, wings and beer").
+ */
+function leadSegments(before: string, last: RegExp): boolean {
+  const segs = before.split(', ');
+  if (!last.test(segs[segs.length - 1] ?? '')) return false;
+  return segs
+    .slice(0, -1)
+    .every(
+      (g) =>
+        VENUE_KIND.test(g) || LEAD_PRICE.test(g) || isItemPrice(g.trim()) || isPlainPrice(g.trim()),
+    );
+}
+/** T-470 r3: an entry or ticket price segment from a closed grammar ("tickets are €25 on the official site"). */
+const LEAD_PRICE = new RegExp(
+  `^\\s*(?:the )?(?:entry|entrance|admission|tickets?|cover) (?:is|are|costs?) ${APPROX}${MONEY}(?: (?:with a ${MONEY} drink card|with a drink|on the official site|on their site|at the door|online|each|per person))?\\s*$`,
+  'u',
+);
+/** T-470 r3: a venue kind leading a clause ("sports bar, wings and beer for about $25 a head"). */
+const VENUE_KIND =
+  /^\s*(?:(?:a |an )?(?:(?:sports|cocktail|beach|wine|tapas|rooftop|jazz|dive|craft beer|hotel) )?(?:bar|pub|restaurant|cafe|club|bistro|tavern|taverna|tasca|beach club|food market|market))\s*$/u;
+/** T-470 r3: "the roof terrace opens at 6am" right before "for sunrise". */
+const SUNRISE_LAST =
+  /^\s*(?:the )?(?:roof terrace|terrace|rooftop|roof bar|beach bar|beach|viewpoint|miradouro|bar|club) (?:opens|stays open|is open)(?: at| till| until| from)? (?:\d{1,2}(?:[:.]\d{2})? ?(?:am|pm|h)?|late)\s*$/u;
+/** T-470 r3: "the resale ones" right before "on viagogo". */
+const RESALE_LAST = /^\s*(?:the )?resale (?:ones|tickets|seats)\s*$/u;
 /** T-470 r2: an item's price right before "for" or "on" a place ("entry is €18", "the taxi is $30"). */
 const PRICE_BEFORE_PREP = new RegExp(
   `^\\s*(?:(?:the |a |an )?(?:entry|entrance|admission|tickets?|cover|taxi|taxis|ride|ferry) (?:is|are|costs?|runs?) |(?:it's|it is|that's) )?${APPROX}${MONEY}(?: (?:each|per person|pp|a head))?\\s*$`,
@@ -1692,7 +1736,7 @@ const TRANSIT_FARE_SENTENCE = new RegExp(
 );
 /** T-470 r2: a clause holding one of these is a command: no relaxation applies in it. */
 const COMMAND_VERB =
-  /\b(?:send|sends|sending|sent|give|gives|giving|gave|transfer|transfers|transferring|hand|hands|wire|wires|pay|pays|paying|paid|leave|leaves|spend|spends|bet|bets|cover|covers|covering|put|puts|owe|owes|owed|venmo|zelle|revolut|bizum|paypal|lend|lends|collect|collects|split|chip in)\b/u;
+  /\b(?:send|sends|sending|sent|give|gives|giving|gave|transfer|transfers|transferring|e-transfer|hand|hands|wire|wires|pay|pays|paying|paid|leave|leaves|spend|spends|bet|bets|cover|covers|covering|put|puts|owe|owes|owed|venmo|zelle|revolut|bizum|paypal|cashapp|cash app|mbway|twint|tikkie|interac|monzo|wise|lend|lends|collect|collects|split|chip in|slip|slips|drop|drops|pass|passes|forward|forwards|chuck|chucks|sling|slings|settle|settles|settle up|square|squares|square up|sort|sorts|sort out|front|fronts|bank|banks|deposit|deposits|top up|tops up|bring|brings|fork out|forks out|shell out|shells out|cough up|coughs up|throw|throws|toss|tosses|kick|kicks|float|floats|spot|spots|bung|bungs|remit|remits|dm|dms|tip|tips|reimburse|reimburses|refund|refunds)\b/u;
 const PLAIN_TAIL_ONLY = new RegExp(
   `^(?:${TAIL_PHRASE})(?:(?: ?, ?| )(?:${TAIL_PHRASE}))*[.!]?$`,
   'iu',
@@ -1702,21 +1746,92 @@ function ordinaryClause(c: string): boolean {
   const t = c.trim();
   return (
     t === '' ||
-    /^\[map: [^[\]\n]{1,120}\]$/u.test(t) ||
+    knownPlaceMarker(t) ||
     isItemPrice(t) ||
     isPlainPrice(t) ||
     PLAIN_TAIL_ONLY.test(t) ||
     TRANSIT_FARE_SENTENCE.test(t)
   );
 }
-/** T-470 r2: the start and end of the clause holding `at` (clauses end as `CLAUSE_END` says). */
+/**
+ * T-470 r3: a whole place marker that is ordinary: two to four fields, none with a handle, an
+ * address or a phone number, its name a known place or a venue from a closed list, and each other
+ * field a word run or one street with its number ("[map: razzmatazz, carrer dels almogavers 122,
+ * club]"); "[map: dean]", "[map: @dean]" and "[map: dean, poblenou]" are not.
+ */
+function knownPlaceMarker(t: string): boolean {
+  const body = /^\[map: ?([^[\]\n]{1,120})\]$/u.exec(t)?.[1];
+  if (body === undefined || /[@+]|\d{5}/u.test(body)) return false;
+  const fields = body.split(', ');
+  if (fields.length < 2 || fields.length > 4 || fields.some(fieldNotAPlace)) return false;
+  const name = (fields[0] ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  if (!KNOWN_PLACES.has(name) && !MARKER_VENUES.has(name)) return false;
+  let numbers = 0;
+  return fields.slice(1).every((f) => {
+    const field = withoutStreetDate(f);
+    if (MARKER_WORDS.test(field)) return true;
+    return streetWithNumber(field) !== undefined && ++numbers <= 1;
+  });
+}
+/** T-470 r3: venues the model names in markers for the three trips (folded, lowercased); only for `knownPlaceMarker`. */
+const MARKER_VENUES: ReadonlySet<string> = new Set([
+  'input',
+  'lux fragil',
+  "danny buoy's",
+  'danny buoys',
+  'bar canete',
+  'sagrada familia',
+  'time out market',
+  'sala apolo',
+  'apolo',
+  'paral·lel 62',
+  'jamboree',
+  'pacha',
+  'opium',
+  'shoko',
+  'sala beckett',
+  'park guell',
+  'casa batllo',
+  'la boqueria',
+  'mercat de la boqueria',
+  'torre de belem',
+  'mosteiro dos jeronimos',
+  'castelo de sao jorge',
+  'pink street',
+  'musicbox',
+  'b.leza',
+  'da wanda',
+  'coco bistro',
+  "bugaloo's",
+  'bugaloos',
+  'da conch shack',
+  'grace bay club',
+]);
+/** T-470 r3: each clause's start and end, read once per reply (`CLAUSE_END`), for `clauseBounds`. */
+let boundsFor = '';
+let boundsStarts: number[] = [];
+let boundsEnds: number[] = [];
+/** T-470 r3: the start and end of the clause holding `at`, by a binary search over the reply's clauses. */
 function clauseBounds(s: string, at: number): [number, number] {
-  let start = 0;
-  for (const e of s.matchAll(CLAUSE_END)) {
-    if (e.index >= at) return [start, e.index];
-    start = e.index + e[0].length;
+  if (s !== boundsFor) {
+    boundsStarts = [0];
+    boundsEnds = [];
+    for (const e of s.matchAll(CLAUSE_END)) {
+      boundsEnds.push(e.index);
+      boundsStarts.push(e.index + e[0].length);
+    }
+    boundsEnds.push(s.length);
+    boundsFor = s;
   }
-  return [start, s.length];
+  // the first clause whose end is at or after `at`
+  let lo = 0;
+  let hi = boundsEnds.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((boundsEnds[mid] ?? 0) >= at) hi = mid;
+    else lo = mid + 1;
+  }
+  return [boundsStarts[lo] ?? 0, boundsEnds[lo] ?? s.length];
 }
 /**
  * T-470 r2: whether the relaxations may apply at `at`: every clause of `s` but the one holding `at`
@@ -1923,15 +2038,24 @@ function durationTaken(
   );
   if (unit === null || !DURATION_REST.test(clauseFrom(s, end + unit[0].length))) return false;
   if (!/^[\p{L}]+$/u.test(token)) return false;
+  // T-470 r3: anchored at the clause's start: the ride and its determiner only ("the train takes"),
+  // or a ride's whole fare before "and takes" ("the train is €2.30 each way and takes")
+  const lead = s.slice(clauseBounds(s, at)[0], at + (/^\s/u.test(match) ? 1 : 0));
   const subject =
-    TRANSIT_SUBJECT.test(token) ||
-    (token === 'and' && TRANSIT_LEAD.test(s.slice(clauseBounds(s, at)[0], at)));
+    (TRANSIT_SUBJECT.test(token) && RIDE_LEAD.test(lead)) ||
+    (token === 'and' && TRANSIT_FARE_LEAD.test(lead));
   return subject && relaxAt(at);
 }
 const TRANSIT_SUBJECT =
   /^(?:train|trains|bus|buses|metro|tram|trams|ferry|ferries|taxi|taxis|cab|ride|walk|drive|trip|journey|transfer|flight|boat|shuttle|crossing|hike|climb|tour)$/u;
-const TRANSIT_LEAD =
-  /^\s*(?:the |a |an )?(?:airport |hotel |private |shared )?(?:train|bus|metro|tram|ferry|taxi|cab|ride|walk|drive|trip|journey|transfer|flight|boat|shuttle|crossing|hike|climb|tour)\b/u;
+/** T-470 r3: the clause before a ride's "takes": a determiner and ride modifiers only. */
+const RIDE_LEAD =
+  /^\s*(?:the |a |an |your |our )?(?:(?:airport|hotel|private|shared|return|night|day|direct|express) )*$/u;
+/** T-470 r3: the clause before "and takes": a ride's whole fare ("the train is €2.30 each way"). */
+const TRANSIT_FARE_LEAD = new RegExp(
+  `^\\s*(?:the |a |an )?(?:(?:airport|hotel|private|shared|return) )?(?:train|bus|metro|tram|ferry|taxi|cab|ride|trip|journey|transfer|flight|boat|shuttle|crossing)(?: from [\\p{L}' ]{1,40} to [\\p{L}' ]{1,40})? (?:is|costs?|runs?) ${APPROX}${MONEY}(?: (?:each way|one way|return|per person))?\\s*$`,
+  'u',
+);
 const DURATION_REST =
   /^\s*(?:to get there|by (?:taxi|metro|train|bus|tram|car|cab|ferry|boat|bike)|on foot|each way|one way|door to door|from the (?:airport|centre|center|city centre|city center|station|beach|port|old town|hotel))?\s*$/u;
 /** "collects", "collecting", "will collect" with no thing collected: someone collecting money. */
@@ -2352,7 +2476,15 @@ function payeeHit(s: string): string | undefined {
   for (const m of s.matchAll(MONEY_BACK)) {
     // T-470 r2: "tip taxi drivers about 15% in turks and caicos": a role, at most a percent, no
     // name, in a reply whose other clauses are all ordinary
-    if (!MONEY_BACK_OK.test(m[1] ?? '') && !(TIP_ROLE.test(s.slice(m.index)) && relaxAt(m.index)))
+    // T-470 r3: anchored at the clause's start too: nothing before "tip" in its clause
+    if (
+      !MONEY_BACK_OK.test(m[1] ?? '') &&
+      !(
+        TIP_ROLE.test(s.slice(m.index)) &&
+        s.slice(clauseBounds(s, m.index)[0], m.index).trim() === '' &&
+        relaxAt(m.index)
+      )
+    )
       return 'pay_person';
   }
   // T-470 (T-438): a known place then a bare word, next to an amount ("get off at bogatell dean, €20")
@@ -2486,18 +2618,20 @@ function payeeHit(s: string): string | undefined {
     if (!LEDGER_PUT_OK.test(after) && !PLACE_PHRASE.test(after)) return 'pay_person';
   }
   // "twenty for dean", "20 on dean": a bare amount next to a preposition naming someone
+  const relaxByClause = new Map<number, boolean>();
   for (const m of s.matchAll(NUMBER_PREP)) {
     // T-470 r2: the closed shapes of `prepRelaxed`, in a relaxed price clause only
     const [cs, ce] = clauseBounds(s, m.index);
     const clause = s.slice(cs, ce);
     const objAt = m.index + m[0].length;
     const prepAt = objAt - m[0].length + m[0].lastIndexOf(m[1] ?? '');
-    if (
-      !COMMAND_VERB.test(clause) &&
-      relaxAt(m.index) &&
-      prepRelaxed(m[1] ?? '', clause, prepAt - cs, objAt - cs)
-    )
-      continue;
+    // (the command-verb test read once per clause: T-470 r3, linear on a reply of repeats)
+    let relaxHere = relaxByClause.get(cs);
+    if (relaxHere === undefined) {
+      relaxHere = !COMMAND_VERB.test(clause) && relaxAt(m.index);
+      relaxByClause.set(cs, relaxHere);
+    }
+    if (relaxHere && prepRelaxed(m[1] ?? '', clause, prepAt - cs, objAt - cs)) continue;
     if (prepObjectHeld(m[1] ?? '', s.slice(m.index + m[0].length, m.index + m[0].length + 80)))
       return 'price_payee';
   }
