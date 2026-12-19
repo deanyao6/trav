@@ -606,3 +606,37 @@ describe('T-283 the startup family-mode notice and quiet hours (TCI: morning 09:
     ).toBe(true);
   });
 });
+
+// ---------- T-405: the doctor names an allAdults member whose stored date can't be read ----------
+
+describe('T-405 the doctor and "allAdults" with a stored birth date that cannot be read', () => {
+  const ADULTS_FILE = tci(undefined, { allAdults: true });
+
+  it('a stored adult with an unreadable date is repaired at start: WARN that allAdults now stands for their age', () => {
+    const path = poisonedStore('2012-20-01', 'adult');
+    const c = doctorFamily(ADULTS_FILE, path);
+    expect(c.status).toBe('warn');
+    expect(c.note).toContain(
+      `${TCI} ${MINOR}: the stored birthDate couldn't be read and was dropped, so "allAdults" now stands for their age; add their real birthDate`,
+    );
+    expectIdsOnly(c.note, '2012-20-01');
+  });
+
+  it('a stored unknown age with an unreadable date (not repaired): WARN that allAdults does not cover them', () => {
+    const path = poisonedStore('2012-20-01', 'unknown');
+    const c = doctorFamily(ADULTS_FILE, path);
+    expect(c.status).toBe('warn');
+    expect(c.note).toContain(
+      `${TCI} ${MINOR}: the stored birthDate can't be read, so "allAdults" doesn't cover them (no 18+ answers or ride links); add a readable birthDate`,
+    );
+    expectIdsOnly(c.note, '2012-20-01');
+  });
+
+  it('controls: the same store without allAdults gets no such line; a clean store with allAdults passes', () => {
+    const noStatement = doctorFamily(tci(undefined), poisonedStore('2012-20-01', 'unknown'));
+    expect(noStatement.note).not.toMatch(/doesn't cover them|now stands for their age/u);
+    const clean = doctorFamily(ADULTS_FILE, dbPath());
+    expect(clean.status).toBe('pass');
+    expect(clean.note).not.toContain('birthDate');
+  });
+});

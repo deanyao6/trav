@@ -568,3 +568,109 @@ describe('T-325 (QA Q23): the link mode follows the answer, never against it', (
     ]);
   });
 });
+
+describe('T-402, T-403: a walk that is only the last leg', () => {
+  it.each([
+    'leave the car at the lot and walk down',
+    'leave your rental by the gate, then walk in',
+    'drive to the car park, then walk',
+    'about 20 min by car, then a 5 min walk',
+    'taxi to the gate and walk the rest',
+    'drive over, a short walk from the lot',
+  ])('a drive: %s', (line) => {
+    expect(travelModeOf(line)).toBe('driving');
+  });
+
+  it.each([
+    ['metro to diagonal, then a 10 min walk', 'transit'],
+    ['take the ferry, a short walk from the pier', 'transit'],
+    ['then a 10 min walk along the beach', 'walking'],
+    ['a 10 min walk from the hotel', 'walking'],
+  ] as const)('%s: %s', (line, mode) => {
+    expect(travelModeOf(line)).toBe(mode);
+  });
+
+  it('a caution anywhere still means no mode; two real modes still none', () => {
+    expect(travelModeOf("leave the car at the lot, it's not a long walk")).toBeUndefined();
+    expect(travelModeOf("drive, then a 5 min walk if you don't mind the heat")).toBeUndefined();
+    expect(travelModeOf('walk along the beach or take a taxi')).toBeUndefined();
+    // a place named for a car park is not a drive
+    expect(travelModeOf('walk past the car park to the end of the pier')).toBe('walking');
+  });
+
+  it('T-403: a drive lead and a place line that is only the last-leg walk: driving', () => {
+    const got = dirMessages(
+      [
+        'about 20 min by car from grace bay:',
+        '[map: Chalk Sound, Chalk Sound]',
+        'chalk sound: then a 5 min walk from the lot',
+      ].join('\n'),
+    )!;
+    expect(got[0]!.split('\n').at(-1)).toBe(
+      `${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales&travelmode=driving`,
+    );
+  });
+
+  it('T-403 controls: a real walk in the place line under a drive lead stays modeless; a caution in the lead too', () => {
+    const real = dirMessages(
+      [
+        'about 20 min by car:',
+        '[map: Chalk Sound, Chalk Sound]',
+        'chalk sound: a 10 min walk along the water',
+      ].join('\n'),
+    )!;
+    expect(real[0]!.split('\n').at(-1)).toBe(`${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales`);
+    const caution = dirMessages(
+      [
+        "don't drive at rush hour:",
+        '[map: Chalk Sound, Chalk Sound]',
+        'chalk sound: then a 5 min walk from the lot',
+      ].join('\n'),
+    )!;
+    expect(caution[0]!.split('\n').at(-1)).toBe(`${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales`);
+  });
+});
+
+describe('T-402, T-403 (r1): only a car left at the far end, only a short last leg', () => {
+  it.each([
+    'leave the car at the hotel and walk, it is 10 min',
+    'leave the car at the villa and walk over',
+    'leave your rental at the hotel and walk to the market',
+    'leave the car at home and walk',
+    'leave the car behind and walk',
+    'leave the car, walk',
+    'leave the car here and walk',
+    'park at the hotel and walk over',
+  ])('the car left at the stay, behind, here or nowhere: never a drive: %s', (line) => {
+    expect(travelModeOf(line)).not.toBe('driving');
+    expect(travelModeOf(line)).toBeUndefined();
+  });
+
+  it.each([
+    'leave the car at the trailhead and walk up',
+    'leave the car in the car park and walk in',
+    'leave the car at the end of the road and walk',
+    'leave the jeep near the entrance, then walk',
+    'leave our rental in the parking lot and walk down',
+  ])('the car left at the far end: a drive: %s', (line) => {
+    expect(travelModeOf(line)).toBe('driving');
+  });
+
+  it.each([
+    'drive to the trailhead then a 40 minute walk',
+    'ferry over, then a 30 min walk',
+    'take the ferry, then a 20 min walk across the island',
+    'metro to diagonal, then a 16 min walk',
+  ])('a walk over 15 minutes is a walk, not a last leg: no mode: %s', (line) => {
+    expect(travelModeOf(line)).toBeUndefined();
+  });
+
+  it.each([
+    ['drive to the trailhead then a 15 minute walk', 'driving'],
+    ['ferry over, then a 10 min walk', 'transit'],
+    ['take the ferry, then a 5-minute walk across the island', 'transit'],
+    ['drive over, then a quick walk', 'driving'],
+  ] as const)('15 minutes or less (or short/quick) is the last leg: %s: %s', (line, mode) => {
+    expect(travelModeOf(line)).toBe(mode);
+  });
+});

@@ -300,7 +300,13 @@ export function rideAskOf(text: string, memberNames: readonly string[] = []): Ri
   for (const tpl of TEMPLATES) {
     const m = new RegExp(`^(?:${tpl.re})(?:\\s+(?<rest>.*))?$`, 'u').exec(body);
     if (m === null) continue;
-    const rest = (m.groups?.['rest'] ?? '').trim();
+    const typed = (m.groups?.['rest'] ?? '').trim();
+    // T-400: a fare ask's verb may close the line after its parts: "how much would a taxi
+    // to alfama be", "what would an uber to the airport cost"
+    const rest =
+      tpl.kind === 'fare' && /^(?:to|from|for)\s/u.test(typed)
+        ? typed.replace(/\s+(?:be|cost|costs|run)$/u, '')
+        : typed;
     // the template may also end in "here" ("is there uber here") but not a part
     const parts = partsOf(rest);
     if (parts === undefined) continue;

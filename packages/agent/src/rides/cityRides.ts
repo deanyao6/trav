@@ -215,11 +215,26 @@ function namesArea(text: string, needle: string): boolean {
 }
 
 /**
+ * T-404 (r1): a closed list of streets that run outside the area they are
+ * named after, with the area they do sit in (folded, whole words). Only ones
+ * we are sure of: Passeig de Gràcia is in the Eixample. An address on one
+ * adds that area, so "Hotel Majestic, Passeig de Gràcia 68" is the Eixample,
+ * and a hotel named after the street ("Hotel Gràcia, Passeig de Gràcia 68")
+ * names two areas and gets the which-part question. Every other street named
+ * after an area places nothing by itself and leaves the rest of the stay
+ * string to speak ("Hotel Born, Passeig del Born 19" is El Born).
+ */
+const STREETS_OUTSIDE_THEIR_AREA: readonly { street: string; placeId: string }[] = [
+  { street: ' passeig de gracia ', placeId: 'bcn_eixample' },
+];
+
+/**
  * T-321: the one bundled place the trip's lodging names as whole words
  * ("Hotel Avenida Palace, Baixa" is Baixa), or undefined: none, or more than
  * one. Never the airport (an "Hotel BCN …" is not at the airport) and never a
  * nightlife place. Aliases under 4 letters are skipped, and (T-330) so is an
- * area named inside a street name (`STREET_BEFORE`).
+ * area named inside a street name (`STREET_BEFORE`); a listed street adds the
+ * area it sits in (`STREETS_OUTSIDE_THEIR_AREA`).
  */
 export function stayRidePlace(stays: readonly string[], city: CityRides): RidePlace | undefined {
   const words = (s: string) =>
@@ -227,14 +242,18 @@ export function stayRidePlace(stays: readonly string[], city: CityRides): RidePl
       .replace(/[^\p{L}\p{N}']+/gu, ' ')
       .trim()} `;
   const text = stays.map(words).join('|');
+  const onStreet = new Set(
+    STREETS_OUTSIDE_THEIR_AREA.filter((s) => text.includes(s.street)).map((s) => s.placeId),
+  );
   const hits = city.places.filter(
     (pl) =>
       pl.kind !== 'airport' &&
       pl.kind !== 'nightlife' &&
-      [...pl.aliases, foldPlace(pl.name)].some((a) => {
-        const bare = a.replace(/^the\s+/u, '');
-        return bare.length >= 4 && namesArea(text, words(bare));
-      }),
+      (onStreet.has(pl.id) ||
+        [...pl.aliases, foldPlace(pl.name)].some((a) => {
+          const bare = a.replace(/^the\s+/u, '');
+          return bare.length >= 4 && namesArea(text, words(bare));
+        })),
   );
   return hits.length === 1 ? hits[0] : undefined;
 }

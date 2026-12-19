@@ -62,9 +62,10 @@ export function mayGetRideLink(input: RideLinkAgeInput): boolean {
   if (me.ageSelfAttested === true) return false;
   // a birth date that says 18+ already passed above; any other one is unreadable: never adult
   if (me.birthDate !== undefined) return false;
-  if (!group.settings.allAdultsConfirmed) return false;
+  // D-094 3b: the stored statement, never in family mode (`allAdultsConfirmed` and not
+  // `isFamilyMode`, exactly the two checks this made before)
+  if (!safety.adultsAttested(group, members, now)) return false;
   if (group.settings.profileAgeCaution === true || input.ageCaution === true) return false;
-  if (safety.isFamilyMode(group, members, now)) return false;
   return input.fileAllAdultsGroups === undefined
     ? true
     : input.fileAllAdultsGroups.includes(group.groupId);
