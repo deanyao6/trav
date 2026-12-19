@@ -219,6 +219,26 @@ export type FlightAskReading =
 
 const DESTINATION_RE = /\b(?:into|to)\s+([a-z]{3}|lisbon|lisboa|barcelona)\b/gi;
 
+/** Whether the line asks Trav to look for flights (the verb governs "flights"), never a mention. */
+export function searchAsked(text: string, members: readonly PromptMember[]): boolean {
+  const t = text.toLowerCase();
+  if (
+    /\b(?:find|search(?:\s+for)?|look(?:ing)?\s+(?:for|up)|(?:need|want)|get\s+(?:us|me))\s+(?:us\s+|me\s+)?(?:some\s+|group\s+)?flights?\b/.test(
+      t,
+    ) ||
+    /\bflight\s+options\b/.test(t)
+  )
+    return true;
+  // "flights for dean from BOS …", "flights for us into lisbon …": the line opens with it
+  const names = members.map((m) => m.name.toLowerCase().replace(/[^a-z' -]/g, ''));
+  const who = ['us', 'everyone', 'all of us', 'the group', 'the \\d{1,2} of us', ...names]
+    .filter((n) => n.length > 0)
+    .join('|');
+  return new RegExp(
+    `^(?:(?:can|could) you\\s+)?(?:please\\s+)?flights?\\s+for\\s+(?:${who})\\b`,
+  ).test(t);
+}
+
 /**
  * The group flights ask in one member line, or undefined (not a flights search;
  * "book option 1" and anything about a flight already booked are not searches).
@@ -230,16 +250,14 @@ export function readFlightAsk(
   tripCity?: string,
 ): FlightAskReading | undefined {
   const t = text.replace(/\s+/g, ' ').trim();
-  if (!/\b(?:flights?|flying)\b/i.test(t)) return undefined;
-  // Asked to look ("find flights", "flights for dean from BOS …", "get us flights"), or the
-  // demo's own form ("flying JFK BOS into LIS wed apr 15 …"). Only an explicit ask gets the
-  // question back when it can't be read; anything else is not this responder's
-  const explicit =
-    /\b(?:find|search|look(?:ing)?\s+(?:for|up)|options?|(?:get|need|want)\s+(?:us\s+|me\s+)?(?:some\s+)?flights?|flights?\s+for)\b/i.test(
-      t,
-    );
-  const flyingInto = /\bflying\b.*\b(?:into|to)\b/i.test(t);
-  if (!explicit && !flyingInto) return undefined;
+  if (!/\bflights?\b/i.test(t)) return undefined;
+  // Only an ask to look for flights, with the verb on "flights" itself: "find flights",
+  // "find us flights", "search for flights", "we need flights", "get us flights",
+  // "flight options", or a line that opens with "flights for <us / everyone / a member>".
+  // Never a line that only mentions flying or a flight ("dad is flying from boston to
+  // lisbon, can you pick him up", "find me a pharmacy, our flight is at 7", "thanks for
+  // sorting flights for everyone"): those stay the turn they were (review r1).
+  if (!searchAsked(t, members)) return undefined;
   if (/\b(?:book|booked|cancel|change|option\s+\d|delayed|landed|boarding|gate)\b/i.test(t))
     return undefined;
   // an expense or a price ("i paid €600 for flights for dad") is the ledger's, never a search
@@ -251,8 +269,7 @@ export function readFlightAsk(
     return undefined;
   if (trip === undefined) return undefined;
   const question = whoFromQuestion(members, trip);
-  const unread = (): FlightAskReading | undefined =>
-    explicit ? { kind: 'ask', text: question } : undefined;
+  const unread = (): FlightAskReading => ({ kind: 'ask', text: question });
   const year = trip.start.slice(0, 4);
 
   // where to: "into LIS", "to lisbon", else the trip's own city

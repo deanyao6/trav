@@ -152,6 +152,14 @@ describe('T-593: reading a group flights ask', () => {
       'when are we flying home to JFK?',
       'what time does dad land?',
       'dinner at the tasca, split',
+      // review r1: a mention of flying or a flight is not an ask to search
+      'dad is flying from boston to lisbon on apr 15, can you pick him up',
+      "i'm flying from JFK into LIS apr 15, landing at 9am",
+      'find me a pharmacy, dad is flying from boston to lisbon apr 15',
+      'what are our options for dinner tonight? flights tomorrow are early',
+      'thanks for sorting flights for everyone',
+      'any options near the airport? our flight is at 7',
+      'can you find a restaurant near belém, our flight leaves apr 20',
     ])
       expect(read(t), t).toBeUndefined();
   });
@@ -180,6 +188,19 @@ describe('T-593: the offline responder', () => {
         ]),
       ),
     ).toBeUndefined();
+  });
+
+  it('review r1: a line that mentions flying is left to the turn it was (no card, no question)', () => {
+    for (const t of [
+      '@trav dad is flying from boston to lisbon on apr 15, can you pick him up',
+      "@trav i'm flying from JFK into LIS apr 15, landing at 9am",
+      '@trav find me a pharmacy, dad is flying from boston to lisbon apr 15',
+      '@trav what are our options for dinner tonight? flights tomorrow are early',
+      '@trav thanks for sorting flights for everyone',
+      '@trav any options near the airport? our flight is at 7',
+      '@trav can you find a restaurant near belém, our flight leaves apr 20',
+    ])
+      expect(groupFlightsResponder.complete?.(request(t)), t).toBeUndefined();
   });
 
   it('the question goes back as text, with no tool call', () => {
