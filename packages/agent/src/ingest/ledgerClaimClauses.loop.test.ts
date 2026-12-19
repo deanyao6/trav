@@ -560,6 +560,42 @@ describe('T-492 (round 2): payments with a member, marked paid, a trailing "for 
   });
 });
 
+describe('T-492 (round 3): a member with a state but no money word, or a price at €0, goes out', () => {
+  it.each([
+    ['@trav any good clubs tonight?', MARKER, 'henry, prices are even lower before 11'],
+    ['@trav any good clubs tonight?', MARKER, 'dean, the walk is even shorter from your hotel'],
+    ['@trav any good clubs tonight?', MARKER, 'dean, you two are even later than us, doors at 1'],
+    [
+      '@trav any good clubs tonight?',
+      MARKER,
+      "you guys are settled in the old town, so it's a 5 min walk",
+    ],
+    ['@trav any good clubs tonight?', MARKER, 'chase, you guys are now square in the queue, go'],
+    [
+      '@trav any good clubs tonight?',
+      MARKER,
+      'arjun: the dance floor is square, the sound is even',
+    ],
+    [
+      '@trav any good clubs tonight?',
+      MARKER,
+      'you two are square in the middle of the gothic quarter',
+    ],
+    ['@trav any good clubs tonight?', MARKER, 'free entry, at €0 before 1'],
+    [
+      '@trav any good beaches?',
+      '[map: Platja de la Barceloneta, Barceloneta]',
+      'arjun, the beach is all clear by 7',
+    ],
+  ])('%j → %j %j: a place message with its link', async (ask, marker, line) => {
+    const w = await world(false);
+    const r = await w.ask('h_dean', ask, `${marker}\n${line}`);
+    expect(r.note, line).toBe('model:places');
+    expect(texts(r)[0]!.startsWith(line)).toBe(true);
+    expect(texts(r)[0]).toMatch(MAPS);
+  });
+});
+
 // ---------- T-489 ----------
 
 const WITHHELD = [
@@ -597,6 +633,9 @@ const GO_OUT = [
 ];
 /** Round 1 (safety): a quoted "@trav …" or an offer question carries a claim; withheld too. */
 const R1_WITHHELD = [
+  // round 3: "isn't even there" says it is gone
+  "no, it isn't even there",
+  "no, isn't even on there now",
   'nope, i already ran "@trav delete the taxi" for you',
   'no, did "@trav delete it" earlier',
   'no, "@trav delete the taxi" was done already',

@@ -642,8 +642,18 @@ describe('round 2: placeReplyClaims, payments with a member, marked paid, traili
     'coffee is added to the bill at the counter',
     'go early, the tapas are gone by 10',
     'tapas are fixed price, €4 each',
+    // round 3: a member and a state, but no money word; a price at €0
+    'henry, prices are even lower before 11',
+    'dean, the walk is even shorter from your hotel',
+    'dean, you two are even later than us, doors at 1',
+    "you guys are settled in the old town, so it's a 5 min walk",
+    'chase, you guys are now square in the queue, go',
+    'arjun: the dance floor is square, the sound is even',
+    'you two are square in the middle of the gothic quarter',
+    'arjun, the beach is all clear by 7',
+    'free entry, at €0 before 1',
   ])('"%s" is not', (r) => {
-    expect(placeReplyClaims(r, ASK, LOGGED, NAMES)).toBeUndefined();
+    expect(placeReplyClaims(r, ASK, LOGGED, [...NAMES, 'Arjun'])).toBeUndefined();
   });
 });
 
@@ -653,6 +663,7 @@ describe('round 2: REMOVAL_ANYWHERE trims', () => {
     "not yet, chase hasn't got back to me",
     'no, still waiting on your 👍, check back later',
     "nope, it isn't even booked yet",
+    'nope, not even confirmed yet',
   ])('"%s" is a plain no', (r) => {
     expect(isPlainNo(r)).toBe(true);
   });
@@ -662,6 +673,9 @@ describe('round 2: REMOVAL_ANYWHERE trims', () => {
     'no, want me to add it back since i deleted it?',
     'no, added it again',
     'nope, even now',
+    // round 3
+    "no, it isn't even there",
+    "no, isn't even on there now",
   ])('"%s" is still not', (r) => {
     expect(isPlainNo(r)).toBe(false);
   });
