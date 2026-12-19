@@ -224,6 +224,20 @@ describe('T-330: an uber price ask is a fare ask', () => {
     expect(r.messages[0]).not.toMatch(/http/u);
   });
 
+  it('r1: Lisbon, no taxi figure for the leg: no "for a taxi:" before the no-estimate line', () => {
+    const r = cityRideFor(
+      '@trav how much is an uber to alfama',
+      [],
+      input({ trip: LIS, now: LIS_NOV }),
+    )!;
+    expect(r.messages[0]).toBe(
+      "no app prices from me, the app shows its own\ni don't have a taxi figure for that ride in Lisbon, so no estimate from me",
+    );
+    expect(r.messages[0]).not.toContain('for a taxi:');
+    expect(r.messages[1]).toContain('nickname%5D=Alfama');
+    lintClean(r.messages, LIS);
+  });
+
   it('a place the gazetteer does not know: the turn it was', () => {
     expect(cityRideFor('@trav how much is an uber to the restaurant', [], input())).toBeUndefined();
   });

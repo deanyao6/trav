@@ -11,6 +11,7 @@ import { DEFAULT_GROUP_SETTINGS, defaultSpendingPolicy, isReaction } from '@trav
 import type { TurnResult } from '../loop.js';
 import { BARCELONA } from '../compose.js';
 import { harness, type Harness, type HarnessOptions } from '../runtime.testkit.js';
+import { loadGroupProfile, saveGroupProfile } from '../profile/index.js';
 import { mayGetRideLink } from './linkAge.js';
 
 const NOW: IsoDateTime = '2026-12-18T12:00:00+01:00';
@@ -89,6 +90,15 @@ describe('mayGetRideLink (pure)', () => {
       m({ memberId: 'mem_k', senderId: 'h_k', birthDate: '2012-02-02' }),
     ])
       expect(mayGetRideLink({ group: ADULTS, members: [me, kid], me, now: NOW })).toBe(false);
+  });
+
+  it('r1: the saved profile hint alone (settings mirror unset) refuses too', () => {
+    expect(mayGetRideLink({ group: ADULTS, members: all, me, now: NOW, ageCaution: true })).toBe(
+      false,
+    );
+    expect(mayGetRideLink({ group: ADULTS, members: all, me, now: NOW, ageCaution: false })).toBe(
+      true,
+    );
   });
 
   it('a minor is never offered a ride link for themselves, whatever the group says', () => {
@@ -230,5 +240,37 @@ describe('T-329: the Uber link in an allAdults group, end to end', () => {
     expect(hasLink(d)).toBe(false);
     const app = await h.dm('h_crowley', 'want an uber?');
     expect(texts(app).join('\n')).not.toMatch(/uber\.com|send an Uber link/u);
+  });
+
+  it('r1 (reviewer probe): "henry is only 15" in the chat, then a dated adult asks in the group: figures, no link; his DM keeps it', async () => {
+    const h = harness();
+    const s = h.runtime.stores.group;
+    const group = s.groups.get(G)!;
+    s.groups.update({ ...group, settings: { ...group.settings, allAdultsConfirmed: true } });
+    // control: before the hint, Dean (dated adult) gets the link on the group lane
+    expect(hasLink(await h.say('h_dean', ASK))).toBe(true);
+    await h.say('h_piotr', 'henry is only 15, so go easy on him tonight');
+    expect(loadGroupProfile(s, G).minorHint).toBe(true);
+    const t = await h.say('h_dean', ASK);
+    expect(t.note).toBe('rides:links:fare');
+    expect(texts(t)).toHaveLength(1);
+    expect(texts(t)[0]).toMatch(/^taxi from the centre to Sagrada Família: about €\d+ to €\d+/u);
+    expect(hasLink(t)).toBe(false);
+    expect(texts(await h.say('h_dean', '@trav want an uber?')).join('\n')).not.toContain(
+      "i'll send an Uber link",
+    );
+    // the dated adult's own DM is unchanged
+    expect(hasLink(await h.dm('h_dean', 'how much is a taxi to sagrada familia'))).toBe(true);
+  });
+
+  it('r1: the profile hint saved with the settings mirror unset: no link on the group lane, and none for an undated member anywhere', async () => {
+    const h = build();
+    const s = h.runtime.stores.group;
+    saveGroupProfile(s, G, { ...loadGroupProfile(s, G), minorHint: true });
+    expect(s.groups.get(G)!.settings.profileAgeCaution).not.toBe(true);
+    const t = await h.say('h_chase', ASK);
+    expect(t.note).toBe('rides:links:fare');
+    expect(hasLink(t)).toBe(false);
+    expect(hasLink(await h.dm('h_chase', 'how much is a taxi to sagrada familia'))).toBe(false);
   });
 });

@@ -55,6 +55,12 @@ export interface CityRideInput {
   readonly ageRestricted: boolean;
   /** The asker is a confirmed adult for an 18+ ask (`isConfirmedAdultForAsk`). */
   readonly askerAdult: boolean;
+  /**
+   * T-329 r1: T-304's caution flag (someone here may be under 18, from the
+   * settings mirror or the saved profile): no Uber link on the group lane,
+   * whoever asks. A confirmed adult's own DM is unchanged.
+   */
+  readonly ageCaution?: boolean;
   /** Where the ask was made. Default `group`. */
   readonly lane?: 'group' | 'dm';
   /**
@@ -158,6 +164,8 @@ const CANT_BOOK = "i can't book rides, nothing's booked or on its way";
  * one; the figure that follows is the taxi's, and says so.
  */
 export const APP_FARE_LEAD = 'no app prices from me, the app shows its own. for a taxi:';
+/** T-330 r1: the same, when no taxi figure follows (the no-estimate line does). */
+export const APP_NO_FIGURE_LEAD = 'no app prices from me, the app shows its own';
 
 /** The Uber dropoff nickname: the airport is named with its city. */
 function nickname(p: RidePlace, city: CityRides): string {
@@ -303,7 +311,9 @@ export function cityRideTurn(ask: RideAsk, input: CityRideInput): CityRideTurn |
   }
   // r2 #5: an 18+ app link only to a confirmed adult, and never on the group
   // lane of a group a minor reads or whose ages aren't confirmed
-  const linkOk = input.askerAdult && (input.lane === 'dm' || !input.ageRestricted);
+  const linkOk =
+    input.askerAdult &&
+    (input.lane === 'dm' || (!input.ageRestricted && input.ageCaution !== true));
   const toStay = toEnd.kind === 'place' ? toEnd.stay : undefined;
   const linkMessage = (dest: RidePlace): string | undefined => {
     const link = linkOk ? linkTo(dest, city) : undefined;
@@ -356,7 +366,9 @@ export function cityRideTurn(ask: RideAsk, input: CityRideInput): CityRideTurn |
       ? [cityNoEstimateLine(city)]
       : cityEstimateLines(start, to, est, city, party, from !== undefined, labels);
   // r2 #1: an app question with a place gets the figures and the link, no apps line
-  const messages = [[...head, ...figures].join('\n')];
+  // T-330 r1: "for a taxi:" only before a taxi figure, never before the no-estimate line
+  const lead = est === undefined && ask.app === true ? [APP_NO_FIGURE_LEAD] : head;
+  const messages = [[...lead, ...figures].join('\n')];
   const link = linkMessage(to);
   if (link !== undefined) messages.push(link);
   return { messages, note };

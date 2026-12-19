@@ -129,14 +129,14 @@ const MODE_AS_NOUN =
  * T-325 (QA Q23): "park at sapodilla bay and walk down", "park up and walk
  * in", "parking by the gate, then a short walk": the walk is the last few
  * minutes after a drive, so the trip there is by car. Only "park" said as
- * the thing you do (after a line start, a comma or colon, or words like
+ * the thing you do (after a line or sentence start, a comma or colon, or words like
  * "and", "then", "just", "can", "you"), never a park's name ("Park Güell",
  * "walk through the park and …", "the car park at …"), and only with a walk
  * later in the same sentence. The match becomes "drive" plus the words in
  * between (a "not" or "too far" there still counts as caution).
  */
 const PARK_THEN_WALK =
-  /(^|[:,;]\s*|\b(?:and|then|just|can|could|you|we|i|i'd|you'll|we'll|to|so|or|best|easiest|should|must|will)\s+)park(?:ing)?\s+(?=(?:at|near|by|in|on|outside|up|there|here|beside|behind|across|along|and|right|free|for)\b)([^.\n;!?]*?)\b(?:walk|walks|walking|stroll|on foot|hike)\b/gm;
+  /(^|[:,;.!?]\s*|\b(?:and|then|just|can|could|you|we|i|i'd|you'll|we'll|to|so|or|best|easiest|should|must|will)\s+)park(?:ing)?\s+(?=(?:at|near|by|in|on|outside|up|there|here|beside|behind|across|along|and|right|free|for)\b)([^.\n;!?]*?)\b(?:walk|walks|walking|stroll|on foot|hike)\b/gm;
 
 /**
  * The travel mode an answer gives, failing closed (T-254 r2 #1): the place's

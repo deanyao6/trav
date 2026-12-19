@@ -17,7 +17,7 @@
  *  - a family-mode group (forced, or anyone known under 18: a birth date or
  *    an under-18 band), where it never counts at all (T-343, D-092);
  *  - a group where Trav has heard someone may be under 18 (T-304's
- *    `profileAgeCaution`);
+ *    `profileAgeCaution` in the settings, or r1: the saved profile's hint);
  *  - a member known under 18, whatever the group says: a minor is never
  *    offered a ride link for themselves;
  *  - a member with a birth date Trav can't read (never adult, T-283), a
@@ -43,6 +43,11 @@ export interface RideLinkAgeInput {
    * stored `allAdultsConfirmed` setting stands for it.
    */
   readonly fileAllAdultsGroups?: readonly string[];
+  /**
+   * T-329 r1: T-304's caution flag as the saved profile holds it
+   * (`profileMinorHint`), read beside the settings mirror: either one refuses.
+   */
+  readonly ageCaution?: boolean;
 }
 
 /** May `me` be sent an Uber link for their own ride ask? */
@@ -58,7 +63,7 @@ export function mayGetRideLink(input: RideLinkAgeInput): boolean {
   // a birth date that says 18+ already passed above; any other one is unreadable: never adult
   if (me.birthDate !== undefined) return false;
   if (!group.settings.allAdultsConfirmed) return false;
-  if (group.settings.profileAgeCaution === true) return false;
+  if (group.settings.profileAgeCaution === true || input.ageCaution === true) return false;
   if (safety.isFamilyMode(group, members, now)) return false;
   return input.fileAllAdultsGroups === undefined
     ? true

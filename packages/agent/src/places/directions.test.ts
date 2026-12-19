@@ -508,6 +508,11 @@ describe('T-325 (QA Q23): the link mode follows the answer, never against it', (
     expect(travelModeOf(line)).not.toBe('driving');
   });
 
+  it('r1: a "park" that starts a sentence after a period is a drive, not a walk', () => {
+    expect(travelModeOf('park güell. park at the top and walk down', 'Park Güell')).toBe('driving');
+    expect(travelModeOf('easy one! park by the gate and walk in')).toBe('driving');
+  });
+
   it('a caution between park and walk still means no mode', () => {
     expect(travelModeOf("park at the top, it's not a long walk down")).toBeUndefined();
   });
