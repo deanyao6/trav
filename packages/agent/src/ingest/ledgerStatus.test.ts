@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { Expense, Member } from '@trav/core';
 import { parseBalanceAsk, parseBalanceQuestion } from '../balances/ask.js';
 import {
+  askClauses,
   expenseStatusLine,
   notFoundOnTabText,
   notOnTabText,
   parseExpenseStatusAsk,
+  parseExpenseStatusClause,
   stillOnTabText,
   TAB_STATUS_NEUTRAL_TEXT,
   TAB_STATUS_WHICH_TEXT,
@@ -197,5 +199,50 @@ describe('parseExpenseStatusAsk with replyBound (review r3, C)', () => {
   it('without a quote, "did you delete it?" / "that one off yet?" are not status asks', () => {
     expect(parseExpenseStatusAsk('@trav did you delete it?', ALL, NAMES)).toBeUndefined();
     expect(parseExpenseStatusAsk('@trav that one off yet?', ALL, NAMES)).toBeUndefined();
+  });
+});
+
+describe('T-491: a status ask that is one clause of several', () => {
+  it.each([
+    ['@trav did you take the taxi off? also any good clubs tonight?', 'taxi'],
+    ['@trav any good clubs tonight? did you take the taxi off?', 'taxi'],
+    ['@trav any good clubs tonight. is the taxi still on the tab', 'taxi'],
+    ['@trav did you take the taxi off, also any good clubs tonight?', 'taxi'],
+    ['@trav any good clubs tonight?\nhas the taxi been removed?', 'taxi'],
+    ['@trav did you take it off? any good clubs tonight?', undefined],
+    ['@trav any good clubs tonight? did you take it off?', undefined],
+  ])('"%s" → a status ask about %s, one clause of several', (ask, subject) => {
+    const s = parseExpenseStatusClause(ask, ALL, NAMES);
+    expect(s).toEqual({ mode: 'off', subject, clause: true });
+  });
+
+  it('a whole status ask is not a clause', () => {
+    expect(parseExpenseStatusClause('@trav did you take the taxi off?', ALL, NAMES)).toEqual({
+      mode: 'off',
+      subject: 'taxi',
+      clause: false,
+    });
+  });
+
+  it.each([
+    '@trav any good clubs tonight? is the beach day off?',
+    '@trav any good clubs tonight? did you delete the photo?',
+    '@trav any good clubs tonight? also is chase gone?',
+    '@trav any good clubs tonight?',
+    '@trav the taxi was €30. any good clubs tonight?',
+  ])('"%s" has no status clause', (ask) => {
+    expect(parseExpenseStatusClause(ask, ALL, NAMES)).toBeUndefined();
+  });
+
+  it('askClauses cuts at sentence ends and a comma before also / and, never inside an amount', () => {
+    expect(askClauses('@trav taxi was €30.50. did you take it off? also, clubs?')).toEqual([
+      '@trav taxi was €30.50',
+      'did you take it off?',
+      'also, clubs?',
+    ]);
+    expect(askClauses('did you take the taxi off, and any good clubs')).toEqual([
+      'did you take the taxi off',
+      'and any good clubs',
+    ]);
   });
 });

@@ -215,6 +215,7 @@ import {
   type ExpenseStatusLine,
   expenseStatusLine,
   parseExpenseStatusAsk,
+  parseExpenseStatusClause, // T-491
   quotedExpenseStatusLine,
 } from './ingest/ledgerStatus.js'; // SC-61 r3
 import { parseExpenseText } from './ingest/expenseText.js'; // SC-51
@@ -4986,9 +4987,48 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // SC-61 (T-380's fallback): the model's reply claims a tab change ("done, took it off the
     // tab") in a turn that wrote no `ledger.*` row: never sent. A code line says nothing changed
     // and how to change it; a sender the age rules keep off the ledger gets that refusal.
-    const claimAt = drafts.findIndex((d) => d.id === modelTextId && !isReaction(d));
+    // T-492: a place answer's messages (`model:places`) are the model's words too: read together,
+    // each without the maps link code built for it, and replaced together by one line.
+    const claimIds = new Set<string>(modelTextId !== undefined ? [modelTextId] : placeDraftIds);
+    const claimAt = drafts.findIndex((d) => claimIds.has(d.id) && !isReaction(d));
     if (claimAt >= 0 && r.trip !== null) {
-      const claimed = drafts[claimAt] as OutboundMessage;
+      const claimedDrafts = drafts.filter(
+        (d): d is OutboundMessage => claimIds.has(d.id) && !isReaction(d),
+      );
+      const first = drafts[claimAt] as OutboundMessage;
+      /** The model's words as one reply (a place message without its link line). */
+      const claimed = {
+        id: first.id,
+        to: first.to,
+        text: claimedDrafts
+          .map((d) =>
+            placeDraftIds.has(d.id)
+              ? d.text
+                  .split('\n')
+                  .filter(
+                    (l) => !l.startsWith(MAPS_SEARCH_BASE) && !l.startsWith(MAPS_DIRECTIONS_BASE),
+                  )
+                  .join('\n')
+              : d.text,
+          )
+          .join('\n'),
+      };
+      /** Every claimed draft out, `swap` in at the first one's place. */
+      const replaceClaimed = (swap: OutboundMessage): void => {
+        for (const d of claimedDrafts) {
+          modelReplyIds.delete(d.id);
+          modelDraftIds.delete(d.id);
+          placeNotes.delete(d.id);
+          webReplyIds.delete(d.id);
+          placeDraftIds.delete(d.id);
+        }
+        const kept = drafts.filter((d) => !claimIds.has(d.id) || isReaction(d));
+        const at = drafts
+          .slice(0, claimAt)
+          .filter((d) => !claimIds.has(d.id) || isReaction(d)).length;
+        kept.splice(at, 0, swap);
+        drafts.splice(0, drafts.length, ...kept);
+      };
       const wrote = stores.group.audit
         .listByGroup(r.group.groupId)
         .some((e) => !before.has(e.id) && e.type.startsWith('ledger.'));
@@ -5000,7 +5040,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const allExp = stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true });
       const statusAsk = wrote
         ? undefined
-        : parseExpenseStatusAsk(
+        : // T-491: or one clause of several ("did you take the taxi off? also any good clubs?")
+          parseExpenseStatusClause(
             text,
             allExp,
             r.members.map((m) => m.displayName.toLowerCase()),
@@ -5014,6 +5055,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // age-refused asker never gets the model's text; an adult gets it only for a plain no
         // that no claim reader fires on, else the plain unchanged-tab line.
         const quotedId = statusAsk.subject === undefined ? event.replyToMessageId : undefined;
+        // T-491: "it" in one clause of several, quoting nothing: nothing tells which, and the
+        // other clause went to the model, so the allow-list below (never "say its name…")
+        const unbound =
+          statusAsk.clause && statusAsk.subject === undefined && quotedId === undefined;
         const quotedRef = quotedId === undefined ? undefined : cards.get(quotedId);
         const quotedLine =
           quotedRef?.card.type === 'expense_confirm' &&
@@ -5035,7 +5080,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           !claimsState(claimed.text, logged) &&
           !claimsPaymentState(claimed.text, logged);
         const line: ExpenseStatusLine | undefined =
-          quotedId === undefined
+          quotedId === undefined && !unbound
             ? keptOff
               ? { text: mineBalanceText(r, me, event) }
               : expenseStatusLine(statusAsk, allExp, r.members)
@@ -5053,13 +5098,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
             to: claimed.to,
           };
-          drafts.splice(claimAt, 1, swap);
-          modelReplyIds.delete(claimed.id);
-          modelDraftIds.delete(claimed.id);
-          placeNotes.delete(claimed.id);
-          webReplyIds.delete(claimed.id);
+          replaceClaimed(swap);
           note =
-            quotedId !== undefined && quotedExpenses.length === 0
+            (quotedId !== undefined || unbound) && quotedExpenses.length === 0
               ? 'ledger:claim_withheld:status'
               : keptOff
                 ? 'balances:mine'
@@ -5100,11 +5141,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
           to: claimed.to,
         };
-        drafts.splice(claimAt, 1, swap);
-        modelReplyIds.delete(claimed.id);
-        modelDraftIds.delete(claimed.id);
-        placeNotes.delete(claimed.id);
-        webReplyIds.delete(claimed.id);
+        replaceClaimed(swap);
         note = ageNo !== undefined ? `correction:${ageNo.cause}` : `ledger:claim_withheld:${kind}`;
       }
     }

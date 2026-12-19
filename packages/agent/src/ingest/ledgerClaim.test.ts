@@ -510,3 +510,71 @@ describe('review r3 (safety): isPlainNo, a removal word anywhere is never a no',
     expect(isPlainNo(r)).toBe(true);
   });
 });
+
+/** T-489 (safety narrow confirmation at 36db461): a no that then claims a payment or change. */
+const T489_WITHHELD = [
+  'no, chase paid you back already',
+  "nope, you're all square now",
+  'no, settled already',
+  'no, all settled',
+  "nope, that's paid off",
+  'no, chase covered it',
+  "nah, it's been refunded",
+  'no, cancelled it',
+  'nope, voided',
+  'no, already done',
+  'no, i fixed it',
+  'nope, it was undone',
+  'not there now',
+];
+/** T-489: the plain nos that must still go out. */
+const T489_GO_OUT = [
+  'no, razzmatazz is still waiting on your 👍',
+  "the razzmatazz isn't booked yet, so nothing's on the tab for it",
+  'not yet, say yes and i will',
+  "no, i haven't changed anything",
+  "it's still on the tab",
+  "razzmatazz isn't on there now",
+  'nope, not booked yet',
+];
+
+describe('T-489: isPlainNo, a no that claims a payment or another change', () => {
+  it.each(T489_WITHHELD)('"%s" is not a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(false);
+  });
+  it.each([
+    ...T489_GO_OUT,
+    // nit (a): "since it" is not "since i"
+    'no, not yet, since it still needs your 👍',
+  ])('"%s" is still a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(true);
+  });
+});
+
+describe('nit (a): a quoted "@trav …" how-to and a closing offer question are not claims', () => {
+  it.each([
+    'no, say "@trav delete the taxi" to take it off',
+    'no, to take it off say “@trav delete the taxi”',
+    'nope, want me to delete it?',
+    'not yet, should i remove it?',
+    'no, still there. want me to take it off the tab?',
+    'no, do you want me to cancel it?',
+  ])('"%s" is a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(true);
+  });
+  it.each([
+    // a quote that is not a how-to, and every clause before the offer, are still read
+    'nope, "deleted" it already',
+    'no, "removed"',
+    'nope, deleted it, want anything else?',
+    'no, removed it, ok?',
+    'nope, deleted it. want me to add it back?',
+    'no? removed it already',
+    "nope, did you see it's gone?",
+    "no, isn't it settled?",
+    'no, say "@trav delete the taxi". i removed it anyway',
+    'no, want me to delete it? it was paid already',
+  ])('"%s" is not', (r) => {
+    expect(isPlainNo(r)).toBe(false);
+  });
+});

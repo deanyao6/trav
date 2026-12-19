@@ -69,19 +69,48 @@ const DENIAL_LEAD = new RegExp(
   'iu',
 );
 
-/** review r3 (safety): a removal said anywhere in the reply ("no problem, removed"). */
+/**
+ * review r3 (safety): a removal said anywhere in the reply ("no problem, removed"). T-489: or
+ * any other change or payment ("no, chase paid you back already", "nope, you're all square
+ * now", "no, cancelled it", "nah, it's been refunded", "not there now").
+ */
 const REMOVAL_ANYWHERE =
-  /\b(?:remov\w*|delet\w*|gone|wiped|wipe|cleared|scrapped|nixed|ditched|dropped|zeroed|taken\s+(?:care\s+of|off)|took\b|handled|sorted|anymore|no\s+longer|since\s+i|off\s+(?:the|your|our)\s+tab|nothing'?s\s+on\s+(?:the|your|our)\s+tab\s+(?:now|anymore))/iu;
+  /\b(?:remov\w*|delet\w*|gone|wiped|wipe|cleared|scrapped|nixed|ditched|dropped|zeroed|taken\s+(?:care\s+of|off)|took\b|handled|sorted|anymore|no\s+longer|since\s+i\b|off\s+(?:the|your|our)\s+tab|nothing'?s\s+on\s+(?:the|your|our)\s+tab\s+(?:now|anymore)|undone|cancell?ed|voided|refunded|fixed|settled|squared?|even\b|paid|covered|already\s+done|not\s+there\s+now)/iu;
+
+/**
+ * Nit (SC-61 r3 follow-up): what the removal check leaves out of the reply, and only this:
+ *  - a quoted how-to that starts with "@trav" ('say "@trav delete the taxi"'): words for the
+ *    member to send, never a claim;
+ *  - a closing offer question ("…, want me to delete it?", "should i take it off?"): the last
+ *    clause of a sentence that ends in "?", when it opens with an offer. Any other question,
+ *    and every earlier clause of the sentence ("nope, deleted it, want anything else?"), is
+ *    still read.
+ */
+const HOW_TO_QUOTE = /"\s*@trav\b[^"]*"/gu;
+const OFFER_LEAD = /^\s*(?:(?:do\s+you\s+|d'?you\s+)?want\s+me\s+to|should\s+i|shall\s+i)\b/u;
+
+function removalRead(reply: string): string {
+  return norm(reply)
+    .replace(HOW_TO_QUOTE, ' ')
+    .split(/(?<=[.!?\n…])/u)
+    .map((s) => {
+      if (!/\?\s*$/u.test(s)) return s;
+      const parts = s.split(/(?<=[,;:])/u);
+      const last = parts.at(-1) ?? '';
+      return OFFER_LEAD.test(last) ? parts.slice(0, -1).join('') : s;
+    })
+    .join('');
+}
 
 /**
  * review r3 (safety): the allow-list for a model reply to an unnamed quote-reply status ask
  * on anything but a logged line: it opens with a plain no or a denial. A denial later in the
- * reply ("deleted it, wasn't hard") does not count, and no removal word may appear anywhere
- * (`REMOVAL_ANYWHERE`). The caller still withholds it when a
- * claim reader fires.
+ * reply ("deleted it, wasn't hard") does not count, and no removal, change or payment word may
+ * appear anywhere (`REMOVAL_ANYWHERE`) outside a quoted "@trav …" how-to or a closing offer
+ * question (`removalRead`). The caller still withholds it when a claim reader fires.
  */
 export function isPlainNo(reply: string): boolean {
-  if (REMOVAL_ANYWHERE.test(reply)) return false;
+  if (REMOVAL_ANYWHERE.test(removalRead(reply))) return false;
   const first = reply.split(/[,;:.!?\n…—–]/u)[0] ?? '';
   return PLAIN_NO.test(reply) || DENIAL_LEAD.test(first);
 }

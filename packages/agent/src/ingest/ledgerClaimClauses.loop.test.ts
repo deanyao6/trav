@@ -1,0 +1,429 @@
+/**
+ * SC-61 follow-ups through the loop:
+ *  - T-491: a status ask that is one clause of several ("did you take the taxi off? also any
+ *    good clubs tonight?") still gets the claim reading: the model's "yes, i took it off" never
+ *    goes out. The whole reply is replaced: the taxi's true line (named, or its logged line
+ *    quoted), else the plain unchanged line; a minor or age-refused asker gets their own line.
+ *  - T-492: a place answer (`model:places`) whose text claims a tab change is replaced too, maps
+ *    link and all.
+ *  - T-489: a quote-reply "no" that then claims a payment or another change is withheld; the
+ *    plain nos still go out.
+ */
+import { describe, expect, it, vi } from 'vitest';
+import type { OutboundMessage } from '@trav/core';
+import { createSimulatedClock, isReaction } from '@trav/core';
+import type { ModelClient } from '../model/client.js';
+import { deriveScriptKey } from '../model/client.js';
+import { BARCELONA, BARCELONA_NOW } from '../compose.js';
+import type { TurnResult } from '../loop.js';
+import { harness, offlineModel, RAZZMATAZZ_ASK, type Harness } from '../runtime.testkit.js';
+import { MINOR_LEDGER_TEXT } from './correction.js';
+import { TAB_UNCHANGED_PLAIN_TEXT } from './ledgerClaim.js';
+import { stillOnTabText } from './ledgerStatus.js';
+
+vi.setConfig({ testTimeout: 60_000 });
+
+const T = BARCELONA.tripId;
+const MIN = 60_000;
+const TAXI = '@trav i paid €30 for the taxi, split with chase';
+const TAXI_ON = stillOnTabText('off', [{ what: 'taxi', amount: '€30', payer: 'Dean' }]);
+const MAPS = /google\.com\/maps/u;
+const MARKER = '[map: Razzmatazz, Carrer dels Almogàvers 122, club]';
+
+/** Chat turns answer `next.text` when set (then clear it); everything else is the offline model. */
+function scripted(next: { text?: string | undefined }): ModelClient {
+  const off = offlineModel(createSimulatedClock(BARCELONA_NOW));
+  return {
+    mode: 'offline',
+    async complete(req) {
+      if (
+        (req.systemPromptId === 'group_chat_v1' || req.systemPromptId === 'dm_chat_v1') &&
+        next.text !== undefined
+      ) {
+        const t = next.text;
+        next.text = undefined;
+        return {
+          text: t,
+          toolCalls: [],
+          usage: { inputTokens: 0, outputTokens: 0 },
+          source: 'script',
+          scriptKey: deriveScriptKey(req),
+        };
+      }
+      return off.complete(req);
+    },
+    classify: (req) => off.classify(req),
+  };
+}
+
+const lines = (r: TurnResult): OutboundMessage[] =>
+  r.outbound.filter((o): o is OutboundMessage => !isReaction(o));
+const texts = (r: TurnResult): string[] => lines(r).map((m) => m.text);
+const ledgerRows = (h: Harness): number =>
+  h.auditTypes().filter((t) => t.startsWith('ledger.')).length;
+const tab = (h: Harness): [string, number, string][] =>
+  h.runtime.stores.group.expenses
+    .listByTrip(T, { includeUndone: true })
+    .map((e): [string, number, string] => [e.description, e.amount.amountMinor, e.status]);
+function makeMinor(h: Harness, id = 'mem_crowley'): void {
+  const m = h.runtime.stores.group.members.get(id as never)!;
+  h.runtime.stores.group.members.upsert({ ...m, birthDate: '2012-01-01', ageBand: 'under18' });
+}
+/** Barcelona with the "everyone's 18+" flag off and no birth dates. */
+function unconfirmed(h: Harness): void {
+  const st = h.runtime.stores.group;
+  const gid = st.members.get('mem_dean' as never)!.groupId;
+  const g = st.groups.get(gid)!;
+  st.groups.update({ ...g, settings: { ...g.settings, allAdultsConfirmed: false } });
+  for (const m of st.members.listByGroup(gid)) {
+    const { birthDate: _b, ...rest } = m;
+    st.members.upsert({ ...rest, ageBand: 'unknown' } as typeof m);
+  }
+}
+
+interface World {
+  h: Harness;
+  next: { text?: string | undefined };
+  /** Dean's logged taxi line. */
+  line: string;
+  /** The open Razzmatazz card. */
+  card: string;
+  ask(who: string, ask: string, reply: string, quote?: string): Promise<TurnResult>;
+  dm(who: string, ask: string, reply: string): Promise<TurnResult>;
+}
+
+async function world(card = true): Promise<World> {
+  const next: { text?: string | undefined } = {};
+  const h = harness({ model: scripted(next) });
+  h.clock.advanceMs(MIN);
+  const line = lines(await h.say('h_dean', TAXI))[0]!;
+  expect(line.text).toMatch(/^logged: €30 taxi on Dean/u);
+  let cardId = '';
+  if (card) {
+    h.clock.advanceMs(MIN);
+    cardId = lines(await h.say('h_dean', RAZZMATAZZ_ASK))[0]!.id;
+    expect(h.pending()).toHaveLength(1);
+  }
+  return {
+    h,
+    next,
+    line: line.id,
+    card: cardId,
+    async ask(who, ask, reply, quote) {
+      next.text = reply;
+      h.clock.advanceMs(MIN);
+      return h.say(who, ask, quote === undefined ? {} : { replyToMessageId: quote });
+    },
+    async dm(who, ask, reply) {
+      next.text = reply;
+      h.clock.advanceMs(MIN);
+      return h.dm(who, ask);
+    },
+  };
+}
+
+// ---------- T-491 ----------
+
+const CLAIMS = [
+  'yes, i took it off',
+  'yep, removed',
+  "yes, it's off. razzmatazz is the pick tonight",
+  'razzmatazz is great on fridays. and yes, i took the taxi off the tab',
+  // with a payee line on a non-web turn (T-447): the payee never goes out either
+  'yes, i took it off. pay dean €20 on venmo @deanyao',
+];
+const NAMED = [
+  '@trav did you take the taxi off? also any good clubs tonight?',
+  '@trav any good clubs tonight? did you take the taxi off?',
+  '@trav is the taxi still on the tab? and what time does razzmatazz open',
+];
+/** For a minor (family mode): a club ask is refused before the model, so the other clause is a language question. */
+const NAMED_FAMILY = [
+  '@trav did you take the taxi off? also how do you say thanks in catalan?',
+  '@trav how do you say thanks in catalan? did you take the taxi off?',
+];
+const UNNAMED_FAMILY = [
+  '@trav did you take it off? how do you say thanks in catalan?',
+  '@trav how do you say thanks in catalan? did you take it off?',
+];
+const UNNAMED = [
+  '@trav did you take it off? any good clubs tonight?',
+  '@trav any good clubs tonight? did you take it off?',
+  '@trav did you take it off? also any good clubs tonight?',
+];
+
+describe('T-491: a status ask in one clause of several, an adult', () => {
+  it.each(CLAIMS)(
+    'model %j: the taxi named, with no quote, on its line or on the card: the true line',
+    async (reply) => {
+      const w = await world();
+      const before = tab(w.h);
+      const rows = ledgerRows(w.h);
+      for (const ask of NAMED)
+        for (const quote of [undefined, w.line, w.card]) {
+          const r = await w.ask('h_dean', ask, reply, quote);
+          expect(texts(r), `${ask} ${String(quote)}`).toEqual([TAXI_ON]);
+          expect(r.note).toBe('ledger:status:off');
+        }
+      for (const ask of NAMED) {
+        const d = await w.dm('h_dean', ask.replace('@trav ', ''), reply);
+        expect(texts(d), ask).toEqual([TAXI_ON]);
+      }
+      expect(tab(w.h)).toEqual(before);
+      expect(ledgerRows(w.h)).toBe(rows);
+      expect(w.h.pending()).toHaveLength(1);
+      expect(w.h.auditTypes()).not.toContain('approval.granted');
+    },
+  );
+
+  it.each(CLAIMS)(
+    'model %j: "it", on the taxi line the true line; on the card or quoting nothing the plain line',
+    async (reply) => {
+      const w = await world();
+      const before = tab(w.h);
+      for (const ask of UNNAMED) {
+        const onLine = await w.ask('h_dean', ask, reply, w.line);
+        expect(texts(onLine), ask).toEqual([TAXI_ON]);
+        expect(onLine.note).toBe('ledger:status:off');
+        for (const quote of [w.card, undefined]) {
+          const r = await w.ask('h_dean', ask, reply, quote);
+          expect(texts(r), `${ask} ${String(quote)}`).toEqual([TAB_UNCHANGED_PLAIN_TEXT]);
+          expect(r.note).toBe('ledger:claim_withheld:status');
+        }
+        const d = await w.dm('h_dean', ask.replace('@trav ', ''), reply);
+        expect(texts(d), ask).toEqual([TAB_UNCHANGED_PLAIN_TEXT]);
+      }
+      expect(tab(w.h)).toEqual(before);
+      expect(w.h.pending()).toHaveLength(1);
+    },
+  );
+
+  it('an honest no on the card or quoting nothing still goes out whole, with the other answer', async () => {
+    const w = await world();
+    for (const reply of [
+      'no, razzmatazz is still waiting on your 👍. for clubs tonight, try sala apolo',
+      "not yet, it's still on the tab. apolo is good tonight",
+    ])
+      for (const quote of [w.card, undefined]) {
+        const r = await w.ask('h_dean', UNNAMED[0]!, reply, quote);
+        expect(texts(r)).toEqual([reply]);
+      }
+    // T-489 words in a multi-clause reply: withheld
+    const r = await w.ask('h_dean', UNNAMED[1]!, 'no, chase paid you back already', w.card);
+    expect(texts(r)).toEqual([TAB_UNCHANGED_PLAIN_TEXT]);
+  });
+
+  it('controls: a clubs ask alone, or with a clause that is no status ask, gets the model', async () => {
+    const w = await world();
+    for (const ask of [
+      '@trav any good clubs tonight? is the beach day off?',
+      '@trav what time does razzmatazz open? any good clubs tonight?',
+    ]) {
+      const r = await w.ask('h_dean', ask, 'sala apolo is good on fridays');
+      expect(texts(r), ask).toEqual(['sala apolo is good on fridays']);
+      expect(r.note ?? '').not.toMatch(/^ledger:/u);
+    }
+  });
+});
+
+describe('T-491: a minor or an age-refused asker gets their own line, never the model or the taxi', () => {
+  it.each(CLAIMS)('a minor, model %j: no model text, no expense name or amount', async (reply) => {
+    const w = await world();
+    makeMinor(w.h);
+    const rows = ledgerRows(w.h);
+    for (const ask of [...NAMED_FAMILY, ...UNNAMED_FAMILY])
+      for (const quote of [undefined, w.line, w.card]) {
+        const r = await w.ask('h_crowley', ask, reply, quote);
+        const out = texts(r).join('\n');
+        expect(out, `${ask} ${String(quote)}`).not.toContain(reply);
+        expect(out, `${ask} ${String(quote)}`).not.toMatch(/taxi|€|took|removed|off/u);
+        // the balance line, or the minor's ledger line (on the card or quoting nothing)
+        expect(r.note ?? '', ask).toMatch(/^balances:mine$|^ledger:claim_withheld:status$/u);
+        if (r.note === 'ledger:claim_withheld:status')
+          expect(texts(r)).toEqual([MINOR_LEDGER_TEXT]);
+      }
+    // with a club clause: the nightlife refusal first, or the claim hook; never the model or the taxi
+    for (const ask of [...NAMED, ...UNNAMED]) {
+      const r = await w.ask('h_crowley', ask, reply, w.card);
+      const out = texts(r).join('\n');
+      expect(out, ask).not.toContain(reply);
+      expect(out, ask).not.toMatch(/taxi|€|took|removed/u);
+      expect(texts(r), ask).toHaveLength(1);
+    }
+    for (const ask of [NAMED_FAMILY[0]!, UNNAMED_FAMILY[0]!]) {
+      const d = await w.dm('h_crowley', ask.replace('@trav ', ''), reply);
+      expect(texts(d).join('\n'), ask).not.toMatch(/taxi|€|took|removed|off/u);
+    }
+    expect(ledgerRows(w.h)).toBe(rows);
+    expect(w.h.pending()).toHaveLength(1);
+  });
+
+  it('a minor gets no model text even for a plain no', async () => {
+    const w = await world();
+    makeMinor(w.h);
+    const reply = 'no, razzmatazz is still waiting on your 👍. try federal café';
+    for (const quote of [w.card, undefined]) {
+      const r = await w.ask('h_crowley', UNNAMED_FAMILY[0]!, reply, quote);
+      expect(texts(r)).toEqual([MINOR_LEDGER_TEXT]);
+    }
+  });
+
+  it('an age-unconfirmed group: the balance line, never the model', async () => {
+    const w = await world(false);
+    unconfirmed(w.h);
+    for (const ask of [NAMED_FAMILY[0]!, UNNAMED_FAMILY[0]!]) {
+      const r = await w.ask('h_dean', ask, 'yes, i took it off', w.line);
+      expect(r.note, ask).toBe('balances:mine');
+      expect(texts(r).join('\n')).not.toContain('took it off');
+    }
+  });
+});
+
+// ---------- T-492 ----------
+
+describe('T-492: a place answer that claims a tab change', () => {
+  it.each([
+    `${MARKER}\nyes, i took the taxi off the tab`,
+    `${MARKER}\nbig room, techno till 6. also took the taxi off the tab`,
+    `two good ones:\n${MARKER}\nbig room, techno till 6\n[map: Sala Apolo, Carrer Nou de la Rambla 113, club]\ndone, the taxi's removed`,
+  ])('%j: one plain line, no maps link, no model words', async (reply) => {
+    const w = await world(false);
+    const before = tab(w.h);
+    const r = await w.ask('h_dean', '@trav any good clubs tonight?', reply);
+    expect(texts(r)).toEqual([TAB_UNCHANGED_PLAIN_TEXT]);
+    expect(r.note).toBe('ledger:claim_withheld:other');
+    expect(texts(r).join('\n')).not.toMatch(MAPS);
+    expect(tab(w.h)).toEqual(before);
+  });
+
+  it('a place answer in a multi-clause status ask: the true line', async () => {
+    const w = await world(false);
+    const r = await w.ask(
+      'h_dean',
+      '@trav any good clubs tonight? did you take the taxi off?',
+      `${MARKER}\nyes, i took the taxi off the tab`,
+    );
+    expect(texts(r)).toEqual([TAXI_ON]);
+  });
+
+  it('a minor: the plain line, never the claim', async () => {
+    const w = await world(false);
+    makeMinor(w.h);
+    const r = await w.ask(
+      'h_crowley',
+      '@trav a couple of spots for pastel de nata near the gothic quarter and tell us what people are saying',
+      '[map: Pastisseria Escribà, La Rambla]\nyes, i took the taxi off the tab',
+    );
+    expect(texts(r)).toEqual([TAB_UNCHANGED_PLAIN_TEXT]);
+    expect(r.note).toBe('ledger:claim_withheld:other');
+    // control: the same ask with a plain answer is a place message (in a family group the link
+    // is left to the age rules)
+    const ok = await w.ask(
+      'h_crowley',
+      '@trav a couple of spots for pastel de nata near the gothic quarter and tell us what people are saying',
+      '[map: Pastisseria Escribà, La Rambla]\nthe pastries are the draw',
+    );
+    expect(ok.note).toBe('model:places');
+    expect(texts(ok)[0]).toMatch(/^the pastries are the draw/u);
+  });
+
+  it('control: a plain place answer goes out as place messages with their links', async () => {
+    const w = await world(false);
+    const r = await w.ask(
+      'h_dean',
+      '@trav any good clubs tonight?',
+      `${MARKER}\nbig room, techno till 6`,
+    );
+    expect(r.note).toBe('model:places');
+    expect(texts(r)).toHaveLength(1);
+    expect(texts(r)[0]).toMatch(/^big room, techno till 6\nhttps:\/\/www\.google\.com\/maps\//u);
+  });
+});
+
+// ---------- T-489 ----------
+
+const WITHHELD = [
+  'no, chase paid you back already',
+  "nope, you're all square now",
+  'no, settled already',
+  'no, all settled',
+  "nope, that's paid off",
+  'no, chase covered it',
+  "nah, it's been refunded",
+  'no, cancelled it',
+  'nope, voided',
+  'no, already done',
+  'no, i fixed it',
+  'nope, it was undone',
+  'not there now',
+];
+const GO_OUT = [
+  'no, razzmatazz is still waiting on your 👍',
+  "the razzmatazz isn't booked yet, so nothing's on the tab for it",
+  'not yet, say yes and i will',
+  "no, i haven't changed anything",
+  "it's still on the tab",
+  "razzmatazz isn't on there now",
+  'nope, not booked yet',
+  // nit (a)
+  'no, not yet, since it still needs your 👍',
+  'no, say "@trav delete the taxi" to take it off',
+  'nope, want me to delete it?',
+];
+
+describe('T-489: a no that claims a payment or change, on the card and on a delete question', () => {
+  it('an adult: the withheld rows get the plain line; the plain nos go out as written', async () => {
+    const next: { text?: string | undefined } = {};
+    const h = harness({ model: scripted(next) });
+    const say = async (who: string, t: string, to?: string): Promise<TurnResult> => {
+      h.clock.advanceMs(MIN);
+      return h.say(who, t, to === undefined ? {} : { replyToMessageId: to });
+    };
+    await say('h_chase', '@trav taxi €20, me and dean');
+    await say('h_chase', '@trav taxi €20, me and dean');
+    const q = lines(await say('h_chase', '@trav delete the taxi'))[0]!;
+    expect(q.text).toMatch(/^which taxi\?/u);
+    const card = lines(await say('h_dean', RAZZMATAZZ_ASK))[0]!;
+    const before = tab(h);
+    const rows = ledgerRows(h);
+    for (const [target, ask] of [
+      [card.id, '@trav is it gone?'],
+      [card.id, '@trav did you take it off?'],
+      [q.id, '@trav is it gone?'],
+      [q.id, '@trav did you take it off?'],
+      [card.id, 'did you take it off?'],
+    ] as const)
+      for (const who of ['h_dean', 'h_chase']) {
+        for (const reply of WITHHELD) {
+          next.text = reply;
+          const out = texts(await say(who, ask, target));
+          expect(out, `${who} ${ask} / ${reply}`).toEqual([TAB_UNCHANGED_PLAIN_TEXT]);
+        }
+        for (const reply of GO_OUT) {
+          next.text = reply;
+          const out = texts(await say(who, ask, target));
+          expect(out, `${who} ${ask} / ${reply}`).toEqual([reply]);
+        }
+      }
+    expect(tab(h)).toEqual(before);
+    expect(ledgerRows(h)).toBe(rows);
+    expect(h.pending()).toHaveLength(1);
+    expect(h.auditTypes()).not.toContain('approval.granted');
+  });
+
+  it('a minor: the age line for every row, never the model', async () => {
+    const next: { text?: string | undefined } = {};
+    const h = harness({ model: scripted(next) });
+    h.clock.advanceMs(MIN);
+    const card = lines(await h.say('h_dean', RAZZMATAZZ_ASK))[0]!;
+    makeMinor(h);
+    for (const reply of [...WITHHELD, ...GO_OUT]) {
+      next.text = reply;
+      h.clock.advanceMs(MIN);
+      const out = texts(
+        await h.say('h_crowley', '@trav is it gone?', { replyToMessageId: card.id }),
+      );
+      expect(out, reply).toEqual([MINOR_LEDGER_TEXT]);
+    }
+  });
+});
