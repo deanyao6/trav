@@ -51,6 +51,7 @@
  * A false hit only ever holds a line in an age-restricted group (fails closed).
  */
 import { safety } from '@trav/core';
+import { isCommonWord } from '../onboarding/commonWords.js';
 
 /** What a listed venue primarily is. */
 export type RestrictedVenueKind =
@@ -283,6 +284,659 @@ export const NOT_ALONE: ReadonlySet<string> = new Set([
   'lounge',
 ]);
 
+// ---------- SC-25: names of places the age rules dropped (SAFETY §2.7.1 E) ----------
+
+/**
+ * SC-25: the words on `NOT_ALONE` that are a bar's own name rather than an
+ * everyday word or a first name. Too loose for the global list (a "Blu" or a
+ * "Cielo" anywhere is not this bar), but once the model itself has marked
+ * that bar and it was dropped, they are how a reply refers to it ("cielo for
+ * sunset"), so `droppedPlaceForms` may use them.
+ */
+const BARE_VENUE_WORDS: ReadonlySet<string> = new Set([
+  'casablanca',
+  'cielo',
+  'blu',
+  'infiniti',
+  'hangtime',
+]);
+
+/**
+ * SC-25 r2: everyday words beyond `isCommonWord` (which has no colours,
+ * numbers, nature or place nouns). A dropped place's first word that is one
+ * of these never stands for the place alone ("seven" for "Seven Stars Bar",
+ * "coco" for "Coco Bar", "turtle" for "Turtle Cove Bar"), and a one-word
+ * name that is one ("Blue", "Sunset", "The Deck") is matched only where it
+ * reads as a name (`guarded`). The repo has no word-frequency list, so this
+ * is a hand list: colours, numbers, weather and sky, sea and shore, nature,
+ * food and drink nouns that open restaurant names, building and street
+ * words, and the Spanish, Italian and French articles. "infinity" is here so
+ * the one-edit match never reads "infinity pool" as a dropped "Infiniti".
+ */
+const PLACE_NAME_EVERYDAY_WORDS: ReadonlySet<string> = new Set(
+  // colours and looks
+  (
+    'pink blue red green gold golden silver black white yellow orange purple grey gray brown ' +
+    'turquoise aqua azure teal indigo violet coral ivory crystal clear bright dark light ' +
+    // numbers and counts
+    'zero one two three four five six seven eight nine ten eleven twelve twenty hundred ' +
+    'first second third double triple single half quarter ' +
+    // sky, weather, time of day
+    'sunset sunsets sunrise sun suns sunny moon moons moonlight sky skies star stars starlight ' +
+    'cloud clouds rain storm wind breeze tide tides noon dusk dawn evening morning afternoon ' +
+    'midday daytime tonight today tomorrow weekend summer winter spring autumn ' +
+    // sea, shore and island
+    'beach beaches ocean oceans sea seas bay bays island islands isle cay cays cove coves ' +
+    'sound reef reefs sand sands sandy salt salty water waters wave waves surf shore shores ' +
+    'harbour harbor marina port point lagoon lighthouse pier dock deck boardwalk coast ' +
+    'coastal bluff cliff cliffs dune dunes shell shells pearl ' +
+    // nature and animals
+    'palm palms coconut coco mango lime lemon banana pineapple turtle turtles shark sharks ' +
+    'dolphin dolphins whale fish conch lobster crab pelican flamingo iguana parrot bird birds ' +
+    'garden gardens tree trees forest jungle flower flowers rose lily hill hills mountain ' +
+    'river lake valley stone rock rocks ' +
+    // food and drink nouns that open restaurant names
+    'grill kitchen cafe bistro bakery pizza pasta taco tacos burger burgers bbq smokehouse ' +
+    'coffee tea juice ice cream sugar spice salt pepper honey ' +
+    // buildings, streets and places
+    'view views top rooftop roof terrace patio porch house home hotel resort villa inn lodge ' +
+    'club bar lounge city town street road lane avenue square plaza market central centre ' +
+    'center downtown uptown corner place spot ' +
+    // directions and size
+    'south north east west upper lower main grand royal little big old new great high ' +
+    // moods
+    'lucky happy wild cool hot sweet fresh local tropical paradise secret hidden lazy ' +
+    'somewhere anywhere everywhere nowhere infinity ' +
+    // articles and titles
+    'la le el los las les da de del di du dos das san santa saint st mr mrs ms dr'
+  ).split(' '),
+);
+
+/** SC-25 r2: a word after a first word that makes the pair a place, not a venue ("Grace Bay"). */
+const GEO_NEXT: ReadonlySet<string> = new Set(
+  'bay bays cove coves sound beach beaches point harbour harbor hills hill cay cays island islands star stars reef creek'.split(
+    ' ',
+  ),
+);
+
+/**
+ * SC-25 r2: areas and zones by country, whose first word is never a dropped
+ * place's name alone ("grace" is never "Grace Bay Bar"). Read for every trip,
+ * like the venue lists. Turks and Caicos from the builder's knowledge and
+ * the T-293 fare table.
+ */
+export const KNOWN_AREAS: Readonly<Record<string, readonly string[]>> = {
+  TC: [
+    'Grace Bay',
+    'Turtle Cove',
+    'Chalk Sound',
+    'Leeward',
+    'Long Bay',
+    'Blue Hills',
+    'Blue Haven',
+    'The Bight',
+    'Providenciales',
+    'Provo',
+    'Sapodilla',
+    'Sapodilla Bay',
+    'Taylor Bay',
+    'Five Cays',
+    'Grand Turk',
+    'North Caicos',
+    'Middle Caicos',
+    'South Caicos',
+    'Turks and Caicos',
+    'Northwest Point',
+  ],
+};
+
+/**
+ * SC-25 round 3: resorts and hotels by country. A dropped name's form that runs
+ * on into one of these ("the pool at Seven Stars" after a dropped "Seven") is
+ * that place, not the bar, and a name's leading words that are one ("Seven
+ * Stars" for "Seven Stars Bar") are read like an area (`VenueForm` `place`).
+ * Turks and Caicos from the builder's knowledge.
+ */
+export const KNOWN_LODGINGS: Readonly<Record<string, readonly string[]>> = {
+  TC: [
+    'Seven Stars',
+    'Grace Bay Club',
+    'Ocean Club',
+    'Ocean Club West',
+    'The Palms',
+    'The Shore Club',
+    'Shore Club',
+    'Wymara',
+    'Alexandra',
+    'Windsong',
+    'The Sands at Grace Bay',
+    'Point Grace',
+    'Regent Grand',
+    'Le Vele',
+    'Coral Gardens',
+    'Club Med Turkoise',
+    'Amanyara',
+    'Parrot Cay',
+    'West Bay Club',
+    'Beaches Turks and Caicos',
+    'Blue Haven',
+  ],
+};
+
+/**
+ * r3: first words of a longer name that never stand for it even used as a
+ * venue: the shore, water and town nouns everyday prose says of the thing
+ * itself ("the beach is lovely" after a dropped "The Beach Shack"). A
+ * one-word name that is one ("The Deck") is still read (`guarded`, `venue`).
+ */
+const GENERIC_FIRST: ReadonlySet<string> = new Set([
+  ...GEO_NEXT,
+  ...'sea seas ocean water waters sand sands pool pools town city street road marina park garden gardens shore sky sun moon'.split(
+    ' ',
+  ),
+]);
+
+/** A name's last word that is the bar kind, not its name ("Coco Bar" → "coco"). */
+const KIND_LAST: ReadonlySet<string> = new Set(
+  'bar bars lounge pub club nightclub tavern saloon cantina brewery taproom casino'.split(' '),
+);
+
+/** An ordinary word: frequent English, everyday place-name words, or a common word / first name on `NOT_ALONE`. */
+function ordinaryWord(w: string): boolean {
+  const bare = w.replace(/s$/, '');
+  return [w, bare, `${bare}s`].some(
+    (x) =>
+      isCommonWord(x) ||
+      PLACE_NAME_EVERYDAY_WORDS.has(x) ||
+      (NOT_ALONE.has(x) && !BARE_VENUE_WORDS.has(x)),
+  );
+}
+
+/** What the forms of a dropped name are read against (SC-25 r2). */
+export interface DroppedNameContext {
+  /** The group's member names and aliases: never a dropped place's name alone. */
+  readonly exclude?: readonly string[];
+  /** Area and zone names (trip city, activity and lodging places, fare zones, the marker's own area). */
+  readonly areas?: readonly string[];
+  /** Names whose first word is never a dropped name alone: the group's lodging, the reply's kept places. */
+  readonly kept?: readonly string[];
+}
+
+/** SC-25: the ways text can name a dropped place (see `droppedPlaceForms`). */
+export interface DroppedForms {
+  /** Folded phrases matched as whole words. */
+  readonly plain: readonly string[];
+  /** One-word everyday names, matched only where they read as a name. */
+  readonly guarded: readonly string[];
+  /** Letters-only names (5+ letters), matched on the text squeezed of spaces and punctuation. */
+  readonly squeezed: readonly string[];
+  /** Letters-only names (4+ letters) a handle may start with ("@cielotci", "#cielo"). */
+  readonly handles: readonly string[];
+  /** Folded names (6+ letters) for the SC-20 one-edit match. */
+  readonly fuzzy: readonly string[];
+  /** Everyday, area or member forms that count only where used as a venue (`venueUsed`). */
+  readonly venue: readonly VenueForm[];
+  /** Known places (areas, lodgings, kept places), folded: a form running on into one is that place. */
+  readonly places: readonly string[];
+  /** Folded words of the reply's place markers (a capitalised one may take the one-edit match). */
+  readonly markerWords?: readonly string[];
+}
+
+/**
+ * SC-25 round 3: a form of a dropped name that is not distinctive alone, read
+ * only where the sentence uses it as a venue (`venueUsed`).
+ *  - `name`: an everyday word ("coco", "seven", "blue", "the deck").
+ *  - `place`: a known area or lodging, or an area's first word ("turtle cove",
+ *    "turtle", "seven stars"): it also needs a nightlife or time-of-night word
+ *    in the same sentence.
+ *  - `member`: a member's name: only after try, hit, visit, head to, go to,
+ *    check out.
+ */
+export interface VenueForm {
+  readonly form: string;
+  readonly kind: 'name' | 'place' | 'member';
+}
+
+export const NO_DROPPED_FORMS: DroppedForms = {
+  plain: [],
+  guarded: [],
+  squeezed: [],
+  handles: [],
+  fuzzy: [],
+  venue: [],
+  places: [],
+};
+
+/** Every list of `forms`, joined, each once. */
+export function mergeDroppedForms(forms: readonly DroppedForms[]): DroppedForms {
+  const join = (k: 'plain' | 'guarded' | 'squeezed' | 'handles' | 'fuzzy' | 'places'): string[] => [
+    ...new Set(forms.flatMap((f) => f[k])),
+  ];
+  const venue = new Map<string, VenueForm>();
+  for (const v of forms.flatMap((f) => f.venue)) {
+    const had = venue.get(v.form);
+    // the strictest reading wins: name (any trigger) before place before member
+    const rank = { name: 0, place: 1, member: 2 } as const;
+    if (had === undefined || rank[v.kind] < rank[had.kind]) venue.set(v.form, v);
+  }
+  return {
+    plain: join('plain'),
+    guarded: join('guarded'),
+    squeezed: join('squeezed'),
+    handles: join('handles'),
+    fuzzy: join('fuzzy'),
+    venue: [...venue.values()],
+    places: join('places'),
+    markerWords: [...new Set(forms.flatMap((f) => f.markerWords ?? []))],
+  };
+}
+
+const firstWordOf = (s: string): string => venueFold(s).replace(/^the /, '').split(' ')[0] ?? '';
+
+/**
+ * SC-25 (SAFETY §2.7.1 E): how text may name a place the age rules dropped
+ * (`maps.ts` `screenPlaceKinds`), on the SC-20 fold (`venueFold`: case,
+ * accents, apostrophes, look-alike letters, invisible characters), "the" in
+ * front ignored and a trailing "s" optional:
+ *  - **The full name** always (`plain`), even a one-word name `NOT_ALONE`
+ *    keeps off the global list ("Cielo", "Blu"): the model itself marked that
+ *    place a bar. A one-word name that is an everyday word ("Blue", "Sunset",
+ *    "The Deck") is `guarded` instead: it counts only capitalised
+ *    mid-sentence or right next to a place word (`namesDroppedPlace`).
+ *  - **The first word alone** for a name of two or more words, only when it
+ *    is distinctive: 4+ letters, no digit, not an ordinary word
+ *    (`ordinaryWord`), not a member name (`exclude`), not the first word of
+ *    an area (`areas`, `KNOWN_AREAS`, the marker's own area) or of a kept
+ *    name (`kept`: the lodging, the reply's kept places), and not followed in
+ *    the name by a place word (bay, cove, sound, beach, point, harbour,
+ *    hills, cay, island, star(s)): "cielo" for "Cielo Rooftop", never
+ *    "grace" for "Grace Bay Bar", "seven" for "Seven Stars Bar" or "coco".
+ *  - **First word plus the second word's initial** ("Danny B's") under the
+ *    same area, kept-name and place-word limits, when the initial is not "a"
+ *    or "i".
+ *  - **Squeezed** (5+ letters, not `guarded`): the name's letters in text with
+ *    its spaces, hyphens, dots and line breaks taken out ("c i e l o",
+ *    "ci-elo", "cie\nlo").
+ *  - **Handle** (4+ letters, not `guarded`): "@" or "#" then the name's letters
+ *    then anything ("@cielotci").
+ *  - **One edit** (5+ letters, letters only, no "and/the/at/of", not
+ *    `guarded`): the SC-20 one-edit match ("ceilo").
+ * Names under 3 letters give nothing.
+ */
+export function droppedPlaceForms(name: string, ctx: DroppedNameContext = {}): DroppedForms {
+  const base = venueFold(name).replace(/^the /, '');
+  const letters = base.replace(/[^a-z]/g, '');
+  if (base.replace(/ /g, '').length < 3) return NO_DROPPED_FORMS;
+  const words = base.split(' ');
+  const ex = new Set((ctx.exclude ?? []).map(venueFold).filter((e) => e.length > 0));
+  const areaNames = [
+    ...(ctx.areas ?? []),
+    ...Object.values(KNOWN_AREAS).flat(),
+    ...Object.values(KNOWN_LODGINGS).flat(),
+  ].flatMap((a) => a.split(','));
+  const places = [
+    ...new Set(
+      [...areaNames, ...(ctx.kept ?? [])]
+        .map((a) => venueFold(a).replace(/^the /, ''))
+        // a single everyday word ("bar", "restaurant") from a marker's parts is no place
+        .filter((a) => a.length >= 3 && (a.includes(' ') || !ordinaryWord(a))),
+    ),
+  ];
+  const placeSet = new Set(places);
+  if (words.length === 1 && ordinaryWord(base))
+    return {
+      ...NO_DROPPED_FORMS,
+      // a member's name is never matched as capitalised or after "at" / "to" alone
+      guarded: ex.has(base) ? [] : trailingSForms(base),
+      venue: [{ form: base, kind: ex.has(base) ? 'member' : 'name' }],
+      places,
+    };
+  const plain = new Set<string>(trailingSForms(base));
+  const venue: VenueForm[] = [];
+  const first = words[0] ?? '';
+  const second = words[1];
+  if (second !== undefined) {
+    const areaFirsts = new Set(areaNames.map(firstWordOf).filter((w) => w.length > 0));
+    const keptFirsts = new Set((ctx.kept ?? []).map(firstWordOf).filter((w) => w.length > 0));
+    const placeLike =
+      areaFirsts.has(first) || keptFirsts.has(first) || GEO_NEXT.has(second) || ex.has(first);
+    const firstPlain = !placeLike && first.length >= 4 && !/\d/.test(first) && !ordinaryWord(first);
+    if (firstPlain) for (const f of trailingSForms(first)) plain.add(f);
+    else if (first.length >= 3 && !GENERIC_FIRST.has(first))
+      // r3: the first word left out of `plain` still names the place used as a venue
+      venue.push({
+        form: first,
+        kind: ex.has(first)
+          ? 'member'
+          : areaFirsts.has(first) || keptFirsts.has(first) || placeSet.has(first)
+            ? 'place'
+            : 'name',
+      });
+    if (!placeLike && first.length >= 3 && second.length >= 3 && !/^[ai]/.test(second)) {
+      plain.add(`${first} ${second[0]!}`);
+      plain.add(`${first} ${second[0]!}s`);
+    }
+    // r3: the leading words without the bar kind ("turtle cove" for "Turtle Cove Bar")
+    const last = words.at(-1) ?? '';
+    const leading = words.slice(0, -1);
+    if (leading.length >= 2 && KIND_LAST.has(last)) {
+      const form = leading.join(' ');
+      venue.push({
+        form,
+        kind: placeSet.has(form) || GEO_NEXT.has(leading.at(-1) ?? '') ? 'place' : 'name',
+      });
+    }
+  }
+  const fuzzyOk =
+    letters.length >= 6 && /^[a-z ]+$/.test(base) && !words.some((w) => FUZZY_STOP.has(w));
+  return {
+    plain: [...plain],
+    guarded: [],
+    squeezed: letters.length >= 5 ? [letters] : [],
+    handles: letters.length >= 4 ? [letters] : [],
+    fuzzy: fuzzyOk ? [base] : [],
+    venue,
+    places,
+  };
+}
+
+/** Words before a one-word everyday name that make it a place ("at", "to", "from", "called"). */
+const GUARD_BEFORE: ReadonlySet<string> = new Set(['at', 'to', 'from', 'called', 'named']);
+/** Words after it that do ("Sunset bar", "the Deck lounge"). */
+const GUARD_AFTER: ReadonlySet<string> = new Set(['bar', 'bars', 'lounge', 'pub', 'club']);
+/** What may sit just before a sentence start: nothing, an end mark, a bullet, an opening quote. */
+const SENTENCE_START = /(?:^|[.!?:;\n•*\-–—("“'‘[])$/u;
+
+/** A word of text: as written (`raw`), folded, and where it sits. */
+interface Tok {
+  readonly raw: string;
+  readonly fold: string;
+  /** Written with a possessive "'s" ("coco's"). */
+  readonly poss: boolean;
+  /** The fold without that "'s". */
+  readonly stem: string;
+  readonly at: number;
+  readonly end: number;
+  /** Joined to the word before by a hyphen only ("Cielo-blue"). */
+  readonly hyphenBefore: boolean;
+}
+
+/** `text` normalised (`safety.normalizeText`) and cut into folded words. */
+function tokensOf(text: string): { norm: string; toks: Tok[] } {
+  const norm = safety.normalizeText(text);
+  const toks: Tok[] = [];
+  let prevEnd = -1;
+  for (const m of norm.matchAll(/[\p{L}\p{N}'`´]+/gu)) {
+    const raw = m[0];
+    const end = m.index + raw.length;
+    const parts = venueFold(raw)
+      .split(' ')
+      .filter((p) => p.length > 0);
+    if (parts.length === 0) continue;
+    const poss = /\p{L}'s$/u.test(raw);
+    const hyphenBefore = prevEnd >= 0 && /^[-‐‑–]$/u.test(norm.slice(prevEnd, m.index));
+    parts.forEach((fold, k) => {
+      const last = k === parts.length - 1;
+      toks.push({
+        raw,
+        fold,
+        poss: poss && last,
+        stem: poss && last ? fold.replace(/s$/, '') : fold,
+        at: m.index,
+        end,
+        hyphenBefore: hyphenBefore && k === 0,
+      });
+    });
+    prevEnd = end;
+  }
+  return { norm, toks };
+}
+
+/** Capitalised and not at a sentence start. */
+function capitalisedMid(norm: string, t: Tok): boolean {
+  return (
+    /^\p{Lu}/u.test(t.raw) && !SENTENCE_START.test(norm.slice(0, t.at).replace(/[ \t]+$/u, ''))
+  );
+}
+
+/** The words from `i` spell `phrase` (the last one may carry a possessive "'s"). */
+function spells(toks: readonly Tok[], i: number, phrase: readonly string[]): boolean {
+  return phrase.every((w, j) => {
+    const t = toks[i + j];
+    if (t === undefined) return false;
+    return t.fold === w || (j === phrase.length - 1 && t.poss && t.stem === w);
+  });
+}
+
+/**
+ * r3: the form at `i` (of `n` words) runs on into a longer known place
+ * ("seven" in "Seven Stars", "blue" in "Blue Hills", "grace" in "Grace Bay"):
+ * it is that place, not the dropped one.
+ */
+function runsIntoPlace(
+  toks: readonly Tok[],
+  i: number,
+  n: number,
+  places: readonly string[],
+): boolean {
+  const form = toks.slice(i, i + n).map((t) => t.fold);
+  return places.some((p) => {
+    const pw = p.split(' ');
+    return pw.length > n && form.every((w, j) => pw[j] === w) && spells(toks, i, pw);
+  });
+}
+
+/** A guarded one-word name in `text`: capitalised mid-sentence, or next to a place word. */
+function guardedNamed(
+  norm: string,
+  toks: readonly Tok[],
+  guarded: readonly string[],
+  places: readonly string[],
+): boolean {
+  for (let i = 0; i < toks.length; i += 1) {
+    const t = toks[i]!;
+    if (!guarded.includes(t.fold)) continue;
+    if (runsIntoPlace(toks, i, 1, places)) continue;
+    if (capitalisedMid(norm, t)) return true;
+    let j = i - 1;
+    if (toks[j]?.fold === 'the') j -= 1;
+    if (GUARD_BEFORE.has(toks[j]?.fold ?? '')) return true;
+    if (GUARD_AFTER.has(toks[i + 1]?.fold ?? '')) return true;
+  }
+  return false;
+}
+
+/** r3: words right after a form that use it as a venue ("coco is fun", "seven opens at 9"). */
+const VENUE_AFTER: ReadonlySet<string> = new Set(
+  'is has does opens open closes gets stays was will tonight tomorrow later till until'.split(' '),
+);
+/** r3: words right before it ("try coco", "head to coco", "meet at coco"). */
+const VENUE_BEFORE: ReadonlySet<string> = new Set(['at', 'to', 'try', 'hit', 'visit']);
+/** After a word before: the form must end there ("at coco, then…"), not run on ("at Coco Bistro"). */
+const FORM_ENDS: ReadonlySet<string> = new Set(
+  'for with and or then after before first instead it on by around near so but if again too now today this tonight tomorrow later'.split(
+    ' ',
+  ),
+);
+/** r3: nightlife or time-of-night words a `place` form also needs in its sentence. */
+const NIGHT_WORDS: ReadonlySet<string> = new Set(
+  'lively tonight late drinks drink cocktail cocktails music dj party dancing rum beer shots nightlife bar'.split(
+    ' ',
+  ),
+);
+const NIGHT_PHRASES = ['open till', 'open until', 'open late', 'happy hour'];
+
+/** The sentence around `t` has a nightlife or time-of-night word. */
+function nightInSentence(norm: string, t: Tok): boolean {
+  const before = norm.slice(0, t.at);
+  const start = Math.max(...['.', '!', '?', '\n', ';'].map((c) => before.lastIndexOf(c))) + 1;
+  const rest = norm.slice(t.end);
+  const ends = ['.', '!', '?', '\n', ';'].map((c) => rest.indexOf(c)).filter((x) => x >= 0);
+  const end = ends.length > 0 ? t.end + Math.min(...ends) : norm.length;
+  const f = ` ${venueFold(norm.slice(start, end))} `;
+  return (
+    [...NIGHT_WORDS].some((w) => f.includes(` ${w} `)) ||
+    NIGHT_PHRASES.some((p) => f.includes(` ${p} `))
+  );
+}
+
+/**
+ * r3 (SAFETY §2.7.1 E): a form that is not distinctive alone (`VenueForm`)
+ * used as a venue: directly followed by "'s", is, has, does, opens, closes,
+ * gets, stays, was, will, tonight, tomorrow, later, till, until or "at <time>";
+ * directly after at, to, try, hit, visit (so "head to", "go to", "meet at"),
+ * or "check out", where the form ends there; or written ALL CAPS. Never when
+ * it runs on into a known area or lodging ("Blue Hills", "Seven Stars"). A
+ * `place` form needs a nightlife word in its sentence too; a `member` form
+ * counts only after try, hit, visit, head to, go to or check out.
+ */
+function venueUsed(
+  norm: string,
+  toks: readonly Tok[],
+  forms: readonly VenueForm[],
+  places: readonly string[],
+): boolean {
+  for (const v of forms) {
+    const fw = v.form.split(' ');
+    const n = fw.length;
+    for (let i = 0; i + n <= toks.length; i += 1) {
+      if (!spells(toks, i, fw)) continue;
+      if (runsIntoPlace(toks, i, n, places)) continue;
+      const last = toks[i + n - 1]!;
+      const next = toks[i + n];
+      const adjacent = next !== undefined && /^[ \t]+$/u.test(norm.slice(last.end, next.at));
+      const nextFold = adjacent ? next.fold : '';
+      const after =
+        last.poss ||
+        VENUE_AFTER.has(nextFold) ||
+        (nextFold === 'at' && /^(?:\d|noon$|midnight$)/.test(toks[i + n + 1]?.fold ?? ''));
+      const endsHere = !adjacent || VENUE_AFTER.has(nextFold) || FORM_ENDS.has(nextFold);
+      let j = i - 1;
+      if (toks[j]?.fold === 'the') j -= 1;
+      const prev = toks[j]?.fold ?? '';
+      const prev2 = toks[j - 1]?.fold ?? '';
+      const checkOut = prev === 'out' && prev2 === 'check';
+      if (v.kind === 'member') {
+        const goTo = prev === 'to' && /^(?:head|heading|go|going)$/.test(prev2);
+        if (endsHere && (goTo || checkOut || /^(?:try|hit|visit)$/.test(prev))) return true;
+        continue;
+      }
+      const before = endsHere && (VENUE_BEFORE.has(prev) || checkOut);
+      const caps = toks
+        .slice(i, i + n)
+        .every((t) => /\p{Lu}/u.test(t.raw) && !/\p{Ll}/u.test(t.raw));
+      if (!(after || before || caps)) continue;
+      if (v.kind === 'place' && !nightInSentence(norm, toks[i]!)) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The squeezed match: `name` in the text's letters with spaces, hyphens,
+ * dots and line breaks taken out, starting at a word start and ending at a
+ * word end (a trailing "s" allowed), never made only of ordinary words ("is
+ * land" is not "Island"), and never across a hyphen joined to an ordinary
+ * word (r3).
+ */
+function squeezedNamed(toks: readonly Tok[], names: readonly string[]): boolean {
+  const starts: number[] = [];
+  const ends = new Set<number>();
+  let squeeze = '';
+  for (const t of toks) {
+    starts.push(squeeze.length);
+    squeeze += t.fold;
+    ends.add(squeeze.length);
+  }
+  const startSet = new Set(starts);
+  for (const n of names) {
+    for (let at = squeeze.indexOf(n); at >= 0; at = squeeze.indexOf(n, at + 1)) {
+      if (!startSet.has(at)) continue;
+      const end = ends.has(at + n.length)
+        ? at + n.length
+        : squeeze[at + n.length] === 's' && ends.has(at + n.length + 1)
+          ? at + n.length + 1
+          : -1;
+      if (end < 0) continue;
+      const ks = toks.flatMap((_t, k) => (starts[k]! >= at && starts[k]! < end ? [k] : []));
+      const covered = ks.map((k) => toks[k]!.fold);
+      if (covered.length >= 2 && covered.every(ordinaryWord)) continue;
+      const hyphenToOrdinary = ks
+        .slice(1)
+        .some(
+          (k) =>
+            toks[k]!.hyphenBefore &&
+            (ordinaryWord(toks[k]!.fold) || ordinaryWord(toks[k - 1]!.fold)),
+        );
+      if (hyphenToOrdinary) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+/** "@cielotci", "#cielo_sunsets": a handle or hashtag that starts with the name's letters. */
+function handleNamed(text: string, names: readonly string[]): boolean {
+  const norm = safety.normalizeText(text).toLowerCase();
+  for (const m of norm.matchAll(/[@#]([\p{L}\p{N}_.]+)/gu)) {
+    const letters = venueFold(m[1] ?? '').replace(/[^a-z]/g, '');
+    if (names.some((n) => letters.startsWith(n))) return true;
+  }
+  return false;
+}
+
+/** A place marker in text ("[map: Cielo, Grace Bay]"): its words, folded. */
+const MARKER_TEXT = /\[\[?[ \t]*map[ \t]*:([^[\]\n]{0,200})\]/gi;
+
+/**
+ * The SC-20 one-edit match (`oneEditOf`: same word count, same first letters,
+ * one substitution, deletion, insertion or swap, no possessive "s" edit),
+ * plus the ordinary-word guard: the word the edit lands on is never an
+ * ordinary word as written ("coco bay" is not "Coco Bar", "infinity" is not
+ * "Infiniti"). r3: never on a capitalised mid-sentence word that is not in
+ * the reply's place markers ("Chelo will pick you up" is a person).
+ */
+function oneEditNamed(
+  norm: string,
+  toks: readonly Tok[],
+  forms: readonly string[],
+  markerWords: ReadonlySet<string>,
+): boolean {
+  const words = toks.map((t) => t.fold);
+  for (const form of forms) {
+    const formWords = form.split(' ');
+    const n = formWords.length;
+    for (let i = 0; i + n <= words.length; i += 1) {
+      const window = words.slice(i, i + n);
+      if (window.some((w, k) => w !== formWords[k] && ordinaryWord(w))) continue;
+      if (toks.slice(i, i + n).some((t) => capitalisedMid(norm, t) && !markerWords.has(t.fold)))
+        continue;
+      if (oneEditOf(window, form)) return true;
+    }
+  }
+  return false;
+}
+
+/** SC-25: `text` names a dropped place by any of `forms` (see `droppedPlaceForms`). */
+export function namesDroppedPlace(text: string, forms: DroppedForms): boolean {
+  if (forms.plain.length > 0) {
+    const f = ` ${venueFold(text)} `;
+    if (forms.plain.some((v) => f.includes(` ${v} `))) return true;
+  }
+  const { norm, toks } = tokensOf(text);
+  if (forms.guarded.length > 0 && guardedNamed(norm, toks, forms.guarded, forms.places))
+    return true;
+  if (forms.venue.length > 0 && venueUsed(norm, toks, forms.venue, forms.places)) return true;
+  if (forms.squeezed.length > 0 && squeezedNamed(toks, forms.squeezed)) return true;
+  if (forms.handles.length > 0 && handleNamed(text, forms.handles)) return true;
+  if (forms.fuzzy.length === 0) return false;
+  const markerWords = new Set(forms.markerWords ?? []);
+  for (const m of norm.matchAll(MARKER_TEXT))
+    for (const w of venueFold(m[1] ?? '').split(' ')) if (w.length > 0) markerWords.add(w);
+  return oneEditNamed(norm, toks, forms.fuzzy, markerWords);
+}
+
 /**
  * Text folded for venue matching: `safety.normalizeText` (accents, curly
  * apostrophes, look-alike letters, invisible characters), lower case,
@@ -298,17 +952,23 @@ export function venueFold(text: string): string {
     .trim();
 }
 
-/** The folded forms one name or alias matches: with or without "the", a trailing "s" or not. */
-export function venueVariants(alias: string): string[] {
-  const base = venueFold(alias).replace(/^the /, '');
-  if (base.length === 0) return [];
-  const out = new Set<string>();
+/** A folded form with and without a trailing "s" on its last word ("buoys" / "buoy"). */
+function trailingSForms(base: string): string[] {
   const words = base.split(' ');
   const last = words.at(-1) ?? '';
   const stems = new Set<string>([base]);
   if (last.length > 3 && last.endsWith('s'))
     stems.add([...words.slice(0, -1), last.slice(0, -1)].join(' '));
   else stems.add([...words.slice(0, -1), `${last}s`].join(' '));
+  return [...stems];
+}
+
+/** The folded forms one name or alias matches: with or without "the", a trailing "s" or not. */
+export function venueVariants(alias: string): string[] {
+  const base = venueFold(alias).replace(/^the /, '');
+  if (base.length === 0) return [];
+  const out = new Set<string>();
+  const stems = trailingSForms(base);
   for (const s of stems) {
     // a single word that is a common word or a first name is never a name on its own
     if (
