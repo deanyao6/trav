@@ -31,6 +31,7 @@ import type { TurnResult } from '../loop.js';
 import type { CompletionRequest, CompletionResponse, ModelClient } from '../model/client.js';
 import { familyAnswerText } from '../personality/refusals.js';
 import { ageHoldHint } from '../ingest/noAdult.js'; // T-448 (age lane), stack merge
+import { stillOnTabText } from '../ingest/ledgerStatus.js'; // SC-61 (lane-corrections-2), stack seam
 import {
   familyCheckStandIn,
   harness,
@@ -616,6 +617,34 @@ describe('SC-60 (b), SC-63, T-442: the window line', () => {
  * options line in an age-unconfirmed group, but never rides on, or goes out in the same turn as,
  * the number line alone or the window lines. In the family group (a known minor) no hint at all.
  */
+/**
+ * Stack seam (lane-corrections-2 SC-61 × SC-51/SC-60 window × T-448): a tab status ask inside the
+ * window gets the ledger line from code, in the family group and the age-unconfirmed group; no
+ * model text, no window line, no T-448 hint. The taxi is logged by the parser (offline reading).
+ */
+describe('stack seam: a tab status ask in the window gets the ledger line', () => {
+  const TAXI_ON = stillOnTabText('off', [{ what: 'taxi', amount: '$30', payer: 'Dad' }]);
+  describe.each(FIXTURES)('%s', (_n, fx) => {
+    it.each([
+      ['h_mom', '@trav is the taxi still on the tab?'],
+      ['h_dad', '@trav did you take the taxi off?'],
+      ['h_mom', '@trav is the taxi off the tab?'],
+    ])('%s %j: the ledger line only, no model text, no hint', async (who, ask) => {
+      const w = world({ fx, mode: 'offline' });
+      const logged = await w.say('h_dad', '@trav i paid $30 for the taxi, split with everyone');
+      expect(logged.note).toBe('expense:logged');
+      w.clock.advanceMs(60_000);
+      await w.say('h_dean', COCO);
+      w.clock.advanceMs(30_000);
+      const t = await w.say(who, ask);
+      expect(msgs(t).map((m) => m.text)).toEqual([TAXI_ON]);
+      expect(t.note).toBe('ledger:status:off');
+      expect(TAXI_ON).not.toMatch(/18\+|confirmed/iu);
+      noModelText(w);
+    });
+  });
+});
+
 describe('stack seam: the T-448 hint stays off the number line and the window lines', () => {
   const HINT = /18\+|confirmed/iu;
   /** Every text the turn sent, group and DMs. */
