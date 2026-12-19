@@ -4968,16 +4968,45 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const logged = stores.group.expenses
         .listByTrip(r.trip.tripId)
         .filter((e) => e.status === 'logged');
-      const kind = wrote
+      // review r3 (safety): a status question that reached the model (a quote-reply skips
+      // step 5c) never gets the model's word on it: the ledger line, or the asker's balance.
+      const allExp = stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true });
+      const statusAsk = wrote
         ? undefined
-        : claimsLedgerChange({
-            reply: claimed.text,
-            ask: text,
-            logged,
-            otherToolChanged: results.some(
-              (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
-            ),
-          });
+        : parseExpenseStatusAsk(
+            text,
+            allExp,
+            r.members.map((m) => m.displayName.toLowerCase()),
+          );
+      if (statusAsk !== undefined) {
+        const keptOff =
+          safety.isMinor(me, r.now) ||
+          ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined;
+        const line = keptOff
+          ? { text: mineBalanceText(r, me, event) }
+          : expenseStatusLine(statusAsk, allExp, r.members);
+        const swap: OutboundMessage = {
+          ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
+          to: claimed.to,
+        };
+        drafts.splice(claimAt, 1, swap);
+        modelReplyIds.delete(claimed.id);
+        modelDraftIds.delete(claimed.id);
+        placeNotes.delete(claimed.id);
+        webReplyIds.delete(claimed.id);
+        note = keptOff ? 'balances:mine' : `ledger:status:${statusAsk.mode}`;
+      }
+      const kind =
+        wrote || statusAsk !== undefined
+          ? undefined
+          : claimsLedgerChange({
+              reply: claimed.text,
+              ask: text,
+              logged,
+              otherToolChanged: results.some(
+                (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
+              ),
+            });
       if (kind !== undefined) {
         // a new expense is anyone's to log (the restate line); changes keep the age rule.
         // SC-61 r3: an ask that asked nothing of the tab gets the plain line at any age.
@@ -8060,6 +8089,37 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * is the asker's own position (T-101). A minor only ever hears their own
    * line (VOICE §8: never a debtor or creditor).
    */
+  /**
+   * Review r3: the text `balanceTurn(…, 'mine')` sends (no side messages), for a status
+   * question the model already answered: a minor's or an age-refused asker's own position.
+   */
+  function mineBalanceText(r: Resolved, me: Member, event: InboundMessage): string {
+    const trip = r.trip!;
+    const meIsMinor = safety.isMinor(me, r.now);
+    const members = stores.group.members.listByGroup(r.group.groupId);
+    if (ledger.isFamilyPot(trip) && !meIsMinor)
+      return potSummaryText(potFor(stores, trip, r.now), members, { settle: true });
+    const ctx = {
+      groupId: r.group.groupId,
+      tripId: trip.tripId,
+      senderMemberId: me.memberId,
+      senderId: event.sender,
+      lane: r.lane,
+      now: r.now,
+      clock,
+      ids,
+      stores,
+    };
+    return myPositionText({
+      balances: balancesFor(ctx),
+      me,
+      members,
+      meIsMinor,
+      groupListHint: false,
+      lane: r.lane,
+    });
+  }
+
   async function balanceTurn(
     r: Resolved,
     me: Member,

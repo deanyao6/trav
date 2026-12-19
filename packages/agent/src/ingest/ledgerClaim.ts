@@ -87,8 +87,9 @@ const CHANGE_VERB = String.raw`(?:removed|deleted|scrapped|nixed|wiped|cleared|z
 const PAY_STATE_PARTS = [
   String.raw`\bowes?\s+(?:[\w']+\s+){0,2}?nothing\b`,
   String.raw`\bnothing\s+(?:owed|owing|to\s+pay)\b`,
-  String.raw`\b(?:are|is|'re|'s)\s+(?:now\s+)?(?:all\s+)?(?:even|square|squared(?:\s+up)?|settled(?:\s+up)?|paid\s+up|clear)\b(?!\s+(?:close|better|worse|more|less|if|though|so|of|on|about))`,
-  String.raw`\b(?:all|now)\s+(?:even|square|settled|clear)\b`,
+  // review r3: "clear" only of the tab itself ("the kitchen is clear", "the road is clear")
+  String.raw`\b(?:are|is|'re|'s)\s+(?:now\s+)?(?:all\s+)?(?:even|square|squared(?:\s+up)?|settled(?:\s+up)?|paid\s+up)\b(?!\s+(?:close|better|worse|more|less|if|though|so|of|on|about|in|at))`,
+  String.raw`\b(?:all|now)\s+(?:even|square|settled)\b(?!\s+(?:in|at)\b)`,
   String.raw`\b(?:balance|tab|total)(?:'s|\s+is)\s+(?:now\s+)?(?:at\s+)?(?:zero|nil|empty|clear|[€$£]\s?0(?:[.,]00)?)\b`,
 ];
 /**
