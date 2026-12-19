@@ -38,6 +38,9 @@ import {
   wrapUntrusted,
 } from '../untrusted.js';
 import { rosterMembers } from '../roster/index.js';
+import { parseBalanceAsk } from '../balances/ask.js';
+import { parseMorningCommand } from '../recaps/morningCommand.js';
+import { parseSettingsCommand } from '../settings/parse.js';
 import { blendIsEmpty, blendPrefs, publicPart, soleSource } from './blend.js';
 import type { Blend } from './blend.js';
 import {
@@ -147,10 +150,32 @@ export function isSkip(text: string): boolean {
   return SKIP.test(plain(text));
 }
 
-/** Not an answer to the prefs question: a question, a payment-apps answer, an empty line. */
+/**
+ * T-322: a whole-message command of its own: a consent or settings change
+ * ("photos off", "card import on", "roast me", "settings", "budget 1500"), a
+ * morning-message control ("no morning ideas") or a balance ask ("balances").
+ * It is never a taste, so the open question never swallows it (it was saved
+ * as one, or got the follow-up, and the command never ran). Left as possible
+ * answers: the bare "budget" and an unreadable budget ("budget friendly
+ * stuff"), and the split style ("family style" can be a dining taste).
+ */
+export function isOwnCommand(text: string): boolean {
+  const s = parseSettingsCommand(text);
+  if (s !== undefined) {
+    if (s.kind === 'split_style' || s.kind === 'budget_unreadable') return false;
+    if (s.kind === 'budget' && s.amount === undefined) return false;
+    return true;
+  }
+  const morning = parseMorningCommand(text);
+  if (morning !== undefined && morning.kind !== 'quiet') return true;
+  return parseBalanceAsk(text) !== undefined;
+}
+
+/** Not an answer to the prefs question: a question, a payment-apps answer, an empty line, a command. */
 export function isNotAnAnswer(text: string): boolean {
   const t = plain(text);
   if (t.length === 0) return true;
+  if (isOwnCommand(text)) return true;
   if (t.endsWith('?') || QUESTION_START.test(t)) return true;
   // An ask or a payment is the rest of the turn's, never swallowed as a taste.
   if (REQUEST_START.test(t) || MONEY.test(t)) return true;
