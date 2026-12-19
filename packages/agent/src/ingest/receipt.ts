@@ -477,6 +477,7 @@ interface OpenReceipt {
     /**
      * T-685: a minor's caption said who's in or who had what while the total
      * was asked about: once a confirmer picks the total, who's in is asked.
+     * Round 5: also a caption whose who's-in was thrown away (minor-safety bail-out).
      */
     minorCaption?: boolean | undefined;
   };
@@ -543,6 +544,8 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     sender: MemberId,
     neutral: boolean,
     group: Group,
+    /** round 5 ruling: told when a caption's who's-in is thrown away (the card then blocks). */
+    onRefused?: () => void,
   ): (clauses: readonly string[], payer: MemberId) => RosterRead {
     const noDrinks = noDrinksFor(group, members);
     const people = activeMembers(members).map((m) => ({
@@ -622,8 +625,17 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         );
       });
       // round 4 review: only a list adds anyone to the table; "everyone" and
-      // "everyone but dean" never do, so they read as before
-      if (unsafeFor && spec.kind === 'list' && spec.ids.some(noDrinks)) return { kind: 'none' };
+      // "everyone but dean" never do, so they read as before. Round 5 (safety):
+      // an except form that removes more than one person and leaves a noDrinks
+      // member at the table narrows it the way a list does, so it fails closed too
+      const exceptNarrows =
+        spec.kind === 'except' &&
+        spec.ids.length > 1 &&
+        o.planRoster.some((id) => !spec.ids.includes(id) && noDrinks(id));
+      if (unsafeFor && ((spec.kind === 'list' && spec.ids.some(noDrinks)) || exceptNarrows)) {
+        onRefused?.();
+        return { kind: 'none' };
+      }
       /** "everyone", "all of us", "the 6 of us": the table the receipt came with. */
       const everyone: RosterRead = {
         kind: 'ops',
@@ -676,6 +688,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     sender: MemberId,
     trip: Trip | null,
     caption = false,
+    onRosterRefused?: () => void,
   ): ClaimContext {
     const example = exampleName(members, sender);
     return {
@@ -703,6 +716,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
               safety.isFamilyMode(group, members, clock.now()) ||
                 safety.groupAgeUnconfirmed(group, members, clock.now()),
               group,
+              onRosterRefused,
             ),
           }),
       ...(example !== undefined ? { exampleName: example } : {}),
@@ -1350,9 +1364,12 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     // T-596: a total in the caption that isn't the receipt's is asked about, never picked
     const said = captionTotal(input.text, members, me.memberId, trip, checked);
     if (said !== undefined) o.blocked.total = said;
+    let rosterRefused = false;
     const parse = parseClaims(
       input.text,
-      claimContext(o, input.group, members, me.memberId, trip, true),
+      claimContext(o, input.group, members, me.memberId, trip, true, () => {
+        rosterRefused = true;
+      }),
     );
     let occasion: string | undefined;
     if (parse.kind === 'question') question = parse.question;
@@ -1383,6 +1400,16 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         o.confirmers.includes(me.memberId)
       )
         o.blocked.who = uncoveredWhoIsIn(o, members);
+    }
+    // Round 5 ruling: the caption said who's in and Trav threw it away (a list
+    // naming a minor, or "everyone but me and henry" leaving one at the table,
+    // after "<thing> for"): the default table would charge people the poster
+    // left out, so nothing is loggable until a confirmer says who's in
+    // (neutral, as T-685; with a total asked about, once it's picked)
+    if (rosterRefused && !familyPot) {
+      question = undefined;
+      if (o.blocked.total === undefined) o.blocked.who = neutralWhoIsIn(o, members);
+      else o.blocked.minorCaption = true;
     }
     // SC r2 #1 / review r2 B: a minor's caption that said who's in or who had
     // what sets nothing, and the default split isn't shown in its place: a
