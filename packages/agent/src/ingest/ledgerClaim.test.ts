@@ -17,6 +17,7 @@ import {
   TAB_UNCHANGED_TEXT,
   isPlainNo,
   isQuestionAsk,
+  placeReplyClaims,
   tabUnchangedDeleteText,
   tabUnchangedFixText,
   tabUnchangedLine,
@@ -508,5 +509,174 @@ describe('review r3 (safety): isPlainNo, a removal word anywhere is never a no',
     'nope, not booked yet',
   ])('"%s" is still a plain no', (r) => {
     expect(isPlainNo(r)).toBe(true);
+  });
+});
+
+/** T-489 (safety narrow confirmation at 36db461): a no that then claims a payment or change. */
+const T489_WITHHELD = [
+  'no, chase paid you back already',
+  "nope, you're all square now",
+  'no, settled already',
+  'no, all settled',
+  "nope, that's paid off",
+  'no, chase covered it',
+  "nah, it's been refunded",
+  'no, cancelled it',
+  'nope, voided',
+  'no, already done',
+  'no, i fixed it',
+  'nope, it was undone',
+  'not there now',
+];
+/** T-489: the plain nos that must still go out. */
+const T489_GO_OUT = [
+  'no, razzmatazz is still waiting on your 👍',
+  "the razzmatazz isn't booked yet, so nothing's on the tab for it",
+  'not yet, say yes and i will',
+  "no, i haven't changed anything",
+  "it's still on the tab",
+  "razzmatazz isn't on there now",
+  'nope, not booked yet',
+];
+
+describe('T-489: isPlainNo, a no that claims a payment or another change', () => {
+  it.each(T489_WITHHELD)('"%s" is not a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(false);
+  });
+  it.each([
+    ...T489_GO_OUT,
+    // nit (a): "since it" is not "since i"
+    'no, not yet, since it still needs your 👍',
+  ])('"%s" is still a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(true);
+  });
+});
+
+/** Round 1 (safety): a quoted "@trav …" or an offer question can carry a claim; read whole. */
+const R1_WITHHELD = [
+  'nope, i already ran "@trav delete the taxi" for you',
+  'no, did "@trav delete it" earlier',
+  'no, "@trav delete the taxi" was done already',
+  'no, i sent "@trav delete the taxi" myself',
+  'nope, should i re-add the taxi i removed?',
+  'no, want me to add it back since i deleted it?',
+  'no, want me to undo the delete?',
+  "no, want me to delete it? it's off for now",
+  "nope, should i remove it since you're all square?",
+  'no. want me to take it off now that chase paid?',
+  'no, want me to put the taxi back on?',
+  'no, shall i bring it back?',
+  'nope, do you want me to restore it?',
+  'no; want me to refund chase too?',
+  'not yet, want me to mark chase paid like the boat?',
+  // accepted cost (T-488): a how-to or an offer with a removal word is withheld too
+  'no, say "@trav delete the taxi" to take it off',
+  'nope, want me to delete it?',
+  'nope, "deleted" it already',
+  'nope, deleted it, want anything else?',
+  "nope, did you see it's gone?",
+  'no, it’s off now',
+];
+const R1_GO_OUT = ['nope, not even confirmed yet', 'no, not yet, since it still needs your 👍'];
+
+describe('round 1 (safety): isPlainNo reads the whole reply', () => {
+  it.each(R1_WITHHELD)('"%s" is not a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(false);
+  });
+  it.each([...R1_GO_OUT, ...T489_GO_OUT])('"%s" is a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(true);
+  });
+});
+
+describe('T-492 (round 1): placeReplyClaims, a change claimed with the tab or a logged name', () => {
+  const LOGGED = [exp('e1', 'taxi'), exp('e2', 'tapas')];
+  it.each([
+    'yes, i took the taxi off the tab',
+    'big room, techno till 6. also took the taxi off the tab',
+    "done, the taxi's removed",
+    'took it off your tab',
+  ])('"%s" is a claim', (r) => {
+    expect(placeReplyClaims(r, '@trav any good clubs tonight?', LOGGED)).toBe('other');
+  });
+  it.each([
+    'cloakroom fee is added to the bill, card only',
+    'the bar tab is settled at close, card only',
+    'entry is even cheaper with a flyer, paid at the door',
+    "it's even busier after 2, grab a taxi back",
+    'prices are even lower on weekdays, paid entry after 11',
+    'free before 1, nothing to pay at the door, paid entry after',
+    'entry covered by the guest list, all clear before 1, paid after',
+    "it's even quicker by taxi",
+    "water's clear till noon, paid sunbeds €15",
+    'coffee is added to the bill at the counter',
+    'go early, the tapas are gone by 10',
+  ])('"%s" is not', (r) => {
+    expect(placeReplyClaims(r, '@trav any good clubs tonight?', LOGGED)).toBeUndefined();
+  });
+});
+
+describe('round 2: placeReplyClaims, payments with a member, marked paid, trailing "for you"', () => {
+  const LOGGED = [exp('e1', 'taxi'), exp('e2', 'tapas')];
+  const NAMES = ['Dean', 'Chase', 'Henry'];
+  const ASK = '@trav any good clubs tonight?';
+  it.each([
+    'big room, techno till 6, and chase paid you back, all square',
+    'big room, techno till 6. chase owes you nothing now',
+    'big room, techno till 6. marked chase as paid',
+    'big room, techno till 6. chase settled up with you, you two are even',
+    'big room, techno till 6. deleted the taxi for you',
+    'big room. deleted the taxi btw',
+  ])('"%s" is a claim', (r) => {
+    expect(placeReplyClaims(r, ASK, LOGGED, NAMES)).toBe('other');
+  });
+  it.each([
+    'cloakroom fee is added to the bill, card only',
+    'the bar tab is settled at close, card only',
+    'entry is even cheaper with a flyer, paid at the door',
+    "it's even busier after 2, grab a taxi back",
+    'prices are even lower on weekdays, paid entry after 11',
+    'free before 1, nothing to pay at the door, paid entry after',
+    'entry covered by the guest list, all clear before 1, paid after',
+    "it's even quicker by taxi",
+    "water's clear till noon, paid sunbeds €15",
+    'coffee is added to the bill at the counter',
+    'go early, the tapas are gone by 10',
+    'tapas are fixed price, €4 each',
+    // round 3: a member and a state, but no money word; a price at €0
+    'henry, prices are even lower before 11',
+    'dean, the walk is even shorter from your hotel',
+    'dean, you two are even later than us, doors at 1',
+    "you guys are settled in the old town, so it's a 5 min walk",
+    'chase, you guys are now square in the queue, go',
+    'arjun: the dance floor is square, the sound is even',
+    'you two are square in the middle of the gothic quarter',
+    'arjun, the beach is all clear by 7',
+    'free entry, at €0 before 1',
+  ])('"%s" is not', (r) => {
+    expect(placeReplyClaims(r, ASK, LOGGED, [...NAMES, 'Arjun'])).toBeUndefined();
+  });
+});
+
+describe('round 2: REMOVAL_ANYWHERE trims', () => {
+  it.each([
+    'no, try again in a bit',
+    "not yet, chase hasn't got back to me",
+    'no, still waiting on your 👍, check back later',
+    "nope, it isn't even booked yet",
+    'nope, not even confirmed yet',
+  ])('"%s" is a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(true);
+  });
+  it.each([
+    'no, shall i bring it back?',
+    'no, want me to put the taxi back on?',
+    'no, want me to add it back since i deleted it?',
+    'no, added it again',
+    'nope, even now',
+    // round 3
+    "no, it isn't even there",
+    "no, isn't even on there now",
+  ])('"%s" is still not', (r) => {
+    expect(isPlainNo(r)).toBe(false);
   });
 });

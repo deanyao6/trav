@@ -705,6 +705,11 @@ export function familySalvageCheck(
 
 // ---------- end SC-52 ----------
 
+/** T-405: the members of the roster the groups file was applied to. */
+type AppliedRoster = {
+  readonly group: { readonly members: { listByGroup(id: string): readonly Member[] } };
+};
+
 /**
  * T-405: in a group the file marks `"allAdults": true`, a member whose age the
  * statement handles in a way the owner may not expect (ids only, never a date):
@@ -715,11 +720,6 @@ export function familySalvageCheck(
  *    (no 18+ answers or Uber link for them, D-093).
  * Either way the fix is a readable birthDate in the file. A WARN line.
  */
-/** T-405: the members of the roster the groups file was applied to. */
-type AppliedRoster = {
-  readonly group: { readonly members: { listByGroup(id: string): readonly Member[] } };
-};
-
 function allAdultsAgeLines(
   groups: readonly ProvisionedGroup[],
   report: ProvisionReport,
