@@ -522,6 +522,11 @@ interface OpenReceipt {
    * minor (the block only: Log it stays the confirmers'). Never a minor.
    */
   whoAnswerers?: readonly MemberId[] | undefined;
+  /**
+   * T-741 round 2: who the poster named in the refused list ("rounds for me and
+   * crowley" → Arjun, Crowley). A guardian's answer stays inside it.
+   */
+  refusedList?: readonly MemberId[] | undefined;
   cardMessageId: MessageId;
   lastActivityAt: IsoDateTime;
   status: 'open' | 'logged' | 'dropped';
@@ -587,7 +592,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
      * round 5 ruling: told when a caption's who's-in is thrown away (the card
      * then blocks), with the members it was refused for (T-741).
      */
-    onRefused?: (minors: readonly MemberId[]) => void,
+    onRefused?: (minors: readonly MemberId[], list: readonly MemberId[]) => void,
   ): (clauses: readonly string[], payer: MemberId, others?: readonly string[]) => RosterRead {
     const noDrinks = noDrinksFor(group, members);
     const people = activeMembers(members).map((m) => ({
@@ -686,11 +691,9 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         (unsafeFor || bareFor) &&
         ((spec.kind === 'list' && spec.ids.some(noDrinks)) || exceptNarrows)
       ) {
-        onRefused?.(
-          spec.kind === 'list'
-            ? spec.ids.filter(noDrinks)
-            : o.planRoster.filter((id) => !spec.ids.includes(id) && noDrinks(id)),
-        );
+        const list =
+          spec.kind === 'list' ? spec.ids : o.planRoster.filter((id) => !spec.ids.includes(id));
+        onRefused?.(list.filter(noDrinks), list);
         return { kind: 'none' };
       }
       /** "everyone", "all of us", "the 6 of us": the table the receipt came with. */
@@ -745,7 +748,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     sender: MemberId,
     trip: Trip | null,
     caption = false,
-    onRosterRefused?: (minors: readonly MemberId[]) => void,
+    onRosterRefused?: (minors: readonly MemberId[], list: readonly MemberId[]) => void,
   ): ClaimContext {
     const example = exampleName(members, sender);
     const minorIds = activeMembers(members)
@@ -903,23 +906,13 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
    * T-629: a claim that puts a drink line on someone `noDrinksFor` names
    * ("the vermut was for everyone" with a minor at the table) changes nothing.
    */
-  function drinkRefusal(
-    o: OpenReceipt,
-    group: Group,
-    members: readonly Member[],
-    /** T-742: told of each op turned down. */
-    onRefused?: (op: Parameters<ClaimRefusal>[2]) => void,
-  ): ClaimRefusal {
+  function drinkRefusal(o: OpenReceipt, group: Group, members: readonly Member[]): ClaimRefusal {
     const no = noDrinksFor(group, members);
-    return (who, target, op) => {
-      const refused =
-        who.some(no) &&
-        ('lineIds' in target
-          ? hasDrinkLine(o, target.lineIds)
-          : unclaimedDrink(o, target.restExcept));
-      if (refused) onRefused?.(op);
-      return refused;
-    };
+    return (who, target) =>
+      who.some(no) &&
+      ('lineIds' in target
+        ? hasDrinkLine(o, target.lineIds)
+        : unclaimedDrink(o, target.restExcept));
   }
 
   /** T-720: a drink line not in `claimed` (what a rest claim would take). */
@@ -1133,13 +1126,23 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
      * drink can't go on (its list was the writer saying who's in).
      */
     readonly refusedFor: readonly MemberId[];
+    /** T-741 round 2: everyone those refused lists named. */
+    readonly refusedForList: readonly MemberId[];
   } {
     // SC r2 #1: a minor's words never set who's in, who had what or who pays
     if (isMinorId(sender, members))
-      return { ops: [], refusedRoster: false, minorDrink: false, uncovered: false, refusedFor: [] };
+      return {
+        ops: [],
+        refusedRoster: false,
+        minorDrink: false,
+        uncovered: false,
+        refusedFor: [],
+        refusedForList: [],
+      };
     // T-741: a guardian answering a who's-in block about their minor may say who's in
     const confirmer = o.confirmers.includes(sender) || mayAnswerWho;
     const refusedFor: MemberId[] = [];
+    const refusedForList: MemberId[] = [];
     const noDrinks = noDrinksFor(group, members);
     let refusedRoster = false;
     let minorDrink = false;
@@ -1181,7 +1184,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         hasDrinkLine(o, op.lineIds)
       ) {
         minorDrink = true;
-        if (op.forShape === true) refusedFor.push(...op.people.ids.filter(noDrinks));
+        if (op.forShape === true) {
+          refusedFor.push(...op.people.ids.filter(noDrinks));
+          refusedForList.push(...op.people.ids);
+        }
         continue;
       }
       if (op.op === 'only' && op.memberIds.some(noDrinks) && hasDrinkLine(o, op.lineIds)) {
@@ -1198,7 +1204,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         unclaimedDrink(o, claimed)
       ) {
         minorDrink = true;
-        if (op.forShape === true) refusedFor.push(...op.people.ids.filter(noDrinks));
+        if (op.forShape === true) {
+          refusedFor.push(...op.people.ids.filter(noDrinks));
+          refusedForList.push(...op.people.ids);
+        }
         continue;
       }
       if (op.op === 'claim') claimed.push(...op.lineIds);
@@ -1213,7 +1222,14 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       }
       out.push(op);
     }
-    return { ops: out, refusedRoster, minorDrink, uncovered, refusedFor: [...new Set(refusedFor)] };
+    return {
+      ops: out,
+      refusedRoster,
+      minorDrink,
+      uncovered,
+      refusedFor: [...new Set(refusedFor)],
+      refusedForList: [...new Set(refusedForList)],
+    };
   }
 
   /** "only Arjun can change who's in on this one" (a roster change from someone else). */
@@ -1463,43 +1479,39 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     let rosterRefused = false;
     /** T-741: the minors a thrown-away who's-in was about (their guardians may answer). */
     const refusedAbout: MemberId[] = [];
+    /** T-741 round 2: everyone the refused lists named. */
+    const refusedList: MemberId[] = [];
     /** T-742: a "<thing> for <people>" claim turned down, the people a list of names. */
     let forRefused = false;
     const parse = parseClaims(
       input.text,
-      claimContext(o, input.group, members, me.memberId, trip, true, (minors) => {
+      claimContext(o, input.group, members, me.memberId, trip, true, (minors, list) => {
         rosterRefused = true;
         refusedAbout.push(...minors);
+        refusedList.push(...list);
       }),
     );
     let occasion: string | undefined;
     if (parse.kind === 'question') question = parse.question;
     else {
       occasion = parse.occasion;
-      const { ops, minorDrink, uncovered, refusedFor } = allowedOps(
+      const { ops, minorDrink, uncovered, refusedFor, refusedForList } = allowedOps(
         parse.ops,
         me.memberId,
         o,
         members,
         group,
       );
-      /** Ops `applyClaims` turned down (a drink on a table or a count with a minor in it). */
-      const refusedInApply = new Set<ClaimOp>();
-      const applied = applyClaims(
-        o.state,
-        ops,
-        order(members),
-        // "drinks for everyone" (a table or a count, refused here) is the table as it
-        // is: the default split is what was asked, so the card stays as it was
-        drinkRefusal(o, group, members, (op) => refusedInApply.add(op)),
-      );
+      // "drinks for everyone" (a table or a count, refused in `applyClaims`) is the
+      // table as it is: the default split is what was asked, so it never blocks
+      const applied = applyClaims(o.state, ops, order(members), drinkRefusal(o, group, members));
+      // T-742, T-754: a refused list blocks even beside other claims, which stay
+      // applied for when who's in is answered
       if (refusedFor.length > 0) {
         forRefused = true;
         refusedAbout.push(...refusedFor);
+        refusedList.push(...refusedForList);
       }
-      // T-742: anything else the caption said that still applies keeps the card as it was
-      if (forRefused && ops.some((op) => op.op !== 'payer' && !refusedInApply.has(op)))
-        forRefused = false;
       if (applied.kind === 'question') question = applied.question;
       else {
         o.state = { ...applied.state, itemInfo: hasItemInfo(ops) || applied.state.itemInfo };
@@ -1541,7 +1553,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       const answerers = guardiansOf(refusedAbout, members).filter(
         (id) => !o.confirmers.includes(id),
       );
-      if (answerers.length > 0) o.whoAnswerers = answerers;
+      if (answerers.length > 0) {
+        o.whoAnswerers = answerers;
+        o.refusedList = order(members).filter((id) => refusedList.includes(id));
+      }
     }
     // SC r2 #1 / review r2 B: a minor's caption that said who's in or who had
     // what sets nothing, and the default split isn't shown in its place: a
@@ -1625,6 +1640,38 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     if (amount.amountMinor < dearest || amount.amountMinor * 2 <= checked.total.amountMinor)
       return undefined;
     return amount;
+  }
+
+  /**
+   * T-741 round 2 (T-753, SAFETY §2.7.1 F): a guardian's answer to the who's-in
+   * block is a list only (no claims, no payer, no exclusions), and is taken only
+   * when everyone in it is in the poster's refused list, the poster is in it,
+   * everyone it drops from that list is a minor of this guardian, and every
+   * minor it keeps has this guardian as their guardian.
+   */
+  function guardianAnswerOk(
+    o: OpenReceipt,
+    ops: readonly ClaimOp[],
+    input: { readonly me: Member; readonly members: readonly Member[] },
+  ): boolean {
+    const list = o.refusedList;
+    if (list === undefined || ops.length === 0) return false;
+    if (!ops.every((op) => op.op === 'table')) return false;
+    const last = ops.at(-1);
+    if (last?.op !== 'table') return false;
+    const table = last.memberIds;
+    const own = (id: MemberId): boolean => {
+      const m = input.members.find((x) => x.memberId === id);
+      return (
+        m !== undefined &&
+        safety.isMinor(m, clock.now()) &&
+        m.guardianMemberId === input.me.memberId
+      );
+    };
+    if (!table.every((id) => list.includes(id))) return false;
+    if (!table.includes(o.poster)) return false;
+    if (!list.filter((id) => !table.includes(id)).every(own)) return false;
+    return table.filter((id) => isMinorId(id, input.members)).every(own);
   }
 
   /** T-741: a guardian who may answer the open who's-in block about their minor (nothing else). */
@@ -2024,6 +2071,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       words,
       claimContext(o, input.group, input.members, input.me.memberId, input.trip),
     );
+    // T-741 round 2 (T-753): a guardian's words count only as a who's-in list
+    // inside the poster's refused one; anything else does nothing, as their "yes"
+    if (guardian && (parse.kind !== 'ops' || !guardianAnswerOk(o, parse.ops, input)))
+      return undefined;
     if (parse.kind === 'question') {
       if (!answering) return undefined;
       o.lastActivityAt = clock.now();
@@ -2072,7 +2123,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     o.state = { ...applied.state, itemInfo: hasItemInfo(ops) || applied.state.itemInfo };
     if (ops.some((op) => op.op === 'table')) o.listed = setsList(ops, o);
     o.blocked.who = uncovered ? uncoveredWhoIsIn(o, input.members) : undefined;
-    if (o.blocked.who === undefined) o.whoAnswerers = undefined;
+    if (o.blocked.who === undefined) {
+      o.whoAnswerers = undefined;
+      o.refusedList = undefined;
+    }
     o.lastActivityAt = clock.now();
     const refusedDrink = minorDrink || applied.refused === true;
     const next = card(

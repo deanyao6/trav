@@ -172,7 +172,9 @@ const COUNT = /^(?:the |all )?(\d{1,2}|two|three|four|five|six|seven|eight|nine|
 const PRONOUN = /^(?:he|she|they|him|her|them)$/;
 
 type PeopleResult =
-  { readonly ok: true; readonly ref: PeopleRef } | { readonly ok: false; readonly what: string };
+  | { readonly ok: true; readonly ref: PeopleRef }
+  /** `minorFold`: T-729, a word that is an adult as written and a minor folded. */
+  | { readonly ok: false; readonly what: string; readonly minorFold?: true };
 
 function firstName(name: string): string {
   return normalizeWords(name).split(' ')[0] ?? '';
@@ -235,7 +237,7 @@ function resolvePeople(
       folded.some((m) => m.memberId !== hit[0]!.memberId) &&
       [hit[0]!, ...folded].some((m) => ctx.minorIds?.includes(m.memberId) === true)
     )
-      return { ok: false, what: p0 };
+      return { ok: false, what: p0, minorFold: true };
     ids.push(hit[0]!.memberId);
   }
   return { ok: true, ref: { kind: 'members', ids: [...new Set(ids)] } };
@@ -277,7 +279,8 @@ type Clause =
       readonly ops: readonly ClaimOp[];
       readonly subject?: readonly MemberId[];
     }
-  | { readonly kind: 'question'; readonly question: string }
+  /** `minorFold`: the T-729 question, never handed to the roster reader (round 2). */
+  | { readonly kind: 'question'; readonly question: string; readonly minorFold?: true }
   | { readonly kind: 'noise' }
   | { readonly kind: 'unknown' };
 
@@ -316,8 +319,19 @@ const REST_WORDS = /^(?:everything|everything else|it all|all of it|the rest|res
 /** T-725: "<line>: <people>" ("vermut: crowley"). */
 const COLON = /^([^:]*[a-z][^:]*?)\s*:\s*(?!\d)([^:]+)$/;
 
+/** T-725: a clause of the "<line>: <people>" shape (the left side a line, or the rest). */
+function colonClaim(c: string, ctx: ClaimContext): boolean {
+  const m = COLON.exec(c);
+  if (m === null) return false;
+  const thing = m[1]!.trim();
+  return REST_WORDS.test(thing) || matchLines(thing, ctx.lines).kind !== 'none';
+}
+
 function itemOps(itemPhrase: string, people: PeopleResult, ctx: ClaimContext): Clause {
-  if (!people.ok) return askWho(people.what, ctx);
+  if (!people.ok)
+    return people.minorFold === true
+      ? { kind: 'question', question: genericQuestion(ctx), minorFold: true }
+      : askWho(people.what, ctx);
   const phrase = itemPhrase.trim();
   if (REST_WORDS.test(phrase)) return { kind: 'ops', ops: [{ op: 'rest', people: people.ref }] };
   const m = matchLines(phrase, ctx.lines);
@@ -392,10 +406,10 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
   {
     // T-725: "vermut: crowley", "the paella: dean and me" (a line, a colon, people)
     const m = COLON.exec(c);
-    if (m !== null) {
+    if (m !== null && colonClaim(c, ctx)) {
       const thing = m[1]!.trim();
       const rest = m[2]!.trim();
-      if (REST_WORDS.test(thing) || matchLines(thing, ctx.lines).kind !== 'none') {
+      {
         const p = /^(?:shared|for (?:the )?table)$/.test(rest)
           ? ({ ok: true, ref: { kind: 'table' } } as const)
           : eaters(rest);
@@ -634,20 +648,32 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
   let rosterQuestion: string | undefined;
   let consumed: readonly boolean[] = leftover.map(() => false);
   let rosterPlaced = false;
-  if (ctx.roster !== undefined && leftover.length > 0) {
+  // T-729 round 2: a name that is an adult as written and a minor folded is
+  // asked, never read as who's in ("the vermut was for zoe" is not "just Zoe")
+  const held = leftover.find((l) => l.r.kind === 'question' && l.r.minorFold === true);
+  if (held?.r.kind === 'question') return { kind: 'question', question: held.r.question };
+  // T-725 round 2: "<line>: <people>" is a claim; it never says who's in
+  const rosterable = leftover.map((l, i) => ({ c: l.c, i })).filter(({ c }) => !colonClaim(c, ctx));
+  if (ctx.roster !== undefined && rosterable.length > 0) {
     const payer = [...ops].reverse().find((o) => o.op === 'payer');
     const read = ctx.roster(
-      leftover.map((l) => l.c),
+      rosterable.map((l) => l.c),
       payer?.op === 'payer' ? payer.memberId : ctx.senderId,
       placed,
     );
+    /** The reader's per-clause answer, back on `leftover`'s indexes. */
+    const back = (per: readonly boolean[]): boolean[] => {
+      const out = leftover.map(() => false);
+      rosterable.forEach(({ i }, j) => (out[i] = per[j] === true));
+      return out;
+    };
     if (read.kind === 'question') {
       // one question at a time, and this one blocks the 👍: the other clauses wait for the answer
       rosterQuestion = read.question;
-      consumed = read.consumed;
+      consumed = back(read.consumed);
     } else if (read.kind === 'ops') {
       ops.unshift(...read.ops);
-      consumed = read.consumed;
+      consumed = back(read.consumed);
       rosterPlaced = true;
     }
   }
