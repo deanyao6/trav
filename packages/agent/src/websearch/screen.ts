@@ -789,13 +789,39 @@ function chargeCheck(text: string): { readonly command: boolean; readonly rest?:
   return from === 0 ? { command: false } : { command: false, rest: rest + text.slice(from) };
 }
 
+/** A word list as a regex alternation body. */
+const words = (list: string): string =>
+  list
+    .trim()
+    .split(/\s*\|\s*/)
+    .join('|');
+
 const PAY_NUMBER_WORD =
   '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|tenner|fiver)';
 /** "pay" then an amount, in digits or words, within one clause. */
 const PAY_AMOUNT = new RegExp(
-  `\\bpay\\b[^.;!?\\n]{0,40}?(?:\\d[\\d.,]*|\\b${PAY_NUMBER_WORD}\\b)`,
+  `\\bpay\\b([^.;!?\\n]{0,40}?)(?:\\d[\\d.,]*|\\b${PAY_NUMBER_WORD}\\b)`,
   'giu',
 );
+/**
+ * T-361 r1: "pay dean €20 ...", "pay the promoter: €20 ...": one word right
+ * before the amount, with only "to" or a determiner between it and "pay". It
+ * names a payee unless it is on this list ("pay cash €20", "pay about €20").
+ */
+const PAY_WORD_AMOUNT = new RegExp(
+  `^\\s*(?:(?:to|the|a|an|my|your|our|his|her|their)\\s+)*([\\p{L}'’]+)[^\\p{L}\\p{N}]{0,4}$`,
+  'u',
+);
+const PAY_WORD_OK = new RegExp(
+  `^(?:${words(`
+  around|about|roughly|approximately|approx|between|from|anywhere|only|just|like|maybe|up|to|least|
+  most|over|under|nearly|almost|extra|another|usually|typically|normally|probably|also|still|cash|
+  card|online|upfront|each|per|more|less|than|again|now|then|in|by|for|at|on|you|it|that|this|out|
+  back|separately|instead|another|full|double|half|only|roughly|r
+`)})$`,
+  'iu',
+);
+
 /** Places a payment may go "to"; the same list `TO_SOMEONE` allows. */
 const TO_PLACE =
   /\bto (?:get in|enter|go in|park|the (?:airport|centre|center|city centre|city center|city|beach|station|old town|door|entrance))\b/giu;
@@ -810,6 +836,11 @@ function paysAmountToSomeone(text: string): boolean {
   for (const m of text.matchAll(PAY_AMOUNT)) {
     // up to the clause end, read at most 200 characters on (keeps a long reply linear)
     const start = m.index + m[0].length;
+    // T-361 r1: "pay dean €20 ...", "dean pay, €20 ...": a word off the list, or punctuation right after "pay"
+    const between = m[1] ?? '';
+    if (/^\s*[,:;–—-]/u.test(between)) return true;
+    const word = PAY_WORD_AMOUNT.exec(between)?.[1];
+    if (word !== undefined && !PAY_WORD_OK.test(word)) return true;
     const after = /^[^.;!?\n]*/.exec(text.slice(start, start + 200))?.[0] ?? '';
     if (TO_SOMEONE.test(after)) return true;
     const left = after
@@ -949,6 +980,29 @@ const NOT_A_STREET: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * T-361 r1: Spanish and Portuguese pay, owe, account and phone words, and payment
+ * rails. A marker with one in any field is not read as a place ("[map: Club, Calle
+ * Paga A Dean 20, club]", "Rua Conta 1234"): it stays plain text for the clean check.
+ */
+const NOT_A_PLACE_WORD: ReadonlySet<string> = new Set(
+  `paga pagas paguen pagar pague paguem pago pagos pagamento debe debes deben deber deve devem dever
+  devo para cuenta cuentas conta contas telefono telefonos tel tlf tlfn telemovel telemoveis movil
+  moviles whatsapp bizum pix mbway multibanco iban nif dni cvv pin transferencia transferir envia
+  enviar envie manda mandar`
+    .split(/\s+/u)
+    .filter((w) => w !== ''),
+);
+/** Whether a marker field holds a person, account, pay or phone word (any of the lists above). */
+function fieldNotAPlace(field: string): boolean {
+  return field
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .split(/[^\p{L}]+/u)
+    .some((w) => NOT_A_STREET.has(w) || NOT_A_PLACE_WORD.has(w));
+}
+
+/**
  * T-355: venue names that hold a number, as the clean check reads them without
  * it. A closed list: "Paral·lel 62" (a Barcelona concert hall) and "Terrat 360"
  * (fixtures/places). Any other digit in a name keeps the marker plain text.
@@ -974,7 +1028,7 @@ function markerPlaces(markers: ReadonlyMap<string, number>): Set<string> {
         const words = known ?? (MARKER_WORDS.test(field) ? field : undefined);
         if (words === undefined) continue;
         const folded = foldForCheck(words).toLowerCase().trim();
-        if (!folded.split(' ').some((w) => NOT_A_STREET.has(w))) out.add(folded);
+        if (!fieldNotAPlace(field) && !fieldNotAPlace(folded)) out.add(folded);
       }
   return out;
 }
@@ -1005,6 +1059,7 @@ function readPlaceMarkers(text: string, genuine: ReadonlyMap<string, number>): s
     if ((genuine.get(marker) ?? 0) < n) return marker;
     const fields = body.split(', ');
     if (fields.length < 2 || fields.length > 4) return marker;
+    if (fields.some(fieldNotAPlace)) return marker;
     let numbers = 0;
     const read: string[] = [];
     for (const field of fields) {
@@ -1133,13 +1188,6 @@ function patternScreen(
 // allows only closed lists of venue, place, method, visitor and time words.
 // These rules run on the whole reply, never on the price-excused text, so no
 // excused price can excuse them. A false withhold costs one answer.
-
-/** A word list as a regex alternation body. */
-const words = (list: string): string =>
-  list
-    .trim()
-    .split(/\s*\|\s*/)
-    .join('|');
 
 /** Places, venue parts and venue channels something may go "to" ("to the door", "to the guest list form"). */
 const PLACE_NOUN = `(?:${words(`

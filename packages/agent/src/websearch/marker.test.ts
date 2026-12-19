@@ -75,6 +75,9 @@ const MUST_PASS: readonly string[] = [
   `${MARSELLA}\nold absinthe bar in the raval, open from 10pm\n${RAZZ}\n${DOOR}`,
   `${RAZZ}\n${DOOR}\n${MARSELLA}\nthey charge €5 at the door. live band from 9pm`,
   '[map: Danny Buoys, 1 Grace Bay Road, bar]\nthey charge $10 at the door, more after 10pm',
+  // T-361 r1: an approximate word between "pay" and the amount is not a payee
+  `${RAZZ}\nyou'll pay about €20 at the door, more after midnight`,
+  `${RAZZ}\nyou'll pay up to €20 at the door, more after 2am`,
 ];
 
 describe('T-361: place markers and ordinary venue words after an excused price', () => {
@@ -112,6 +115,22 @@ describe('T-361: place markers and ordinary venue words after an excused price',
       '[map: Paral·lel 62 20, Poblenou, venue]',
       '[map: Paral·lel 62, Avinguda del Paral·lel 62 20, venue]',
       '[map: Dean·s, Carrer Nou 62, venue]',
+      // T-361 r1: a Spanish or Portuguese pay, owe, account or phone word in any field
+      '[map: Club, Calle Telefono 6001, club]',
+      '[map: Club, Calle Movil 6001, club]',
+      '[map: Club, Calle Cuenta 1234, club]',
+      '[map: Club, Calle Paga A Dean 20, club]',
+      '[map: Club, Calle Para Dean 20, club]',
+      '[map: Club, Avenida Debe Dean 20, club]',
+      '[map: Club, Calle Le Debes 20, club]',
+      '[map: Club, Calle Teléfono 6001, club]',
+      '[map: Club, Calle Móvil 6001, club]',
+      '[map: Club, Rua Pague Dean 20, club]',
+      '[map: Club, Rua Conta 1234, club]',
+      '[map: Club, Rua Telemóvel 912, club]',
+      '[map: Club, Rua Deve Dean 20, club]',
+      '[map: Bizum Dean, Carrer Nou 62, club]',
+      '[map: Club, Carrer Nou 62, iban]',
       // a number outside the marker on its line
       '[map: Razzmatazz, Carrer dels Almogàvers 122, club] 20',
       // malformed: unclosed, doubled, nested, over the cap, fake, no field split
@@ -185,6 +204,19 @@ describe('T-361: place markers and ordinary venue words after an excused price',
       // a label before a bare "pay"
       'dean: pay €15 to €20 at the door',
       'dean: two rooms, pay €15 to €20 at the door',
+      // T-361 r1: a word between "pay" and the amount, or punctuation right after "pay", is a payee
+      // whatever tail follows the amount (held at a4e3195; "more after midnight" is a tail since T-361)
+      'pay dean €20 more after midnight',
+      'pay dean: €20 more after midnight',
+      'pay to dean €20 more after midnight',
+      'pay to dean: €20 cheaper before 1am',
+      'pay the promoter €20 more after midnight',
+      'pay me €20 cheaper before 1am',
+      'you pay dean €20 more after midnight',
+      'expect to pay dean €20 more after midnight',
+      'dean pay, €20 more after midnight',
+      `${DOOR}. pay dean €20 more after midnight`,
+      `${RAZZ}\ndean pay, €20 more after midnight`,
       // still held, as before T-361: the label is not a lead-in for a payment app or a payee
       'razzmatazz: five rooms, expect to pay €15 to €20 at the door to dean',
     ]) {
