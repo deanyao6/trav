@@ -612,12 +612,6 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       // ("kebab", "dinner", "taxi"). "pints", "rounds", "g&ts", "bevvies",
       // "night out", "nightcaps for me, dean and crowley" are not read as who's
       // in at all: they go down the claim path (a drink there is refused)
-      const tableOf = (): readonly MemberId[] =>
-        spec.kind === 'list'
-          ? spec.ids
-          : spec.kind === 'except'
-            ? o.planRoster.filter((id) => !spec.ids.includes(id))
-            : o.planRoster;
       const unsafeFor = clauses.some((c, i) => {
         if (shaped[i] !== true) return false;
         const thing = captionForThing(c);
@@ -627,7 +621,9 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
           (drinkForPeople(c) || !SAFE_OCCASION.test(thing) || /\bfor\b.*\bfor\b/i.test(c))
         );
       });
-      if (unsafeFor && tableOf().some(noDrinks)) return { kind: 'none' };
+      // round 4 review: only a list adds anyone to the table; "everyone" and
+      // "everyone but dean" never do, so they read as before
+      if (unsafeFor && spec.kind === 'list' && spec.ids.some(noDrinks)) return { kind: 'none' };
       /** "everyone", "all of us", "the 6 of us": the table the receipt came with. */
       const everyone: RosterRead = {
         kind: 'ops',

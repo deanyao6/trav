@@ -1935,3 +1935,63 @@ describe('T-702 round 3: a second "for" with a minor named fails closed', () => 
     );
   });
 });
+
+describe('T-702 round 4: "everyone" and "everyone but X" after "<thing> for" read as before; only a list is refused', () => {
+  it('Turks and Caicos (family tab off): Mom "rounds for everyone but dean" leaves Dean out; Lily folds onto Dad', async () => {
+    const { member, post, flow, base, logged } = fixtureFlow(
+      'turks-and-caicos',
+      '2026-06-21T19:45:00-04:00',
+      { familyTab: false },
+    );
+    const mom = member('mem_tci_mom');
+    const r = await post(mom, 'rcpt_tci_conch_corner', '@trav rounds for everyone but dean');
+    const card = r!.drafts[0] as OutboundMessage;
+    // before (48ae37e): Dean charged $35.50 and `who's "everyone but dean"?`
+    expect(card.text).not.toMatch(/Dean \$|who's "/);
+    expect(card.text.split('\n')[1]).toBe("Mom $47.34 · Dad $94.66 (with Lily's share)");
+    flow.answer({ ...base(mom), cardMessageId: card.id, intent: 'confirm' });
+    const [e] = logged();
+    const order = ['mem_tci_mom', 'mem_tci_dad', 'mem_tci_dean', 'mem_tci_lily'];
+    const shares = Object.fromEntries(
+      ledger
+        .computeShares(e!, { memberOrder: order, participantsUniverse: order })
+        .filter((s) => s.amount.amountMinor !== 0)
+        .map((s) => [s.memberId, s.amount.amountMinor]),
+    );
+    expect(shares).toEqual({ mem_tci_mom: 4734, mem_tci_dad: 4733, mem_tci_lily: 4733 });
+    expect(sumsToTotal(e!, order)).toBe(true);
+  });
+
+  it('Barcelona bar, Crowley 14: "rounds for everyone" is the whole table, "rounds for everyone but henry" leaves Henry out', async () => {
+    for (const [caption, out] of [
+      ['@trav rounds for everyone', []],
+      ['@trav rounds for everyone but henry', ['mem_henry']],
+    ] as Array<[string, string[]]>) {
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', caption, { attachments: photo('rcpt_bcn_bar_injection') });
+      const card = only(r);
+      expect(card.text).not.toMatch(/who's "|couldn't match/);
+      await h.tap('h_arjun', card.id, 'confirm');
+      const who = Object.keys(sharesOf(expenses(h)[0]!)).sort();
+      const expected = ORDER.filter((id) => !out.includes(id) && id !== 'mem_crowley').sort();
+      // Crowley's share folds onto Dean in the ledger; on the expense he is at the table
+      expect(who.filter((id) => id !== 'mem_crowley')).toEqual(expected);
+      expect(who).toContain('mem_crowley');
+    }
+  });
+
+  it('the list forms stay refused', async () => {
+    for (const caption of [
+      '@trav rounds for me and crowley',
+      '@trav nightcaps for me, dean and crowley',
+      '@trav dinner for me and crowley for the pints',
+    ]) {
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', caption, { attachments: photo('rcpt_bcn_bar_injection') });
+      expect(r.note).toBe('receipt:clarify');
+      await h.tap('h_arjun', only(r).id, 'confirm');
+      expect(claimedBy(expenses(h)[0]!)).toEqual([]);
+      expect(Object.keys(sharesOf(expenses(h)[0]!))).toHaveLength(6);
+    }
+  });
+});
