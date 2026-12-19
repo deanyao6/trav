@@ -49,6 +49,9 @@ const BEFORE: IsoDateTime = '2026-12-20T10:00:00-05:00';
 const APPS = "no Uber or Lyft on Provo. it's taxis, no meters, priced per person";
 const TAIL = 'as of sep 2026, Provo fares. confirm the total with the driver before you get in';
 const GRACE_BAY_4 = `${APPS}\nairport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up pay)\n${TAIL}`;
+/** T-321: the one question when the stay can't be placed. */
+const STAY_Q =
+  'which part of Provo are you staying in? ask me with it, like a taxi from the airport to grace bay';
 const CHALK_SOUND_4 = `${APPS}\nairport to Chalk Sound for the 4 of you: typically $72 ($36 for two, $18 per extra rider, kids 2 and up pay)\n${TAIL}`;
 
 /** The model's directions answer (a family-safe kind, as the family prompt asks). */
@@ -296,22 +299,25 @@ describe('T-293: a way-there ask on a Provo trip is a directions ask, not the ai
     expect(h.chatCalls()).toBe(0);
   });
 
-  it('…with no known stay, or a stay the table cannot place: the directions turn, never a guessed row or the bookings-off line', async () => {
-    for (const lodging of [
-      undefined,
-      'Long Bay Hills, Providenciales',
-      'somewhere quiet',
-      'between Grace Bay and Turtle Cove',
-    ]) {
+  it('…with no known stay, or a stay the table cannot place: one question, never a guessed row (T-321)', async () => {
+    for (const lodging of [undefined, 'somewhere quiet', 'between Grace Bay and Turtle Cove']) {
       const h = build({ now: ARRIVAL_DAY, ...(lodging !== undefined ? { lodging } : {}) });
       const { turn, texts } = await h.say(
         'h_pat',
         '@trav how do we get from the airport to the villa?',
       );
-      // T-323: a way-there ask is never a booking ask: the directions turn, never a row
-      expect(turn.note, lodging).not.toMatch(/^rides:|^bookings_off/u);
-      noFare(texts);
+      expect(turn.note, lodging).toBe('rides:get_there');
+      expect(texts, lodging).toEqual([STAY_Q]);
+      expect(h.chatCalls()).toBe(0);
     }
+    // a villa on a remote beach: no figure; T-323: never the can't-book line
+    const h = build({ now: ARRIVAL_DAY, lodging: 'Long Bay Hills, Providenciales' });
+    const { turn, texts } = await h.say(
+      'h_pat',
+      '@trav how do we get from the airport to the villa?',
+    );
+    expect(turn.note).not.toMatch(/^rides:|^bookings_off/u);
+    noFare(texts);
   });
 
   it('a fare ask keeps the T-253 fare line, which names the leg as from the airport', async () => {
@@ -374,7 +380,7 @@ describe("T-293 r2: only the group's own stay resolves to a fare row", () => {
 
   it("anyone else's place, in a family and an adults group: the same turn as with no lodging (main's path)", async () => {
     for (const adults of [false, true])
-      for (const t of OTHERS) {
+      for (const t of OTHERS.filter((x) => !/the (?:hostel|hotel)$/u.test(x))) {
         const withStay = build({
           adults,
           reply: ANSWER,
@@ -388,6 +394,24 @@ describe("T-293 r2: only the group's own stay resolves to a fare row", () => {
         expect(a.turn.note, label).toBe(b.turn.note);
         expect(a.texts, label).toEqual(b.texts);
         noFare(a.texts);
+      }
+  });
+
+  it('T-321: "the hostel" / "the hotel" on a villa trip is the turn it was; with no lodging known, the one question', async () => {
+    for (const adults of [false, true])
+      for (const t of [
+        '@trav how much is a taxi to the hostel',
+        '@trav call us a taxi to the hotel',
+      ]) {
+        const villa = build({ adults, reply: ANSWER, lodging: 'Grace Bay Road, Providenciales' });
+        const a = await villa.say('h_pat', t);
+        expect(a.turn.note, t).not.toMatch(/^rides:/u);
+        noFare(a.texts);
+        const none = build({ adults, reply: ANSWER });
+        const b = await none.say('h_pat', t);
+        expect(b.turn.note, t).toMatch(/^rides:/u);
+        expect(b.texts.join('\n'), t).toContain(STAY_Q);
+        expect(b.texts.join('\n'), t).not.toMatch(/\$\d/u);
       }
   });
 
@@ -524,5 +548,39 @@ describe("T-323 (QA Q21): a way-there ask from the stay is the directions answer
         expect(x, t).not.toMatch(/\$\d/u);
       }
     }
+  });
+});
+
+describe('T-321 (QA Q19, H5): "our hotel" is the group\'s stay whatever its name', () => {
+  it('stay "Grace Bay Club": "our hotel" / "the hotel for the 4 of us" get the Grace Bay fare, family and adults', async () => {
+    for (const adults of [false, true])
+      for (const t of [
+        '@trav how much is a taxi from the airport to our hotel?',
+        '@trav how much is a taxi from the airport to the hotel for the 4 of us',
+        '@trav how much is a taxi to our place',
+      ]) {
+        const h = build({
+          adults,
+          lodgingName: 'Grace Bay Club',
+          lodging: 'Grace Bay Road, Providenciales',
+        });
+        const { turn, texts } = await h.say('h_sam', t);
+        expect(turn.note, t).toBe('rides:fare');
+        expect(texts[0], t).toContain('airport to Grace Bay for the');
+        expect(texts[0], t).toContain(TAIL);
+        expect(texts.join('\n'), t).not.toMatch(/club|https?:/iu);
+        expect(h.chatCalls()).toBe(0);
+      }
+  });
+
+  it('no stay known: the one question, no model call, no figure', async () => {
+    const h = build();
+    const { turn, texts } = await h.say(
+      'h_sam',
+      '@trav how much is a taxi from the airport to our hotel?',
+    );
+    expect(turn.note).toBe('rides:fare');
+    expect(texts).toEqual([STAY_Q]);
+    expect(h.chatCalls()).toBe(0);
   });
 });

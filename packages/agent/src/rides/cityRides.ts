@@ -8,6 +8,9 @@
  * - for a named place the gazetteer knows: a taxi estimate from the dated
  *   tariff (Barcelona) or the airport fixed fares (Lisbon), said as an
  *   estimate, not a quote;
+ * - T-321: "the hotel" / "our place" as the one gazetteer area the trip's
+ *   lodging names (`stayRidePlace`), said as "your hotel near Rossio"; with
+ *   no lodging known, or none it can place, one question and no figure;
  * - an Uber link with the dropoff set (`uberRideLink`), in its own message,
  *   for a confirmed adult only (Uber accounts are 18+; a minor is never sent
  *   off to ride on their own). Trav never books or pays for a ride.
@@ -22,9 +25,11 @@ import { formatMoney, money } from '@trav/core';
 import type { IsoDateTime, Trip } from '@trav/core';
 import { namesNightlifeVenue } from '../places/maps.js';
 import type { RideAsk } from './ask.js';
+import { isOwnStay, isStayPhrase, stayAreaQuestion, yourStay } from './say.js';
 import {
   centreOf,
   cityRidesFor,
+  foldPlace,
   geocodeRidePlace,
   meterValidAt,
   taxiEstimate,
@@ -51,6 +56,12 @@ export interface CityRideInput {
   readonly askerAdult: boolean;
   /** Where the ask was made. Default `group`. */
   readonly lane?: 'group' | 'dm';
+  /**
+   * T-321: the trip's lodging (names, venues, addresses), for "to the hotel".
+   * Read only when an end of the ride is not in the gazetteer; never put in
+   * a link or a line (only the gazetteer area it names is).
+   */
+  readonly stays?: () => readonly string[];
 }
 
 export interface CityRideTurn {
@@ -104,9 +115,12 @@ export function cityEstimateLines(
   city: CityRides,
   goingCount: number,
   startNamed: boolean,
+  /** T-321: how an end that is the group's stay is said ("your hotel near Rossio"). */
+  labels: { readonly from?: string; readonly to?: string } = {},
 ): string[] {
   // no start named: from the centre, said as such
-  const start = startNamed ? placeName(from) : 'the centre';
+  const start = startNamed ? (labels.from ?? placeName(from)) : 'the centre';
+  const dest = labels.to ?? placeName(to);
   const low = formatMoney(money(est.lowMinor, est.currency));
   const high = formatMoney(money(est.highMinor, est.currency));
   const range = est.lowMinor === est.highMinor ? `about ${low}` : `about ${low} to ${high}`;
@@ -115,14 +129,14 @@ export function cityEstimateLines(
   if (est.basis === 'airport_fixed') {
     const since = city.airportFixed!.sinceLabel;
     return [
-      `taxi from ${start} to ${placeName(to)}: ${range} at the fixed fare, if offered`,
+      `taxi from ${start} to ${dest}: ${range} at the fixed fare, if offered`,
       `airport fixed fares (since ${since}) vary by zone and time. not a quote${perTaxi}`,
     ];
   }
   // r2 #6: no rate named when Trav can't tell day from holiday
   const rate = est.period === undefined || est.period === 'unknown' ? '' : ` (${est.period} rate)`;
   return [
-    `taxi from ${start} to ${placeName(to)}: ${range}${rate}`,
+    `taxi from ${start} to ${dest}: ${range}${rate}`,
     `an estimate from ${city.meter!.label}, not a quote. traffic adds to it${perTaxi}`,
   ];
 }
@@ -147,6 +161,52 @@ function restrictedPlace(phrase: string | undefined, p: RidePlace | undefined): 
 }
 
 /**
+ * T-321: the one bundled place the trip's lodging names as whole words
+ * ("Hotel Avenida Palace, Baixa" is Rossio), or undefined: none, or more than
+ * one. Never the airport (an "Hotel BCN …" is not at the airport) and never a
+ * nightlife place. Aliases under 4 letters are skipped.
+ */
+export function stayRidePlace(stays: readonly string[], city: CityRides): RidePlace | undefined {
+  const words = (s: string) =>
+    ` ${foldPlace(s)
+      .replace(/[^\p{L}\p{N}']+/gu, ' ')
+      .trim()} `;
+  const text = stays.map(words).join('|');
+  const hits = city.places.filter(
+    (pl) =>
+      pl.kind !== 'airport' &&
+      pl.kind !== 'nightlife' &&
+      [...pl.aliases, foldPlace(pl.name)].some((a) => {
+        const bare = a.replace(/^the\s+/u, '');
+        return bare.length >= 4 && text.includes(words(bare));
+      }),
+  );
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+/** One end of the ride: a place (with a label when it is the stay), a stay to ask about, or unknown. */
+type End =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'place';
+      readonly place: RidePlace;
+      /** T-321: the stay, said back ("your hotel"), when this end is the group's stay. */
+      readonly stay?: string;
+    }
+  | { readonly kind: 'ask_stay' }
+  | { readonly kind: 'unknown' };
+
+/** T-321: the lead line of a link whose dropoff is the area the stay is in ("your hotel"). */
+export function stayLinkLead(stay: string, area: string): string {
+  return `an Uber link to ${area}, near ${stay}. set the exact dropoff in the app:`;
+}
+
+/** T-321: "your hotel near Rossio". */
+function stayLabel(stay: string, area: RidePlace): string {
+  return `${stay} near ${area.name}`;
+}
+
+/**
  * The T-274 answer to a ride ask, or undefined (the turn goes on exactly as
  * before T-274).
  */
@@ -154,17 +214,49 @@ export function cityRideTurn(ask: RideAsk, input: CityRideInput): CityRideTurn |
   const city = cityRidesFor(input.trip);
   if (city === undefined) return undefined;
   if (ask.kind === 'get_there' || ask.kind === 'get_around') return undefined;
-  const to = ask.to === undefined ? undefined : geocodeRidePlace(ask.to, city);
-  const from = ask.from === undefined ? undefined : geocodeRidePlace(ask.from, city);
+  let staysRead: readonly string[] | undefined;
+  const stays = (): readonly string[] => (staysRead ??= input.stays?.() ?? []);
+  const endOf = (phrase: string | undefined): End => {
+    if (phrase === undefined) return { kind: 'none' };
+    const p = geocodeRidePlace(phrase, city);
+    if (p !== undefined) return { kind: 'place', place: p };
+    // T-321: "the hotel", "our place": the stay's area when the lodging names exactly one;
+    // no lodging known, or one no area names: one question. A stay word the lodging is
+    // not ("the hotel" on a villa trip) is someone else's: the turn it was.
+    if (isOwnStay(phrase, stays())) {
+      const area = stayRidePlace(stays(), city);
+      return area === undefined
+        ? { kind: 'ask_stay' }
+        : { kind: 'place', place: area, stay: yourStay(phrase) };
+    }
+    return isStayPhrase(phrase) && stays().length === 0
+      ? { kind: 'ask_stay' }
+      : { kind: 'unknown' };
+  };
+  const toEnd = endOf(ask.to);
+  const fromEnd = endOf(ask.from);
   // a place the gazetteer does not know: no coordinates, no guess
-  if ((ask.to !== undefined && to === undefined) || (ask.from !== undefined && from === undefined))
-    return undefined;
+  if (toEnd.kind === 'unknown' || fromEnd.kind === 'unknown') return undefined;
+  const to = toEnd.kind === 'place' ? toEnd.place : undefined;
+  const from = fromEnd.kind === 'place' ? fromEnd.place : undefined;
   if (input.ageRestricted && (restrictedPlace(ask.to, to) || restrictedPlace(ask.from, from)))
     return undefined;
   const note = `rides:links:${ask.kind}`;
+  // T-321: a stay that can't be placed: one question, no figure, no link
+  if (toEnd.kind === 'ask_stay' || fromEnd.kind === 'ask_stay') {
+    const q = stayAreaQuestion(city.name, 'the centre');
+    return { messages: [ask.kind === 'ride_action' ? `${CANT_BOOK}. ${q}` : q], note };
+  }
   // r2 #5: an 18+ app link only to a confirmed adult, and never on the group
   // lane of a group a minor reads or whose ages aren't confirmed
   const linkOk = input.askerAdult && (input.lane === 'dm' || !input.ageRestricted);
+  const toStay = toEnd.kind === 'place' ? toEnd.stay : undefined;
+  const linkMessage = (dest: RidePlace): string | undefined => {
+    const link = linkOk ? linkTo(dest, city) : undefined;
+    if (link === undefined) return undefined;
+    const lead = toStay === undefined ? UBER_LINK_LEAD : stayLinkLead(toStay, dest.name);
+    return `${lead}\n${link}`;
+  };
 
   if (to === undefined) {
     if (ask.kind === 'fare') {
@@ -186,26 +278,32 @@ export function cityRideTurn(ask: RideAsk, input: CityRideInput): CityRideTurn |
     // r2 #7: a fare ask: "where from?", no figure, no link
     if (ask.kind === 'fare') return { messages: [CITY_WHERE_FROM_TEXT], note };
     // an ask to act or an app question: the can't-book or apps line, then the link where allowed
-    const link = linkOk ? linkTo(to, city) : undefined;
+    const link = linkMessage(to);
     const apps = cityAppsLine(city);
     if (link === undefined)
       return { messages: [ask.kind === 'ride_action' ? `${CANT_BOOK}. ${apps}` : apps], note };
     return {
-      messages: [ask.kind === 'ride_action' ? CANT_BOOK : apps, `${UBER_LINK_LEAD}\n${link}`],
+      messages: [ask.kind === 'ride_action' ? CANT_BOOK : apps, link],
       note,
     };
   }
   const est = taxiEstimate(start, to, input.now, city);
   // r2 #3: a party the line states ("for 2") is the party
   const party = ask.party?.kind === 'count' ? ask.party.riders : input.goingCount();
+  const labels = {
+    ...(fromEnd.kind === 'place' && fromEnd.stay !== undefined
+      ? { from: stayLabel(fromEnd.stay, fromEnd.place) }
+      : {}),
+    ...(toStay !== undefined ? { to: stayLabel(toStay, to) } : {}),
+  };
   const figures =
     est === undefined
       ? [cityNoEstimateLine(city)]
-      : cityEstimateLines(start, to, est, city, party, from !== undefined);
+      : cityEstimateLines(start, to, est, city, party, from !== undefined, labels);
   // r2 #1: an app question with a place gets the figures and the link, no apps line
   const messages = [[...head, ...figures].join('\n')];
-  const link = linkOk ? linkTo(to, city) : undefined;
-  if (link !== undefined) messages.push(`${UBER_LINK_LEAD}\n${link}`);
+  const link = linkMessage(to);
+  if (link !== undefined) messages.push(link);
   return { messages, note };
 }
 

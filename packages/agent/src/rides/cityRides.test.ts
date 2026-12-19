@@ -31,6 +31,8 @@ import {
   ratePeriodAt,
   straightMetres,
   uberRideLink,
+  stayLinkLead,
+  stayRidePlace,
   type CityRideInput,
   type RidePlace,
 } from './index.js';
@@ -67,6 +69,7 @@ function input(
     ageRestricted: o.ageRestricted ?? false,
     askerAdult: o.askerAdult ?? true,
     ...(o.lane !== undefined ? { lane: o.lane } : {}),
+    ...(o.stays !== undefined ? { stays: o.stays } : {}),
   };
 }
 
@@ -408,7 +411,8 @@ describe('the answers (VOICE §4.16, T-274)', () => {
       '@trav how do we get to sagrada familia',
       '@trav how do we get around',
       '@trav how much is a taxi to the beach',
-      '@trav how much is a taxi to our hotel',
+      "@trav how much is a taxi to grandma's house",
+      '@trav how much is a taxi to your place',
       '@trav get us an uber to dean',
       '@trav how much is a taxi to sagrada familia tonight',
       '@trav i paid €20 for the taxi to sagrada familia',
@@ -729,5 +733,216 @@ describe('the answers (VOICE §4.16, T-274)', () => {
     ]);
     for (const m of [...act.messages, ...info.messages]) expect(m).not.toContain('where from');
     expect(CITY_WHERE_FROM_TEXT).not.toMatch(/€|http/u);
+  });
+});
+
+describe('T-321 (QA Q19): "the hotel" in Lisbon and Barcelona is the group\'s stay', () => {
+  /** QA L-R1: the stay "Hotel Avenida Palace, … Baixa". */
+  const LIS_STAY = ['Hotel Avenida Palace', 'Rua 1º de Dezembro 123, Baixa, Lisbon'];
+  const BCN_STAY = ['Hotel Neri', 'Carrer de Sant Sever 5, Barri Gòtic, Barcelona'];
+  const LIS_Q =
+    'which part of Lisbon are you staying in? ask me with it, like a taxi from the airport to the centre';
+  const BCN_Q =
+    'which part of Barcelona are you staying in? ask me with it, like a taxi from the airport to the centre';
+  const ROSSIO_LINK =
+    'https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.7139&dropoff%5Blongitude%5D=-9.1394&dropoff%5Bnickname%5D=Rossio';
+
+  it('stayRidePlace: the one area the lodging names, never the airport or a club', () => {
+    expect(stayRidePlace(LIS_STAY, LISBON_RIDES)?.name).toBe('Rossio');
+    expect(stayRidePlace(BCN_STAY, BARCELONA_RIDES)?.name).toBe('the Gothic Quarter');
+    expect(stayRidePlace([], BARCELONA_RIDES)).toBeUndefined();
+    expect(stayRidePlace(['Hotel 1898, La Rambla 109'], BARCELONA_RIDES)).toBeUndefined();
+    // two areas: no guess
+    expect(
+      stayRidePlace(['flat between Barceloneta and the Gothic Quarter'], BARCELONA_RIDES),
+    ).toBeUndefined();
+    // never the airport ("BCN" in a name) or a nightlife place
+    expect(stayRidePlace(['Hotel BCN Urban', 'El Prat airport road'], BARCELONA_RIDES)).toBe(
+      undefined,
+    );
+    expect(stayRidePlace(['Loft next to Razzmatazz'], BARCELONA_RIDES)).toBeUndefined();
+    // whole words only
+    expect(stayRidePlace(['Baixada hostel'], LISBON_RIDES)).toBeUndefined();
+  });
+
+  it('QA L-R1 repro: Lisbon, airport to the hotel with the stay known: the fixed-fare estimate and the link', () => {
+    const r = cityRideFor(
+      '@trav how much is a taxi from the airport to the hotel',
+      [],
+      input({ trip: LIS, now: LIS_NOV, going: 4, stays: () => LIS_STAY }),
+    );
+    expect(r?.messages).toEqual([
+      'taxi from the airport to your hotel near Rossio: about €16 to €23 at the fixed fare, if offered\nairport fixed fares (since oct 2026) vary by zone and time. not a quote',
+      `${stayLinkLead('your hotel', 'Rossio')}\n${ROSSIO_LINK}`,
+    ]);
+    expect(r?.messages[1]).toBe(
+      `an Uber link to Rossio, near your hotel. set the exact dropoff in the app:\n${ROSSIO_LINK}`,
+    );
+    expect(r?.note).toBe('rides:links:fare');
+  });
+
+  it('QA B-R1 repro: Barcelona, airport to the hotel with the stay known: the tariff estimate and the link', () => {
+    const r = cityRideFor(
+      '@trav how much is a taxi from the airport to the hotel',
+      [],
+      input({ stays: () => BCN_STAY, going: 4 }),
+    );
+    expect(r?.messages[0]).toBe(
+      "taxi from the airport to your hotel near the Gothic Quarter: about €36 to €44 (weekend rate)\nan estimate from Barcelona's 2026 tariff, not a quote. traffic adds to it",
+    );
+    expect(r?.messages[1]).toMatch(
+      /^an Uber link to the Gothic Quarter, near your hotel\. set the exact dropoff in the app:\nhttps:\/\/m\.uber\.com\/ul\/\?action=setPickup&pickup=my_location&dropoff/u,
+    );
+    // the same figures as asking for the area by name (only the label differs)
+    const named = cityRideFor(
+      '@trav how much is a taxi from the airport to the gothic quarter',
+      [],
+      input({ going: 4 }),
+    );
+    expect(r?.messages[0]!.replace('your hotel near ', '')).toBe(named?.messages[0]);
+    // the link's dropoff is the gazetteer's own point: nothing from the lodging text
+    for (const m of r!.messages) {
+      expect(m).not.toMatch(/neri|sever|carrer/iu);
+      // pickup is always the phone's own location, never the lodging
+      expect(m).not.toMatch(/pickup%5B/u);
+      if (m.includes('https://')) expect(m).toContain('pickup=my_location');
+    }
+  });
+
+  it('the stay as the start, "our place", an ask to act, and the area being the centre', () => {
+    const from = cityRideFor(
+      '@trav how much is a taxi from our place to sagrada familia',
+      [],
+      input({ stays: () => BCN_STAY }),
+    );
+    expect(from?.messages[0]).toMatch(
+      /^taxi from your place near the Gothic Quarter to Sagrada Família: about €\d+ to €\d+ \(weekend rate\)/u,
+    );
+    // the link goes to the named place, with the usual lead
+    expect(from?.messages[1]?.startsWith(UBER_LINK_LEAD)).toBe(true);
+    // Lisbon: the stay is in the centre and no start is named: "where from?"
+    expect(
+      cityRideFor(
+        '@trav how much is a taxi to our hotel',
+        [],
+        input({ trip: LIS, now: LIS_NOV, stays: () => LIS_STAY }),
+      )?.messages,
+    ).toEqual([CITY_WHERE_FROM_TEXT]);
+    const act = cityRideFor(
+      '@trav get us an uber to the hotel',
+      [],
+      input({ trip: LIS, now: LIS_NOV, stays: () => LIS_STAY }),
+    );
+    expect(act?.messages).toEqual([
+      "i can't book rides, nothing's booked or on its way",
+      `${stayLinkLead('your hotel', 'Rossio')}\n${ROSSIO_LINK}`,
+    ]);
+  });
+
+  it('no stay known, or a stay no area names: one question, no figure, no link', () => {
+    for (const stays of [[], ['Hotel 1898', 'La Rambla 109']])
+      for (const t of [
+        '@trav how much is a taxi from the airport to the hotel',
+        '@trav how much is a taxi to our place',
+        '@trav how much is a taxi from the hotel to sagrada familia',
+      ]) {
+        const r = cityRideFor(t, [], input({ stays: () => stays }));
+        expect(r?.messages, `${t} ${JSON.stringify(stays)}`).toEqual([BCN_Q]);
+      }
+    expect(
+      cityRideFor('@trav call us a taxi to the airbnb', [], input({ trip: LIS, now: LIS_NOV }))
+        ?.messages,
+    ).toEqual([`i can't book rides, nothing's booked or on its way. ${LIS_Q}`]);
+    // a way-there ask stays the directions turn
+    expect(
+      cityRideFor(
+        '@trav how do we get from the airport to the hotel',
+        [],
+        input({ stays: () => BCN_STAY }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("a stay word the lodging is not is someone else's: the turn it was", () => {
+    const villa = ['Villa Sol', 'Carrer de Sant Sever 5, Barri Gòtic'];
+    expect(
+      cityRideFor('@trav how much is a taxi to the hotel', [], input({ stays: () => villa })),
+    ).toBeUndefined();
+    expect(
+      cityRideFor('@trav how much is a taxi to the villa', [], input({ stays: () => villa }))
+        ?.messages[0],
+    ).toContain('your villa near the Gothic Quarter');
+  });
+
+  it('the lodging is read only when an end is not in the gazetteer, and at most once', () => {
+    let reads = 0;
+    const stays = () => {
+      reads++;
+      return BCN_STAY;
+    };
+    cityRideFor('@trav how much is a taxi to sagrada familia', [], input({ stays }));
+    expect(reads).toBe(0);
+    cityRideFor('@trav how much is a taxi from the hotel to the hotel', [], input({ stays }));
+    expect(reads).toBe(1);
+  });
+
+  it('age-restricted groups: the figures alone, no link; a nightlife place from the hotel is still no answer', () => {
+    const r = cityRideFor(
+      '@trav how much is a taxi from the airport to the hotel',
+      [],
+      input({ stays: () => BCN_STAY, ageRestricted: true }),
+    );
+    expect(r?.messages).toHaveLength(1);
+    expect(r?.messages[0]).not.toContain('https://');
+    for (const t of [
+      '@trav how much is a taxi from the hotel to razzmatazz',
+      '@trav get us an uber from our hotel to sala apolo',
+      '@trav how much is a taxi from razzmatazz to the hotel',
+    ]) {
+      expect(cityRideFor(t, [], input({ stays: () => BCN_STAY, ageRestricted: true })), t).toBe(
+        undefined,
+      );
+      expect(cityRideFor(t, [], input({ ageRestricted: true })), t).toBeUndefined();
+    }
+    // a confirmed adult not in a restricted group, but not an adult asker: no link either
+    expect(
+      cityRideFor(
+        '@trav how much is a taxi from the airport to the hotel',
+        [],
+        input({ stays: () => BCN_STAY, askerAdult: false }),
+      )?.messages,
+    ).toHaveLength(1);
+  });
+
+  it('every stay answer passes the voice check and fits §3.1', () => {
+    const bad: string[] = [];
+    const lisTrip: Trip = { ...TRIP, city: 'Lisbon', countryCode: 'PT', timeZone: 'Europe/Lisbon' };
+    const cases: [Trip, IsoDateTime, readonly string[]][] = [
+      [TRIP, SAT_NIGHT, BCN_STAY],
+      [lisTrip, LIS_NOV, LIS_STAY],
+      [TRIP, SAT_NIGHT, []],
+    ];
+    for (const [trip, now, stays] of cases)
+      for (const a of [
+        'how much is a taxi from the airport to the hotel',
+        'how much is a taxi from the airport to our place for 6',
+        'get us an uber to the airbnb',
+        'should we get a taxi from the hotel to the airport',
+        "how much is a taxi to where we're staying",
+      ])
+        for (const m of cityRideFor(
+          `@trav ${a}`,
+          [],
+          input({ trip, now, going: 6, stays: () => stays }),
+        )?.messages ?? []) {
+          expect(m.length, m).toBeLessThanOrEqual(279);
+          const v = voiceViolations(
+            { id: 'msg_x', groupId: 'grp_x', to: { kind: 'group' }, text: m } as OutboundMessage,
+            [],
+            trip,
+          );
+          if (v.length > 0) bad.push(`${a}: ${v.join('; ')} :: ${m}`);
+        }
+    expect(bad).toEqual([]);
   });
 });
