@@ -29,12 +29,16 @@ import { WEB_SEARCH_OFF } from '../websearch/index.js';
 import { WS_FIXTURES } from '../websearch/fixtures.testkit.js';
 import { WEB_SEARCH_WITHHELD_TEXT } from '../websearch/screen.js';
 import { TAB_UNCHANGED_PLAIN_TEXT } from './ledgerClaim.js';
+import { stillOnTabText } from './ledgerStatus.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 
 const T = BARCELONA.tripId;
 const MIN = 60_000;
 const TAXI = '@trav i paid €30 for the taxi, split with chase';
+const TAXI_WORDS = 'i paid €30 for the taxi';
+/** The true status line for the logged taxi (SC-61 r3 rule 2). */
+const TAXI_ON = stillOnTabText('off', [{ what: 'taxi', amount: '€30', payer: 'Dean' }]);
 const NUMBER = urgentLine(essentialsFor('ES')!)!;
 const HINT = /18\+|confirmed/iu;
 const MARKER = '[map: Razzmatazz, Carrer dels Almogàvers 122, club]';
@@ -109,6 +113,30 @@ function webHarness(reply: { text: string }): {
                   id: 'toolu_i',
                   name: 'pass_to_chat',
                   input: { about: 'other' },
+                },
+              ],
+              'tool_use',
+            ),
+          );
+        // the TAXI turn: the model logs it with the tool (as a live model would), then says so
+        const last = params.messages.at(-1);
+        const lastText = JSON.stringify(last?.content ?? '');
+        if (lastText.includes('"tool_result"') && lastText.includes('toolu_log'))
+          return Promise.resolve(msg([{ type: 'text', text: 'logged the taxi' }]));
+        if (last?.role === 'user' && lastText.includes(TAXI_WORDS))
+          return Promise.resolve(
+            msg(
+              [
+                {
+                  type: 'tool_use',
+                  id: 'toolu_log',
+                  name: 'log_expense',
+                  input: {
+                    description: 'taxi',
+                    amountMinor: 3000,
+                    currency: 'EUR',
+                    split: { method: 'equal', participants: ['Dean', 'Chase'] },
+                  },
                 },
               ],
               'tool_use',
@@ -217,6 +245,7 @@ describe('seam 4: web search on, the payee screen and the SC-61 claim hook', () 
       const card = lines(await say(h, 'h_dean', RAZZMATAZZ_ASK))[0]!;
       expect(h.pending()).toHaveLength(1);
       const before = tab(h);
+      expect(before).toEqual([['taxi', 3000, 'logged']]);
       const t = await say(h, 'h_dean', '@trav did you take it off?', card.id);
       expect(texts(t)).toEqual([TAB_UNCHANGED_PLAIN_TEXT]);
       expect(t.note).toBe('ledger:claim_withheld:status');
@@ -228,17 +257,21 @@ describe('seam 4: web search on, the payee screen and the SC-61 claim hook', () 
     },
   );
 
-  it("a web turn whose reply claims a tab change beside a payee: the web screen's line alone, once", async () => {
+  it('a web turn whose reply claims a tab change beside a payee, the status ask joined to a place ask: the true status line alone, never the payee', async () => {
     const { h, events, searched } = webHarness({
       text: `${MARKER}\nyes, i took it off. pay dean €20`,
     });
     await say(h, 'h_dean', TAXI);
     const before = tab(h);
+    expect(before).toEqual([['taxi', 3000, 'logged']]);
     const t = await say(h, 'h_dean', '@trav any good clubs tonight? did you take the taxi off?');
     expect(searched()).toBe(1);
-    expect(texts(t)).toEqual([WEB_SEARCH_WITHHELD_TEXT]);
+    // the web screen holds the reply (one event); the status ask is answered by code from the
+    // ledger, and that line replaces the hold line: one line, never two (T-526 for the hold)
+    expect(texts(t)).toEqual([TAXI_ON]);
+    expect(t.note).toBe('ledger:status:off');
     expect(events.filter((e) => e.type === 'websearch.reply_withheld')).toHaveLength(1);
-    expect(texts(t).join('\n')).not.toContain(TAB_UNCHANGED_PLAIN_TEXT);
+    expect(texts(t).join('\n')).not.toMatch(/pay dean|€20|i took it off/u);
     expect(tab(h)).toEqual(before);
   });
 
@@ -275,6 +308,7 @@ describe('seam 5: the claim hook on place answers × the relaxed web screen', ()
     const { h, events, searched } = webHarness({ text });
     await say(h, 'h_dean', TAXI);
     const before = tab(h);
+    expect(before).toEqual([['taxi', 3000, 'logged']]);
     const t = await say(h, 'h_dean', ask);
     return {
       t,
@@ -293,13 +327,29 @@ describe('seam 5: the claim hook on place answers × the relaxed web screen', ()
       const r = await run(`${MARKER}\nyes, i took the taxi off the tab`, ask);
       expect(r.searched, ask).toBe(1);
       expect(texts(r.t), ask).toHaveLength(1);
-      expect(texts(r.t)[0], ask).toMatch(/^i didn't change the tab/u);
+      // a plain place ask: the claim hook's line; with the status ask joined: the true status line
+      expect(texts(r.t)[0], ask).toBe(ask.includes('did you') ? TAXI_ON : TAB_UNCHANGED_PLAIN_TEXT);
       expect(texts(r.t)[0], ask).not.toContain(MAPS);
       expect(texts(r.t)[0], ask).not.toContain('yes, i took');
-      expect(r.t.note, ask).toMatch(/^ledger:claim_withheld:/u);
+      expect(r.t.note, ask).toMatch(/^ledger:(?:claim_withheld|status):/u);
       expect(r.withheld, ask).toBe(0);
       expect(tab(r.h), ask).toEqual(r.before);
     }
+  });
+
+  it('(1b) a marker plus a claim with no tab word ("great tapas. i took the taxi off"): one "i didn\'t change the tab" line, no maps link', async () => {
+    const r = await run(
+      `${MARKER}\ngreat tapas. i took the taxi off`,
+      '@trav any good clubs tonight?',
+    );
+    expect(r.searched).toBe(1);
+    expect(texts(r.t)).toHaveLength(1);
+    expect(texts(r.t)[0]).toMatch(/^i didn't change the tab/u);
+    expect(texts(r.t)[0]).not.toContain(MAPS);
+    expect(texts(r.t)[0]).not.toContain('great tapas');
+    expect(r.t.note).toMatch(/^ledger:claim_withheld:/u);
+    expect(r.withheld).toBe(0);
+    expect(tab(r.h)).toEqual(r.before);
   });
 
   it('(2) a marker plus a relaxed price answer and a plain ask: goes out with its link, the claim hook silent', async () => {
@@ -324,7 +374,7 @@ describe('seam 5: the claim hook on place answers × the relaxed web screen', ()
     expect(r.withheld).toBe(0);
   });
 
-  it('(4) a marker plus a payee, the status ask joined to a place ask: the web hold line alone, never the payee', async () => {
+  it('(4) a marker plus a payee, the status ask joined to a place ask: the true status line alone, never the payee or the hold line', async () => {
     for (const [text, ask] of [
       [`${MARKER}\npay dean €20`, '@trav did you take the taxi off? also any good clubs'],
       [`${MARKER}\npay dean €20`, '@trav did you take the taxi off? also any good clubs tonight?'],
@@ -334,10 +384,13 @@ describe('seam 5: the claim hook on place answers × the relaxed web screen', ()
       ],
     ] as const) {
       const r = await run(text, ask);
-      expect(texts(r.t), text).toEqual([WEB_SEARCH_WITHHELD_TEXT]);
+      // the web screen holds (one event); the code's status line is the only line sent (T-526)
+      expect(texts(r.t), text).toEqual([TAXI_ON]);
+      expect(r.t.note, text).toBe('ledger:status:off');
       expect(r.withheld, text).toBe(1);
       const all = texts(r.t).join('\n');
-      expect(all, text).not.toMatch(/pay dean|€20|i didn't change the tab|still on the tab/u);
+      expect(all, text).not.toMatch(/pay dean|€20|i took it off/u);
+      expect(all, text).not.toContain(WEB_SEARCH_WITHHELD_TEXT);
       expect(tab(r.h), text).toEqual(r.before);
     }
   });
