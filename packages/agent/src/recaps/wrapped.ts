@@ -62,6 +62,7 @@ import { detectInjection } from '../untrusted.js';
 import type { ToolContext } from '../tools/registry.js';
 // T-234 (D-064): the trip journal's places line.
 import { wrappedPlacesLine } from '../journal/recap.js';
+import { fareTableFor } from '../rides/fares.js'; // T-509
 
 /** Wrapped posts at 10:00 trip time the day after the last trip day. */
 export const WRAPPED_HOUR = 10;
@@ -505,6 +506,8 @@ export async function buildWrappedInput(
     optedOut: group.settings.awardsOptOut ?? [],
     familyMode,
     ...(familyPot ? { familyPot: true } : {}),
+    // T-509: no "Uber Captain" where Trav's own fare line says there is no Uber
+    ...(fareTableFor(trip)?.noRideHailing === true ? { noRideHailing: true } : {}),
   });
   const highlights = core.scoreHighlights(candidates, {
     limit: MAX_PHOTOS,

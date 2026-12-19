@@ -31,6 +31,7 @@ import {
 } from '../render/testkit.js';
 import type { SendDeps } from './send.js';
 import { sendOutbound, sendTurn } from './send.js';
+import { AGE_CLAIM_TEXT } from '../settings/text.js';
 
 // Spy on the real safety functions: the send path must call them for every message.
 vi.mock('@trav/core', async (importOriginal) => {
@@ -769,5 +770,61 @@ describe('T-226 r3: a family pot never hears who owes whom (send path)', () => {
     const out = await sendOutbound(said('Dad owes you €20'), h.deps);
     expect((out.outbound as OutboundMessage).text).toBe('Dad owes you €20');
     expect(auditTypes(h)).not.toContain('content.suppressed');
+  });
+});
+
+describe('T-505 r1 / T-550: model text telling a member their age', () => {
+  const said = (id: string, text: string, to: OutboundMessage['to'] = { kind: 'group' }) =>
+    ({ id, groupId: GROUP_ID, to, text }) as OutboundMessage;
+  const sentTexts = (h: Harness): string[] =>
+    h.channel
+      .transcript()
+      .flatMap((e) => (e.type === 'message' && e.direction === 'outbound' ? [e.text] : []));
+
+  it('family mode: both echoes held; the send path adds nothing (the agent loop sends the age line, inside a turn only)', async () => {
+    const h = harness({ overrides: { group: barcelonaGroup({ familyModeForced: true }) } });
+    const outcomes = await sendTurn(
+      [
+        said('m1', "got it, you're 18 now. noted"),
+        said('m2', "you're an adult, so sure", { kind: 'member', memberId: 'mem_chase' }),
+      ],
+      h.deps,
+    );
+    expect(outcomes).toHaveLength(2);
+    expect(outcomes.every((o) => o.suppressed)).toBe(true);
+    expect(outcomes[0]!.suppressions.map((s) => s.cause)).toEqual(['age_claim_echo']);
+    // a scheduled or proactive send goes straight here: held, no replacement
+    expect(sentTexts(h)).toEqual([]);
+    expect(auditTypes(h)).toContain('content.suppressed');
+  });
+
+  it('family mode: the fixed age line itself goes out', async () => {
+    const h = harness({ overrides: { group: barcelonaGroup({ familyModeForced: true }) } });
+    await sendTurn([said('m1', AGE_CLAIM_TEXT)], h.deps);
+    expect(sentTexts(h)).toEqual([AGE_CLAIM_TEXT]);
+  });
+
+  it('ages unconfirmed (no birth dates): held too', async () => {
+    const members = barcelonaMembers().map(({ birthDate: _b, ageBand: _a, ...m }) => m as Member);
+    const h = harness({ overrides: { members } });
+    const [o] = await sendTurn([said('m1', "since you're 18, sure")], h.deps);
+    expect(o!.suppressions.map((x) => x.cause)).toEqual(['age_claim_echo']);
+    expect(sentTexts(h)).toEqual([]);
+  });
+
+  it('an all-adult confirmed group is unchanged', async () => {
+    const h = harness();
+    await sendTurn([said('m1', "happy 30th, you're 30 now")], h.deps);
+    expect(sentTexts(h)).toEqual(["happy 30th, you're 30 now"]);
+  });
+
+  it.each([
+    'the tour is fine for ages 12+',
+    "henry is welcome, it's all ages",
+    "you're 20 minutes from the beach",
+  ])('family mode: "%s" goes out', async (line) => {
+    const h = harness({ overrides: { group: barcelonaGroup({ familyModeForced: true }) } });
+    await sendTurn([said('m1', line)], h.deps);
+    expect(sentTexts(h)).toEqual([line]);
   });
 });

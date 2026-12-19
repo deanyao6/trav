@@ -820,7 +820,11 @@ export function guardianDmOf(draft: object): GuardianDmMeta | undefined {
 /** The guardian DM as an outbound message (none when the question stays in the group). */
 export function guardianDmMessages(rctx: RenderContext, ask: GuardianAsk): OutboundMessage[] {
   if (ask.dm === undefined) return [];
-  const msg = textMessage(rctx, { kind: 'member', memberId: ask.dm.to }, [ask.dm.text]);
+  // T-500 r1: a code-written ledger question (the pacing never holds it behind the ratio)
+  const msg: OutboundMessage = {
+    ...textMessage(rctx, { kind: 'member', memberId: ask.dm.to }, [ask.dm.text]),
+    ledgerLine: true,
+  };
   GUARDIAN_DMS.set(msg, { lead: ask.dm.to, minors: ask.dm.minors });
   return [msg];
 }

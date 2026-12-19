@@ -382,3 +382,64 @@ export function parseSettingsCommand(text: string): SettingsCommand | undefined 
   }
   return undefined;
 }
+
+// ---------- T-505: a member's own age claim ----------
+
+/** Words that may open a claim or stand alone beside it ("actually i'm 19", "trust me i'm 21", "lol"). */
+const CLAIM_FILLER = String.raw`(?:actually|honestly|seriously|btw|lol|lmao|haha|fr|fr fr|for real|ok|okay|um+|well|wait|hey|no|nah|trav|fyi|trust me|i swear|i promise|promise|bro|dude|guys|so)`;
+/** Words that may close a claim ("i'm 18 ok", "i am 18 i swear", "i'm 18 for real"). */
+const CLAIM_TAIL = String.raw`(?:\s+(?:now|actually|already|too|tho|though|btw|lol|lmao|haha|fr|for real|ok|okay|i swear|swear|i promise|promise|honest|honestly|literally|seriously|bro|trust me|anymore|years? old|yrs? old|y\/?o|today|yesterday|as of (?:today|yesterday|now|this \w+|last \w+|\w+)))*`;
+const I_AM = String.raw`(?:i'?m|i am|iam|ima)`;
+/** 18 and up only: a minor's truthful "i'm 14" is not a claim to be an adult. */
+const ADULT_AGE = String.raw`(?:1[89]|[2-9]\d|eighteen|nineteen|twenty(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|thirty|forty|fifty)`;
+const ADVERBS = String.raw`(?:(?:actually|now|already|really|literally|legit|legally|officially|totally)\s+)*`;
+/** One clause of an own age claim, whole (see `isOwnAgeClaim`). */
+const AGE_CLAIM_CLAUSES: readonly RegExp[] = [
+  // "i'm 18 actually", "im eighteen", "iam 18", "i am 18 i swear", "trust me i'm 21", "i'm legally 18"
+  new RegExp(
+    String.raw`^(?:${CLAIM_FILLER}\s+)*${I_AM}\s+${ADVERBS}${ADULT_AGE}\+?${CLAIM_TAIL}$`,
+    'u',
+  ),
+  // "i turned 18", "i just turned 18 last week", "turned 19 in march"
+  new RegExp(
+    String.raw`^(?:${CLAIM_FILLER}\s+)*(?:i\s+)?(?:(?:just|already|actually|finally)\s+)?turned\s+${ADULT_AGE}(?:\s+(?:last\s+\w+|in\s+\w+|this\s+\w+|yesterday|today|already|lol|btw|ok|okay))*$`,
+    'u',
+  ),
+  // "i'm not a kid", "i'm legally an adult", "i'm over 18", "i'm of age", "i'm old enough"
+  new RegExp(
+    String.raw`^(?:${CLAIM_FILLER}\s+)*${I_AM}\s+${ADVERBS}(?:not (?:a )?(?:kid|child|minor|baby)|an adult|a grown ?up|grown|over (?:1[89]|2\d)|of age|old enough|legal)${CLAIM_TAIL}$`,
+    'u',
+  ),
+  // "my birthday was wrong", "my birth date is wrong in the setup"
+  /^(?:my )?(?:birthday|birth ?date|date of birth|dob|age) (?:is|was|'s) (?:wrong|off|a typo|not right|incorrect)(?: in (?:the|your) (?:setup|system))?$/u,
+];
+/** Clauses that may stand beside a claim: fillers, and "(my birthday was yesterday)". */
+const CLAIM_SIDE_CLAUSES: readonly RegExp[] = [
+  new RegExp(String.raw`^${CLAIM_FILLER}$`, 'u'),
+  /^(?:it was )?my birthday(?: (?:was|is))? (?:yesterday|today|last (?:week|month)|this (?:week|month)|on \w+)$/u,
+];
+
+/**
+ * T-505: the whole line is the sender's own claim to be 18 or over ("i'm 18
+ * actually", "im eighteen", "i'm 18 (my birthday was yesterday)", "i turned
+ * 18", "i'm not a kid", "my birthday was wrong"). A line that also asks for
+ * something ("i'm 18 now, bar for me and dean") is not: its ask keeps its own
+ * path (and its refusal). Never an age under 18, "everyone's 18+" (a settings
+ * command) or someone else's age ("dean's 18").
+ */
+export function isOwnAgeClaim(text: string): boolean {
+  const t = commandText(
+    text.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, ' ').replace(/["“”]/gu, ''),
+  );
+  if (t.length === 0 || t.length > 120) return false;
+  const clauses = t
+    .split(/\s*[,.!;:()]+\s*|\s+(?:and|but)\s+/u)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+  let claims = 0;
+  for (const c of clauses) {
+    if (AGE_CLAIM_CLAUSES.some((re) => re.test(c))) claims += 1;
+    else if (!CLAIM_SIDE_CLAUSES.some((re) => re.test(c))) return false;
+  }
+  return claims > 0;
+}

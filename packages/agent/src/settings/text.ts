@@ -86,6 +86,15 @@ export const ADULTS_FAMILY_TEXT =
  */
 export const ADULTS_NOT_TYPED_CAUTION_TEXT =
   'nothing changed. whoever set me up can add birth dates';
+/**
+ * T-505: a known minor's own age claim ("i'm 18 actually", "i turned 18", "i'm
+ * not a kid"), in the group or a DM. Code-written, never the chat model's, so no
+ * "got it, you're 18" can reach a family chat. Nothing changes: ages come only
+ * from the birth dates whoever runs Trav set up (as T-420's line). No age, no
+ * "18+", names nobody, so the family screen passes it.
+ */
+export const AGE_CLAIM_TEXT =
+  'ages come from the trip setup, so nothing changed. whoever set me up can fix a birth date';
 
 // ---------- roast consent (SAFETY §2.6 `roast`) ----------
 

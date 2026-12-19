@@ -194,6 +194,20 @@ describe('ride asks (whole-line templates)', () => {
     ['@trav can you get us a cab over to chalk sound', 'ride_action', { to: 'chalk sound' }],
     ['@trav order a lyft', 'ride_action'],
     ['how much is a taxi to grace bay @trav', 'fare', { to: 'grace bay' }],
+    // T-506 (QA run 6, FARE): an arrival line first, or the ride before "how much"
+    [
+      '@trav we just landed in provo! how much is a taxi from the airport to grace bay club?',
+      'fare',
+      { to: 'grace bay club', from: 'the airport' },
+    ],
+    [
+      '@trav landed! taxi from the airport to grace bay club, how much?',
+      'fare',
+      { to: 'grace bay club', from: 'the airport' },
+    ],
+    ['@trav just landed, how much is a taxi to grace bay?', 'fare', { to: 'grace bay' }],
+    ["@trav we're here. how much is a cab to turtle cove", 'fare', { to: 'turtle cove' }],
+    ['@trav a taxi to grace bay, how much would it be?', 'fare', { to: 'grace bay' }],
   ];
   it.each(yes)('%s', (text, kind, extra) => {
     expect(rideAskFor(text, NAMES)).toEqual({ kind, ...(extra ?? {}) });
@@ -224,6 +238,13 @@ describe('ride asks (whole-line templates)', () => {
     '@trav how much was the cab',
     '@trav how much is the taxi',
     "@trav what's the taxi fare?",
+    // T-506: only an arrival line is dropped before the ask, and only a ride before "how much"
+    '@trav book dinner at 8! how much is a taxi to grace bay?',
+    '@trav we just landed, is the beach busy?',
+    '@trav just landed, how much is a taxi to grace bay and is the beach busy?',
+    '@trav landed! the taxi to grace bay, how much was it?',
+    '@trav dinner at da conch shack, how much?',
+    '@trav we just landed 🎉 how much is a taxi to grace bay?',
   ];
   it.each(no)('not a ride ask: %s', (text) => {
     expect(rideAskFor(text, NAMES)).toBeUndefined();

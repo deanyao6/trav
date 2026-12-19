@@ -17,7 +17,12 @@ import type {
   PlannerBooking,
   WrappedAwardsInput,
 } from './awards.js';
-import { AWARD_TITLES, computeAwards, computeGroupAwards } from './awards.js';
+import {
+  AWARD_TITLES,
+  computeAwards,
+  computeGroupAwards,
+  NO_RIDE_HAIL_RIDES_TITLE,
+} from './awards.js';
 import { computeTotals } from './totals.js';
 import type { HighlightCandidate } from './highlights.js';
 import { scoreHighlights, shareablePhoto } from './highlights.js';
@@ -157,6 +162,22 @@ function bcnInput(over: Partial<WrappedAwardsInput> = {}): WrappedAwardsInput {
 
 describe('Wrapped awards on the Barcelona fixture (T-016)', () => {
   const result = computeAwards(bcnInput());
+
+  it('T-509: with no ride-hailing at the destination the rides award is Taxi Captain', () => {
+    const uber = result.awards.find((a) => a.id === 'uber_captain');
+    expect(uber?.title).toBe('Uber Captain');
+    const taxi = computeAwards(bcnInput({ noRideHailing: true })).awards.find(
+      (a) => a.id === 'uber_captain',
+    );
+    expect(taxi).toEqual({ ...uber, title: NO_RIDE_HAIL_RIDES_TITLE });
+    expect(NO_RIDE_HAIL_RIDES_TITLE).toBe('Taxi Captain');
+    // every other award is unchanged
+    expect(
+      computeAwards(bcnInput({ noRideHailing: true })).awards.filter(
+        (a) => a.id !== 'uber_captain',
+      ),
+    ).toEqual(result.awards.filter((a) => a.id !== 'uber_captain'));
+  });
 
   it('T-226 r3 #5: on one family pot, no Most Fronted and no count award under 2', () => {
     expect(result.awards.some((a) => a.id === 'most_fronted')).toBe(true);

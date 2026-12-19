@@ -95,6 +95,7 @@ import type {
   DayWeather,
   WeatherAdapter,
 } from '@trav/adapters';
+import { pacingRecord } from '@trav/adapters'; // T-500 r1
 import type {
   ApprovalEvent,
   ApprovalHandler,
@@ -158,6 +159,7 @@ import {
   whichOptionText,
   type RosterCheck,
 } from './booking/rosterCheck.js';
+import { AsyncLocalStorage } from 'node:async_hooks'; // T-500 r1
 import { createHash } from 'node:crypto';
 import {
   GROUP_WIDE,
@@ -391,6 +393,7 @@ import {
 } from './settings/flow.js';
 import { FAMILY_NOTICE_JOB } from './settings/familyNotice.js';
 import {
+  AGE_CLAIM_TEXT, // T-505 r2
   ALL_AGES_DM_ADULT_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
   MERGED_CONFIRM_TEXT,
@@ -2835,6 +2838,43 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   // ---------- end T-277 ----------
 
+  /** T-500 r1: the member message this turn answers (set around `handleInbound`). */
+  const turnInbound = new AsyncLocalStorage<{
+    readonly event: InboundEvent;
+    answered: boolean;
+    /** T-505 r2: the fixed age line already replaced a held age echo this turn. */
+    ageLineSent: boolean;
+  }>();
+
+  /**
+   * T-500 r1: the turn's one direct answer (the first non-record message to the
+   * same chat as the member's addressed message) carries `answersInbound`, so
+   * the pacing lets it use the record headroom. From the turn's structure only,
+   * never from content; scheduled jobs run outside a turn and never get it.
+   */
+  function markTurnAnswer(r: Resolved, drafts: readonly Outbound[]): readonly Outbound[] {
+    const turn = turnInbound.getStore();
+    if (turn === undefined || turn.answered) return drafts;
+    const ev = turn.event;
+    if (ev.type !== 'message') return drafts;
+    if (r.lane === 'group' && !addressedText(ev, ev.text)) return drafts;
+    const i = drafts.findIndex(
+      (d) =>
+        !isReaction(d) &&
+        d.proactive !== true &&
+        d.card?.type !== 'options' &&
+        !pacingRecord(d) &&
+        (r.lane === 'group'
+          ? d.to.kind === 'group'
+          : d.to.kind === 'member' && d.to.memberId === r.me?.memberId),
+    );
+    if (i < 0) return drafts;
+    turn.answered = true;
+    return drafts.map((d, j) =>
+      j === i ? { ...(d as OutboundMessage), answersInbound: ev.messageId } : d,
+    );
+  }
+
   async function sendPlain(
     r: Resolved,
     drafts: readonly Outbound[],
@@ -2847,7 +2887,25 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const base = optionsFor?.(o);
       return { ...(base ?? {}), benignPlaceNames };
     };
-    const outcomes = await deps.sendTurn(drafts, { ...sendCtx(r), optionsFor: withBenign });
+    const turn = turnInbound.getStore();
+    const wasAnswered = turn?.answered ?? true;
+    const outcomes = await deps.sendTurn(markTurnAnswer(r, drafts), {
+      ...sendCtx(r),
+      optionsFor: withBenign,
+    });
+    // T-500 r2: the turn counts as answered only once a credited line reached the
+    // channel (sent, or queued by the pacing); a held answer leaves the credit for
+    // the turn's fallback line.
+    if (turn !== undefined && !wasAnswered && turn.event.type === 'message') {
+      const id = turn.event.messageId;
+      turn.answered = outcomes.some(
+        (o) =>
+          !o.suppressed &&
+          o.sent !== null &&
+          !isReaction(o.outbound) &&
+          o.outbound.answersInbound === id,
+      );
+    }
     const sent: Outbound[] = [];
     for (const o of outcomes) {
       if (o.suppressed || o.sent === null) continue;
@@ -2918,6 +2976,31 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       ...(failed ? [UNSENT_PROPOSAL_TEXT] : []),
     ];
     if (notes.length > 0) sent.push(...(await send(r, [message(r, notes.join('\n'))])));
+    // T-505 r2: model text telling a member their age (or that they are an adult) was held
+    // where anyone may be under 18; inside a member's turn the fixed age line goes out in its
+    // place, once a turn, to the held draft's lane. Outside a turn (scheduled, proactive) the
+    // hold stands with no replacement.
+    const heldAge = outcomes.find(
+      (o) => o.suppressed && o.suppressions.some((x) => x.cause === 'age_claim_echo'),
+    );
+    if (
+      turn !== undefined &&
+      !turn.ageLineSent &&
+      heldAge !== undefined &&
+      !isReaction(heldAge.outbound) &&
+      !outcomes.some(
+        (o) => o.sent !== null && !isReaction(o.outbound) && o.outbound.text === AGE_CLAIM_TEXT,
+      )
+    ) {
+      turn.ageLineSent = true;
+      const ageLine: OutboundMessage = {
+        id: ids.next('msg'),
+        groupId: r.group.groupId,
+        to: heldAge.outbound.to,
+        text: AGE_CLAIM_TEXT,
+      };
+      sent.push(...(await sendPlain(r, [ageLine])));
+    }
     return sent;
   }
 
@@ -8324,6 +8407,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         payerDms = guardianDmMessages(rctx, { group: text, dm: guardianDm });
       note = 'balances:mine';
     }
+    // T-500: a code-written balance answer is a ledger line (the pacing never holds it)
+    draft = { ...draft, ledgerLine: true };
     if (beside !== undefined) {
       draft = { ...draft, text: `${draft.text}\n${beside.line}` };
       note = beside.total ? 'balances:total_beside_card' : 'balances:mine_beside_card';
@@ -9868,6 +9953,43 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const addressedText = (event: InboundMessage, text: string): boolean =>
     event.platformMention === true || hasAtTrav(text) || TRAV_VOCATIVE_PREFIX.test(text);
 
+  /** T-503: the prefs turns whose DM reply acks a saved answer ("got it: …", "added: …"). */
+  const PREFS_ACK_NOTES: ReadonlySet<string> = new Set([
+    'prefs:answered',
+    'prefs:added',
+    'prefs:set',
+    'prefs:edit',
+  ]);
+
+  /**
+   * T-503: the DM acks of this prefs turn the minors screen held (a `content.suppressed`
+   * with a `minor_` cause since `before`), as the neutral ack. Same id: the channel never
+   * saw the held one.
+   */
+  function heldByMinorsScreen(
+    r: Resolved,
+    drafts: readonly Outbound[],
+    sent: readonly Outbound[],
+    before: ReadonlySet<string>,
+  ): OutboundMessage[] {
+    const held = new Set(
+      stores.group.audit
+        .listByGroup(r.group.groupId)
+        .filter(
+          (e) =>
+            !before.has(e.id) &&
+            e.type === 'content.suppressed' &&
+            /^minor_/u.test(String(e.payload['cause'] ?? '')),
+        )
+        .map((e) => String(e.payload['messageDraftId'] ?? '')),
+    );
+    return drafts.flatMap((d) =>
+      !isReaction(d) && d.to.kind === 'member' && held.has(d.id) && !wentOut(sent, d.id)
+        ? [{ ...d, text: PREFS_SAVED_NEUTRAL_TEXT }]
+        : [],
+    );
+  }
+
   /**
    * T-230: "@trav prefs" and friends, and the answer to Trav's one "what do
    * you like on a trip?" DM. Before the turn's own flows, so an answer in the
@@ -9958,10 +10080,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
     }
     // T-277: "what does everyone like" lists the blend (members' stored tastes)
-    const sent =
+    let sent =
       out.note === 'prefs:group_blend'
         ? await sendStoredWords(r, me, drafts, { kind: 'tastes' })
         : await send(r, drafts, ackOptions);
+    // T-503: in a family-mode group the minors screen also reads an adult's own DM, so an
+    // ack that repeats "a night out" or "a beach bar" was held and the answer heard nothing.
+    // A held DM ack goes out as the neutral one (none of their words), never silence.
+    if (r.lane === 'dm' && PREFS_ACK_NOTES.has(out.note ?? ''))
+      sent = [...sent, ...(await send(r, heldByMinorsScreen(r, drafts, sent, before)))];
     const first = drafts[0];
     if (appsAsk !== undefined && first !== undefined && wentOut(sent, first.id)) appsAsk.commit();
     return { ...turnOf(r, sent, out.note, before), modelSources: [...out.modelSources] };
@@ -11444,8 +11571,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
   // ---- end T-244 ----
 
+  const handleInboundTurn = anchored(notices.around(withSpendAlert(handleInbound)));
   return {
-    handleInbound: anchored(notices.around(withSpendAlert(handleInbound))),
+    // T-500 r1: the turn's inbound, for `markTurnAnswer`
+    handleInbound: (event) =>
+      turnInbound.run({ event, answered: false, ageLineSent: false }, () =>
+        handleInboundTurn(event),
+      ),
     runScheduled: anchored(notices.around(withSpendAlert(runScheduled))),
     intakeDocument: anchored(notices.around(intakeDocument)),
     importCardTransactions: anchored(notices.around(importCardTransactions)),

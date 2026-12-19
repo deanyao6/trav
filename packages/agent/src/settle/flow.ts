@@ -143,7 +143,9 @@ export function createSettleFlow(deps: SettleFlowDeps): SettleFlow {
         ...(lead !== undefined ? { lead } : {}),
         rails,
       });
-      return [card, ...guardianDm, ...dms];
+      // T-500 r1: the payer "how to pay" DMs are code-written ledger lines (the pacing never
+      // holds them behind the ratio)
+      return [card, ...guardianDm, ...dms.map((d) => ({ ...d, ledgerLine: true as const }))];
     },
 
     act: settleAction,
