@@ -34,6 +34,7 @@ describe('rides × age: the caution flag from the new shapes keeps the ride link
     ['h_dean', "@trav my kid's 8th birthday"],
     ['h_piotr', 'the kids are 8 and 11'],
     ['h_arjun', 'my sister is a teenager, she is coming with us'],
+    ['h_crowley', 'my 16th birthday in barcelona!!'],
   ])('%s: "%s" sets the flag; a ride ask in the group gets no link', async (from, line) => {
     const h = harness();
     await h.say(from, line);
@@ -70,5 +71,44 @@ describe('rides × age: the caution flag from the new shapes keeps the ride link
     await h.say('h_dean', "@trav everyone's 18+");
     expect(hint(h)).toBe(true);
     expect(hasLink(await h.say('h_chase', ASK))).toBe(false);
+  });
+
+  describe('the DM lane (linkAge.ts: the asker decides)', () => {
+    const DM_ASK = 'how much is a taxi to sagrada família?';
+    /** Chase with no birth date, covered by the stored "everyone's 18+" (no groups file). */
+    function undatedChase(h: Harness): void {
+      const m = h.runtime.stores.group.members.get('mem_chase' as never)!;
+      const { birthDate: _b, ...rest } = m;
+      h.runtime.stores.group.members.upsert({ ...rest, ageBand: 'unknown' } as typeof m);
+      expect(h.runtime.stores.group.members.get('mem_chase' as never)?.birthDate).toBeUndefined();
+      expect(h.runtime.stores.group.groups.get(G)?.settings.allAdultsConfirmed).toBe(true);
+    }
+
+    it('control: no flag, an undated member covered by the attestation gets the link in his DM', async () => {
+      const h = harness();
+      undatedChase(h);
+      const d = await h.dm('h_chase', DM_ASK);
+      expect(d.note).toBe('rides:links:fare');
+      expect(hasLink(d)).toBe(true);
+    });
+
+    it('flag set by "my 16th birthday in barcelona!!": an undated member\'s DM gets no link', async () => {
+      const h = harness();
+      undatedChase(h);
+      await h.say('h_crowley', 'my 16th birthday in barcelona!!');
+      expect(hint(h)).toBe(true);
+      const d = await h.dm('h_chase', DM_ASK);
+      expect(d.outbound.every((m) => !isReaction(m) && m.to.kind === 'member')).toBe(true);
+      expect(hasLink(d)).toBe(false);
+    });
+
+    it("flag set: a dated adult's own DM still gets the link (their age is known)", async () => {
+      const h = harness();
+      await h.say('h_crowley', "i'm 16");
+      expect(hint(h)).toBe(true);
+      const d = await h.dm('h_dean', DM_ASK);
+      expect(d.outbound.every((m) => !isReaction(m) && m.to.kind === 'member')).toBe(true);
+      expect(hasLink(d)).toBe(true);
+    });
   });
 });

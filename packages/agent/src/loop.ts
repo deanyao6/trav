@@ -9619,8 +9619,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let before: ReadonlySet<string> | undefined;
     try {
       before = snapshotAudit(job.groupId);
-      groupProfile.repairAgeCautionMirror(stores.group, job.groupId); // T-423: before any job reads it
-      return await runScheduledJob(job);
+      // T-423: the caution flag's mirror is right (or, profile unreadable, on) while the job runs
+      return await groupProfile.withJobAgeCaution(stores.group, job.groupId, () =>
+        runScheduledJob(job),
+      );
     } catch (e) {
       const group = stores.group.groups.get(job.groupId);
       if (group === undefined) return silent(`error:${e instanceof TravError ? e.code : 'failed'}`);
