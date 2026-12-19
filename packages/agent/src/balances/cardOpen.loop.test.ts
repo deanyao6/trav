@@ -84,8 +84,18 @@ describe('T-362: ledger asks with a booking card open', () => {
       const got = texts(open.turn);
       expect(got, ask).not.toContain(MISS);
       expect(open.turn.note, ask).toMatch(/^balances:/u);
-      expect(open.turn.note, ask).toBe(none.turn.note);
-      expect(got, ask).toEqual(texts(none.turn));
+      // T-396 (deliberate change): an adult's running-tab ask beside the card is the
+      // same tab, as text, with the card's line last; settle asks and a minor's are as before
+      if (none.turn.note === 'balances:tab' && minor === undefined) {
+        expect(open.turn.note, ask).toBe('balances:total_beside_card');
+        expect(got, ask).toEqual([
+          `${texts(none.turn)[0]!}\nplus €90 for razzmatazz if it's booked`,
+        ]);
+        expect(open.turn.outbound[0]).not.toHaveProperty('card');
+      } else {
+        expect(open.turn.note, ask).toBe(none.turn.note);
+        expect(got, ask).toEqual(texts(none.turn));
+      }
       // the card: still open, nothing bought, no decision recorded
       const p = open.h.runtime.stores.group.bookings.getProposal(open.proposalId as never);
       expect(p?.status, ask).toBe('pending');
@@ -148,9 +158,11 @@ describe('T-362: ledger asks with a booking card open', () => {
       const none = await run({ card: false, asker: 'h_chase', ask });
       expect(none.turn.note, ask).toBe('balances:tab');
       expect(open.turn.note, ask).toBe('balances:total_beside_card');
+      // T-396: the full running tab (who owes whom included), then the card's line
       expect(texts(open.turn), ask).toEqual([
-        "€84 on the tab so far\nplus €90 for razzmatazz if it's booked",
+        `${texts(none.turn)[0]!}\nplus €90 for razzmatazz if it's booked`,
       ]);
+      expect(texts(open.turn)[0], ask).toMatch(/^running tab, €84 so far\n/);
       expect(open.h.pending(), ask).toHaveLength(1);
     }
   });

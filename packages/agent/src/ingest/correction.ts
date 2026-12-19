@@ -372,6 +372,18 @@ function pickBySubject(logged: readonly Expense[], subject: string): Picked {
   return { kind: 'none' };
 }
 
+/**
+ * T-394: the message is a ledger delete ("delete / remove / take the beers off
+ * the tab") naming an expense on the tab. The settings flow's all-ages screen
+ * lets it through to this flow (which refuses a minor with `MINOR_LEDGER_TEXT`
+ * and asks an adult first) instead of reading "take the beers" as a drink ask.
+ */
+export function isDeleteOfLogged(text: string, logged: readonly Expense[]): boolean {
+  const intent = parseCorrection(text);
+  if (intent?.kind !== 'delete' || intent.subject === undefined) return false;
+  return pickBySubject(logged, intent.subject).kind !== 'none';
+}
+
 function newestFirst(list: readonly Expense[]): Expense[] {
   return [...list].sort(
     (a, b) =>
@@ -1146,6 +1158,11 @@ export function createCorrectionFlow(): CorrectionFlow {
           : say(CORRECTION_WHICH_TEXT, 'correction:unclear');
       // T-336: on a friends trip, a fix of someone else's expense is never read
       // as a new one: it says who can change it.
+      const anyoneMayByAge = (e: Expense): boolean =>
+        [...e.paidBy.map((p) => p.memberId), e.createdBy].some((id) => {
+          const who = input.members.find((m) => m.memberId === id);
+          return who !== undefined && ageRefusalOf({ ...input, me: who }) === undefined;
+        });
       const theirs = (list: readonly Expense[]): CorrectionOutcome | undefined => {
         const e = list.find((x) => !mayChangeExpense(x, me.memberId, now));
         if (!fxOnly || (intent.kind !== 'amount' && intent.kind !== 'delete') || e === undefined)
@@ -1153,6 +1170,11 @@ export function createCorrectionFlow(): CorrectionFlow {
         // a booking's price follows its receipt, whoever asks
         if (e.sourceRef.kind === 'booking')
           return say(CORRECTION_BOOKING_TEXT, 'correction:booking');
+        // T-392: when the age rule (D-092) refuses the asker and everyone who
+        // could change it (its payer, its logger), the age reason comes first,
+        // never "only Dean can change that one" when Dean can't either.
+        if (ageNo !== undefined && !anyoneMayByAge(e))
+          return say(ageNo.text, `correction:${ageNo.cause}`);
         return say(notYoursText(e, input.members), 'correction:not_yours');
       };
       if (

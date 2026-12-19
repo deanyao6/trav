@@ -130,7 +130,12 @@ import { isBookingAsk } from './booking/disabled.js';
 import { autoBuyVerdict } from './booking/autoBuy.js';
 import { pickTextIndex, planLive } from './booking/choice.js';
 import type { ProposalService, ProposeInput, ProposeResult } from './booking/proposals.js';
-import { autoBuyVerdictOnRoster, bookingHeadline, nightOf } from './booking/proposals.js';
+import {
+  autoBuyVerdictOnRoster,
+  bookingHeadline,
+  nightOf,
+  proposalExpiresAt,
+} from './booking/proposals.js';
 import {
   heldTicketsFor,
   releaseHeldTicket,
@@ -449,7 +454,6 @@ import {
   myPositionText,
   NO_TRIP_BALANCE_TEXT,
   parseBalanceAsk,
-  tabTotalText,
   type BalanceAskKind,
 } from './balances/ask.js';
 import type { ToolRegistry } from './tools/registry.js';
@@ -2782,6 +2786,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   function delivered(proposalId: string): boolean {
     if (decisionFor(proposalId)?.outcome === 'auto_approve') return true;
     return stores.group.audit.listByProposal(proposalId).some((e) => e.type === 'message.sent');
+  }
+
+  /**
+   * T-395: a pending proposal not yet past its expiry (the grant's TTL or the
+   * provider hold, whichever is first), even before the expiry job has run.
+   */
+  function liveCard(p: BookingProposal, now: IsoDateTime): boolean {
+    const until = proposalExpiresAt(decisionFor(p.proposalId) ?? { expiresAt: null }, p);
+    return until === undefined || parseIso(now) < parseIso(until);
   }
 
   /** The proposal's card went out (its latest `message.sent`) within the 2-minute reply window. */
@@ -7122,10 +7135,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       boundRef?.card.type === 'receipt' ||
       askedRef?.proposalId !== undefined ||
       pendingFor(r).some((p) => parseIso(r.now) - parseIso(p.requestedAt) <= REPLY_WINDOW_MS);
+    // T-385 r2, T-395, T-396: a personal ask, a share ask ("what's my share")
+    // or any total / running-tab ask while a proposal card is open (its card
+    // went out, it is still pending and not past its expiry; the reply window
+    // does not matter): the ledger answer first, from the same balance path as
+    // with no card open, then one line on what the card would add ("plus €18
+    // …": a leading "+" is a markdown bullet to the voice lint). Both, so
+    // neither is hidden, in the group or the asker's DM (T-397). Never the card
+    // moved. A quote-reply on the card stays the booking's (the model's).
+    const openCard =
+      canRequest(r.identity) && r.trip !== null && boundRef === undefined
+        ? pendingFor(r).find((p) => delivered(p.proposalId) && liveCard(p, r.now))
+        : undefined;
+    const besideKind = openCard !== undefined ? parseBalanceAsk(text) : undefined;
+    const besideCard =
+      openCard !== undefined &&
+      (besideKind === 'mine' ||
+        besideKind === 'tab' ||
+        (besideKind === undefined && isShareAsk(text)));
     // T-362 (QA Q40): an ask that can only mean the ledger ("who owes what", "what's the
     // tab") is answered whatever card is open; it reads the ledger and never touches the card.
     const balanceAsk =
-      canRequest(r.identity) && (!aboutBooking || ledgerOnlyBalanceAsk(text))
+      !besideCard && canRequest(r.identity) && (!aboutBooking || ledgerOnlyBalanceAsk(text))
         ? parseBalanceAsk(text)
         : undefined;
     if (balanceAsk !== undefined && r.trip === null) {
@@ -7140,18 +7171,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
     }
     if (balanceAsk !== undefined) return withResumed(await balanceTurn(r, me, event, balanceAsk));
-    // T-385 r2: a personal ask, a share ask or a bare total next to an open
-    // proposal card, which T-362 kept off the ledger because it might mean the
-    // ticket share: the ledger answer first, from the same balance path as with
-    // no card open (the asker's position, or the total so far), then one line on
-    // what the card would add ("plus €18 …": a leading "+" is a markdown bullet to
-    // the voice lint). Both, so neither is hidden. Never the card moved.
-    const openCard =
-      canRequest(r.identity) && r.trip !== null && r.lane === 'group' && boundRef === undefined
-        ? pendingFor(r).find((p) => delivered(p.proposalId))
-        : undefined;
-    const besideKind = openCard !== undefined ? parseBalanceAsk(text) : undefined;
-    if (openCard !== undefined && (besideKind !== undefined || isShareAsk(text))) {
+    if (besideCard) {
       // safety F1: a minor never gets a card line (it reads as owing); the
       // existing balance answer only ("you don't owe anyone, under-18s never do").
       if (safety.isMinor(me, r.now))
@@ -7537,9 +7557,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     ask: BalanceAskKind,
     /**
      * T-385 r2: the ask came next to an open proposal card. `line` (what the
-     * card would add) goes after the ledger answer in the same message;
-     * `total` answers a bare total ask with the total so far instead of the
-     * asker's position. Always a text answer, never a card.
+     * card would add) goes after the ledger answer in the same message, as its
+     * last line; `total`: a total ask (the note only). T-396: in the group a
+     * total ask is the running tab as text (the card's own lines, who owes
+     * whom included), so the line can follow; one message (VOICE §3.7).
      */
     beside?: { readonly line: string; readonly total: boolean },
   ): Promise<TurnResult> {
@@ -7578,10 +7599,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       draft = card!;
       payerDms = dms;
       note = 'balances:settle_up';
-    } else if (r.lane === 'group' && ask === 'tab' && beside === undefined) {
+    } else if (r.lane === 'group' && ask === 'tab') {
       // "who's paid for what so far" (T-085): the running tab with the total.
       const [card, ...guardianDm] = renderSettleUpFor(ctx, 'running', rctx, { showTotal: true });
-      draft = card;
+      // T-396: beside an open card, the same tab as text so the card's line can
+      // follow it (a running card has no buttons). A guardian question instead
+      // of the tab goes out as it is, with no card line.
+      if (beside !== undefined && card.card?.type !== 'settle_up') beside = undefined;
+      draft = beside !== undefined ? message(r, card.text) : card;
       payerDms = guardianDm;
       note = 'balances:tab';
     } else {
@@ -7591,19 +7616,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const meIsMinor = safety.isMinor(me, r.now);
       const members = stores.group.members.listByGroup(r.group.groupId);
       const balances = balancesFor(ctx);
-      // T-385 r2: a bare total beside a card is the total so far (the number
-      // the running tab card shows), unless a guardian question comes first.
-      const text =
-        beside?.total === true && balances.needsGuardian === undefined
-          ? tabTotalText(balances)
-          : myPositionText({
-              balances,
-              me,
-              members,
-              meIsMinor,
-              groupListHint: r.lane === 'dm' && ask !== 'mine',
-              lane: r.lane,
-            });
+      const text = myPositionText({
+        balances,
+        me,
+        members,
+        meIsMinor,
+        groupListHint: r.lane === 'dm' && ask !== 'mine',
+        lane: r.lane,
+      });
       draft = message(r, text);
       // T-170 r2: in the group the line says a lead got the guardian question; send it.
       const guardianDm = balances.needsGuardian?.dm;
@@ -7614,6 +7634,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (beside !== undefined) {
       draft = { ...draft, text: `${draft.text}\n${beside.line}` };
       note = beside.total ? 'balances:total_beside_card' : 'balances:mine_beside_card';
+      // T-396: a balance answer plus the card's line is linted as the
+      // settle-up class it is (VOICE §3.1: up to 10 lines), not a 4-line reply.
+      const id = draft.id;
+      const sent = await send(r, [draft, ...payerDms], (o) =>
+        !isReaction(o) && o.id === id ? { lintKind: 'settle_up' } : undefined,
+      );
+      return {
+        outbound: sent,
+        toolCalls: ['get_balances'],
+        auditEventIds: auditIdsSince(r.group.groupId, before),
+        silent: sent.length === 0,
+        modelSources: [],
+        note,
+      };
     }
     const sent = await send(r, [draft, ...payerDms]);
     return {

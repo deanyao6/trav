@@ -388,6 +388,19 @@ Card: `expense_confirm` with `status: "pending"`, `source: "card_transaction" | 
 
 The "no rush" line is said on the trip's first running tab only; later running tabs end at the balances (T-126). Members with the same net share one item, in member-list order: "Henry, Chase, Arjun, Crowley owe €89 each", "Dean, Piotr are owed €30 each". The card keeps one row per member.
 
+**Beside an open booking card (T-385, T-395, T-396, D-090).** While a booking card is still open (sent, pending, not past its expiry), a balance ask gets the ledger answer and then one last line on what the card would add. It is one message (§3.7) and is linted as the settle-up class.
+- A running-tab or total ask ("whats the tab", "what's the total", "what's the damage", "how much have we spent") gets the same running tab, as text, with the card's total last:
+
+> **trav:**
+> running tab, €24 so far
+> Dean is owed €12
+> Chase owes €12
+> plus €90 for razzmatazz if it's booked
+
+- A personal ask ("how much do i owe", "what's my balance", "what's my share") gets the asker's own position, then `plus €18 for razzmatazz if it's booked`. Someone not on the card gets `razzmatazz isn't on the tab yet, €90 total if it's booked`. This also holds in the asker's own DM.
+- A minor never gets the card line; they get only their balance line ("you don't owe anyone, under-18s never do").
+- "Who owes what" and "settle up" stay the settle card.
+
 **Example B (final):**
 
 > **trav:**
