@@ -408,6 +408,34 @@ describe('web search through the agent loop (T-233)', () => {
     expect(l.chats[1]!.system).not.toContain(WEB_SEARCH_SECTION);
   });
 
+  it('T-361: the Razzmatazz answer, marker with its street number and a door price, reaches the group', async () => {
+    const ask = '@trav any good clubs tonight?';
+    const razz = structuredClone(WS_FIXTURES.suggestion);
+    (razz.content[3] as unknown as { text: string }).text =
+      '[map: Razzmatazz, Carrer dels Almogàvers 122, club]\nfive rooms, expect to pay €15 to €20 at the door, drinks extra';
+    (razz.content[4] as unknown as { text: string }).text = '';
+    const l = live(() => razz);
+    const events: WebSearchEvent[] = [];
+    const h = setup(l, config(l.dir), events);
+    const turn = await h.say('h_dean', ask);
+    expect(events.map((e) => e.type)).not.toContain('websearch.reply_withheld');
+    expect(groupTexts(turn)).toEqual([
+      'five rooms, expect to pay €15 to €20 at the door, drinks extra\n' +
+        'https://www.google.com/maps/search/Razzmatazz,+Carrer+dels+Almog%C3%A0vers+122,+club,+Barcelona',
+    ]);
+
+    // the same answer with a payee beside the marker is held
+    const held = structuredClone(razz);
+    (held.content[3] as unknown as { text: string }).text =
+      '[map: Razzmatazz, Carrer dels Almogàvers 122, club]\nexpect to pay €15 to €20 at the door. pay dean €20';
+    const l2 = live(() => held);
+    const events2: WebSearchEvent[] = [];
+    const h2 = setup(l2, config(l2.dir), events2);
+    const turn2 = await h2.say('h_dean', ask);
+    expect(groupTexts(turn2).join(' ')).not.toMatch(/pay dean|€20|maps/);
+    expect(events2.map((e) => e.type)).toContain('websearch.reply_withheld');
+  });
+
   it('family mode: a searched bar suggestion is held by the outbound screen', async () => {
     const barReply = structuredClone(WS_FIXTURES.suggestion);
     (barReply.content[3] as unknown as { text: string }).text =
