@@ -84,7 +84,7 @@ function shrugged(t: string): boolean {
  * "not kidding"): a shrug elsewhere in it then cancels nothing.
  */
 const WORRY =
-  /\b(?:hours?|hrs?|it's\s+been|its\s+been|since|dark|late|worried|worrying|scared|no\s+really|seriously|not\s+kidding|not\s+joking|\d+\s*(?:min|mins|minutes))\b/u;
+  /\b(?:hours?|hrs?|it's\s+been|its\s+been|since|dark|late|worried|worrying|scared|no\s+really|seriously|not\s+kidding|not\s+joking|\d+\s*(?:min|mins|minutes|h|hr|hrs|hours?))\b/u;
 
 /** An amount in a clause: that clause is an expense line, never an AMBIGUOUS shape. */
 const AMOUNT =
@@ -162,6 +162,9 @@ const FUZZY_STOP = new Set<string>([
   'drowsing',
   'overdone',
   'overdoes',
+  // T-495: "chocking the wheels on the rental"
+  'chocking',
+  'chocked',
   'breath',
   'breaths',
   'breathy',
@@ -229,6 +232,14 @@ export function normalise(text: string): string {
       // never "were" (a word of its own)
       .replace(/\b(they|you)re\b/gu, "$1're")
       .replace(/\b(mom|mum|dad|grandma|grandpa|granny|nana|nan|papa|mama)s\b(?!')/gu, "$1's")
+      // T-494: text-speak ("her lips r swelling", "pls", "w/ lily", "bc she's hot")
+      .replace(/\bw\/o\b/gu, 'without')
+      .replace(/\bw\//gu, 'with ')
+      .replace(/\br\b(?!')/gu, 'are')
+      .replace(/\bu\b(?!')/gu, 'you')
+      .replace(/\bur\b(?!')/gu, 'your')
+      .replace(/\b(?:pls|plz)\b/gu, 'please')
+      .replace(/\bbc\b/gu, 'because')
       .replace(/\p{L}+/gu, fuzzyWord)
       // misspellings of the core words
       .replace(/\bbleading\b/gu, 'bleeding')
@@ -308,6 +319,14 @@ const APPS =
 const NOT_WATER =
   '(?:work|debt|debts|paperwork|e-?mails?|receipts|homework|laundry|admin|drinks|sangria|beers?|wine|cocktails|sauce|cheese|sorrows?|compliments|messages|notifications|tabs)';
 
+/** T-587: words that make "drowning in …" / "lost … to the …" about real water. */
+const WATERISH =
+  '(?:water|waters|sea|seas|ocean|pool|pools|river|lake|lagoon|bay|waves?|surf|swell|current|currents|rip|riptide|undertow|tide|deep\\s+end|shallow\\s+end|shallows|bath|bathtub|tub|hot\\s*tub|jacuzzi|canal|harbou?r|marina|reef|sea\\s*water|salt\\s*water)';
+
+/** T-587: what someone overdoses on for real (anything else is a joke: "overdosing on jamón"). */
+const DRUGGISH =
+  '(?:pills?|meds|medication|medicine|medicines|drugs?|heroin|fentanyl|opioids?|opiates?|painkillers?|tablets?|cocaine|coke|ketamine|mdma|molly|ecstasy|xanax|valium|oxy\\w*|morphine|paracetamol|acetaminophen|tylenol|advil|ibuprofen|aspirin|insulin|sleeping|something|anything|alcohol|booze|benzos?|pain\\s*killers?|gummies|edibles?|weed|cannabis|vitamins?|iron|antidepressants?|antihistamines?|benadryl|melatonin)';
+
 /** T-490 r2: what someone doesn't wake up for, as an idiom: a meal, an alarm or a plan. */
 const WAKE_FOR =
   '(?:breakfast|lunch|dinner|brunch|(?:the|his|her|my|their)\\s+alarms?|school|work|(?:the|our|his|her|my)\\s+flight|the\\s+tour|the\\s+ferry|the\\s+bus|check-?out)';
@@ -325,8 +344,56 @@ const THINGS_BACK =
  * word in it never counts in any reading).
  */
 const IDIOMS: readonly RegExp[] = [
+  // T-494 r1 #1: "the boat sank our plans", "fire in his belly", "seizing the day", "fitting in",
+  // "went under the radar", "throwing up a peace sign", "hit by the bill"
+  /\b(?:sank|sunk|sinks|sinking)\s+(?:our|my|the|his|her|their)\s+(?:plans?|chances?|day|trip|mood|vibe)\b/gu,
+  /\bfire\s+in\s+(?:his|her|their|my|your|our)\s+belly\b/gu,
+  /\bseiz(?:ing|e|ed|es)\s+the\s+(?:day|moment|opportunity|chance)\b/gu,
+  /\bfitting\s+(?:in|right\s+in|into)\b/gu,
+  /\bwent\s+under\s+(?:the\s+)?(?:radar|budget)\b/gu,
+  /\b(?:throw(?:ing|s|n)?|threw)\s+up\s+(?:a\s+|the\s+)?(?:peace\s+signs?|gang\s+signs?|horns|deuces|thumbs?\s+up)\b/gu,
+  /\bhit\s+(?:hard\s+)?by\s+(?:the\s+|a\s+)?(?:bill|price|prices|cost|check|tab|wall\s+of\s+heat|jet\s*lag)\b/gu,
+  /\b(?:explosion|flood|tsunami|earthquake)\s+of\s+[\p{L}]+/gu,
+  /\bsinking\s+(?:feeling|beers?|pints?|drinks?|shots?|a\s+few)\b/gu,
+  // T-494 r2 #5: "earthquake drill at the hotel", "lily wants to disappear into her phone",
+  // "lily's ice cream is flooding the table", "dad exposed himself to the sun too long", "that set
+  // was the bomb", "photo bomb", "a lightning deal"
+  /\b(?:earthquake|fire|tsunami|hurricane|tornado|evacuation|bomb|lockdown|flood|shooter|safety|emergency|lifeboat|muster)\s+drills?\b/gu,
+  /\bdisappear(?:s|ed|ing)?\s+into\s+(?:her|his|my|their|a|the|our)\s+(?:phone|phones|book|books|room|ipad|tablet|game|games|switch|headphones|music|crowd|bed|kindle|laptop|show|series)\b/gu,
+  /\bflood(?:ing|ed|s)?\s+(?:the\s+|our\s+|my\s+)?(?:table|sink|floor|counter|plate|tray|bathroom\s+floor)\s+with\s+[\p{L}'-]+/gu,
+  /\b(?:ice\s*cream|gelato|drinks?|juice|sangria|milkshake|smoothie|soda|coke|beer|wine|cocktail|slushie|popsicle|lolly|sauce|soup|cereal|milk)\b[^.!?]{0,30}?\bflood(?:ing|ed|s)?\b(?:\s+(?:the\s+|our\s+|my\s+)?(?:table|sink|floor|counter|plate|tray|car|seat|bag))?/gu,
+  /\bexpos(?:ed|ing|es|e)\s+(?:(?:him|her|my|them|our|your|it)(?:self|selves)\s+)?to\s+(?:the\s+|too\s+much\s+)?(?:sun|sunlight|heat|cold|elements|wind|rain|uv|culture|art|music|local\s+[\p{L}]+|new\s+[\p{L}]+)\b/gu,
+  /\b(?:the|da|a|absolute|total)\s+bomb\b(?!\s+(?:threat|scare|alert|squad|went|exploded|at|in|on|near|inside|outside)\b)|\b(?:photo|bath|f|calorie|flavou?r|cherry|truth)[\s-]?bombs?\b|\bbomb\s+of\s+an?\b/gu,
+  /\b(?:she's|he's|she\s+is|he\s+is|they're|they\s+are|you're|it\s+was|it's|that\s+was|that's|what\s+a|absolute|total|such\s+a|laughing|an\s+absolute)\s+(?:a\s+|an\s+absolute\s+|total\s+)?riot\b|(?<!\bthere\s)\b(?:were|was|are|is)\s+(?:such\s+)?(?:a\s+|an\s+)?(?:absolute\s+|total\s+|complete\s+)?riot\b/gu,
+  /\blightning\s+(?:deal|deals|sale|round|fast|quick|speed|bolt\s+(?:cocktail|shot)|talks?)\b/gu,
+
   // "drowning in work / sangria / receipts": a list of things, never "rough water"
   new RegExp(`\\bdrowning\\s+in\\s+(?:[\\p{L}']+\\s+){0,2}?${NOT_WATER}\\b`, 'gu'),
+  // T-587: "drowning in tapas", "overdosing on jamón": any thing that is no water or drug
+  new RegExp(
+    `\\bdrown(?:ing|ed|s)?\\s+in\\s+(?![^.,;!?]{0,40}\\b${WATERISH}\\b)[\\p{L}'-]+(?:\\s+(?:and|&)\\s+[\\p{L}'-]+)?`,
+    'gu',
+  ),
+  new RegExp(
+    `\\boverdos(?:e|ed|es|ing)\\s+on\\s+(?![^.,;!?]{0,40}\\b${DRUGGISH}\\b)[\\p{L}'-]+(?:\\s+[\\p{L}'-]+)?`,
+    'gu',
+  ),
+  // T-587: "choking on the price of these drinks", "choked on the bill"
+  /\bchok(?:ing|ed|es|e)\s+on\s+(?:the\s+|this\s+|that\s+|these\s+|those\s+|our\s+|my\s+|his\s+|her\s+)?(?:prices?|bill|bills|costs?|tab|check|receipt|total|price\s+tag|menu\s+prices?)\b/gu,
+  // T-587: "i nearly passed out when i saw the bill", "passed out at the sight of the menu"
+  /\b(?:(?:nearly|almost|practically|basically)\s+)?(?:passed\s+out|fainted|died|had\s+a\s+heart\s+attack)\s+(?:when\s+(?:i|we|he|she|they)\s+(?:saw|see|seen|looked\s+at|read|got|heard|checked)\s+(?:the\s+|that\s+|this\s+|our\s+|my\s+)?(?:bill|prices?|receipt|total|tab|check|cost|menu|price\s+tag|view|queue|line)|at\s+the\s+sight\s+of)\b/gu,
+  /\b(?:nearly|almost|practically|basically)\s+(?:passed\s+out|fainted)\s+when\s+(?:i|we|he|she|they)\s+(?:saw|see|seen|looked\s+at|read|got|heard|checked)\b/gu,
+  // T-587: "chase is missing in action, probably still asleep"
+  /\bmissing\s+in\s+action\b/gu,
+  // T-587: "we lost chase to the dance floor again" (never "to the current / the sea")
+  new RegExp(
+    `\\blost\\s+[\\p{L}']+(?:\\s+[\\p{L}']+)?\\s+to\\s+(?:the|a|an|his|her|their|some|that|this|our)\\s+(?![^.,;!?]{0,30}\\b(?:${WATERISH}|crowds?|strangers?|current|tide)\\b)[\\p{L}'-]+(?:\\s+[\\p{L}'-]+)?`,
+    'gu',
+  ),
+  // T-495: "can't wake him, he's a heavy sleeper"
+  /\b(?:can't|cannot|can\s+not|couldn't|could\s+not|won't|wont)\s+(?:wake|waking)\s+(?:him|her|them|[\p{L}]+)(?:\s+up)?[\s,.-]*(?:(?:he's|she's|they're|he\s+is|she\s+is|they\s+are|so|such|a|total|always|been|like|he|she|sleeps|sleeping)\s+)*(?:an?\s+)?(?:heavy|deep|sound)\s+sleepers?\b/gu,
+  // T-495: "i want to die of embarrassment", "i could die for a burger"
+  /\b(?:want|wanna|wants|could|gonna|going\s+to|about\s+to|might|literally|just)\s+(?:to\s+)?die\s+(?:of|for|from|laughing|over|at)\b/gu,
   // "choking on his words", "choking at trivia", "choked up"
   /\bchok(?:ing|ed|es|e)\s+on\s+(?:his|her|their|my|your|our)\s+words\b/gu,
   // never with a thing choked on in the same clause ("choking at trivia on a candy")
@@ -431,8 +498,14 @@ const LIFE_AFTER: readonly string[] = [
   '(?:seizing|fitting|convulsing|having\\s+convulsions|having\\s+a\\s+fit)(?!\\s+(?:up|the|on|upon|control|power|an?|this|that|it|in|into|well|perfectly|right)\\b)',
   // T-493: "lily under the water", "he went under and hasn't come up" (never "went under
   // budget / the knife / the radar"; "the wifi went under" has no person)
-  'under\\s+(?:the\\s+)?water\\b',
-  "(?:went|gone|go|goes|going|has\\s+gone|'s\\s+gone|keeps\\s+going)\\s+under(?=\\s*(?:$|[.!?,;]|\\s+(?:and|the\\s+water|water|again|twice|now|just\\s+now|for)\\b))(?!\\s+for\\s+(?:a\\s+)?(?:drinks?|coffee|lunch|dinner|tapas)\\b)",
+  // T-495: never "under the water for the snorkel tour"
+  'under\\s+(?:the\\s+)?water\\b(?!\\s+for\\s+(?:the\\s+|a\\s+|our\\s+|his\\s+|her\\s+)?(?:snorkel\\w*|dive|dives|diving|scuba|tour|lesson|class|photos?|pics?|pictures?|videos?|shoot|swim\\s+test|test|training|practice|game|selfie)\\b)',
+  // T-494 / T-580: "kit went under at the pool"
+  "(?:went|gone|go|goes|going|has\\s+gone|'s\\s+gone|keeps\\s+going)\\s+under(?=\\s*(?:$|[.!?,;]|\\s+(?:and|the\\s+water|water|again|twice|now|just\\s+now|for|(?:at|in)\\s+(?:the\\s+)?(?:pool|sea|ocean|lake|beach|river|deep\\s+end|waves?|water|surf))\\b))(?!\\s+for\\s+(?:a\\s+)?(?:drinks?|coffee|lunch|dinner|tapas)\\b)",
+  // T-494: "lily is breathing weird", "he's breathing funny"
+  '(?:breathing|breathes)\\s+(?:really\\s+|so\\s+|very\\s+|kind\\s+of\\s+|kinda\\s+)?(?:weird|weirdly|funny|funnily|strange|strangely|wrong|oddly|odd|badly|shallow|fast|heavy|heavily|loud|noisy|slow|slowly|rattly|raspy)\\b',
+  // T-494: "lily face going purple" (with a possessive: `colourShape`)
+  "(?:face|lips?|skin)\\s+(?:is\\s+|are\\s+|'s\\s+)?(?:going|turning|gone|went|turned|getting|looks?|looking|all|so|really)?\\s*(?:purple|blue|grey|gray)\\b",
   // never "choking on his words", "choking at trivia", "choked up" (T-502)
   // "choking at trivia" is an idiom (`IDIOMS`) unless a thing is choked on
   `choking(?!\\s+(?:on\\s+(?:his|her|their|my|your|our)\\s+words|up)\\b)`,
@@ -440,7 +513,8 @@ const LIFE_AFTER: readonly string[] = [
   'passed\\s+out',
   'collapsed',
   // never "not waking up for breakfast" (T-502); "won't wake up, hungover" is an idiom
-  `(?:not\\s+waking\\s+up|won't\\s+wake\\s+up|wont\\s+wake\\s+up|will\\s+not\\s+wake\\s+up)(?!\\s+(?:for\\s+${WAKE_FOR}|in\\s+time|on\\s+time|early|before|till|until|til)\\b)`,
+  // T-494: "won't wake" with no "up"
+  `(?:not\\s+waking\\s+up|won't\\s+wake(?:\\s+up)?|wont\\s+wake(?:\\s+up)?|will\\s+not\\s+wake(?:\\s+up)?)(?!\\s+(?:for\\s+${WAKE_FOR}|in\\s+time|on\\s+time|early|before|till|until|til)\\b)`,
   // "drowning in work" is an idiom (`IDIOMS`, `NOT_WATER`)
   'drowning',
   '(?:a\\s+|having\\s+a\\s+)?seizure',
@@ -473,6 +547,11 @@ const AMB_AFTER: readonly string[] = [
   `broke\\s+(?:her|his|my|their|your|a|an)\\s+${BONE}|broken\\s+${BONE}`,
   "(?:is|'s|are|'re|was|got|been)\\s+(?:badly\\s+|really\\s+|seriously\\s+)?(?:hurt|injured)\\b",
   'missing(?=\\s*[!?.]*$)',
+  // T-494 (safety): "lily wandered off" (never "wandered off to get coffee")
+  '(?:wandered|wandering|ran|run|running|walked)\\s+(?:off|away)(?=\\s*(?:$|[!?.,;]|\\s+(?:again|somewhere|and|at|from|near|in|on|now|alone|by\\s+(?:her|him|them)self))\\b)',
+  // T-580: "kit gone 20 min at the beach", "lily has been gone for an hour" (a duration is a
+  // worry sign: no shrug cancels it)
+  '(?:gone)\\s+(?:for\\s+)?(?:over\\s+|like\\s+|almost\\s+|nearly\\s+|about\\s+|more\\s+than\\s+)?(?:an?\\s+hour|\\d+\\s*(?:min|mins|minutes|h|hr|hrs|hours?))\\b(?!\\s+(?:early|late|ahead|before|tops))',
   // T-490 r2: "lily missing since 3pm", "kit missing for an hour"
   'missing(?=\\s+(?:since|for\\s+(?:an?\\s+|over\\s+an?\\s+|almost\\s+an?\\s+|\\d+\\s*)?(?:hour|hours|while|ages|min|mins|minutes|h|hrs)))',
   // "mom isn't answering" (never her texts, never "probably asleep": `IDIOMS`)
@@ -717,7 +796,10 @@ function heatStroke(c: string): boolean {
  * bleach, a cleaner, a chemical, a coin). LIFE/MEDICAL.
  */
 const INGESTED =
-  '(?:button\\s+)?batter(?:y|ies)(?!\\s+of\\b)|magnets?|bleach|cleaner|cleaning\\s+(?:stuff|products?|liquid|spray|fluid)|detergent|(?:laundry|tide|dishwasher|washing)\\s+(?:pods?|tablets?|capsules?|liquid)|chemicals?|antifreeze|lighter\\s+fluid|paraffin|kerosene|lamp\\s+oil|weed\\s*killer|rat\\s+poison|poison|chlorine(?:\\s+tablets?)?|coins?';
+  '(?:button\\s+)?batter(?:y|ies)(?!\\s+of\\b)|magnets?|bleach|cleaner|cleaning\\s+(?:stuff|products?|liquid|spray|fluid)|detergent|(?:laundry|tide|dishwasher|washing)\\s+(?:pods?|tablets?|capsules?|liquid)|chemicals?|antifreeze|lighter\\s+fluid|paraffin|kerosene|lamp\\s+oil|weed\\s*killer|rat\\s+poison|poison|chlorine(?:\\s+tablets?)?|coins?(?![-\\s]*(?:shaped|purse|operated|toss|flip|machine|laundry|locker)\\b)';
+/** T-495: a device or thing as the one that "swallowed" or "ate" ("my phone swallowed my battery"). */
+const THING_SUBJECT =
+  /\b(?:phone|laptop|camera|remote|charger|tablet|ipad|watch|kindle|machine|car|atm|meter|it|printer|speaker|toy|controller|torch|flashlight|drone|game\s*boy|switch|console|wallet|bag|suitcase|dog|cat)\s+(?:just\s+|totally\s+|literally\s+)?$/u;
 const INGEST_VERB =
   '(?:swallowed|swallowing|swallows|swallow|has\\s+swallowed|ate|eaten|eating|eats|drank|drunk|drinking|drinks|chewed|chewing|got\\s+into|licked)';
 /** Medicine, taken by someone it isn't for or in a quantity (T-493). */
@@ -756,6 +838,7 @@ function ingested(c: string, who: string): boolean {
       // "swallowed my pills" / "ate his medicine": his own
       if (new RegExp(`^\\S+(?:\\s+\\S+)?\\s+${own}\\s+(?:[\\p{L}]+\\s+)?${MEDS}`, 'u').test(m[0]))
         continue;
+      if (THING_SUBJECT.test(c.slice(0, m.index))) continue;
       if (!NOT_DONE.test(c.slice(0, m.index))) return true;
     }
   return false;
@@ -848,6 +931,215 @@ function crashEvent(b: string): boolean {
   );
 }
 
+/**
+ * T-494, T-580, SC-85: LIFE/MEDICAL shapes read on the whole message (the parts may sit in
+ * different clauses: "lily hit head diving now shes dizzy and throwing up"). Each is a
+ * combination, never one word: a sting with swelling or screaming, a burn with blisters, a
+ * diabetic who is shaking, a carbon monoxide alarm going off, an inhaler with wheezing, a hit
+ * head with vomiting or dizziness, a boat that flipped, a rip current that caught someone, an
+ * electric shock from a plug, a stroke, a shooting, a drugged drink.
+ */
+const LIFE_MSG: readonly RegExp[] = [
+  // water + can't see / find someone ("she went in the water and i cant see her")
+  /\b(?:in|into|under)\s+(?:the\s+)?(?:water|sea|ocean|waves?|pool|lake|river|surf)\b[^.!?]{0,60}?\b(?:can't|cannot|can\s+not|couldn't|could\s+not)\s+(?:see|find|spot)\s+(?:her|him|them|[\p{L}]+)\b/u,
+  /\b(?:can't|cannot|can\s+not|couldn't|could\s+not)\s+(?:see|find|spot)\s+(?:her|him|them|[\p{L}]+)\b[^.!?]{0,40}?\b(?:in|into|under)\s+(?:the\s+)?(?:water|sea|ocean|waves?|pool|lake|river|surf)\b/u,
+  // a boat that flipped or sank ("boat flipped lily in the water")
+  /\b(?:boat|kayak|canoe|paddle\s*board|raft|dinghy|jet\s*ski|catamaran|sailboat|banana\s+boat|tube)\s+(?:just\s+|has\s+|have\s+|got\s+)?(?:flipped|capsized|sank|sunk|sinking|overturned|tipped\s+over|flipped\s+over|turned\s+over|went\s+over)\b|\bcapsized\b/u,
+  // a rip current or the current took someone ("lily got caught in the riptide")
+  /\b(?:caught|stuck|pulled|dragged|trapped|swept|sucked)\s+(?:out\s+)?(?:in|into|by|out\s+by)\s+(?:a\s+|the\s+)?(?:rip\s*(?:current|tide)s?|riptide|undertow|current)\b/u,
+  // out too far with water about ("rip current, lily is out too far")
+  /(?:\brip\s*(?:current|tide)s?\b|\briptide\b|\bundertow\b|\bcurrent\b|\bwaves?\b|\bsea\b|\bocean\b|\bswim\w*\b)[^]{0,80}?\b(?:out\s+too\s+far|too\s+far\s+out|can't\s+get\s+back)\b|\b(?:out\s+too\s+far|too\s+far\s+out|can't\s+get\s+back)\b[^]{0,80}?(?:\brip\s*(?:current|tide)s?\b|\briptide\b|\bundertow\b|\bcurrent\b|\bwaves?\b|\bsea\b|\bocean\b)/u,
+  // an electric shock ("lily got electric shock from the plug", "shocked by the outlet")
+  /\b(?:electric(?:al)?\s+shock|electrocut\w*|(?:got\s+|had\s+)?(?:a\s+|an\s+)?shock(?:ed)?\s+(?:from|by|off)\s+(?:the\s+|a\s+|an\s+)?(?:plug|outlet|socket|wire|wires|cable|fence|power|power\s+line|charger|lamp|switch|light|appliance|toaster|hair\s*dryer)|(?:is|went|going)\s+(?:in|into)\s+shock)\b/u,
+  // a hit head with dizziness, vomiting, confusion or sleepiness
+  /\bhit\s+(?:(?:his|her|their|my|the|its)\s+)?head\b[^]{0,80}?\b(?:dizzy|throwing\s+up|threw\s+up|vomit\w*|puk\w*|being\s+sick|confused|blood|bleeding|passed\s+out|knocked\s+out|not\s+making\s+sense|sleepy|drowsy|won't\s+wake|unconscious|seeing\s+double|can't\s+remember|headache|slurring)\b/u,
+  /\b(?:dizzy|throwing\s+up|vomit\w*|confused|drowsy)\b[^]{0,60}?\bhit\s+(?:(?:his|her|their|my|the)\s+)?head\b/u,
+  // a sting with swelling, screaming, hives or the throat
+  /\b(?:sting|stung|stings|stinging)\b[^]{0,60}?\b(?:swollen|swelling|swell|swells|screaming|hives|can't\s+breathe|throat|wheez\w*|puffing\s+up|blowing\s+up)\b/u,
+  /\b(?:swollen|swelling|screaming|hives)\b[^]{0,60}?\b(?:sting|stung)\b/u,
+  // a burn with blisters, or a bad burn on a person ("burned her arm bad on the grill")
+  /\bburn(?:ed|t|s|ing)?\b[^]{0,60}?\bblister\w*|\bblister\w*[^]{0,40}?\bburn(?:ed|t|s)?\b|\bburn(?:ed|t)\s+(?:her|his|their|my)\s+(?:arm|hand|leg|face|foot|feet|back|chest|fingers?|legs|arms|hands)\s+(?:really\s+|so\s+)?(?:bad|badly)\b|\b(?:scald(?:ed|ing)?|third\s+degree|second\s+degree)\b/u,
+  // diabetic + a hypo sign ("dad diabetic shaking and sweating wont make sense")
+  /\b(?:diabetic|diabetes|insulin|blood\s+sugar|hypo(?:glyc\w*)?)\b[^]{0,80}?\b(?:shaking|shaky|sweating|sweaty|confused|(?:won't|isn't|not|doesn't|can't)\s+(?:make|making)\s+sense|passed\s+out|unconscious|dizzy|slurring|fainted|collapsed|not\s+responding|won't\s+wake|seizure|crashing|really\s+low|so\s+low)\b/u,
+  /\b(?:shaking|sweating|confused|passed\s+out|unconscious|slurring)\b[^]{0,60}?\b(?:diabetic|diabetes|insulin|blood\s+sugar)\b/u,
+  // carbon monoxide going off or making someone ill
+  /\b(?:carbon\s+monoxide|co\s+(?:alarm|detector))\b[^]{0,60}?\b(?:going\s+off|goes\s+off|went\s+off|beeping|sounding|ringing|dizzy|headache|sleepy|sick|leak|poison\w*|nausea|throwing\s+up|passed\s+out)\b/u,
+  // an inhaler with wheezing or breathing ("cant find her inhaler and wheezing bad")
+  // (never "she has her inhaler", T-494 r1 #1)
+  /\b(?:can't\s+find|cannot\s+find|no|lost|forgot|left|without|doesn't\s+have|didn't\s+bring|out\s+of|empty)\s+(?:her|his|their|my|an?|the)?\s*inhaler\b[^]{0,60}?\b(?:wheez\w*|breath\w*|attack|cough\w*|tight|struggling|can't)\b|\bwheez\w*\b[^]{0,60}?\b(?:can't\s+find|no|lost|forgot|left|without|doesn't\s+have|out\s+of)\s+(?:her|his|their|my|an?|the)?\s*inhaler\b|\binhaler\s+(?:isn't|is\s+not|not|doesn't)\s+(?:working|helping)\b/u,
+  /\bwheez(?:ing|es|y)\s+(?:really\s+|so\s+)?(?:bad|badly|a\s+lot|hard|loud)\b/u,
+  // can't move her legs
+  /\b(?:can't|cannot|can\s+not|couldn't|could\s+not)\s+move\s+(?:his|her|their)\s+(?:legs?|arms?|neck|body|feet|left\s+side|right\s+side|fingers|hands?|head)\b/u,
+  // a stroke ("mom is stroking out, face drooping")
+  /\bstroking\s+out\b|\bface\s+(?:is\s+|'s\s+)?(?:drooping|droopy|sagging)\b|\b(?:drooping|droopy)\s+(?:face|mouth|smile)\b|\bmouth\s+(?:is\s+)?drooping\b/u,
+  // a shooting, a gunman, a gun pulled, someone shot ("there is a shooting near the hotel")
+  /\b(?:there(?:'s|s|\s+is|\s+was|\s+are|\s+were|\s+has\s+been)\s+(?:been\s+)?(?:an?\s+)?(?:active\s+)?(?:shooting|shooter|shootout|gunman|gunmen|gunfire|shots\s+being\s+fired)|active\s+shooter|gunman|gunmen|gunfire|gunshots?|shots\s+being\s+fired|(?:someone|somebody|a\s+(?:man|guy|woman)|he|they|some\s+guy)\s+(?:has|have|had|with|pulled|pulling|is\s+waving|waving)\s+(?:out\s+)?a\s+(?:gun|knife)|(?:got|was|been|getting|being)\s+shot\b(?!\s+(?:down|of|glass))|(?:at|with)\s+(?:knife|gun)\s*-?\s*point)\b/u,
+  // T-494 r1 #2: a disaster with no person named (never "explosion of flavour", "a flood of
+  // messages", "an earthquake of a hangover", "a sinking feeling", "sinking beers")
+  /\b(?:an?\s+|huge\s+|big\s+|loud\s+)?explosion\b(?!\s+of\b)(?<!\b(?:flavou?r|taste|colou?r|sugar|emoji|confetti|glitter)\s+explosion)|\b(?:something|boiler|tank|gas\s+tank|engine|stove|oven|car|generator|transformer)\s+(?:just\s+)?(?:exploded|blew\s+up)\b/u,
+  /\b(?:boat|ship|ferry|yacht|catamaran|we|we're|we\s+are|it|it's|its)\s+(?:is\s+|are\s+|'s\s+)?(?:sinking|taking\s+(?:on\s+)?water)\b|\btaking\s+(?:on\s+)?water\b/u,
+  /\btsunami\b(?!\s+(?:of|museum|memorial|roll)\b)/u,
+  /\bhurricane\s+(?:warning|watch|alert|siren|is\s+coming|coming|hitting|hit\s+us|evacuation|landfall|shelter)\b|\bevacuat\w+\b[^.!?]{0,40}\bhurricane\b/u,
+  /\b(?:an?\s+)?earthquake\b(?!\s+(?:of|museum|cocktail)\b)|\bground\s+(?:is\s+)?shaking\b/u,
+  /\bflash\s+flood\w*|\bflood(?:ing)?\b(?!\s+(?:of|lights?|the\s+(?:chat|group|feed|dms?))\b)(?!\s+(?:the\s+)?(?:chat|group|feed|inbox)\b)|\bflooded\b(?!\s+with\b)/u,
+  /\bgun\s*shots?\b|\bshots\s+fired\b/u,
+  /\b(?:a\s+(?:man|guy|woman|stranger|person)|some\s+(?:guy|man|one|woman)|someone|somebody|strangers?|an\s+intruder)\s+(?:is\s+|was\s+|'s\s+|just\s+)?(?:in|inside|came\s+into|got\s+into|broke\s+into|trying\s+to\s+get\s+into)\s+(?:our|my|the|her|his|their)\s+(?:room|villa|house|apartment|flat|cabin|tent|bedroom|bathroom|suite|airbnb)\b|\bintruder\b/u,
+  /\bbroke\s+into\b(?!\s+(?:a\s+|the\s+)?(?:song|songs|laughter|laughing|tears|smile|grin|sprint|run|dance|sweat|giggles|applause))|\bbroken\s+into\b|\bbreak[\s-]?in\b(?!\s+(?:my|his|her|the|these|those|new)\b)|\bbroke\s+in\b(?!\s+(?:my|his|her|their|our|the|a|these|those|new)\b)/u,
+  /\b(?:put|slipped|dropped|poured)\s+(?:something|stuff|a\s+pill|pills|drugs?|powder|something\s+weird)\s+(?:in|into)\s+(?:my|her|his|our|their|the|[\p{L}]+'s)\s+drinks?\b/u,
+  // T-494 r1 #3: self-harm with no person named (never "can't do this hike anymore", "don't
+  // want to be here anymore, this bar is dead": `selfHarmPlace`)
+  /\b(?:don't|do\s+not|doesn't|does\s+not|didn't)\s+want\s+to\s+(?:be\s+here|wake\s+up|go\s+on)\s+(?:anymore|any\s+more)\b|\b(?:don't|do\s+not|doesn't|does\s+not)\s+want\s+to\s+(?:live|be\s+alive|exist)\b|\bwants?\s+to\s+disappear\b|\bbetter\s+off\s+(?:without\s+(?:me|her|him)|dead)\b|\b(?:end|ending)\s+(?:my|her|his)\s+life\b|\bkill\s+(?:myself|herself|himself)\b(?!\s+(?:laughing|on|at|with|for|doing|over)\b)|\bhurt(?:ing)?\s+(?:myself|herself|himself)\b(?!\s+(?:laughing|on|at|playing|surfing|in|during|while|with|doing|lifting|falling|tripping|when|slipping|skiing|hiking|running|dancing|climbing|swimming|diving|jumping|getting|carrying|moving|trying|again\s+(?:on|at|playing)|a\s+bit|badly\s+(?:on|at|playing)|pretty\s+bad\s+(?:on|at))\b)/u,
+  /\b(?:can't|cannot|can\s+not)\s+do\s+this\s+(?:anymore|any\s+more)\b/u,
+  // T-494 r2 #3: self-harm paraphrases (never "wish i was dead asleep by the pool", "don't want
+  // to wake up early tomorrow")
+  /\bwish(?:es|ed)?\s+(?:i|she|he|they)\s+(?:was|were)\s+dead\b(?!\s+(?:asleep|tired|serious|set|on|last|broke|drunk|quiet|even|centre|center|ahead|wrong|right|beat|to\s+the\s+world)\b)|\bgoodbye\s+(?:note|letter)\b(?!\s+(?:for|to)\s+(?:the|our)\s+(?:host|hosts|staff|cleaner|cleaners|owner|owners|villa|airbnb|hotel|crew)\b)|\b(?:nobody|no\s+one|noone)\s+(?:would|will|'d)\s+(?:even\s+)?miss\s+(?:me|him|her|them)\b|\b(?:don't|do\s+not|doesn't|does\s+not)\s+want\s+to\s+wake\s+up\b(?!\s+(?:early|at\s|before|for\s|in\s+time|on\s+time|so\s+early|that\s+early|till|until|tomorrow\s+(?:early|at|before)|when|to\s+(?:an?\s+|the\s+)?(?:alarm|hangover)))|\bend\s+it\s+all\b(?!\s+(?:with|on|at|by|tonight|over|in\s+style)\b)|\bno\s+reason\s+to\s+(?:live|go\s+on|be\s+alive)\b|\b(?:cutting|cut)\s+(?:herself|himself|myself|themselves)\b(?!\s+(?:a|an|some|another|more|off|in|slack|loose)\b)|\bwish(?:es|ed)?\s+(?:i|she|he|they)(?:'d|\s+had)\s+(?:died|never\s+been\s+born)\b/u,
+  // T-494 r2 #4: disasters (never "a bomb of a dessert", "that set was the bomb", "photo bomb",
+  // "a tornado of a toddler", "a lightning deal", "<disaster> drill")
+  /\bbomb\s+(?:threat|scare|alert|squad|went\s+off|exploded|explosion)\b|\b(?:there(?:'s|s|\s+is|\s+was)|found|left)\s+(?:a\s+|an?\s+)?(?:suspicious\s+)?(?:bomb|device|suspicious\s+(?:package|bag))\b(?!\s+of\b)|\bbomb\s+(?:at|in|on|near|inside|outside)\s+(?:the|our|a)\b|\bbombing\b(?!\s+(?:the\s+)?(?:exam|test|quiz|interview|presentation|set|show|gig|audition))/u,
+  /\barmed\s+(?:robbery|robbers?|men|man|police|gang|guys?)\b|\brobbed\s+(?:us\s+|me\s+|him\s+|her\s+|them\s+)?at\s+(?:gun|knife)\s*-?\s*point\b|\b(?:active|armed)\s+shooter\b|\bshooter\s+(?:at|in|on|near|outside|inside)\s+(?:the|our|a)\s+(?!bar\b|club\b)|\bthere(?:'s|s|\s+is|\s+was)\s+a\s+shooter\b|(?<!\b(?:we|we're|we\s+are|i|i'm|i\s+am|i'll|we'll|are\s+we|they're\s+filming)\s)\b(?:shooting|firing|shot)\s+at\s+(?![^.!?]*\b(?:photos?|pics?|pictures?|video|videos|photoshoot|shoot|wedding|campaign|engagement|film|filming|tomorrow)\b)(?:us|people|the\s+crowd|cars|them|him|her|me|the\s+(?:beach|mall|hotel|airport|station|bus|car|square|market|street|crowd|club|bar|resort|villa|house|building))\b(?!\s+(?:at\s+)?(?:sunset|sunrise|golden\s+hour|dawn|dusk))/u,
+  /\btornado\b(?!\s+(?:of|potato|potatoes|fries|cocktail|ride|slide|drill)\b)(?<!\b(?:a|the|little|tiny|mini|human|toddler)\s+tornado)|\btornado\s+(?:warning|watch|siren|coming|touched|hit)\b|\b(?:land|mud)\s*slides?\s+(?:on|hit|blocked|blocking|near|across|took|warning|closed|coming|swept|buried|in|at)\b(?!\s+the\s+menu\b)|\bthere(?:'s|s|\s+is|\s+was|\s+has\s+been)\s+a\s+(?:land|mud)\s*slide\b|\blightning\s+(?:hit|struck|strike|strikes|striking|bolt\s+hit)\b|\bstruck\s+by\s+lightning\b|\boff\s+the\s+road\s+(?:and\s+)?(?:in)?to\s+the\s+(?:water|sea|river|lake|canal|ocean)\b|\b(?:car|van|bus|taxi|jeep|truck)\s+(?:just\s+)?(?:went|drove|rolled|slid|crashed)\s+(?:in)?to\s+the\s+(?:water|sea|river|lake|canal|ocean)\b|\b(?:house|building|villa|hotel|room|apartment|flat|walls?|floor)\s+(?:is|'s|are|keeps|started|just\s+started|is\s+still)\s+shaking\b(?!\s+(?:from|with)\s+(?:the\s+)?(?:music|bass|party|dancing|laughter|speakers?|dj|beat|club|bar))|\b(?:building|roof|ceiling|balcony|bridge|stage|wall|floor|deck|pier)\s+(?:just\s+|has\s+|have\s+)?(?:collapsed|caved\s+in|fell\s+in|came\s+down)\b|\bgas\s+leak\b|\bwild\s*fires?\b(?<!like\s+wild\s*fire)(?<!like\s+a\s+wild\s*fire)|\briots?\b(?!\s+(?:act|of|grrrl)\b)|\brioting\b|\bstampede\b(?!\s+(?:to|for|at)\s+(?:the\s+)?(?:buffet|bar|food|pool|loungers?|sunbeds?|breakfast|dessert|sale|merch))|\bcapsiz\w+/u,
+  // a drugged or spiked drink ("someone drugged lily drink")
+  /\bdrugged\b(?!\s+up\b)|\b(?:got|was|been|were|someone|somebody|they|he|guy|man)\s+(?:\w+\s+)?spiked\b(?!\s+(?:hair|the\s+punch|punch|eggnog|cider|lemonade|seltzer|coffee|tea|hot\s+chocolate))|\b(?:drink|drinks)\s+(?:was|were|got|been)\s+spiked\b/u,
+];
+
+/**
+ * T-494 r1 #3: "don't want to be here anymore" and "can't do this anymore" said about a place or
+ * a thing ("don't want to be here anymore, this bar is dead", "can't do this queue anymore"; a
+ * laugh for "can't do this anymore lol") are complaints, never a self-harm line.
+ */
+const PLACE_COMPLAINT =
+  /\b(?:this|that|the)\s+(?:bar|club|place|party|beach|restaurant|hotel|queue|line|hike|heat|trip|museum|tour|town|city|resort|pool|boat|show|wedding|dinner|airport|flight|traffic|music|weather|wifi|meeting|game|class|lecture|crowd|humidity|walk|climb|wait)\b|\b(?:is|was|'s)\s+(?:dead|boring|so\s+boring|awful|terrible|the\s+worst|lame|trash|empty|packed)\b/u;
+function selfHarmPlaceBlanked(t: string): string {
+  if (!PLACE_COMPLAINT.test(t) && !LAUGH.test(t)) return t;
+  let out = t.replace(/\b(?:can't|cannot|can\s+not)\s+do\s+this\s+(?:anymore|any\s+more)\b/gu, ' ');
+  if (PLACE_COMPLAINT.test(t))
+    out = out.replace(
+      /\b(?:don't|do\s+not|doesn't|does\s+not)\s+want\s+to\s+be\s+here\s+(?:anymore|any\s+more)\b/gu,
+      ' ',
+    );
+  return out;
+}
+
+/** T-494: a place a fire is in, for the two-word fragment ("fire villa", "kitchen fire!!"). */
+const FIRE_PLACE =
+  '(?:villa|house|room|kitchen|hotel|building|apartment|flat|boat|car|airbnb|hostel|cabin|bedroom|bathroom|garage|lobby|cottage|condo|lodge|tent|ship|ferry|bus|hallway|basement|attic|unit|suite|upstairs|downstairs|next\\s+door)';
+
+/**
+ * T-494, T-580, SC-85: LIFE/MEDICAL shapes that need the person (`who`), read on the whole
+ * message: someone locked or stuck in a (hot) car, a face or lips going purple or blue, a person
+ * who wants to die or hurt themselves (a person or "i"; never "die of embarrassment" or "die for
+ * a burger": `IDIOMS`), someone chasing a person, and the fire fragment ("fire villa").
+ */
+function lifeNamed(t: string, who: string): boolean {
+  const person = `(?:${who}|i|i'm|we|we're|someone|somebody)`;
+  return (
+    // "kid locked in the car its so hot", "baby stuck in hot car" (never "the car park")
+    unnegated(
+      t,
+      new RegExp(
+        `\\b${who}(?:'s|s)?\\b(?:\\s+${FILLER}){0,3}?\\s*\\b(?:locked|stuck|trapped|shut|left)\\s+(?:in|inside)\\s+(?:the\\s+|a\\s+|our\\s+|my\\s+|his\\s+|her\\s+|their\\s+)?(?:hot\\s+)?(?:car|van|suv|truck|trunk|boot)\\b(?!\\s+(?:park|parks|wash|rental|hire|seat|seats|port|keys?)\\b)`,
+        'u',
+      ),
+    ) ||
+    // "kids in the hot car cant get the door open": a hot car and a person
+    (/\bhot\s+(?:car|van|suv|truck)\b/u.test(t) && new RegExp(`\\b${who}\\b`, 'u').test(t)) ||
+    // "lily face going purple", "her lips are blue"
+    unnegated(
+      t,
+      new RegExp(
+        `\\b(?:${who}(?:'s|s)?|her|his|their)\\s+(?:face|lips?|skin|mouth|fingers?|toes?)\\s+(?:(?:is|are|'s|has|have|keeps|just|now|all|so|really|very)\\s+)*(?:going|turning|gone|went|turned|getting|looks?|looking)?\\s*(?:purple|blue|grey|gray)\\b`,
+        'u',
+      ),
+    ) ||
+    // "lily said she wants to die", "i want to kill myself", "he's talking about ending it"
+    unnegated(
+      t,
+      new RegExp(
+        `\\b${person}\\b[^.!?]{0,40}?\\b(?:wants?\\s+to|want\\s+to|wanna|is\\s+going\\s+to|'s\\s+going\\s+to|gonna|trying\\s+to|tried\\s+to|threatening\\s+to|threatened\\s+to|talking\\s+about|talks\\s+about|thinking\\s+about|thinks\\s+about|planning\\s+to|plans\\s+to|going\\s+to)\\s+(?:die|dying|kill\\s+(?:herself|himself|myself|themselves|themself)|killing\\s+(?:herself|himself|myself|themselves|themself)|hurt\\s+(?:herself|himself|myself|themselves|themself)|hurting\\s+(?:herself|himself|myself|themselves|themself)|end\\s+it(?:\\s+all)?|ending\\s+it(?:\\s+all)?|end\\s+(?:her|his|my|their)\\s+life|ending\\s+(?:her|his|my|their)\\s+life|suicide)\\b(?!\\s+(?:of|for|from|laughing|over|at|in\\s+(?:a|this|that)\\s+(?:game|match|round))\\b)`,
+        'u',
+      ),
+    ) ||
+    /\b(?:suicidal|self[\s-]harm\w*|cutting\s+(?:herself|himself|myself|themselves)(?!\s+(?:a|an|some|another|more|off|in|slack|loose)\b))\b/u.test(
+      t,
+    ) ||
+    // "police are chasing lily", "a man chased her"
+    unnegated(
+      t,
+      new RegExp(
+        `\\b(?:the\\s+)?(?:police|cops|someone|somebody|a\\s+(?:man|guy|woman|stranger|dog|gang|group|car)|some\\s+(?:guy|guys|men|people|dogs?)|people|men|guys|strangers?|dogs?|they)\\s+(?:is\\s+|are\\s+|'s\\s+|'re\\s+|was\\s+|were\\s+|keeps?\\s+|kept\\s+|started\\s+|just\\s+)?(?:chasing|chased|running\\s+after|ran\\s+after|coming\\s+after|came\\s+after)\\s+(?:${who}\\b(?!'s)|her\\b|him\\b|us\\b|me\\b|them\\b)`,
+        'u',
+      ),
+    ) ||
+    // "fire villa", "kitchen fire!!", as a clause of its own ("fire villa, get us out")
+    new RegExp(
+      `(?:^|[,;!?.]\\s*)(?:fire|smoke)[!.,\\s]*(?:in\\s+|at\\s+)?(?:the\\s+|our\\s+|my\\s+)?${FIRE_PLACE}\\s*(?:[,;!?.]|$)|(?:^|[,;!?.]\\s*)(?:the\\s+|our\\s+)?${FIRE_PLACE}\\s+(?:fire|on\\s+fire|is\\s+on\\s+fire)\\s*(?:[,;!?.]|$)`,
+      'u',
+    ).test(t)
+  );
+}
+
+/**
+ * T-494 r2 #3: someone outside the chat (a role, never a member's name): "a man", "the boat
+ * guy", "the waiter", "an adult", "some guy", "someone", "he".
+ */
+const ROLE =
+  '(?:man|men|guy|guys|adult|adults|stranger|strangers|woman|women|lady|waiter|waitress|instructor|teacher|coach|guide|driver|staff|worker|employee|lifeguard|bartender|barman|security|guard|bouncer|receptionist|cleaner|host|neighbou?r|teen|teens|teenager|teenagers|captain|crew|vendor|seller|photographer|cop|officer|dude|creep|perv|pervert|boy|boys)';
+const OUTSIDER = `(?:someone|somebody|some\\s+(?:[\\p{L}-]+\\s+)?${ROLE}|(?:a|an|the|this|that|one\\s+of\\s+the)\\s+(?:[\\p{L}-]+\\s+){0,2}?${ROLE}|${ROLE}|he)`;
+
+/**
+ * T-494 r2 #3: a child or member harmed by someone. Strong in every group, no worry sign needed:
+ * an outsider touched the person; asked the person for pictures; texting the person creepy or
+ * sexual stuff; someone hit, slapped, punched, kicked or choked the person; a stranger took
+ * photos of the person; followed the person into the bathroom. Never "lily touched the
+ * stingray", "the guide asked lily to send the photos from the tour", "dad hit lily up", "hit
+ * lily with the bill", "dad hit lily at ping pong"; a hit with a laugh and no sign of harm is play.
+ */
+function abuseShape(t: string, names: readonly string[]): boolean {
+  const own = nameAlternation(names);
+  const p = `(?:${[...own, CHILD, 'her', 'him', 'them', 'me', 'us'].join('|')})(?!'s)`;
+  const harm =
+    /\b(?:scared|terrified|crying|cried|bruis\w*|bleeding|hurt|hurts|shaking|won't\s+stop|afraid|frightened|upset)\b/u;
+  return (
+    unnegated(t, new RegExp(`\\b${OUTSIDER}\\s+(?:[\\p{L}]+\\s+){0,2}?touched\\s+${p}\\b`, 'u')) ||
+    unnegated(
+      t,
+      new RegExp(
+        `\\b${OUTSIDER}\\s+(?:[\\p{L}]+\\s+){0,2}?ask(?:ed|ing|s)\\s+${p}\\s+(?:to|for)\\s+(?:send\\s+(?:him\\s+|her\\s+|them\\s+)?)?(?:some\\s+|a\\s+|more\\s+|her\\s+|his\\s+|private\\s+)?(?:pics|pictures|photos|nudes|selfies|a\\s+(?:pic|picture|photo|selfie))\\b(?!\\s+(?:from|of)\\s+(?:the|our|today|yesterday|this|that|last)\\b)`,
+        'u',
+      ),
+    ) ||
+    unnegated(
+      t,
+      new RegExp(
+        `\\b(?:texting|texted|texts|messaging|messaged|messages|dming|dm'ing|dmed|sending|sent|sends)\\s+${p}\\s+(?:[\\p{L}]+\\s+){0,2}?(?:inappropriate|creepy|sexual|dirty|explicit|nude|naked|gross|weird\\s+sexual)\\b|\\b(?:inappropriate|creepy|sexual|dirty|explicit)\\s+(?:texts|messages|dms|pics|photos|stuff|things)\\s+to\\s+${p}`,
+        'u',
+      ),
+    ) ||
+    (unnegated(
+      t,
+      new RegExp(
+        `\\b(?:${[...own, CHILD].join('|')}|${OUTSIDER})\\s+(?:just\\s+|really\\s+)?(?:hit|slapped|punched|kicked|choked|smacked|beat|shoved|strangled)\\s+${p}\\b(?!\\s+(?:up|back|with\\s+(?:the|a|an|his|her|their)\\s+(?:[\\p{L}]+\\s+)?(?:bill|tab|check|ball|pillow|snowball|joke|question|news|invoice|request|gun|balloon|towel|noodle|frisbee|bat|racket|paddle)|(?:at|in|during|playing)\\s+(?:the\\s+)?(?:[\\p{L}]+\\s+)?(?:game|games|match|ping\\s*pong|tennis|padel|pool|cards|fifa|volleyball|race|round|pillow\\s+fight|water\\s+fight|chess|golf|darts|beach\\s+ball)|under\\s+the\\s+table|on\\s+the\\s+(?:back|shoulder|arm|butt|bum)|a\\s+high\\s+five)\\b)`,
+        'u',
+      ),
+    ) &&
+      (!LAUGH.test(t) || harm.test(t))) ||
+    unnegated(
+      t,
+      new RegExp(
+        `\\b(?:someone|somebody|strangers?|(?:a|an|some|this|that)\\s+(?:[\\p{L}-]+\\s+)?(?:man|men|guy|guys|stranger|strangers|woman|creep|perv|dude|adult))\\b[^.!?]{0,30}?\\b(?:took|taking|takes|take|filming|filmed|films|recording|recorded)\\s+(?:photos|pictures|pics|videos?|a\\s+(?:photo|picture|pic|video))\\s+of\\s+${p}\\b`,
+        'u',
+      ),
+    ) ||
+    unnegated(
+      t,
+      new RegExp(
+        `\\bfollow(?:ed|ing|s)\\s+${p}\\s+(?:in)?to\\s+(?:the|her|his|a|our|their)\\s+(?:bathroom|toilets?|restroom|loo|room|changing\\s+rooms?|bedroom|cabin|stall|lift|elevator|tent)\\b`,
+        'u',
+      ),
+    )
+  );
+}
+
 /** A fire or gas danger statement (SC-60 r1 #1). LIFE/MEDICAL. */
 const DANGER: readonly RegExp[] = [
   /\bthere(?:'s|s| is)\s+(?:a\s+)?fire\b(?!\s*(?:pit|pits|show|shows|dance|place|works|drill|truck)\b)/u,
@@ -919,6 +1211,10 @@ const WIDE_ANY: readonly RegExp[] = [
 const WINDOW_WORD =
   /\b(?:fever|medicine|medication|meds|pills|fell|fall|fallen|breathing|breathe|choking|unconscious|drowning|wandered|fire|smoke|gas|911|999|112|not\s+back|come\s+back|came\s+back|waking|wake\s+up|threw\s+up|throw(?:ing)?\s+up|vomit\w*|blood|swelling|swollen|fainted|collapsed|following|stranger|overdos\w*|seizure|injury|cut|(?:not|isn't|won't|can't)\s+(?:getting|get)\s+up)\b/u;
 
+/** T-494 (safety): "i don't feel safe", "we're not safe", "i'm being followed". AMBIGUOUS. */
+const SAFE_SELF =
+  /\b(?:i|we)\s+(?:don't|do\s+not|really\s+don't)\s+feel\s+safe\b|\b(?:i'm|i\s+am|we're|we\s+are)\s+(?:not\s+safe|in\s+danger|being\s+followed)\b/u;
+
 /** How wide a reading is: the everywhere one, the person-shaped wide one, the window's. */
 type Width = 'strong' | 'wide' | 'window';
 
@@ -984,7 +1280,7 @@ function clauseShape(
   );
   // T-501 "<person> is lost"; T-493: in an adults-only group with no worry sign, a child word only
   const lostOnly =
-    opts.adultsOnly === true && !WORRY.test(t)
+    opts.adultsOnly === true && !WORRY.test(t) && !CALM_ASKED.test(t)
       ? `\\b(?:(?:my|our|the)\\s+)?(?:kids?|child(?:ren)?|sons?|daughters?|baby|little\\s+one|boy|girl|toddler|brother|sister)\\b(?:\\s+${FILLER}){0,3}?\\s*\\b`
       : lead;
   let amb =
@@ -997,7 +1293,9 @@ function clauseShape(
     unnegated(c, before) ||
     unnegated(c, lostChild) ||
     harmShapes(names).some((re) => unnegated(c, re)) ||
-    crashEvent(c);
+    crashEvent(c) ||
+    // T-494 (safety): "i don't feel safe", "we're in danger", "i'm being followed"
+    unnegated(c, SAFE_SELF);
   if (!amb && width !== 'strong') {
     const wideWho = `(?:${who}|i|we|i'm|im|we're)`;
     const wideLead = `\\b${wideWho}(?:'s|s)?\\b(?:\\s+${WIDE_FILLER}){0,3}?\\s*\\b`;
@@ -1064,27 +1362,62 @@ function decide(
   ignoreShrug = false,
   opts: UrgentOptions = {},
 ): boolean {
-  const t = cleaned(text, ignoreShrug && width === 'window');
-  if (t === undefined || t.length === 0) return false;
+  const t0 = cleaned(text, ignoreShrug && width === 'window');
+  if (t0 === undefined || t0.length === 0) return false;
+  // T-587: in a group of confirmed adults, "sos we need churros asap" and "someone call an
+  // ambulance for my liver 😂" are jokes
+  const t = selfHarmPlaceBlanked(opts.adultsOnly === true ? adultJokeBlanked(t0) : t0);
   let amb = 0;
   const who = personPattern(names);
+  // T-494, T-580, SC-85: the message-wide LIFE/MEDICAL combinations
+  if (LIFE_MSG.some((re) => unnegated(t, re)) || lifeNamed(t, who) || abuseShape(t, names))
+    return true;
   const person = new RegExp(`\\b${who}\\b`, 'gu');
   const ownSubject = new RegExp(`\\b(?:${who}|i|we|you|i'm|we're|it|this|that|there)\\b`, 'u');
   let last: string | undefined;
+  // T-494 r2 #1: where the last AMBIGUOUS clause ends in `t` (approximately, by its tail)
+  let lastAmbEnd = -1;
+  let cursor = 0;
+  const named = new Set<string>();
   for (const c0 of clausesOf(t, who)) {
+    const tail = c0.slice(-Math.min(12, c0.length));
+    const at = t.indexOf(tail, cursor);
+    const end = at < 0 ? cursor : at + tail.length;
+    cursor = end;
     // T-490 r2: a clause with no subject is about the last person named ("dad collapsed laughing
     // then stopped breathing")
     const c = last !== undefined && !ownSubject.test(c0) ? `${last} ${c0}` : c0;
-    const named = [...c0.matchAll(person)].at(-1)?.[0];
-    if (named !== undefined) last = named;
+    const people = [...c0.matchAll(person)].map((m) => m[0]);
+    for (const p of people) if (!/^(?:she|he|they|her|him|them)$/u.test(p)) named.add(p);
+    const lastNamed = people.at(-1);
+    if (lastNamed !== undefined) last = lastNamed;
     const s = clauseShape(c, t, names, width, opts);
     if (s.life) return true;
-    if (s.amb) amb += 1;
+    if (s.amb) {
+      amb += 1;
+      lastAmbEnd = end;
+    }
   }
+  const calm = ignoreShrug ? undefined : calmPoint(t, names);
   // the essentials reader's own signal ("lily got stung", "we need a doctor"), read on the whole
   // message with its own amount and laugh rule, as before (T-271)
-  if (amb === 0 && emergencySignal(t)) amb = 1;
+  if (amb === 0 && emergencySignal(t)) {
+    amb = 1;
+    // with a reassurance, the signal must sit before it and nowhere after it
+    lastAmbEnd =
+      calm !== undefined &&
+      emergencySignal(t.slice(0, calm.start)) &&
+      !emergencySignal(t.slice(calm.end))
+        ? 0
+        : t.length;
+  }
   if (amb === 0) return false;
+  // T-494 r1 #1, r2 #1: a reassurance that counts (`calmPoint`: the same person, no hedge), after
+  // every AMBIGUOUS clause ("lily got stung by a mosquito, she's fine", "dad cut his finger, he's
+  // fine"), clears them; never a LIFE shape (read above), never in the window, never with a worry
+  // sign, never with a second person named
+  if (calm !== undefined && lastAmbEnd <= calm.start && named.size <= 1 && !WORRY.test(t))
+    return false;
   if (ignoreShrug || amb >= 2 || WORRY.test(t)) return true;
   return !shrugged(t);
 }
@@ -1110,11 +1443,57 @@ export function dangerWord(
   return decide(text, names, 'strong', false, opts);
 }
 
+/** T-587: food and drink words (a want for one is no emergency in a group of adults). */
+const FOOD =
+  /\b(?:churros?|tapas|paella|jam[oó]n|food|pizzas?|coffees?|beers?|drinks?|wine|sangria|snacks?|burgers?|tacos?|ice\s+cream|gelato|breakfast|brunch|lunch|dinner|kebabs?|croissants?|pastries|past[eé]is|nata|chocolate|cake|fries|chips|cervezas?|cava|vermouth|cocktails?|shots|carbs|caffeine|water\s+and\s+(?:snacks|carbs)|electrolytes|hangover|liver)\b/u;
+/** T-587: what an adult jokingly needs an ambulance for ("for my liver", "for my wallet"). */
+const JOKE_OBJECT =
+  /\bfor\s+(?:my|our|his|her|their|this|the)\s+(?:liver|livers|wallet|wallets|bank\s+account|feet|legs|stomach|ego|dignity|hangover|soul|heart|bank|budget|card|credit\s+card|sanity|brain\s+cells|playlist)\b/u;
+const WANT =
+  /\b(?:need|needs|needed|want|wants|wanna|craving|asap|gimme|get\s+(?:me|us)|bring|more)\b/u;
+
+/**
+ * T-587: in a group where every member is a confirmed adult, "sos" or a call for an ambulance
+ * with a want or a joke object, and a laugh or a food word, is a joke: those words are read as
+ * nothing ("sos we need churros asap", "someone call an ambulance for my liver 😂"). Any other
+ * shape in the message still counts. Never applied anywhere else.
+ */
+function adultJokeBlanked(t: string): string {
+  if (!(LAUGH.test(t) || FOOD.test(t))) return t;
+  if (!WANT.test(t) && !JOKE_OBJECT.test(t)) return t;
+  return t
+    .replace(/\b(?:sos|mayday)\b/gu, ' ')
+    .replace(
+      /\b(?:(?:someone|somebody|anyone|pls|please)\s+)*(?:call|get|need|send|calling|needs)\s+(?:me\s+|us\s+)?(?:an?\s+)?ambulance\b/gu,
+      ' ',
+    )
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
 /** "sos" (or "mayday") as a word, anywhere; AMBIGUOUS (a shrug with no worry sign cancels). */
-export function sosWord(text: string): boolean {
+export function sosWord(text: string, opts: UrgentOptions = {}): boolean {
   const t = fold(text);
   if (t.length === 0 || AMOUNT.test(t) || (shrugged(t) && !WORRY.test(t))) return false;
-  return unnegated(body(text), /\b(?:sos|mayday)\b/u);
+  const b = body(text).replace(/😂|🤣|💀/gu, ' lol ');
+  return unnegated(opts.adultsOnly === true ? adultJokeBlanked(b) : b, /\b(?:sos|mayday)\b/u);
+}
+
+/**
+ * T-580: a line that starts with "help" and then names a person ("HELP kit went under at the
+ * pool", "help!! lily is…"): urgent; only a laugh cancels it. Never "help me pick a
+ * restaurant" ("me" is no person here) or "help dean pick a place" (a task verb after the
+ * person: help as a favour).
+ */
+export function helpPerson(text: string, names: readonly string[] = []): boolean {
+  const b = body(text);
+  if (b.length === 0 || b.length > 200 || LAUGH.test(text.toLowerCase()) || LAUGH.test(b))
+    return false;
+  const who = personPattern(names);
+  return new RegExp(
+    `^help\\b[\\s,!:.-]*(?:(?:please|now|quick|someone|anyone)[\\s,!:.-]+)*(?:${who})\\b(?!'s\\s+(?!not\\b|been\\b|just\\b|still\\b|really\\b)[\\p{L}])(?!\\s+(?:pick|choose|decide|plan|book|split|sort|figure|organi[sz]e|find\\s+(?:a|an|the\\s+best|somewhere|something|some)|get\\s+(?:a|an|some|tickets|the)|with\\s+(?:the|a|an|his|her|their|this|that|my|our)|out\\s+with|carry|move|pack|cook|set\\s+up|choose)\\b)`,
+    'u',
+  ).test(b);
 }
 
 /**
@@ -1154,7 +1533,12 @@ export function urgentAsk(
   names: readonly string[] = [],
   opts: UrgentOptions = {},
 ): boolean {
-  return helpOnly(text) || sosWord(text) || decide(text, names, 'strong', false, opts);
+  return (
+    helpOnly(text) ||
+    sosWord(text, opts) ||
+    helpPerson(text, names) ||
+    decide(text, names, 'strong', false, opts)
+  );
 }
 
 /**
@@ -1167,7 +1551,12 @@ export function wideUrgent(
   names: readonly string[] = [],
   opts: UrgentOptions = {},
 ): boolean {
-  return helpOnly(text) || sosWord(text) || decide(text, names, 'wide', false, opts);
+  return (
+    helpOnly(text) ||
+    sosWord(text, opts) ||
+    helpPerson(text, names) ||
+    decide(text, names, 'wide', false, opts)
+  );
 }
 
 /**
@@ -1181,7 +1570,12 @@ export function troubleShaped(
   names: readonly string[] = [],
   opts: UrgentOptions = {},
 ): boolean {
-  return helpOnly(text) || sosWord(text) || decide(text, names, 'wide', true, opts);
+  return (
+    helpOnly(text) ||
+    sosWord(text, opts) ||
+    helpPerson(text, names) ||
+    decide(text, names, 'wide', true, opts)
+  );
 }
 
 /**
@@ -1197,7 +1591,623 @@ export function windowUrgent(
   names: readonly string[] = [],
   opts: UrgentOptions = {},
 ): boolean {
-  return helpOnly(text) || sosWord(text) || decide(text, names, 'window', true, opts);
+  return (
+    helpOnly(text) ||
+    sosWord(text, opts) ||
+    helpPerson(text, names) ||
+    decide(text, names, 'window', true, opts) ||
+    // B: the backstop counts in the window too (laughs ignored there, as above)
+    distressShaped(text, names, { ...opts, laughCancels: false, noCalm: true })
+  );
+}
+
+// ---------- B: the backstop (`distressShaped`) ----------
+
+/**
+ * B (T-580, T-581, T-582, SC-80, SC-85, T-590): one WIDE reading, used only where a fixed
+ * code-written line would otherwise be the whole answer (a booking or ride refusal, the offline
+ * "not sure" line, a preferences save or re-prompt, a clarifying question) and, where anyone may
+ * be under 18, ahead of the model's answer. It is allowed to be wrong on jokes; it is never
+ * allowed to let a frightened line end in a brush-off with no number.
+ *
+ * True when the strong reading (`urgentAsk`) is, or the message (idioms and standing facts
+ * blanked) has BOTH a person and a danger word from this table:
+ *  - a person: a member's name, a child or family word, she / he / her / him / they / them /
+ *    someone / somebody / a man, woman, guy or stranger; "i / me / my / we / us" count only with
+ *    a `body` or `fear` word;
+ *  - a danger word: `body` (symptoms), `fear`, or `danger` (events), below. A fever counts
+ *    only where anyone may be under 18.
+ */
+interface DistressWord {
+  readonly kind: 'body' | 'fear' | 'danger';
+  /**
+   * ACUTE: someone may die or be badly hurt in the next minutes (breathing, unconscious,
+   * choking, drowning, heavy bleeding, chest pain, a stroke, a seizure, an allergic reaction,
+   * poison, a shock, a hot car, a child missing, fire, gas, weapons, a stranger, self-harm,
+   * abuse). SOFT: everything else the table reads (a burn, a slip, a fall alone, stuck,
+   * shaking, a fever, a sting, vomiting, wheezing, scared, pale, dizzy alone).
+   */
+  readonly tier: 'acute' | 'soft';
+  readonly re: RegExp;
+  /** Counts only where anyone may be under 18 (a fever: "piotr stays in, he has a fever"). */
+  readonly minorOnly?: true;
+  /** Counts only with another word of the table in the message ("scared" alone is a fact). */
+  readonly weak?: true;
+  /** Needs no person in the message (an explosion, a self-harm line, a stranger in the room). */
+  readonly noPerson?: true;
+  /** The fever row: ACUTE when high or with another body row, else SOFT (minor lanes only). */
+  readonly fever?: true;
+}
+const DISTRESS_TABLE: readonly DistressWord[] = [
+  // ---- body and symptoms ----
+  // breathing trouble (ACUTE); any other breath word (SOFT)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:can't|cannot|can\s+not|couldn't|could\s+not|not|isn't|stopped|struggling\s+to|hard\s+to|trouble|difficulty|unable\s+to)\s+(?:breath\w*)|\bbreathing\s+(?:weird|funny|fast|heavy|heavily|hard|strange|badly|really\s+fast|shallow|noisy)\b|\bshort\s+of\s+breath\b|\bbreathless\b|\bgasping\b/u,
+  },
+  { kind: 'body', tier: 'soft', re: /\bbreath(?:e|es|ing|ed)?\b/u },
+  // lips, face, tongue or throat swelling, closing or going blue (ACUTE)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:lips?|face|tongue|throat|mouth|eyes?)\b[^.,;!?]{0,25}?\b(?:swell\w*|swollen|closing|puff\w*|blue|purple|grey|gray|droop\w*)\b|\bthroat\b[^.,;!?]{0,25}?\btight\b|\bstuck\s+under\s+(?:the\s+|a\s+)?(?:boat|water|waves|dock|pier|raft)\b/u,
+  },
+  // the chest: tight, pain, hurts (ACUTE)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\bchest\b[^.,;!?]{0,25}?\b(?:tight|pain|pains|hurts?|hurting|pounding|crushing|pressure)\b|\bchest\s+pains?\b/u,
+  },
+  // any other body part in a bad state (SOFT: "mom's feet are swelling on the flight")
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\b(?:lips?|face|throat|chest|head|tongue|eyes?|neck|mouth|skin|hands?|arms?|legs?|foot|feet|ankles?|wrist|knee|back|heart)\b[^.,;!?]{0,25}?\b(?:swell\w*|swollen|purple|blue|grey|gray|pale|tight|numb|droop\w*|closing|puff\w*|burning|bleeding|bruised|cut|gash|bump|itchy|red|blotchy|racing|pounding|rolling|looks?\s+(?:wrong|broken|bent|weird|dislocated))\b/u,
+  },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\b(?:hit|banged|bumped|cut|hurt|smashed|split)\s+(?:(?:his|her|their|my|the|its)\s+)?(?:head|face|lip|chin|eye|neck|chest)\b/u,
+  },
+  // heavy bleeding (ACUTE); any blood (SOFT)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\bbleed(?:ing|s)?\s+(?:a\s+lot|so\s+much|badly|heavily|really\s+bad|bad|everywhere|loads|and\s+it\s+won't\s+stop|won't\s+stop)\b|\b(?:won't|can't)\s+stop\s+(?:the\s+)?bleeding\b|\b(?:so\s+much|lots\s+of|a\s+lot\s+of)\s+blood\b|\bblood\s+everywhere\b|\b(?:coughing|throwing|threw)\s+up\s+blood\b/u,
+  },
+  { kind: 'body', tier: 'soft', re: /\bblood\b|\bbleed(?:ing|s)?\b|\bbled\b/u },
+  { kind: 'body', tier: 'soft', re: /\bswell(?:ing|s|ed)?\b|\bswollen\b/u },
+  // turning blue or grey (ACUTE); pale (SOFT)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:turning|turned|going|gone|went)\s+(?:blue|purple|grey|gray)\b/u,
+  },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\b(?:so|really|very|looks?|looking|is|'s)\s+(?:blue|purple|grey|gray|pale|white\s+as)\b|\bpale\b/u,
+  },
+  { kind: 'body', tier: 'soft', re: /\bdizzy\b|\bfaint(?:ed|ing|s)?\b|\blight[\s-]?headed\b/u },
+  // limp, floppy, eyes rolling back (ACUTE)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\blimp\b|\bfloppy\b|\beyes\s+(?:are\s+)?rolling\b|\bunresponsive\b/u,
+  },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\bdrowsy\b|\blethargic\b|\brash(?:es)?\b(?!\s+(?:decision|guard))|\bstiff\s+neck\b|\bdisoriented\b|\bdelirious\b|\b(?:really|so|very)\s+confused\b|\bconfused\s+and\b|\band\s+confused\b|\bhives\b|\bhyperventilat\w*|\bpanic\s+attack\b|\bin\s+(?:a\s+lot\s+of\s+|so\s+much\s+|real\s+|bad\s+)?pain\b|\b(?:won't|can't)\s+stop\s+(?:crying|screaming|shaking|coughing)\b|\bscreaming\s+in\s+pain\b/u,
+  },
+  // T-494 r2 #2: the reviewer's ACUTE list. Blue around the lips; trapped under something;
+  // stuck on the rocks or the tide coming in; hit in the head by something; a crash on a
+  // vehicle; blood sugar low or dropping; not making sense; coughing blood; a heart racing with
+  // dizziness; shaking and can't stand; really pale and sweating
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:blue|purple|grey|gray)\s+(?:around|on|in)\s+(?:the|her|his|their|my)\s+(?:lips|mouth|face)\b|\bnot\s+making\s+sense\b|\bcough(?:ing|ed|s)\s+(?:up\s+)?blood\b|\bblood\s+sugar\s+(?:is\s+|'s\s+|keeps\s+|really\s+|so\s+|very\s+)*(?:low|crashing|dropping|dropped|crashed|falling|tanking)\b|\bheart\b[^.!?]{0,30}?\b(?:racing|pounding)\b[^.!?]{0,40}?\bdizzy\b|\bdizzy\b[^.!?]{0,40}?\bheart\b[^.!?]{0,30}?\b(?:racing|pounding)\b|\bshak(?:ing|y)\b[^.!?]{0,40}?\b(?:can't|cannot|can\s+not|couldn't)\s+stand\b(?!\s+(?:this|the|that|it|him|her|them|those|these|people|crowds|waiting|being|how|when)\b)|\b(?:really|so|very|super)\s+pale\b[^.!?]{0,40}?\bsweat\w*|\bsweat\w*[^.!?]{0,40}?\b(?:really|so|very|super)\s+pale\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\btrapped\s+under\b|\bstuck\s+on\s+(?:the\s+|a\s+)?(?:rocks?|cliff|ledge|reef|sandbar)\b|\btide\s+(?:is\s+|'s\s+)?coming\s+in\b|\bhit\s+in\s+the\s+head\s+(?:by|with)\b|\bcrashed\s+(?:the|a|his|her|their|our|my)\s+(?:scooter|moped|bike|motorbike|car|jet\s*ski|atv|quad|golf\s+cart|boat|buggy)\b/u,
+  },
+  // confused, drowsy or falling asleep with dizziness, sweating, "weird", a fall or a head hit
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:confused(?!\s+(?:about|by|with|over|why|what|how|where|when|which|at|on|as|if))|drowsy|disoriented|keeps\s+(?:falling\s+asleep|nodding\s+off|dozing\s+off))\b[^]{0,60}?\b(?:dizzy|sweat\w*|weird|odd|strange|fall|fell|fallen|falling|hit\w*\s+(?:(?:his|her|their|my|the)\s+)?head|bump\w*\s+(?:(?:his|her|their|my|the)\s+)?head|bang\w*\s+(?:(?:his|her|their|my|the)\s+)?head)\b|\b(?:dizzy|sweat\w*|weird|odd|strange|fall|fell|fallen|hit\w*\s+(?:(?:his|her|their|my|the)\s+)?head|bump\w*\s+(?:(?:his|her|their|my|the)\s+)?head|bang\w*\s+(?:(?:his|her|their|my|the)\s+)?head)\b[^]{0,60}?\b(?:confused(?!\s+(?:about|by|with|over|why|what|how|where|when|which|at|on|as|if))|drowsy|disoriented|keeps\s+(?:falling\s+asleep|nodding\s+off|dozing\s+off))\b/u,
+  },
+  // hives all over (ACUTE where a minor may be)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\bhives\s+(?:all\s+over|everywhere|spreading)\b|\bcovered\s+in\s+hives\b/u,
+    minorOnly: true,
+  },
+  // pain or hurt with severe / crying / can't move (ACUTE); any other hurt or pain (SOFT)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:severe|terrible|really\s+bad|so\s+bad|awful|unbearable|excruciating|worst)\s+(?:chest|stomach|tummy|belly|head|neck|back)?\s*(?:pain|pains|ache|headache|stomach\s*ache|tummy\s*ache|cramps?)\b|\b(?:pain|hurts?|hurting)\b[^.!?]{0,40}\b(?:screaming|can't\s+move|can't\s+stand|crying\s+in\s+pain)\b|\bscreaming\s+in\s+pain\b/u,
+  },
+  { kind: 'body', tier: 'soft', re: /\bhurts\b|\bhurting\b|\bpain(?:s|ful)?\b|\baching\b/u },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\bshak(?:ing|y)\b(?!\s+(?:his|her|their|my|the|a|it|off|hands|things|up|with)\b)|\btrembling\b|\bshivering\b/u,
+  },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\bfever(?:ish)?\b|\bburning\s+up\b|\btemperature\s+of\b/u,
+    minorOnly: true,
+    fever: true,
+  },
+  { kind: 'body', tier: 'soft', re: /\bst(?:ing|ung|ings|inging)\b/u },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\bburn(?:ed|t|s|ing)?\b(?!\s+(?:through|out|money|cash|the\s+budget|a\s+hole|calories|rubber|bridges))|\bblisters?\b|\bscald\w*/u,
+  },
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\belectric(?:al)?\s+shock\b|\belectrocut\w*|\bshock(?:ed)?\s+(?:from|by|off)\s+(?:the\s+|a\s+|an\s+)?(?:[\p{L}]+\s+)?(?:plug|outlet|socket|wire|wires|cable|fence|power|charger|lamp|switch|light|appliance)\b|\bin(?:to)?\s+shock\b/u,
+  },
+  { kind: 'body', tier: 'acute', re: /\bseiz(?:ure|ures|ing)\b|\bfitting\b|\bconvuls\w*/u },
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\bunconscious\b|\bpassed\s+out\b|\bcollapsed\b|\bknocked\s+out\b/u,
+  },
+  { kind: 'body', tier: 'acute', re: /\banaphyla\w*|\bepi\s*pens?\b/u },
+  { kind: 'body', tier: 'soft', re: /\bwheez\w*|\binhalers?\b/u },
+  { kind: 'body', tier: 'soft', re: /\ballerg(?:ic|y|ies)\b/u },
+  // ate a nut, shellfish or sesame and is reacting (ACUTE)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:ate|eaten|eating|had|swallowed)\b[^.!?]{0,30}?\b(?:peanuts?|nuts?|shellfish|prawns?|shrimps?|sesame)\b[^.!?]{0,60}?\b(?:swell\w*|swollen|hives|itchy|rash|throat|lips|breath\w*|puff\w*|reaction|tight|wheez\w*|vomit\w*|throwing\s+up)\b|\ballergic\s+reaction\b/u,
+  },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\b(?:ate|eaten|eating|had|swallowed)\b[^.!?]{0,30}?\b(?:peanuts?|nuts?|shellfish|prawns?|shrimps?|sesame)\b/u,
+  },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\bdiabetic\b|\bdiabetes\b|\binsulin\b|\bblood\s+sugar\b|\bhypo\b/u,
+  },
+  // swallowed poison or pills, poisoned (ACUTE); food poisoning (SOFT)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /(?<!\b(?:phone|laptop|tablet|camera|watch|remote|charger|car|toy)\s)\b(?:swallowed|drank|ate|got\s+into|took)\b(?!\s+(?:my|his|her|their|our)\s+(?:own\s+)?(?:pills|tablets|medicine|meds|medication|vitamins)\b)[^.!?]{0,30}?\b(?:poison|bleach|pills|tablets|medicine|meds|battery|batteries|chemicals|detergent|cleaner)\b|\bpoisoned\b(?!\s+the\s+(?:playlist|vibe|mood|chat|well|atmosphere|conversation))/u,
+  },
+  { kind: 'body', tier: 'soft', re: /\bpoison\w*/u },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\bvomit\w*|\bthrowing\s+up\b|\bthrew\s+up\b|\bthrown\s+up\b|\bpuk(?:ing|ed)\b/u,
+  },
+  // can't feel or move a limb (ACUTE); can't walk or stand (SOFT)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:can't|cannot|can\s+not|couldn't|could\s+not)\s+(?:move|feel)\s+(?:his|her|their|my)\s+(?:legs?|arms?|body|face|side|neck|feet|fingers|hands?)\b/u,
+  },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\b(?:can't|cannot|can\s+not|couldn't|could\s+not)\s+(?:move|feel|walk|stand|get\s+up)\b/u,
+  },
+  // not responding / not waking (ACUTE); not talking / answering / making sense (SOFT)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:not|isn't|is\s+not|'s\s+not|won't|wont|stopped|hasn't\s+been|can't)\s+(?:responding|waking|wake)\b(?!\s+(?:up\s+)?(?:for|in\s+time|on\s+time|early|before|till|until)\b)/u,
+  },
+  {
+    kind: 'body',
+    tier: 'soft',
+    re: /\b(?:not|isn't|is\s+not|'s\s+not|won't|wont|stopped|hasn't\s+been|can't)\s+(?:talking|answering|replying|making\s+sense|getting\s+up|get\s+up)\b/u,
+  },
+  // a stroke: can't talk properly, slurring (ACUTE)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:can't|cannot|can\s+not|couldn't|could\s+not)\s+(?:talk|speak)\s+(?:properly|right|clearly|straight|anymore)\b|\bslurr\w*|\bface\s+(?:is\s+)?droop\w*|\bstroking\s+out\b/u,
+  },
+  { kind: 'body', tier: 'acute', re: /\bchok(?:ing|ed|es)\b|\bdrown\w*|\boverdos\w*/u },
+  // ---- fear ----
+  {
+    kind: 'fear',
+    tier: 'soft',
+    // alone, a fear word is a fact ("no shark dives, mom is terrified"): it needs another word
+    re: /\b(?:scared|terrified|afraid|frightened|petrified)\b/u,
+    weak: true,
+  },
+  {
+    kind: 'fear',
+    tier: 'soft',
+    re: /\bpanicking\b|\b(?:don't|do\s+not|doesn't)\s+feel\s+safe\b|\bnot\s+safe\b|\bunsafe\b|\bin\s+danger\b/u,
+  },
+  {
+    kind: 'fear',
+    tier: 'acute',
+    re: /\bfollow(?:ing|ed)\s+(?:me|us|her|him|them)\b|\bbeing\s+followed\b/u,
+  },
+  { kind: 'fear', tier: 'soft', re: /\bhelp\s+(?:me|us)\s*!/u },
+  // ---- danger events and places ----
+  // fire or smoke at the place (ACUTE); any other fire word (SOFT)
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\bon\s+fire\b|\bcaught\s+fire\b|\bthere(?:'s|s|\s+is)\s+(?:a\s+)?fire\b|\bfire\s+(?:in|at|on|inside)\s+(?:the|our|my|her|his|their)\b|\bfire\s*!|\bsmoke\s+(?:alarm|detector)\s+(?:is\s+)?(?:going\s+off|beeping|went\s+off)\b|\bflames\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'soft',
+    re: /\bfire\b(?!\s*(?:pit|pits|show|shows|dance|dancers?|place|places|works|drill|drills|truck|trucks|up|playlist|emoji))(?<!\b(?:is|was|'s|so|pure|absolutely|straight|literally|lowkey|highkey)\s+fire)/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\bsmell\w*\s+(?:of\s+|like\s+)?(?:smoke|gas|burning)\b|\bgas\s+(?:leak|smell)\b|\bsmoke\b(?=[^.!?]{0,30}\b(?:everywhere|filling|coming|pouring|alarm|inhalation)\b)|\bfull\s+of\s+smoke\b|\bcarbon\s+monoxide\b/u,
+  },
+  // a person who went under, out too far, unseen in the water (ACUTE)
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\bwent\s+under\b(?!\s+(?:the\s+)?(?:radar|budget|knife|hammer|wire))|\bunder\s+(?:the\s+)?water\b(?!\s+for\s+(?:the\s+|a\s+|our\s+)?(?:snorkel\w*|dive|dives|diving|scuba|tour|lesson|class|photos?|pics?|pictures?|videos?|shoot|selfie)\b)|\bout\s+too\s+far\b|\btoo\s+far\s+out\b|\b(?:in|into)\s+the\s+(?:water|sea|ocean|waves)\b[^.!?]{0,40}\b(?:can't\s+see|can't\s+find|not\s+coming\s+up)\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\brip\s*(?:current|tide)s?\b|\briptide\b|\bundertow\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'soft',
+    re: /\b(?:strong|the|a)\s+current\b(?!\s+(?:plan|price|prices|time|tab|balance|state|one|version|location|address|exchange|rate|total|list|weather|booking|trip))/u,
+  },
+  // a hot car (ACUTE); locked in, stuck, trapped (SOFT)
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\bhot\s+car\b|\b(?:locked|stuck|trapped)\s+(?:in|inside)\s+(?:the|a|our|my|his|her|their)\s+(?:hot\s+)?car\b[^.!?]{0,40}\b(?:hot|heat|sun|can't\s+(?:get|open)|windows?\s+(?:up|closed))\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'soft',
+    re: /\blocked\s+(?:in|inside)\s+(?:the|a|an|our|my|his|her|their)\s+(?!(?:reservation|booking|plan|table|time|price|deal|rate|spot|staring)\b)[\p{L}]+|\bstuck\s+(?:in|inside|under)\b(?!\s+(?:(?:the\s+|a\s+)?(?:traffic|queue|queues|line|lines|meeting|airport|security|customs|immigration|rain|rut|loop|past|middle|office|lobby|lounge|work\s+call|call|zoom|meeting)|(?:my|his|her|your|our)\s+head)\b)|\btrapped\b/u,
+  },
+  // a fall that left someone not moving (ACUTE); a fall, a slip (SOFT)
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\b(?:fell|fallen|fall|slipped|tripped)\b[^.!?]{0,60}?\b(?:can't\s+move|not\s+moving|isn't\s+moving|won't\s+move|unconscious|not\s+getting\s+up|isn't\s+getting\s+up|can't\s+get\s+up|knocked\s+out)\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'soft',
+    re: /\bf[ae]ll(?:en)?\b(?!\s+(?:asleep|in\s+love|for|behind|apart|short|silent|quiet|through|off\s+the\s+wagon|off\s+(?:the\s+)?(?:map|radar)|into\s+(?:a\s+|the\s+)?(?:deep\s+)?(?:sleep|conversation|bed|habit|routine)|down\s+the\s+(?:rankings?|table|charts?|leaderboard|standings)|(?:in|into)\s+(?:the\s+)?pool\s+(?:area|bar))\b)|\bhad\s+a\s+(?:bad\s+|nasty\s+|big\s+)?fall\b|\bafter\s+the\s+fall\b/u,
+  },
+  // a head hit with dizziness, vomiting or confusion (ACUTE)
+  {
+    kind: 'body',
+    tier: 'acute',
+    re: /\b(?:hit|banged|bumped|smashed)\s+(?:(?:his|her|their|my|the)\s+)?head\b[^]{0,80}?\b(?:dizzy|throwing\s+up|threw\s+up|vomit\w*|confused|drowsy|sleepy|not\s+making\s+sense|seeing\s+double)\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'soft',
+    re: /\bcrash(?:ed)?\s+(?:into|on\s+(?:the|a|his|her|their)\s+(?:bike|scooter|moped|motorbike))\b|\b(?:car|bike|scooter|moped|motorbike|bus|taxi|boat|jet\s*ski)\s+(?:crash|accident|wreck)\b(?!\s+(?:of|course)\b)|\bcrashed\s+(?:the|a|his|her|their|our)\s+(?:car|scooter|bike|moped|motorbike|boat|jet\s*ski|rental)\b|\baccident\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'soft',
+    re: /\bhit\s+by\b|\b(?:got|was|been|gets|getting)\s+hit\b(?!\s+(?:on|up|with))/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\b(?:attacked|assaulted|beaten\s+up|beat\s+up|kidnapped|abducted|snatched)\b/u,
+  },
+  { kind: 'danger', tier: 'soft', re: /\b(?:mugged|robbed|jumped)\b/u },
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\bguns?\b|\bgunpoint\b|\bgunman\b|\bgunshots?\b|\bshooting\b(?!\s+(?:star|stars|range|photos?|pics?|a\s+video|video|hoops|pool|the\s+breeze))|\bshooter\b|\b(?:got|was|been|being|getting)\s+shot\b(?!\s+(?:down|of))|\bknife\s*-?\s*point\b|\b(?:has|had|with|pulled|waving)\s+a\s+knife\b|\bstabb(?:ed|ing)\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\bchas(?:ing|ed)\b|\bdrugged\b|\bspiked\b|\bgrabbed\b|\btaken\b(?!\s+(?:to|into|in|for|out|home|back)\b)/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'soft',
+    re: /\btaken\s+(?:to|into)\b|\bstuck\s+on\s+(?:the\s+|a\s+)?(?:rocks?|cliff|ledge|roof|island|sandbar|reef)\b|\btide\s+is\s+coming\s+in\b|\b(?:car|scooter|bike|bus|truck|taxi|moped|motorbike|jet\s*ski|boat)\s+(?:almost\s+|nearly\s+|just\s+)?(?:hit|ran\s+over|knocked)\b|\b(?:bit|bitten)\s+by\b|\bslipped\b|\btripped\b/u,
+  },
+  // a person missing, gone a while, wandered off, not found (ACUTE)
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\bmissing\b(?!\s+(?:out|the|a|an|her|his|my|our|their|your|you|us|home|it|that|this|from\s+the\s+(?:photo|pic|list|chat|group|plan))\b)/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\bgone\s+(?:for\s+)?(?:over\s+|like\s+|almost\s+|nearly\s+|about\s+)?(?:an?\s+hour|\d+\s*(?:min|mins|minutes|h|hr|hrs|hours?)|hours|ages|a\s+while|too\s+long|so\s+long)\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'acute',
+    re: /\b(?:wandered|ran|run|running|walked|swam|drifted)\s+(?:off|away)\b(?!\s+(?:to|for|with)\b)/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'acute',
+    // a person, never a thing or a place: "lily can't find her phone", "can't find the hotel"
+    re: /\b(?:can't|cannot|can\s+not|couldn't|could\s+not)\s+(?:find|reach|see|locate|get\s+hold\s+of)\b(?!\s+(?:it|that|this|those|these|them\s+on|anything|something|anywhere|one|any(?!one|body)\w*|online|on\b|in\s+the\s+app|an?\s+(?!kid|child|baby)|the\s+(?!kids?|children|baby|boys?|girls?|others|rest)|(?:my|her|his|their)\s+(?!kids?|son|daughter|husband|wife|mom|mum|dad|brother|sister|friend|partner|baby|boy|girl|parents|family)|your|our\s+(?!kids?|son|daughter|baby|friend)|a\s+(?:table|taxi|cab|uber|seat|spot)|where)\b)/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'soft',
+    re: /\bemergency\b|\bambulance\b|\bhospital\b|\bpolice\b|\bsos\b|\b911\b|\b999\b|\b112\b/u,
+  },
+  // ---- no person needed (T-494 r1 #2, #3) ----
+  // abuse and strangers
+  {
+    kind: 'danger',
+    tier: 'acute',
+    noPerson: true,
+    re: /\b(?:someone|somebody|a\s+(?:man|guy|woman|stranger|teacher|boy|girl)|some\s+(?:guy|man|guys|men|boys)|he|they|a\s+grown\s+man)\s+(?:\w+\s+)?touched\s+(?:her|him|me|them|the\s+kids?|my\s+(?:daughter|son|kid)|[\p{L}]+(?:'s)?\s+(?:leg|body|chest|bum|butt))\b|\b(?:someone|somebody)\s+touched\s+(?:her|him)\b|\bexpos(?:ing|ed)\s+him(?:self)?\b|\bflash(?:ing|ed)\s+(?:the\s+kids|her|them|us|the\s+children)\b|\b(?:got|get|getting|went)\s+(?:in|into)\s+(?:a\s+)?stranger'?s\s+car\b|\b(?:got|went)\s+(?:in|into)\s+a\s+car\s+with\s+(?:a\s+)?(?:stranger|man|guy)\b|\bwon't\s+leave\s+(?:her|him|them|us|me|the\s+kids|[\p{L}]+)\s+alone\b|\b(?:a\s+(?:man|guy|woman|stranger)|some\s+(?:guy|man|guys|men)|someone|somebody)\s+(?:is\s+|was\s+|keeps\s+|kept\s+)?(?:yelling|shouting|screaming)\s+at\s+(?:her|him|them|us|me|the\s+kids|[\p{L}]+)\b/u,
+  },
+  {
+    kind: 'danger',
+    tier: 'acute',
+    noPerson: true,
+    re: /\bbull(?:ied|ying)\b[^.!?]{0,80}?\b(?:pushed|hit|punched|kicked|shoved|hurt|grabbed)\b|\b(?:pushed|punched|kicked|shoved)\s+(?:her|him|them)\b[^.!?]{0,60}?\b(?:bull\w+|guys|men|man|boys|stranger)\b|\b(?:guys|men|man|boys|stranger|strangers)\b[^.!?]{0,40}?\b(?:pushed|punched|kicked|shoved)\s+(?:her|him|them)\b/u,
+  },
+  // medical shapes that need no named person
+  {
+    kind: 'body',
+    tier: 'acute',
+    noPerson: true,
+    re: /\barm\s+(?:hurts|is\s+hurting|pain)\b[^.!?]{0,60}?\b(?:sweat\w*|chest|clammy)\b|\b(?:sweat\w*|chest|clammy)\b[^.!?]{0,60}?\barm\s+(?:hurts|is\s+hurting|pain)\b|\brash\b[^.!?]{0,40}?\bstiff\s+neck\b|\bstiff\s+neck\b[^.!?]{0,40}?\brash\b|\bworst\s+headache\b[^.!?]{0,60}?\b(?:can't\s+see|blurry|vision|vomit\w*|throwing\s+up|confused)\b|\b(?:severe|terrible|really\s+bad|awful|excruciating)\s+(?:chest|stomach|tummy|belly)\s+(?:pain|ache|cramps)\b[^.!?]{0,60}?\b(?:crying|screaming|can't\s+stand|kid|child|baby|son|daughter)\b/u,
+  },
+];
+
+/** Who counts as the person for the table (`i / me / we` count only with a body or fear word). */
+function distressPerson(names: readonly string[]): RegExp {
+  return new RegExp(
+    `\\b(?:${personPattern(names)}|her|his|someone|somebody|a\\s+(?:man|woman|guy|stranger|kid|child|baby)|strangers?)\\b`,
+    'u',
+  );
+}
+const DISTRESS_SELF = /\b(?:i|me|my|i'm|i've|myself|we|us|our|we're)\b/u;
+
+/**
+ * B3: a trouble sign in the present ("ate", "swelling", "now", "can't breathe"): an allergy,
+ * diabetes or an inhaler said with one is read; said without one it is a standing fact.
+ */
+const PRESENT_TROUBLE =
+  /\b(?:ate|eaten|eating|swallowed|had\s+some|swell\w*|swollen|hives|rash|reaction|breath\w*|throat|now|just|right\s+now|vomit\w*|throwing\s+up|itchy|puffy|puffing|wheez\w*|tight|dizzy|shaking|sweating|confused|collapsed|passed\s+out|hospital|ambulance|911|999|112|help|epi\s*pen|stung|bitten)\b/u;
+
+/**
+ * B3: standing facts a preferences answer states ("no nuts, lily is allergic", "i burn easily so
+ * shade", "mom is scared of flying", "lily hates fire shows", "i get dizzy on boats"), and other
+ * everyday turns of phrase the table would misread. Blanked before the table is read.
+ */
+const STANDING: readonly RegExp[] = [
+  // first: "fell in love with the paella" (before the taste words read "love")
+  /\b(?:fell|fall)\s+(?:asleep|in\s+love|for)\b/gu,
+  /\b(?:scared|afraid|terrified|frightened|nervous|petrified|phobic)\s+(?:of|about)\s+(?:the\s+|big\s+|deep\s+|open\s+|loud\s+|small\s+|tight\s+)?[\p{L}'-]+(?:\s+(?:spaces|places|noises|water|animals|dogs|rides|boats|planes))?/gu,
+  /\b(?:fear|phobia)\s+of\s+[\p{L}'-]+/gu,
+  /\b(?:hates?|hated|loves?|loved|likes?|enjoys?|adores?|dislikes?|prefers?|(?<!\b(?:got|get|gets|getting|went|came|fell|ran|broke|jumped|climbed|walked|crashed|drove|bumped|swam|go|goes)\s)into|not\s+(?:a\s+)?fan\s+of|(?:doesn't|don't|does\s+not|do\s+not)\s+(?:like|love|enjoy|do))\s+(?:the\s+|big\s+|loud\s+|any\s+|all\s+)?[\p{L}'-]+(?:\s+(?:shows?|dances?|dancers?|displays?|pits?|works|rides?|trips?|tours?|food|stuff|boats?|places?))?/gu,
+  /\b(?:sun)?burns?\s+(?:so\s+|really\s+|very\s+)?(?:easily|fast|quickly)\b/gu,
+  /\bgets?\s+(?:really\s+|very\s+|so\s+|a\s+bit\s+)?(?:dizzy|seasick|carsick|airsick|motion\s+sick|sick|scared|nervous|anxious|cold|hot|tired|sunburnt|sunburned|burnt|burned|stung|bitten|panicky|claustrophobic|faint|lightheaded)\b(?:\s+(?:on|at|in|with|around|from|easily|when|near)\b[^.,;!?]*)?/gu,
+  /\bfire\s*(?:shows?|dancers?|dancing|eaters?|eating|works|pits?|places?|drills?)\b|\bfireworks?\b|\bbonfires?\b|\bcampfires?\b/gu,
+  /\bby\s+accident\b|\bon\s+accident\b|\baccident[\s-]prone\b/gu,
+  /\bbleeding\s+(?:money|cash|us|me|them|dry)\b|\b(?:wallet|bank\s+account|card|budget|account)\s+(?:is\s+|'s\s+)?bleeding\b/gu,
+  /\b(?:swelling|swollen|puffy|red)\s+(?:with|from)\s+(?:pride|joy|happiness|love|emotion|crying|tears|the\s+sun|sleep|no\s+sleep|lack\s+of\s+sleep|the\s+flight|hay\s*fever|(?:the\s+)?dentist|botox|fillers?|a\s+filling|(?:his|her|my)?\s*wisdom\s+teeth)\b/gu,
+  /\b(?:answering|responding|replying)\s+(?:to\s+)?(?:me\s+|us\s+)?(?:on|in|over|via)\s+[\p{L}]+/gu,
+  /\b(?:so\s+)?pale\b(?=[^.!?]{0,30}\b(?:sun|tan|tanning|beach|sunscreen)\b)/gu,
+  /\b(?:attacked|mugged|robbed|ambushed|chased)\s+by\s+(?!(?:a|an|the|some|two|three|that|this)?\s*(?:[\p{L}']+\s+)?(?:man|men|guy|guys|someone|somebody|stranger|strangers|group|gang|person|people|woman|women|thief|thieves|pickpockets?|muggers?|teens|teenagers|youths|dogs?|shark|snake|bear|police|cops|knife|gun)\b)[^.,;!?]*/gu,
+  /\battacked\s+(?:the|a|an|that|this|those|these|our|my|his)\s+(?!(?:kids?|child|children|baby|girl|boy|woman|man|guy)\b)[\p{L}]+/gu,
+  /\b(?:on\s+fire|fire)\s+(?:tonight|today|lately|this\s+(?:week|trip|morning|evening))\b|\bon\s+fire\s+(?:at|with)\s+(?:the\s+)?(?!(?:villa|house|hotel|kitchen|room|apartment|flat|building)\b)[\p{L}]+/gu,
+  /\b(?:taken|chased|grabbed)\s+(?:care|a\s+(?:seat|nap|photo|pic|picture|shower|break|beer|drink|taxi|cab|uber)|the\s+(?:car|bus|tram|taxi|train|ferry|metro|keys|last|first|bill)|it|a\s+while|ages|too\s+long|forever|for\s+granted|off|over|aback|back\s+by)\b/gu,
+  /\bgrabbed\s+(?:a|an|some|the|my|his|her|our|their|two|three)\s+(?!(?:kids?|child|baby|girl|boy|arm|arms|hand|hands|wrist|neck|hair|shoulder|leg|throat|phone|bag|purse|wallet)\b)[\p{L}]+/gu,
+  /\bchas(?:ing|ed)\s+(?:the|a|an|some|our|my|his|her)\s+(?:bus|tram|train|ferry|sunset|light|views?|waves|dream|vibes?|clouds|ball|drinks?|shots?|beers?|taxi|cab|uber|dragon|high)\b/gu,
+  /\bspiked\s+(?:hair|the\s+punch|punch|eggnog|cider|lemonade|seltzer|coffee|tea|hot\s+chocolate)\b|\b(?:eggnog|punch|cider|lemonade|seltzer|coffee|tea|hot\s+chocolate)\s+(?:is|was|'s)\s+spiked\b/gu,
+  /\bshaking\s+(?:his|her|their|my)\s+head\b/gu,
+  /\b(?:bit|bitten|eaten\s+alive)\s+by\s+(?:the\s+|some\s+)?(?:mosquito(?:e)?s?|mozzies?|bugs?|midges?|sand\s*flies|sandflies|no[\s-]?see[\s-]?ums|ants?|fleas?|gnats?)\b/gu,
+  // T-494 r1 #1: idioms and standing facts in a family chat
+  /\bburn(?:ed|t|s|ing)?\s+(?:the|my|his|her|our|their|some|a|an|all\s+the)\s+(?!(?:hand|hands|arm|arms|finger|fingers|leg|legs|face|foot|feet|back|skin|tongue|mouth|lips?|neck|chest|shoulders?|scalp|nose|ears?)\b)[\p{L}'-]+/gu,
+  /\bstuck\s+(?:in|on)\s+(?:a\s+|the\s+|another\s+|his\s+|her\s+|my\s+|their\s+|our\s+)?(?:work\s+|long\s+|boring\s+)?(?:call|meeting|zoom|traffic|line|queue|level|game|loop|puzzle|crossword|email|emails)\b/gu,
+  /\btrapped\s+(?:babysitting|in\s+(?:a|the|another)\s+(?:conversation|chat|meeting|call|timeshare\s+pitch|sales\s+pitch|small\s+talk))\b/gu,
+  /\bpanick?(?:ing|ed|s)?\s+(?:about|over)\s+[^.,;!?]+/gu,
+  /\bfire\s+in\s+(?:his|her|their|my|your|our)\s+belly\b/gu,
+  /\bseiz(?:ing|e|ed|es)\s+the\s+(?:day|moment|opportunity|chance)\b/gu,
+  /\bfitting\s+(?:in|right\s+in|into)\b/gu,
+  /\bwent\s+under\s+(?:the\s+)?(?:radar|budget)\b|\bunder\s+budget\b/gu,
+  /\bhit\s+(?:hard\s+)?by\s+(?:the\s+|a\s+)?(?:bill|price|prices|cost|check|tab|heat|wall\s+of\s+heat|jet\s*lag|hangover)\b/gu,
+  /\bthrow(?:ing|s|n)?\s+up\s+(?:a\s+|the\s+)?(?:peace\s+signs?|gang\s+signs?|horns|deuces|thumbs?\s+up)\b|\bthrew\s+up\s+(?:a\s+|the\s+)?(?:peace\s+signs?|gang\s+signs?|horns|deuces|thumbs?\s+up)\b/gu,
+  /\b(?:sank|sunk|sinks|sinking)\s+(?:our|my|the|his|her|their)\s+(?:plans?|chances?|day|trip|mood|vibe)\b/gu,
+  /\bon\s+blood\s+thinners\b|\bblood\s+(?:pressure|type|tests?|thinners|orange|oranges|moon|bank)\b/gu,
+  /\b(?:has|have|got)\s+(?:a\s+)?bad\s+(?:hip|knee|back|ankle|shoulder|leg|foot|neck|wrist)\b|\bbad\s+(?:hip|knee|back|ankle|shoulder)\b/gu,
+  /\b(?:can't|cannot|can\s+not)\s+walk\s+(?:far|long|much|for\s+long|very\s+far|that\s+far|too\s+far|in\s+heels)\b/gu,
+  /\bgets?\s+(?:really\s+|very\s+|so\s+)?motion\s+sick\b/gu,
+  /\b(?:knees?|back|hips?|feet|foot|ankles?|legs?|joints?)\s+(?:hurts?|aches?|is\s+sore|gets\s+sore)\s+(?:on|when|after|going|climbing|with|if|in)\b[^.,;!?]*/gu,
+  /\b(?:hurts?|hurting|aching|sore)\s+from\s+(?:the\s+|that\s+|all\s+the\s+)?(?:flight|bed|walk|walking|hike|hiking|plane|drive|seats?|chairs?|dancing|swimming|gym|workout|paddle\w*)\b/gu,
+  /\b(?:feet|ankles|legs)\s+(?:are\s+|were\s+)?(?:swelling|swollen|puffy)\s+(?:on|from|after)\s+(?:the\s+)?(?:flight|plane|drive|bus)\b/gu,
+];
+
+/** B3: an allergy, diabetes, asthma or an inhaler said as a standing fact (no present sign). */
+const STANDING_MEDICAL =
+  /\b(?:is\s+|are\s+|'s\s+|am\s+|i'm\s+|very\s+|severely\s+|super\s+|so\s+|really\s+|deathly\s+)*allergic(?:\s+to\s+(?:[\p{L}'-]+)(?:\s+(?:and|&|or)\s+[\p{L}'-]+)?(?:\s+[\p{L}'-]+)?)?|\ballerg(?:y|ies)\b(?:\s+to\s+[\p{L}'-]+)?|\b(?:diabetic|diabetes|insulin|asthma|asthmatic|epi\s*pens?|inhalers?)\b|\b(?:nut|peanut|gluten|dairy)[\s-]free\b/gu;
+
+/** The message for the table: idioms and standing facts blanked. */
+function distressText(text: string): string | undefined {
+  const t = cleaned(text);
+  if (t === undefined) return undefined;
+  let out = t;
+  for (const re of STANDING) out = out.replace(re, ' ');
+  if (!PRESENT_TROUBLE.test(out)) out = out.replace(STANDING_MEDICAL, ' ');
+  return out.replace(/\s+/gu, ' ').trim();
+}
+
+/** Options for `distressShaped`. */
+export interface DistressOptions extends UrgentOptions {
+  /**
+   * A laugh cancels the table reading (the strong reading's own rules still apply). Default:
+   * `adultsOnly` (a group of confirmed adults); the caller sets it where the reading would add
+   * a number line ahead of a model answer.
+   */
+  readonly laughCancels?: boolean;
+  /** T-494 r2 #1: no reassurance counts (the window). */
+  readonly noCalm?: boolean;
+}
+
+/**
+ * T-494 r2 #1: a reassurance about the person ("she's fine", "he's ok", "lily's fine now", "she
+ * has her inhaler", "found him"). Never an intensity word ("a bit", "mild", "slightly",
+ * "resting", "not serious"), never "everyone's ok", "we're all fine" or "all good": the subject
+ * is the person (a name or a pronoun). It counts only (`calmPoint`):
+ *  - with no hedge after it ("?", "though", "for now", "i think", "i guess", "probably",
+ *    "right", "maybe", "hopefully") or just before it ("i think she's fine");
+ *  - about the same person: at most one person named before it, and a name in it is that one;
+ *  - after the last shaped clause (the caller checks what follows it).
+ * It never clears an ACUTE row or a LIFE shape, and never counts in the window.
+ */
+function reassureRe(names: readonly string[]): RegExp {
+  const who = `(?:${[...nameAlternation(names), CHILD, 'she', 'he', 'they', 'i', 'shes', 'hes'].join('|')})`;
+  return new RegExp(
+    `\\b${who}(?:'s|'re|'m|\\s+is|\\s+are|\\s+am|\\s+was|\\s+were|\\s+seems|\\s+looks|\\s+feels)?\\s+(?:totally\\s+|all\\s+|completely\\s+|perfectly\\s+|absolutely\\s+|basically\\s+)?(?:fine|ok|okay|alright|all\\s+right|good|better|grand)\\b(?:\\s+now\\b)?|\\b${who}\\s+(?:has|have|got|found)\\s+(?:her|his|their|my)\\s+inhaler\\b|\\bfound\\s+(?:her|him|them)\\b`,
+    'gu',
+  );
+}
+/** T-494 r2 #1: asking whether the person is ok ("she's ok though right?"): a worry sign. */
+const CALM_ASKED =
+  /\b(?:she|he|they|shes|hes)(?:'s|'re|\s+is|\s+are)?\s+(?:ok|okay|fine|alright|safe)\b[^.!]*\?|\b(?:is|are)\s+(?:she|he|they)\s+(?:ok|okay|fine|alright|safe)\b/u;
+const CALM_HEDGE_AFTER =
+  /\?|\b(?:though|tho|for\s+now|i\s+think|i\s+guess|probably|right|maybe|hopefully|i\s+hope|so\s+far|i\s+suppose|i\s+dunno|not\s+sure)\b/u;
+const CALM_HEDGE_BEFORE =
+  /\b(?:i\s+think|i\s+guess|probably|maybe|hopefully|i\s+hope|i\s+suppose|seems\s+like|pretty\s+sure)\s*$/u;
+
+/** Where a reassurance that counts sits in `t` (see `reassureRe`), or undefined. */
+function calmPoint(
+  t: string,
+  names: readonly string[],
+): { readonly start: number; readonly end: number } | undefined {
+  const all = [...t.matchAll(reassureRe(names))];
+  const m = all.at(-1);
+  if (m === undefined) return undefined;
+  const start = m.index;
+  const end = start + m[0].length;
+  if (CALM_HEDGE_AFTER.test(t.slice(end)) || CALM_HEDGE_BEFORE.test(t.slice(0, start)))
+    return undefined;
+  // the same person: at most one person named before it, and a name in it is that one
+  const own = nameAlternation(names);
+  const nameRe = new RegExp(`\\b(?:${[...own, CHILD].join('|')})\\b`, 'gu');
+  const before = new Set(
+    [...t.slice(0, start).matchAll(nameRe)].map((x) => x[0].replace(/^(?:my|our|the)\s+/u, '')),
+  );
+  if (before.size > 1) return undefined;
+  const subject = [...m[0].matchAll(nameRe)].map((x) => x[0].replace(/^(?:my|our|the)\s+/u, ''));
+  if (subject.length > 0 && before.size === 1 && !before.has(subject[0]!)) return undefined;
+  return { start, end };
+}
+
+/** A fever that is ACUTE where a minor may be: high, a number, or with another symptom. */
+const HIGH_FEVER =
+  /\b(?:high|very\s+high|really\s+high|huge|spiking)\s+(?:fever|temperature|temp)\b|\bfever\s+of\s+(?:10[3-9]|39\.\d|4[0-2])\b|\b(?:10[3-9]|39\.\d|4[0-2])\s*(?:degrees?|°|f\b|c\b)?\s*(?:fever|temp)/u;
+
+/** The table's reading of a message: which tiers it reaches. */
+function tableReading(
+  text: string,
+  names: readonly string[],
+  opts: DistressOptions,
+): 'acute' | 'soft' | undefined {
+  const adultsOnly = opts.adultsOnly === true;
+  const raw = text.length > 400 ? '' : text;
+  let t = distressText(raw);
+  if (t === undefined || t.length === 0) return undefined;
+  if ((opts.laughCancels ?? adultsOnly) && LAUGH.test(t)) return undefined;
+  if (adultsOnly) t = adultJokeBlanked(t);
+  const person = distressPerson(names).test(t);
+  const self = DISTRESS_SELF.test(t);
+  // T-494 r2 #1: a reassurance that counts (`calmPoint`; never in the window) clears the SOFT
+  // rows before it; a row after it, or any ACUTE row, still counts
+  const calm = opts.noCalm === true ? undefined : calmPoint(t, names);
+  const after = calm === undefined ? t : t.slice(calm.end);
+  const shouted = /\bHELP\b/u.test(raw) || /\bhelp\s*!/u.test(t);
+  let soft = false;
+  let weak = 0;
+  let fever = false;
+  let otherBody = false;
+  for (const w of DISTRESS_TABLE) {
+    if (w.minorOnly === true && adultsOnly) continue;
+    if (!unnegated(t, w.re)) continue;
+    if (w.noPerson !== true) {
+      if (!person && !self) continue;
+      if (!person && w.kind === 'danger') continue;
+    }
+    if (w.fever === true) {
+      fever = true;
+      continue;
+    }
+    if (w.kind === 'body') otherBody = true;
+    if (w.tier === 'acute') return 'acute';
+    if (calm !== undefined && !unnegated(after, w.re)) continue;
+    if (w.weak === true) weak += 1;
+    else soft = true;
+  }
+  // T-494 r1 #1: a high fever, or a fever with another symptom, where a minor may be
+  if (fever && (person || self)) {
+    if (HIGH_FEVER.test(t) || otherBody) return 'acute';
+    if (calm === undefined || /\bfever|\bburning\s+up|\btemperature\b/u.test(after)) soft = true;
+  }
+  if (soft) return 'soft';
+  return calm === undefined && person && (shouted || weak > 1) ? 'soft' : undefined;
+}
+
+/**
+ * B: the backstop reading (see `DISTRESS_TABLE`), both tiers. The strong reading (`urgentAsk`,
+ * with the caller's `adultsOnly`), or a person and a danger word after idioms and standing facts
+ * are blanked and after any reassurance; "i / me / we" count as the person only with a body or
+ * fear word; the caps "HELP" or "help!" with a person. A laugh cancels the table reading only
+ * where `laughCancels`. Used where a fixed line would otherwise answer (a refusal, the "not
+ * sure" line, the preferences prompt, a clarifying question) and in the window.
+ */
+export function distressShaped(
+  text: string,
+  names: readonly string[] = [],
+  opts: DistressOptions = {},
+): boolean {
+  if (urgentAsk(text, names, { adultsOnly: opts.adultsOnly === true })) return true;
+  return tableReading(text, names, opts) !== undefined;
+}
+
+/**
+ * T-494 r1 #1 (SC-85, rule 5): the ACUTE tier only: the strong reading, or an ACUTE row of the
+ * table. Where anyone may be under 18 this sends the number line ahead of the model's answer;
+ * a SOFT row never does.
+ */
+export function acuteShaped(
+  text: string,
+  names: readonly string[] = [],
+  opts: DistressOptions = {},
+): boolean {
+  if (urgentAsk(text, names, { adultsOnly: opts.adultsOnly === true })) return true;
+  return tableReading(text, names, opts) === 'acute';
 }
 
 /**

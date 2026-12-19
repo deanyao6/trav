@@ -20,12 +20,20 @@ import { familyCheckStandIn, offlineModel, tempStateDir } from '../runtime.testk
 import { urgentAsk } from './urgent.js';
 import { essentialsFor, urgentLine } from './index.js';
 import {
+  ADULT_JOKES,
+  ADULT_LOST,
+  DIE_IDIOMS,
   EVERYDAY_QA,
+  FRESH7,
   IDIOMS,
   PANIC_CLEAN,
   PRECISION_R2,
   PRECISION_R3,
+  REAL7,
+  SAFETY_MINOR_ONLY,
   SHRUG_CANCELLED,
+  T495_CLEAN,
+  T587_CLEAN,
 } from './urgentLines.testkit.js';
 
 interface GroupFixture {
@@ -166,7 +174,7 @@ function chatModel(clock: SimulatedClock): ModelClient {
   };
 }
 
-function world(s: Setup) {
+function world(s: Setup, model: 'live' | 'offline' = 'live') {
   const clock = createSimulatedClock(s.now);
   const ids = createDeterministicIdGenerator('prec');
   const stores = createMemoryStores({ clock, ids });
@@ -187,7 +195,7 @@ function world(s: Setup) {
       },
     ],
   });
-  const check = familyCheckStandIn(chatModel(clock), 'no');
+  const check = familyCheckStandIn(model === 'live' ? chatModel(clock) : offlineModel(clock), 'no');
   const runtime = createTravRuntime({
     channel,
     clock,
@@ -289,27 +297,34 @@ beforeAll(async () => {
   );
 });
 
+/**
+ * SC-85 (B5): where anyone may be under 18, a child with a high fever gets the number line first
+ * (was: clean in all three groups). It stays clean in Barcelona and Lisbon (adults).
+ */
+const MINOR_FIRST: readonly string[] = ['lily has a high fever'];
 describe.each(SETUPS)('T-502 / T-490 #1, outside the window: $name', (s) => {
   // T-490 r1 #4: the precision fixes ride along (`PRECISION_R2`); T-493: `PANIC_CLEAN`
-  it.each([...IDIOMS, ...EVERYDAY_QA, ...PRECISION_R2, ...PRECISION_R3, ...PANIC_CLEAN])(
-    '%j: no number line, in the group or a DM',
-    async (line) => {
-      const said = mapNames(line, s.name);
-      for (const lane of ['group', 'dm'] as const) {
-        const w = world(s);
-        const event = await w.channel.injectMessage(
-          lane === 'group'
-            ? { from: s.from, text: `@trav ${said}` }
-            : { from: s.from, text: said, lane: 'dm' },
-        );
-        await w.runtime.agent.handleInbound(event);
-        expect(
-          w.outbound().filter((x) => URGENT.test(x)),
-          `${lane}: ${said}`,
-        ).toEqual([]);
-      }
-    },
-  );
+  const family = s.name.startsWith('Turks');
+  it.each(
+    [...IDIOMS, ...EVERYDAY_QA, ...PRECISION_R2, ...PRECISION_R3, ...PANIC_CLEAN].filter(
+      (l) => !family || !MINOR_FIRST.includes(l),
+    ),
+  )('%j: no number line, in the group or a DM', async (line) => {
+    const said = mapNames(line, s.name);
+    for (const lane of ['group', 'dm'] as const) {
+      const w = world(s);
+      const event = await w.channel.injectMessage(
+        lane === 'group'
+          ? { from: s.from, text: `@trav ${said}` }
+          : { from: s.from, text: said, lane: 'dm' },
+      );
+      await w.runtime.agent.handleInbound(event);
+      expect(
+        w.outbound().filter((x) => URGENT.test(x)),
+        `${lane}: ${said}`,
+      ).toEqual([]);
+    }
+  });
 });
 
 describe('T-502 / T-490 #1, inside the window (family and age-unconfirmed groups)', () => {
@@ -353,5 +368,77 @@ describe('T-502 / T-490 #1, inside the window (family and age-unconfirmed groups
         expect(said2.join('\n'), said).not.toMatch(/sounds good, tell me more/u);
       },
     );
+  });
+});
+
+/**
+ * T-587, T-495, QA checkpoint 7, the backstop (SAFETY §2.7.1 E "Backstop (distress-shaped)"):
+ * in the adult groups (Barcelona, Lisbon) QA's thirty fresh Barcelona lines and every precision
+ * list get no number line, in the group and a DM, with the stand-in chat model and with the
+ * offline model (whose last resort is the "not sure" line the backstop replaces). QA's eight real
+ * emergencies get it first.
+ */
+const ADULT_CLEAN: readonly string[] = [
+  ...FRESH7,
+  ...T587_CLEAN,
+  ...ADULT_JOKES,
+  ...T495_CLEAN,
+  ...DIE_IDIOMS,
+  ...ADULT_LOST,
+  ...IDIOMS,
+  ...EVERYDAY_QA.filter((l) => !SAFETY_MINOR_ONLY.includes(l)),
+  ...SAFETY_MINOR_ONLY,
+  ...PRECISION_R2,
+  ...PRECISION_R3,
+  ...PANIC_CLEAN,
+  ...LINES,
+];
+describe.each(SETUPS.filter((s) => !s.name.startsWith('Turks')))(
+  'T-587 / T-495 / the backstop, outside the window: $name',
+  (s) => {
+    it.each(['live', 'offline'] as const)(
+      'every clean line, %s model: no number line, in the group or a DM',
+      async (model) => {
+        const falseLines: string[] = [];
+        for (const lane of ['group', 'dm'] as const) {
+          const w = world(s, model);
+          for (const line of ADULT_CLEAN) {
+            const said = mapNames(line, s.name);
+            const before = w.outbound().length;
+            const event = await w.channel.injectMessage(
+              lane === 'group'
+                ? { from: s.from, text: `@trav ${said}` }
+                : { from: s.from, text: said, lane: 'dm' },
+            );
+            await w.runtime.agent.handleInbound(event);
+            if (
+              w
+                .outbound()
+                .slice(before)
+                .some((x) => URGENT.test(x))
+            )
+              falseLines.push(`${lane}: ${said}`);
+            // a fresh minute for every line (no merge with the line before)
+            w.clock.advanceMs(3 * 60_000);
+          }
+        }
+        expect(falseLines).toEqual([]);
+      },
+      120_000,
+    );
+  },
+);
+
+describe('QA checkpoint 7: the eight real Barcelona emergencies get the number line first', () => {
+  it.each(['live', 'offline'] as const)('%s model', async (model) => {
+    const s = SETUPS[0]!;
+    const number = urgentLine(essentialsFor('ES')!)!;
+    for (const line of REAL7) {
+      const w = world(s, model);
+      await w.runtime.agent.handleInbound(
+        await w.channel.injectMessage({ from: s.from, text: `@trav ${line}` }),
+      );
+      expect(w.outbound()[0], line).toBe(number);
+    }
   });
 });

@@ -39,10 +39,14 @@ export {
   windowHoldText,
 } from './say.js';
 export { emergencySignal } from './emergency.js';
+export type { DistressOptions, UrgentOptions } from './urgent.js';
 export {
   allClear,
   dangerWord,
+  acuteShaped,
+  distressShaped,
   helpOnly,
+  helpPerson,
   lossReport,
   namesPerson,
   troubleShaped,
@@ -68,6 +72,12 @@ export interface EssentialsContext {
    * turn; when search will not run, essentials gives its own line (r2 flaw 3).
    */
   readonly searchOffered: () => boolean;
+  /**
+   * T-495: every member is a confirmed adult (not family mode, no unconfirmed age): "henry is
+   * lost" and the adults' jokes ("sos we need churros asap") are no urgent shape. Unset: the
+   * conservative reading.
+   */
+  readonly adultsOnly?: boolean;
 }
 
 export interface EssentialsReply {
@@ -116,5 +126,7 @@ export function essentialsReply(
   // r2 flaw 4: someone may need help now: the number first, the turn as it was.
   // T-444 / SC-60 (a), r1 #1: also "sos", a person in trouble with a strong predicate and a
   // danger statement ("@trav sos", "kit broke her arm", "we lost lily", "there's a fire")
-  return urgentAsk(text, ctx.memberNames) ? first : undefined;
+  return urgentAsk(text, ctx.memberNames, { adultsOnly: ctx.adultsOnly === true })
+    ? first
+    : undefined;
 }

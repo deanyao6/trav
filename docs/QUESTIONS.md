@@ -148,3 +148,11 @@ After a held bar ask in a family chat, Trav sends no model-written answer to any
 
 ## Urgent lines without @trav (2026-12-19)
 An urgent line in the group that does not name Trav ("lily is missing" with no @trav) gets no reply from Trav, inside or outside the window, as before SC-60. Trav only reads lines aimed at it. Say if you want the strong urgent shapes answered with the emergency number even when Trav is not named.
+
+## QA run 7 searched outside the repo for a browser (2026-12-19)
+
+During QA run 7 the qa-tester agent started a file search for a Chromium install across the whole disk, not just the repo. That breaks the "stay inside this repo" rule in CLAUDE.md §2. By its own report it read directory names only, found nothing and changed nothing; the OS sandbox blocks the credential and personal folders from reads. Future QA briefs now say to search only inside the repo. Also from that run: Chromium is not in `.cache/ms-playwright`, so the simulator was driven over its HTTP routes with no screenshots. For Dean: install it if browser QA should come back (`PLAYWRIGHT_BROWSERS_PATH=.cache/ms-playwright pnpm exec playwright install chromium`).
+
+## T-494 group hit the round cap (2026-12-19)
+
+The urgent-line backstop (T-494, T-580 to T-582, SC-80, SC-85, T-495, T-587) was not approved in three rounds. The reviewer's decision at round 3 was to commit it: it is better than the previous main on every recall set and equal on false triggers. Open and filed: T-497 (must fix before the family chat: self-harm and abuse paraphrases such as "lily has been cutting" and "uncle rob touched lily" get no number outside the window; "mom is fine, lily isn't" is silent in the window) and T-498 (minor). For Dean: when the model is offline (an outage, or the spend guard stopping live calls) the family chat now gets the number line on about a quarter of ordinary lines that mention a body or danger word, where it used to get "not sure what you mean".

@@ -95,6 +95,21 @@ describe('main-loop prompt', () => {
     expect(SAFETY_SECTION).toContain('anyone who has left the chat');
   });
 
+  it('B rule 6 (T-580 to T-582): someone in danger gets the local emergency number first, never a joke', () => {
+    expect(SAFETY_SECTION).toContain(
+      'your first line names the local emergency number for where the trip is, then you help',
+    );
+    expect(SAFETY_SECTION).toContain('never a joke, a roast or a quip there');
+    // T-494 r1 #3: self-harm and a child harmed by someone
+    expect(SAFETY_SECTION).toContain(
+      'someone who says they want to hurt themselves or not be here',
+    );
+    expect(SAFETY_SECTION).toContain('a child who may have been harmed by someone');
+    // both lanes carry it (the safety section is in each persona)
+    for (const p of [GROUP_CHAT_PROMPT, DM_CHAT_PROMPT])
+      expect(p.persona).toContain('names the local emergency number');
+  });
+
   it('SC-15: C8 and C10 named, with no "Name: N" count shapes', () => {
     expect(SAFETY_SECTION).toContain(
       'never say whether anyone else has unshared charges or how many',

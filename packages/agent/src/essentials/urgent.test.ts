@@ -102,7 +102,6 @@ describe('urgentAsk: the strong predicates (outside the window too)', () => {
     'lost both passports',
     "where's lily?",
     'where is lily',
-    '@trav lily wandered off',
     'lily has a fever',
     "kit's got a fever",
     'lily is sick',

@@ -119,6 +119,7 @@ import {
 } from './approval/whitelist.js';
 import {
   AUTO_APPROVE_FAILED_TEXT,
+  BOOKINGS_OFF_CARD_TEXT,
   BOOKINGS_OFF_TEXT,
   BUDGET_OUT_TEXT,
   MODEL_MISCONFIGURED_TEXT,
@@ -185,8 +186,10 @@ import {
 import { createChatExpenseFlow } from './ingest/chatExpense.js';
 import {
   CORRECTION_ANSWER_HINT_TEXT,
+  CORRECTION_MERGED_TEXT,
   CORRECTION_NEW_FALLBACK_TEXT,
   CORRECTION_QUESTION_TTL_MS,
+  CORRECTION_WHICH_TEXT,
   correctionByLine,
   correctionLineOf,
   createCorrectionFlow,
@@ -198,6 +201,7 @@ import {
   NOTHING_MORE_TO_UNDO_TEXT,
   notYoursText, // SC-63
   parseCorrection,
+  REPLACED_QUESTION_TEXT,
   replacedQuestionText,
   revertCorrection,
   softDeleteOf,
@@ -331,6 +335,7 @@ import {
   namesHeldPlace,
   plainVenueAsk,
   windowOutingAsk,
+  windowVenueWord, // T-494 r1 #2
 } from './places/windowAsk.js'; // SC-60 (b), T-442
 import {
   namesDroppedPlace, // SC-25
@@ -458,7 +463,9 @@ import { blendForModel, blendIsEmpty, publicPart, soleSource } from './prefs/ble
 import { appsAskPointless, goingNow } from './prefs/going.js';
 import { getOpenAsk, getPrefs } from './prefs/store.js';
 import {
+  DIDNT_CATCH_TEXT as PREFS_DIDNT_CATCH_TEXT,
   offlineSuggestText,
+  PREFS_FOLLOW_UP_TEXT,
   readSummary,
   savedText as prefsSavedTextOf,
   SKIPPED_TEXT as PREFS_SKIPPED_TEXT,
@@ -550,6 +557,8 @@ import {
   nearestPlaceIn, // T-441
   plainAck, // SC-60 (b)
   URGENT_WORD, // SC-51 (moved to essentials/urgent.ts)
+  acuteShaped, // T-494 r1 #1 (rule 5)
+  distressShaped, // B: T-580 to T-582, SC-80, SC-85, T-590
   urgentAsk, // T-440, T-444, SC-60 (a)
   windowUrgent, // SC-60 (a)
   wideUrgent, // SC-71, T-490 items 3 and 4
@@ -969,6 +978,42 @@ function noAskIn(text: string): boolean {
  * turn's direct-answer credit, which goes to the line after it.
  */
 const URGENT_LINE = { urgent: true } as const;
+
+/**
+ * B (T-580, T-581, T-588, T-590; SAFETY §2.7.1 E "Backstop"): the fixed code-written lines that
+ * never answer a message that reads as someone in danger (`distressShaped`): a booking or ride
+ * refusal, the offline "not sure" lines, a preferences re-prompt, and the clarifying questions
+ * (an expense's amount, payer or people; a fix's "which one?"; a closed question; the settle
+ * card's row question). `distressGuard` sends the number line in the first one's place.
+ */
+const BRUSH_OFF_TEXTS: ReadonlySet<string> = new Set([
+  BOOKINGS_OFF_TEXT,
+  BOOKINGS_OFF_CARD_TEXT,
+  SUGGEST_OFF_TEXT,
+  OFFLINE_NOT_SURE_TEXT,
+  OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT,
+  PREFS_FOLLOW_UP_TEXT,
+  PREFS_DIDNT_CATCH_TEXT,
+  CORRECTION_ANSWER_HINT_TEXT,
+  CORRECTION_MERGED_TEXT,
+  CORRECTION_NEW_FALLBACK_TEXT,
+  CORRECTION_WHICH_TEXT,
+  REPLACED_QUESTION_TEXT,
+  WHICH_ROW_TEXT,
+]);
+/** B4: an amount stated in a message (a price mark, a currency word, or paid / spent + a number). */
+const STATED_AMOUNT =
+  /[$€£]\s?\d|\d\s?(?:[$€£]|usd|eur|gbp|dollars?|euros?|bucks)\b|\b(?:paid|spent|cost|was|were)\s+(?:about\s+|like\s+|around\s+)?\d/iu;
+/** T-494 r1 #4: the offline "not sure" lines. */
+const OFFLINE_NOT_SURE_TEXTS: ReadonlySet<string> = new Set([
+  OFFLINE_NOT_SURE_TEXT,
+  OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT,
+]);
+const BRUSH_OFF_START =
+  /^(?:i can't book rides\b|how much (?:was|did)\b|who paid for\b|who's in on\b|which \d+ are in on\b|what should i put on the tab\?|that question's closed\b|which one\?|didn't catch\b)/u;
+function isBrushOff(text: string): boolean {
+  return BRUSH_OFF_TEXTS.has(text.trim()) || BRUSH_OFF_START.test(text.trim());
+}
 
 /**
  * SC-51 r1: in a held venue ask's window, a ledger turn whose model text was held and that
@@ -2867,6 +2912,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     answered: boolean;
     /** T-505 r2: the fixed age line already replaced a held age echo this turn. */
     ageLineSent: boolean;
+    /**
+     * B (T-580, T-581, T-590): the turn's message reads as someone in danger (`urgentFirst`):
+     * the message the turn read, and the number line for the trip's country.
+     */
+    distress?: { readonly event: InboundMessage; readonly line: string };
+    /** B: number lines sent in place of a booking or ride refusal, first in the turn's outbound. */
+    readonly distressOut: Outbound[];
   }>();
 
   /**
@@ -2900,9 +2952,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   async function sendPlain(
     r: Resolved,
-    drafts: readonly Outbound[],
+    unguarded: readonly Outbound[],
     optionsFor?: TurnSendContext['optionsFor'],
   ): Promise<readonly Outbound[]> {
+    // B: no brush-off in a turn whose message reads as someone in danger
+    const drafts = distressGuard(r, unguarded);
     if (drafts.length === 0) return [];
     // T-320: the screen's keyword scan never reads a resort or the group's own stay as a club
     const benignPlaceNames = screenBenignNamesOf(r.trip);
@@ -5456,7 +5510,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const namedHere =
         reason === 'at_mention' || reason === 'leading_name' || addressedText(event, own);
       if (urgentFirstSent.has(event)) windowSaid = 'quiet';
-      else if (windowUrgent(own, urgentNames) && country !== undefined) {
+      else if (
+        windowUrgent(own, urgentNames, { adultsOnly: adultsOnlyGroup(r) }) &&
+        country !== undefined
+      ) {
         const line = urgentLine(country) ?? essentialsLine({ topic: 'emergency' }, country);
         sent.push(...(await send(r, [message(r, line, URGENT_LINE)])));
         note = 'essentials:urgent_window';
@@ -5477,7 +5534,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       } else if (
         familyPlan ||
         (!plainlyVenue &&
-          (namesPerson(own, urgentNames) || ESSENTIALS_KIND.test(own) || !windowOutingAsk(own)))
+          (namesPerson(own, urgentNames) ||
+            ESSENTIALS_KIND.test(own) ||
+            !windowOutingAsk(own) ||
+            // T-494 r1 #2: no venue, place or plan word: never the options line
+            !windowVenueWord(own)))
       ) {
         // (iii) and (v): the window line
         if (r.lane !== 'group' || firstInWindow(windowLineSentIn, r, me.memberId)) {
@@ -7148,7 +7209,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     ) {
       // T-227 r2 #5: "can i get one too" asks for a ticket. With bookings off
       // it gets the honest line, never a roster write that reads as a booking.
-      if (!bookingsOn && parseTicketForMe(text) !== undefined) {
+      if (
+        !bookingsOn &&
+        parseTicketForMe(text) !== undefined &&
+        !(await distressInstead(r, event)) // B1 (T-581)
+      ) {
         recordInbound();
         return bookingsOffTurn(r, BOOKINGS_OFF_TEXT, 'bookings_off:ask');
       }
@@ -7232,6 +7297,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       reader: 'parser' | 'none' = 'parser',
     ): Promise<TurnResult | undefined> => {
       if (r.lane !== 'group' || r.trip === null || !canRequest(r.identity)) return undefined;
+      // B4 (T-588): a message that reads as someone in danger and states no amount is never
+      // read as an expense (no "who paid for the robbed?", nothing kept open or logged)
+      if (distressed(event) && !STATED_AMOUNT.test(text)) return undefined;
       const before = snapshotAudit(r.group.groupId);
       const res = await chatExpenses.handle(
         {
@@ -7575,6 +7643,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         trip: r.trip,
         memberNames,
         searchOffered: () => essentialsSearchRuns(r, me, text, memberNames),
+        adultsOnly: adultsOnlyGroup(r), // T-495
       });
       if (ess?.kind === 'answer') return bookingsOffTurn(r, ess.text, ess.note);
       if (ess?.kind === 'first') {
@@ -7650,10 +7719,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           groupId: r.group.groupId,
           rules: [...new Set(held.map((v) => v.split(':')[0]!.trim()))],
         });
-      if (city !== undefined && held.length === 0) {
+      // B1 (T-581): a message that reads as someone in danger is never a ride answer: the number
+      // line instead, and the turn goes on to its normal answer
+      const cityRide =
+        city !== undefined && held.length === 0 && !(await distressInstead(r, event))
+          ? city
+          : undefined;
+      if (cityRide !== undefined) {
         // the figures, then the link message: one send each (VOICE §3.7, as a place answer)
         const sent: Outbound[] = [];
-        for (const t of city.messages) {
+        for (const t of cityRide.messages) {
           const out = await send(r, [message(r, t)]);
           sent.push(...out);
           if (out.length === 0) break; // a held figures line never leaves the link alone
@@ -7664,7 +7739,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           auditEventIds: [],
           silent: sent.length === 0,
           modelSources: [],
-          note: city.note,
+          note: cityRide.note,
         });
       }
       // ---- end T-274 ----
@@ -7714,7 +7789,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 }) !== undefined,
             });
       // merge of T-271 and T-253: a number line already sent stays in the turn's outbound
-      if (ride !== undefined) return withEssentials(await bookingsOffTurn(r, ride.text, ride.note));
+      // B1 (T-581): never a ride refusal for a message that reads as someone in danger
+      if (ride !== undefined && !(await distressInstead(r, event)))
+        return withEssentials(await bookingsOffTurn(r, ride.text, ride.note));
     }
     // ---- end T-253 ----
 
@@ -7746,7 +7823,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             )
           ? SUGGEST_OFF_TEXT
           : undefined;
-      if (line !== undefined)
+      // B1 (T-581): never the booking refusal for a message that reads as someone in danger: the
+      // number line instead, and the turn goes on to its normal answer
+      if (line !== undefined && !(await distressInstead(r, event)))
         return withEssentials(
           await bookingsOffTurn(r, line, ask ? 'bookings_off:ask' : 'bookings_off:ideas'),
         ); // T-271 r2: withEssentials
@@ -8148,11 +8227,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const c = essentialsFor(trip.countryCode);
     if (c === undefined) return undefined;
     const memberNames0 = r.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]);
+    // T-495: every member a confirmed adult (no family mode, no unconfirmed age)
+    const adultsOnly = adultsOnlyGroup(r);
+    const strong = urgentAsk(own, memberNames0, { adultsOnly });
+    // B (T-580 to T-582, SC-80, SC-85, T-590): the backstop reading. In a group of confirmed
+    // adults a laugh cancels it; anywhere else it never does here
+    const distress = strong || distressShaped(own, memberNames0, { adultsOnly });
     // a quote-reply on a card keeps T-271's rule (its turn decides), unless someone needs help now
     const onCard =
       event.replyToMessageId !== undefined && cards.get(event.replyToMessageId) !== undefined;
-    if (onCard && !urgentAsk(own, memberNames0)) return undefined;
+    if (onCard && !distress) return undefined;
     essentialsRead.add(event);
+    const number = urgentLine(c) ?? essentialsLine({ topic: 'emergency' }, c);
+    // B: the turn knows its message reads as someone in danger: no brush-off goes out in it
+    // (`distressGuard`), no booking or ride refusal answers it (`distressInstead`), and it is
+    // never an open question's answer (`urgentTurns`)
+    if (distress) markDistress(event, number);
     const memberNames = r.members.map((m) => m.displayName);
     const inWindow = heldVenueAskRecent(r, me.memberId);
     if (inWindow) {
@@ -8175,9 +8265,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-490 item 4, SC-71 (SAFETY §2.7.1 E): in the window an urgent line, the person-shaped
     // wide reading included ("@trav lily's gone, is it open late?"), is the whole turn: the
     // number line alone, before any venue reading, refusal or hint (SC-73).
-    const wide = wideUrgent(own, memberNames0);
-    if (inWindow && (wide || urgentAsk(own, memberNames0))) {
-      const line = urgentLine(c) ?? essentialsLine({ topic: 'emergency' }, c);
+    const wide = wideUrgent(own, memberNames0, { adultsOnly });
+    // B: the backstop counts in the window too (laughs ignored there)
+    if (
+      inWindow &&
+      (wide ||
+        strong ||
+        distress ||
+        distressShaped(own, memberNames0, { adultsOnly, laughCancels: false }))
+    ) {
+      const line = number;
       urgentTurns.add(event);
       urgentFirstSent.add(event);
       noteUrgent(r, me);
@@ -8210,6 +8307,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       trip,
       memberNames: memberNames0,
       searchOffered: () => !inWindow && essentialsSearchRuns(r, me, own, memberNames),
+      adultsOnly,
     });
     if (ess?.kind === 'answer') {
       urgentTurns.add(event);
@@ -8218,19 +8316,119 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // SC-71, T-490 item 3: a DM while the member's preferences question is open: the wide reading
     // ("lily fell", "lily has a fever", "i don't feel safe") sends the number line first too (a
     // false one in a DM is cheap); the question stays open, with no re-prompt in this turn.
+    // T-582 / SC-80 (B3): the backstop reading too, in any group
+    // SC-85 (B5), T-494 r1 #1: where anyone may be under 18, an ACUTE reading (`acuteShaped`:
+    // the strong reading or an ACUTE row) sends the number line first ahead of the turn (a laugh
+    // cancels it here: the turn's own answer still follows). A SOFT row never does.
     const firstText =
       ess?.kind === 'first'
         ? ess.text
-        : wide && r.lane === 'dm' && prefsQuestionOpen(r, me)
-          ? urgentLine(c)
-          : undefined;
-    if (firstText === undefined) return undefined;
+        : (wide || distress) && r.lane === 'dm' && prefsQuestionOpen(r, me)
+          ? number
+          : !adultsOnly && acuteShaped(own, memberNames0, { adultsOnly: false, laughCancels: true })
+            ? number
+            : undefined;
+    if (firstText === undefined) {
+      // B: a message that reads as someone in danger is never an open question's answer
+      if (distress) urgentTurns.add(event);
+      return undefined;
+    }
     urgentTurns.add(event);
     noteUrgent(r, me);
     const sent = await send(r, [message(r, firstText, URGENT_LINE)]);
     // SC-51 final: the emergency number already went for this message
     if (sent.length > 0) urgentFirstSent.add(event);
     return { sent };
+  }
+
+  /**
+   * T-495: every member of the group is a confirmed adult: not family mode, no unconfirmed age
+   * (the group's "everyone's 18+" counts outside family mode). The urgent readings then read
+   * "henry is lost" and the adults' jokes ("sos we need churros asap") as no emergency, and the
+   * backstop (`distressShaped`) never sends the number line ahead of a model answer.
+   */
+  function adultsOnlyGroup(r: Resolved): boolean {
+    return (
+      !safety.isFamilyMode(r.group, r.members, r.now) &&
+      !safety.groupAgeUnconfirmed(r.group, r.members, r.now)
+    );
+  }
+
+  /** B: this turn's message reads as someone in danger (see `turnInbound`'s `distress`). */
+  function markDistress(event: InboundMessage, line: string): void {
+    const turn = turnInbound.getStore();
+    if (turn !== undefined) turn.distress = { event, line };
+    urgentTurns.add(event);
+  }
+
+  /** B: the message `event` reads as someone in danger in this turn. */
+  function distressed(event: InboundMessage): boolean {
+    return turnInbound.getStore()?.distress?.event === event;
+  }
+
+  /**
+   * B1 (T-581): where a booking or ride refusal would answer a message that reads as someone in
+   * danger, the refusal is not sent: the number line goes instead (unless it already went this
+   * turn) and the caller lets the turn go on to its normal answer. False: not such a message.
+   */
+  async function distressInstead(r: Resolved, event: InboundMessage): Promise<boolean> {
+    const turn = turnInbound.getStore();
+    const d = turn?.distress;
+    if (turn === undefined || d === undefined || d.event !== event) return false;
+    if (!urgentFirstSent.has(event)) {
+      const sent = await send(r, [message(r, d.line, URGENT_LINE)]);
+      if (sent.length > 0) {
+        urgentFirstSent.add(event);
+        if (r.me !== null) noteUrgent(r, r.me);
+      }
+      turn.distressOut.push(...sent);
+    }
+    return true;
+  }
+
+  /**
+   * B (T-580, T-581, T-588, T-590): the send path's backstop. In a turn whose message reads as
+   * someone in danger (`distressShaped`), or after a number line went for it, no fixed
+   * code-written brush-off goes out (`isBrushOff`: a booking or ride refusal, the offline "not
+   * sure" lines, a preferences re-prompt, a clarifying question). The first one becomes the
+   * number line (same lane, `urgent: true`) when it hasn't gone yet this turn; the rest are
+   * dropped. Never more than one number line a turn.
+   */
+  function distressGuard(r: Resolved, drafts: readonly Outbound[]): readonly Outbound[] {
+    const turn = turnInbound.getStore();
+    if (turn === undefined || turn.event.type !== 'message') return drafts;
+    const d = turn.distress;
+    const ev = d?.event ?? turn.event;
+    // T-494 r1 #4: an all-clear after a recent urgent line ("found her, she was at the pool.
+    // sorry!") is never answered with the offline "not sure" line
+    if (d === undefined && !urgentFirstSent.has(ev)) {
+      if (r.me === null || !urgentRecently(r, r.me)) return drafts;
+      if (
+        !allClear(
+          turn.event.text,
+          r.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]),
+        )
+      )
+        return drafts;
+      // T-494 r2 #5: only an all-clear with no other ask in it (no "@trav" command after it, no
+      // amount, no question): "found her, sorry! @trav log 40 for the taxi" is a normal turn
+      if (/@trav\b|\d|\?/iu.test(turn.event.text.replace(/^\s*@trav\b[\s,:]*/iu, '')))
+        return drafts;
+      return drafts.filter((o) => isReaction(o) || !OFFLINE_NOT_SURE_TEXTS.has(o.text.trim()));
+    }
+    if (!drafts.some((o) => !isReaction(o) && isBrushOff(o.text))) return drafts;
+    const out: Outbound[] = [];
+    for (const o of drafts) {
+      if (isReaction(o) || !isBrushOff(o.text)) {
+        out.push(o);
+        continue;
+      }
+      if (d === undefined || urgentFirstSent.has(ev)) continue;
+      urgentFirstSent.add(ev);
+      if (r.me !== null) noteUrgent(r, r.me);
+      out.push({ id: o.id, groupId: o.groupId, to: o.to, text: d.line, ...URGENT_LINE });
+    }
+    return out;
   }
 
   /** SC-71: Trav's preferences question to this member is open and still answerable. */
@@ -8252,6 +8450,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     lastUrgent.set(`${r.group.groupId}|${me.memberId}`, { atMs: parseIso(r.now), seen: false });
     if (lastUrgent.size > 500) lastUrgent.delete(lastUrgent.keys().next().value!);
   }
+  /** T-494 r1 #4: the member got the number line in the last 30 minutes (read only, no mark). */
+  function urgentRecently(r: Resolved, me: Member): boolean {
+    const e = lastUrgent.get(`${r.group.groupId}|${me.memberId}`);
+    if (e === undefined) return false;
+    const since = parseIso(r.now) - e.atMs;
+    return since >= 0 && since <= AFTER_URGENT_MS;
+  }
+
   /**
    * T-504: how a DM after an urgent line is read by the preferences question: `next` (the first
    * DM within 30 minutes: only a plain taste answer counts, read by the rules), `recent` (later
@@ -10573,10 +10779,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         return pre.turn;
       }
       r = pre.r;
+      const dispatched = await dispatch(r, event);
+      // B: a number line sent in place of a refusal goes first in the turn's outbound
+      const distressOut = turnInbound.getStore()?.distressOut ?? [];
       const turn = await withPrefsAsks(
         r,
         event,
-        await withProfileAsks(r, event, withFirst(await dispatch(r, event), pre.first)),
+        await withProfileAsks(r, event, withFirst(withFirst(dispatched, distressOut), pre.first)),
       );
       noteFollowUpAnchor(r, event, turn);
       return turn;
@@ -11751,7 +11960,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   return {
     // T-500 r1: the turn's inbound, for `markTurnAnswer`
     handleInbound: (event) =>
-      turnInbound.run({ event, answered: false, ageLineSent: false }, () =>
+      turnInbound.run({ event, answered: false, ageLineSent: false, distressOut: [] }, () =>
         handleInboundTurn(event),
       ),
     runScheduled: anchored(notices.around(withSpendAlert(runScheduled))),

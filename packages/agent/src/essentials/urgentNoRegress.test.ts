@@ -11,17 +11,80 @@
  *    dropped, one letter dropped, one letter doubled, all caps, trailing "pls!!!") × 12 subjects.
  */
 import { describe, expect, it } from 'vitest';
-import { urgentAsk, wideUrgent, windowUrgent } from './urgent.js';
-import { NAMES, PANIC, REVIEW_MISSES } from './urgentLines.testkit.js';
+import { acuteShaped, distressShaped, urgentAsk, wideUrgent, windowUrgent } from './urgent.js';
+import {
+  DISASTERS,
+  NAMES,
+  PANIC,
+  QA_PANIC7,
+  R3_ABUSE,
+  R3_ACUTE,
+  R3_DISASTERS,
+  R3_LOST,
+  R3_MISSING,
+  R3_SELF_HARM,
+  R3_WINDOW_HEDGED,
+  REAL7,
+  REVIEW_MISSES,
+  SAFETY_LINES,
+  SELF_HARM,
+  T494_LINES,
+  WINDOW_DISASTERS,
+} from './urgentLines.testkit.js';
+
+/**
+ * T-494 / SC-85: the recall lines join the guard, read the way the adults-only flag says (the
+ * family group's reading and the adult groups' reading both know them).
+ */
+const RECALL = [
+  ...REVIEW_MISSES,
+  ...PANIC,
+  ...T494_LINES,
+  ...QA_PANIC7,
+  ...SAFETY_LINES,
+  ...REAL7,
+  // T-494 r1 #2, #3: disasters and self-harm with no person named
+  ...WINDOW_DISASTERS,
+  ...DISASTERS,
+  ...SELF_HARM,
+  // T-494 r2 #1, #3, #4: the lost lines, self-harm paraphrases, abuse and disasters
+  ...R3_LOST,
+  ...R3_SELF_HARM,
+  ...R3_ABUSE,
+  ...R3_DISASTERS,
+];
+
+/**
+ * T-494 r2 #1, #2: ACUTE where anyone may be under 18 (the number line ahead of the answer), and
+ * read in the window; the hedged reassurance is read in the window.
+ */
+describe('T-494 r2: the ACUTE recall lines keep their reading', () => {
+  it.each([...R3_MISSING, ...R3_ACUTE])('%j', (line) => {
+    for (const t of [line, `@trav ${line}`]) {
+      expect(acuteShaped(t, NAMES, { adultsOnly: false, laughCancels: true })).toBe(true);
+      expect(windowUrgent(t, NAMES, { adultsOnly: false })).toBe(true);
+      expect(distressShaped(t, NAMES, { adultsOnly: false })).toBe(true);
+    }
+  });
+  it.each(R3_WINDOW_HEDGED)('%j', (line) => {
+    expect(windowUrgent(line, NAMES, { adultsOnly: false })).toBe(true);
+    expect(distressShaped(line, NAMES, { adultsOnly: false })).toBe(true);
+  });
+});
 
 describe("T-490 r2 #4: the review records' misses are urgent outside the window", () => {
-  it.each([...REVIEW_MISSES, ...PANIC])('%j', (line) => {
+  it.each(RECALL)('%j', (line) => {
     const plain = line.replace(/^@trav\s+/u, '');
-    for (const t of [plain, `@trav ${plain}`]) {
-      expect(urgentAsk(t, NAMES), t).toBe(true);
-      expect(wideUrgent(t, NAMES), t).toBe(true);
-      expect(windowUrgent(t, NAMES), t).toBe(true);
-    }
+    for (const t of [plain, `@trav ${plain}`])
+      for (const adultsOnly of [false, true]) {
+        // "<adult> is lost" alone is no emergency among confirmed adults (T-495)
+        if (adultsOnly && /^kit is lost$/u.test(plain)) continue;
+        const o = { adultsOnly };
+        expect(urgentAsk(t, NAMES, o), `${t} ${String(adultsOnly)}`).toBe(true);
+        expect(wideUrgent(t, NAMES, o), `${t} ${String(adultsOnly)}`).toBe(true);
+        expect(windowUrgent(t, NAMES, o), `${t} ${String(adultsOnly)}`).toBe(true);
+        expect(distressShaped(t, NAMES, o), `${t} ${String(adultsOnly)}`).toBe(true);
+      }
   });
 });
 
