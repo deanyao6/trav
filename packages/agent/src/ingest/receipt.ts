@@ -59,6 +59,7 @@ import type {
   Group,
   IdGenerator,
   IsoDateTime,
+  LineItem,
   Member,
   MemberId,
   MessageId,
@@ -103,10 +104,11 @@ import {
   type ClaimOp,
   type ClaimState,
   type RosterRead,
-  WHICH_LINE_NEUTRAL_TEXT,
+  REFUSED_CLAIM_NEUTRAL_TEXT,
   type ClaimRefusal,
   captionForThing,
   drinkForPeople,
+  hasDrinkWord,
 } from './receiptClaims.js';
 import {
   normalizeDecimal,
@@ -223,8 +225,40 @@ const COUNT_ONLY =
  * <minor>" that may say who's in on a receipt. Anything else ("rounds",
  * "g&ts", "night out") is read as a claim, refused when it's a drink (T-629).
  */
-const SAFE_OCCASION =
-  /^(?:kebabs?|dinner|lunch|breakfast|brunch|food|groceries|snacks|pizzas?|ice ?cream|taxis?|cabs?|uber|tickets?|museum|gelato|coffees?|takeaway)$/;
+const SAFE_OCCASION_WORDS =
+  '(?:kebabs?|dinner|lunch|breakfast|brunch|food|groceries|snacks|pizzas?|ice ?cream|taxis?|cabs?|uber|tickets?|museum|gelato|coffees?|takeaway)';
+const SAFE_OCCASION = new RegExp(`^${SAFE_OCCASION_WORDS}$`);
+/** T-740: a clause of its own that says only what it was ("lunch at conch corner", "the receipt"). */
+const SAFE_THING_CLAUSE = new RegExp(
+  `^(?:${SAFE_OCCASION_WORDS}(?:\\s+(?:at|in|from)\\s.*)?|(?:here'?s |here is )?(?:the |our |my )?(?:receipt|bill|check))$`,
+);
+
+/**
+ * T-740 (fail closed): beside a bare "for me and lily", a clause is an unsafe
+ * "<thing>" when it has a drink word ("rounds" is no drink word, but it is no
+ * known occasion either), or, when the claim grammar couldn't place it, when
+ * it isn't a known non-drink occasion. Money figures don't count.
+ */
+function unsafeThing(clause: string, placed: boolean, lines: readonly LineItem[]): boolean {
+  const t = clause
+    .toLowerCase()
+    .replace(
+      /[€$£]\s?\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*\s?(?:€|eur\b|euros?\b|usd\b|dollars?\b|bucks\b)?/g,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (t.length === 0) return false;
+  if (hasDrinkWord(t)) return true;
+  // "cervesas on me": a word the receipt prints on a drink line
+  const m = matchLines(t, lines);
+  if (
+    m.kind !== 'none' &&
+    m.lineIds.some((id) => isDrinkLine(lines.find((l) => l.lineId === id)?.label ?? ''))
+  )
+    return true;
+  return !placed && !SAFE_THING_CLAUSE.test(t);
+}
 /** A claim verb, for an addressed question that names a receipt line ("@trav who had the vermut?"). */
 const CLAIM_VERB = /\b(?:had|got|ordered|ate|drank|split|shared|share|mine|was for|were for)\b/iu;
 
@@ -483,6 +517,11 @@ interface OpenReceipt {
   };
   /** r1 #1: the table is a list the words named (the card names them). */
   listed: boolean;
+  /**
+   * T-741: a minor's guardian may answer a who's-in block raised about that
+   * minor (the block only: Log it stays the confirmers'). Never a minor.
+   */
+  whoAnswerers?: readonly MemberId[] | undefined;
   cardMessageId: MessageId;
   lastActivityAt: IsoDateTime;
   status: 'open' | 'logged' | 'dropped';
@@ -544,9 +583,12 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     sender: MemberId,
     neutral: boolean,
     group: Group,
-    /** round 5 ruling: told when a caption's who's-in is thrown away (the card then blocks). */
-    onRefused?: () => void,
-  ): (clauses: readonly string[], payer: MemberId) => RosterRead {
+    /**
+     * round 5 ruling: told when a caption's who's-in is thrown away (the card
+     * then blocks), with the members it was refused for (T-741).
+     */
+    onRefused?: (minors: readonly MemberId[]) => void,
+  ): (clauses: readonly string[], payer: MemberId, others?: readonly string[]) => RosterRead {
     const noDrinks = noDrinksFor(group, members);
     const people = activeMembers(members).map((m) => ({
       memberId: m.memberId,
@@ -580,7 +622,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         words.some((w) => !/^(?:and|too|also|only|just)$/.test(w))
       );
     };
-    return (clauses, payer) => {
+    return (clauses, payer, others = []) => {
       // r1 #4: only the clauses about people are read together ("me and
       // crowley" beside "piotr had the fries" stays a list of two)
       const single = clauses.map((c) => readCaptionRoster(c, ectx, payer));
@@ -632,8 +674,23 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         spec.kind === 'except' &&
         spec.ids.length > 1 &&
         o.planRoster.some((id) => !spec.ids.includes(id) && noDrinks(id));
-      if (unsafeFor && ((spec.kind === 'list' && spec.ids.some(noDrinks)) || exceptNarrows)) {
-        onRefused?.();
+      // T-740: a bare "for me and lily" in its own clause is for whatever the
+      // other clauses are ("rounds $160, for me and lily", "cañas on me, for …")
+      const bareFor =
+        clauses.some((c, i) => shaped[i] === true && /^for\s/.test(c.trim())) &&
+        [
+          ...clauses.filter((_, i) => shaped[i] !== true).map((c) => ({ c, placed: false })),
+          ...others.map((c) => ({ c, placed: true })),
+        ].some(({ c, placed }) => unsafeThing(c, placed, o.checked.lines));
+      if (
+        (unsafeFor || bareFor) &&
+        ((spec.kind === 'list' && spec.ids.some(noDrinks)) || exceptNarrows)
+      ) {
+        onRefused?.(
+          spec.kind === 'list'
+            ? spec.ids.filter(noDrinks)
+            : o.planRoster.filter((id) => !spec.ids.includes(id) && noDrinks(id)),
+        );
         return { kind: 'none' };
       }
       /** "everyone", "all of us", "the 6 of us": the table the receipt came with. */
@@ -688,11 +745,15 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     sender: MemberId,
     trip: Trip | null,
     caption = false,
-    onRosterRefused?: () => void,
+    onRosterRefused?: (minors: readonly MemberId[]) => void,
   ): ClaimContext {
     const example = exampleName(members, sender);
+    const minorIds = activeMembers(members)
+      .filter((m) => safety.isMinor(m, clock.now()))
+      .map((m) => m.memberId);
     return {
       ...(caption ? { caption: true } : {}),
+      ...(minorIds.length > 0 ? { minorIds } : {}),
       members: activeMembers(members).map((m) => ({
         memberId: m.memberId,
         displayName: m.displayName,
@@ -842,13 +903,23 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
    * T-629: a claim that puts a drink line on someone `noDrinksFor` names
    * ("the vermut was for everyone" with a minor at the table) changes nothing.
    */
-  function drinkRefusal(o: OpenReceipt, group: Group, members: readonly Member[]): ClaimRefusal {
+  function drinkRefusal(
+    o: OpenReceipt,
+    group: Group,
+    members: readonly Member[],
+    /** T-742: told of each op turned down. */
+    onRefused?: (op: Parameters<ClaimRefusal>[2]) => void,
+  ): ClaimRefusal {
     const no = noDrinksFor(group, members);
-    return (who, target) =>
-      who.some(no) &&
-      ('lineIds' in target
-        ? hasDrinkLine(o, target.lineIds)
-        : unclaimedDrink(o, target.restExcept));
+    return (who, target, op) => {
+      const refused =
+        who.some(no) &&
+        ('lineIds' in target
+          ? hasDrinkLine(o, target.lineIds)
+          : unclaimedDrink(o, target.restExcept));
+      if (refused) onRefused?.(op);
+      return refused;
+    };
   }
 
   /** T-720: a drink line not in `claimed` (what a rest claim would take). */
@@ -994,6 +1065,21 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     };
   }
 
+  /** T-741: the adult guardians on file of these members (minors only), group order. */
+  function guardiansOf(ids: readonly MemberId[], members: readonly Member[]): MemberId[] {
+    const now = clock.now();
+    const out = new Set<MemberId>();
+    for (const id of ids) {
+      const m = members.find((x) => x.memberId === id);
+      if (m === undefined || !safety.isMinor(m, now)) continue;
+      const g = activeMembers(members).find(
+        (x) => x.memberId === m.guardianMemberId && !safety.isMinor(x, now),
+      );
+      if (g !== undefined) out.add(g.memberId);
+    }
+    return order(members).filter((id) => out.has(id));
+  }
+
   function isMinorId(id: MemberId, members: readonly Member[]): boolean {
     const m = members.find((x) => x.memberId === id);
     return m !== undefined && safety.isMinor(m, clock.now());
@@ -1034,6 +1120,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     o: OpenReceipt,
     members: readonly Member[],
     group: Group,
+    mayAnswerWho = false,
   ): {
     readonly ops: ClaimOp[];
     readonly refusedRoster: boolean;
@@ -1041,11 +1128,18 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     readonly minorDrink: boolean;
     /** T-692: an item claimed for a minor nobody can carry (no guardian): dropped. */
     readonly uncovered: boolean;
+    /**
+     * T-742: the members a refused "<thing> for <people>" claim named that a
+     * drink can't go on (its list was the writer saying who's in).
+     */
+    readonly refusedFor: readonly MemberId[];
   } {
     // SC r2 #1: a minor's words never set who's in, who had what or who pays
     if (isMinorId(sender, members))
-      return { ops: [], refusedRoster: false, minorDrink: false, uncovered: false };
-    const confirmer = o.confirmers.includes(sender);
+      return { ops: [], refusedRoster: false, minorDrink: false, uncovered: false, refusedFor: [] };
+    // T-741: a guardian answering a who's-in block about their minor may say who's in
+    const confirmer = o.confirmers.includes(sender) || mayAnswerWho;
+    const refusedFor: MemberId[] = [];
     const noDrinks = noDrinksFor(group, members);
     let refusedRoster = false;
     let minorDrink = false;
@@ -1087,6 +1181,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         hasDrinkLine(o, op.lineIds)
       ) {
         minorDrink = true;
+        if (op.forShape === true) refusedFor.push(...op.people.ids.filter(noDrinks));
         continue;
       }
       if (op.op === 'only' && op.memberIds.some(noDrinks) && hasDrinkLine(o, op.lineIds)) {
@@ -1103,6 +1198,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         unclaimedDrink(o, claimed)
       ) {
         minorDrink = true;
+        if (op.forShape === true) refusedFor.push(...op.people.ids.filter(noDrinks));
         continue;
       }
       if (op.op === 'claim') claimed.push(...op.lineIds);
@@ -1117,7 +1213,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       }
       out.push(op);
     }
-    return { ops: out, refusedRoster, minorDrink, uncovered };
+    return { ops: out, refusedRoster, minorDrink, uncovered, refusedFor: [...new Set(refusedFor)] };
   }
 
   /** "only Arjun can change who's in on this one" (a roster change from someone else). */
@@ -1365,18 +1461,45 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     const said = captionTotal(input.text, members, me.memberId, trip, checked);
     if (said !== undefined) o.blocked.total = said;
     let rosterRefused = false;
+    /** T-741: the minors a thrown-away who's-in was about (their guardians may answer). */
+    const refusedAbout: MemberId[] = [];
+    /** T-742: a "<thing> for <people>" claim turned down, the people a list of names. */
+    let forRefused = false;
     const parse = parseClaims(
       input.text,
-      claimContext(o, input.group, members, me.memberId, trip, true, () => {
+      claimContext(o, input.group, members, me.memberId, trip, true, (minors) => {
         rosterRefused = true;
+        refusedAbout.push(...minors);
       }),
     );
     let occasion: string | undefined;
     if (parse.kind === 'question') question = parse.question;
     else {
       occasion = parse.occasion;
-      const { ops, minorDrink, uncovered } = allowedOps(parse.ops, me.memberId, o, members, group);
-      const applied = applyClaims(o.state, ops, order(members), drinkRefusal(o, group, members));
+      const { ops, minorDrink, uncovered, refusedFor } = allowedOps(
+        parse.ops,
+        me.memberId,
+        o,
+        members,
+        group,
+      );
+      /** Ops `applyClaims` turned down (a drink on a table or a count with a minor in it). */
+      const refusedInApply = new Set<ClaimOp>();
+      const applied = applyClaims(
+        o.state,
+        ops,
+        order(members),
+        // "drinks for everyone" (a table or a count, refused here) is the table as it
+        // is: the default split is what was asked, so the card stays as it was
+        drinkRefusal(o, group, members, (op) => refusedInApply.add(op)),
+      );
+      if (refusedFor.length > 0) {
+        forRefused = true;
+        refusedAbout.push(...refusedFor);
+      }
+      // T-742: anything else the caption said that still applies keeps the card as it was
+      if (forRefused && ops.some((op) => op.op !== 'payer' && !refusedInApply.has(op)))
+        forRefused = false;
       if (applied.kind === 'question') question = applied.question;
       else {
         o.state = { ...applied.state, itemInfo: hasItemInfo(ops) || applied.state.itemInfo };
@@ -1385,8 +1508,9 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       // r1 #4: a claim question beside the roster: the table holds, the card asks
       if (parse.question !== undefined) question ??= parse.question;
       // T-629: a drink put on a minor changed nothing; the neutral which-line question
+      // T-727: the neutral refused-claim line, never "couldn't match" (it did match)
       if (minorDrink || (applied.kind === 'state' && applied.refused === true))
-        question ??= WHICH_LINE_NEUTRAL_TEXT;
+        question ??= REFUSED_CLAIM_NEUTRAL_TEXT;
       // T-585: the caption's "who's in" names someone Trav can't place (the
       // poster's call; a minor poster's words don't set the table)
       if (parse.rosterQuestion !== undefined && o.confirmers.includes(me.memberId))
@@ -1406,10 +1530,18 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     // after "<thing> for"): the default table would charge people the poster
     // left out, so nothing is loggable until a confirmer says who's in
     // (neutral, as T-685; with a total asked about, once it's picked)
-    if (rosterRefused && !familyPot) {
+    // T-742: the same when the caption named who's in on a drink with a minor in
+    // the list ("gin tonics for me and crowley"): that claim is refused, and the
+    // whole-table split it leaves is not what the poster asked for
+    if ((rosterRefused || forRefused) && !familyPot) {
       question = undefined;
       if (o.blocked.total === undefined) o.blocked.who = neutralWhoIsIn(o, members);
       else o.blocked.minorCaption = true;
+      // T-741: the guardian of a minor it was about may answer it too
+      const answerers = guardiansOf(refusedAbout, members).filter(
+        (id) => !o.confirmers.includes(id),
+      );
+      if (answerers.length > 0) o.whoAnswerers = answerers;
     }
     // SC r2 #1 / review r2 B: a minor's caption that said who's in or who had
     // what sets nothing, and the default split isn't shown in its place: a
@@ -1495,6 +1627,15 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     return amount;
   }
 
+  /** T-741: a guardian who may answer the open who's-in block about their minor (nothing else). */
+  function answersWho(o: OpenReceipt, id: MemberId): boolean {
+    return (
+      o.blocked.total === undefined &&
+      o.blocked.who !== undefined &&
+      o.whoAnswerers?.includes(id) === true
+    );
+  }
+
   function isOpen(o: OpenReceipt): boolean {
     return o.status === 'open' && ageMs(o.postedAt) <= RECEIPT_OPEN_TTL_MS;
   }
@@ -1510,7 +1651,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     for (const o of receipts.values()) {
       if (o.groupId !== input.group.groupId || !isOpen(o)) continue;
       if (input.trip === null || o.tripId !== input.trip.tripId) continue;
-      const mine = o.poster === input.me.memberId || o.confirmers.includes(input.me.memberId);
+      const mine =
+        o.poster === input.me.memberId ||
+        o.confirmers.includes(input.me.memberId) ||
+        answersWho(o, input.me.memberId);
       const fresh = ageMs(o.lastActivityAt) <= RECEIPT_ANSWER_TTL_MS;
       // Unaddressed words count only from the poster, shortly after Trav asked;
       // someone else's addressed words go to a receipt only while it's fresh.
@@ -1645,8 +1789,11 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     const underCard = input.lastMessageId !== undefined && input.lastMessageId === o.cardMessageId;
     if (o.blocked.total !== undefined || o.blocked.who !== undefined) {
       // T-585, T-596: the open question is the confirmer's to answer, on the card,
-      // addressed, or right under it
-      if (!canConfirm) return undefined;
+      // addressed, or right under it. T-741: a who's-in block about a minor, their
+      // guardian's too (the answer only: dropping or logging stays the confirmer's)
+      const guardian = !canConfirm && answersWho(o, input.me.memberId);
+      if (!canConfirm && !guardian) return undefined;
+      if (guardian && (isDrop || isConfirm)) return undefined;
       if (!onCard && input.mentioned !== true && !underCard) return undefined;
       if (input.otherPending === true && !onCard && (isConfirm || isDrop)) return undefined;
       if (onCard && input.replyToMessageId !== o.cardMessageId)
@@ -1656,7 +1803,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
           modelSources: [],
         };
       if (isDrop) return drop(o, input);
-      return blockedAnswer(o, input, words, onCard || isConfirm);
+      return blockedAnswer(o, input, words, onCard || isConfirm, guardian);
     }
     if (isConfirm || isDrop) {
       if (!canConfirm) return undefined;
@@ -1742,7 +1889,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         return { drafts: [card(o, input)], note: 'receipt:who_is_in', modelSources: [] };
       }
       // T-629: a drink put on a minor changes nothing: the neutral which-line question
-      if (minorDrink) return asks(WHICH_LINE_NEUTRAL_TEXT);
+      if (minorDrink) return asks(REFUSED_CLAIM_NEUTRAL_TEXT);
       // SC r1 #4: who's at the table is the confirmer's call; say so, change nothing
       return refusedRoster && (onCard || input.mentioned === true)
         ? asks(onlyConfirmerText(o, input.members))
@@ -1758,7 +1905,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       if (!input.addressed && !onCard) return undefined;
       return asks(applied.question);
     }
-    if (applied.refused === true && ops.length === 1) return asks(WHICH_LINE_NEUTRAL_TEXT);
+    if (applied.refused === true && ops.length === 1) return asks(REFUSED_CLAIM_NEUTRAL_TEXT);
     o.state = applied.state;
     if (ops.some((op) => op.op === 'table')) o.listed = setsList(ops, o);
     o.lastActivityAt = clock.now();
@@ -1771,7 +1918,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         (uncovered && !canConfirm
           ? uncoveredLine()
           : refusedDrink
-            ? WHICH_LINE_NEUTRAL_TEXT
+            ? REFUSED_CLAIM_NEUTRAL_TEXT
             : undefined),
     );
     return {
@@ -1829,6 +1976,8 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     input: ReceiptTextInput,
     words: string,
     answering: boolean,
+    /** T-741: the minor's guardian answering the who's-in block (who's in only). */
+    guardian = false,
   ): ReceiptOutcome | undefined {
     const again = (note: string): ReceiptOutcome => {
       o.lastActivityAt = clock.now();
@@ -1888,7 +2037,14 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       o.blocked.who = parse.rosterQuestion;
       return again('receipt:who_is_in');
     }
-    const allowed = allowedOps(parse.ops, input.me.memberId, o, input.members, input.group);
+    const allowed = allowedOps(
+      parse.ops,
+      input.me.memberId,
+      o,
+      input.members,
+      input.group,
+      guardian,
+    );
     const { ops, minorDrink } = allowed;
     const uncovered = allowed.uncovered && !ledger.isFamilyPot(input.trip);
     // r1 #5: "everyone", "all of us", "the 6 of us" answer it too
@@ -1916,12 +2072,13 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     o.state = { ...applied.state, itemInfo: hasItemInfo(ops) || applied.state.itemInfo };
     if (ops.some((op) => op.op === 'table')) o.listed = setsList(ops, o);
     o.blocked.who = uncovered ? uncoveredWhoIsIn(o, input.members) : undefined;
+    if (o.blocked.who === undefined) o.whoAnswerers = undefined;
     o.lastActivityAt = clock.now();
     const refusedDrink = minorDrink || applied.refused === true;
     const next = card(
       o,
       input,
-      parse.question ?? (refusedDrink ? WHICH_LINE_NEUTRAL_TEXT : undefined),
+      parse.question ?? (refusedDrink ? REFUSED_CLAIM_NEUTRAL_TEXT : undefined),
     );
     return {
       drafts: [next],
@@ -1943,6 +2100,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
           isOpen(o) &&
           (o.poster === memberId ||
             o.confirmers.includes(memberId) ||
+            answersWho(o, memberId) ||
             ageMs(o.lastActivityAt) <= RECEIPT_ANSWER_TTL_MS)
         )
           return true;

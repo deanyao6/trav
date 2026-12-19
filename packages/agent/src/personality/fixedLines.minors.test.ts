@@ -578,6 +578,7 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       'prefs/text.ts:DM_UNREACHABLE_TEXT',
       'render/receiptRead.ts:RECEIPT_CONFIRM_LINE',
       'ingest/receiptClaims.ts:GENERIC_QUESTION',
+      'ingest/receiptClaims.ts:REFUSED_CLAIM_NEUTRAL_TEXT', // T-727
       'settings/text.ts:ADULT_PLAN_NO_DM_TEXT',
       'model/offline/asks.ts:DIRECTIONS_OFFLINE_TEXT', // T-293 r2
       'settings/text.ts:BUDGET_AGE_UNCONFIRMED_TEXT', // T-339
