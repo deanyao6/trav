@@ -1581,11 +1581,12 @@ function applyCore(
         restore: restoreOf(target),
       },
     });
-    const pot = familyPotFor(stores, trip, now);
+    // T-380: the pot total only on a family pot; a friends trip has none (T-261)
+    const sofar = ledger.isFamilyPot(trip) ? potSoFar(familyPotFor(stores, trip, now)) : '';
     return sayRecord(
       cause === 'refunded'
-        ? `refund: ${label(target)}${which} ${formatMoney(target.amount)}${on} back in full, it's off the tab${potSoFar(pot)}`
-        : `undone: ${formatMoney(target.amount)} ${label(target)} on ${payerName(members, target.paidBy[0]?.memberId)}${twin ? `, ${formatClockTime(target.occurredAt, trip.timeZone)}` : ''}, it's off the tab${potSoFar(pot)}`,
+        ? `refund: ${label(target)}${which} ${formatMoney(target.amount)}${on} back in full, it's off the tab${sofar}`
+        : `undone: ${formatMoney(target.amount)} ${label(target)} on ${payerName(members, target.paidBy[0]?.memberId)}${twin ? `, ${formatClockTime(target.occurredAt, trip.timeZone)}` : ''}, it's off the tab${sofar}`,
       `correction:${cause}`,
       [target],
     );

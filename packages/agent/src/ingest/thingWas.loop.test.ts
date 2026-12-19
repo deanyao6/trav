@@ -228,7 +228,7 @@ describe('T-380: "@trav delete the beers" on a friends trip goes to the ledger d
       expect(logged(h)).toEqual([['beers', 800]]);
       expect(ledgerTypes(h)).toHaveLength(writes);
       const done = await say(h, 'h_chase', 'yes');
-      expect(text(done)).toMatch(/beers/);
+      expect(text(done)).toBe("undone: €8 beers on Chase, it's off the tab");
       expect(logged(h)).toEqual([]);
       expect(ledgerTypes(h).slice(writes)).toContain('ledger.entry_deleted');
       await say(h, 'h_chase', '@trav undo');
