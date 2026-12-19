@@ -38,6 +38,8 @@ export {
 } from './minors.js';
 export type { BirthDateIssue, RestrictedContentInput } from './minors.js';
 export { drinkShaped } from './drinkShapes.js';
+export { MINOR_DRINK_WORDS, minorDrinkNamed } from './minorDrink.js';
+export type { MinorDrinkInput } from './minorDrink.js';
 export { DRINK_FLAVOUR_PHRASES, drinkFlavoured } from './drinkFlavour.js';
 export type { DrinkShapeOptions } from './drinkShapes.js';
 
@@ -101,8 +103,11 @@ export {
   BANNED_PHRASES,
   DEFAULT_PROPER_NOUNS,
   KIND_LIMITS,
+  SIGNAL_EMOJI,
+  MEANING_EMOJI,
   TAPBACK_GLYPHS,
   extractEmoji,
   lintVoice,
+  tidyModelVoice,
 } from './voice.js';
 export type { KindLimits, LintOptions, LintResult, LintViolation, MessageKind } from './voice.js';

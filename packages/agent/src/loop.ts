@@ -285,7 +285,17 @@ import {
   FAMILY_CHECK_TIMEOUT_MS,
 } from './outbound/familyCheck.js';
 import type { FamilyVerdict } from './outbound/familyCheck.js';
-import { composeWrapped } from './recaps/wrapped.js';
+import { composeWrapped, wrappedJobFor } from './recaps/wrapped.js';
+import {
+  markWrapped,
+  parseRecapAsk,
+  presentsAsRecap,
+  recapAnswer,
+  WRAPPED_READY_TEXT,
+  WRAPPED_WAITING_TEXT,
+  wrappedMark,
+  type WrappedMark,
+} from './recaps/recapAsk.js'; // T-599
 import { composeMorningAfter, nextMorningAfterJob, RECAP_STALE_MS } from './recaps/morningAfter.js';
 // T-232 (D-063): the morning message's ideas section and its chat controls.
 import * as ideasMod from './recaps/morningIdeas.js';
@@ -4967,6 +4977,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         text = fallback ?? (results.length > 0 ? NOTHING_TO_ADD_TEXT : '');
         note = fallback !== undefined ? 'tool:text' : 'model:empty';
       }
+      // T-599: a model reply that calls itself a Wrapped or a recap goes as the code line instead
+      const posed =
+        note === 'model:text'
+          ? presentsAsRecap(text, r.trip === null ? [] : [r.trip.city, r.trip.name])
+          : undefined;
+      if (posed !== undefined) {
+        const ans = recapAnswer(posed, { ...r, ...recapAskFacts(r), mayRun: false });
+        text = ans.kind === 'line' ? ans.text : WRAPPED_READY_TEXT;
+        note = `${ans.note}:model_posed`;
+      }
       if (text.length > 0) {
         const draft = draftOf(text);
         // T-213: the model wrote this one; the group send guard holds it to the strict check.
@@ -5416,11 +5436,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         ].filter((n): n is string => n !== undefined);
       },
     );
+    // T-560/T-575 (round 1): every check above and the send path's screen read the model's own
+    // words; `tidyModelVoice` is the send path's last change to a model draft (`outbound/send.ts`)
+    const sendModelOptions = (o: Outbound): OutboundSendOptions | undefined =>
+      !isReaction(o) && modelDraftIds.has(o.id)
+        ? { ...(checkedOptions?.(o) ?? {}), tidyModelVoice: true }
+        : checkedOptions?.(o);
     const sent: Outbound[] = [];
     if ((placeTexts !== undefined || ticketAnswer !== undefined) && terminal === undefined) {
-      for (const d of drafts) sent.push(...(await send(r, [d], checkedOptions)));
+      for (const d of drafts) sent.push(...(await send(r, [d], sendModelOptions)));
     } else {
-      sent.push(...(await send(r, drafts, checkedOptions)));
+      sent.push(...(await send(r, drafts, sendModelOptions)));
     }
     // T-240: in family mode, a reply the all-ages screen held back is never
     // silence: one code-written line says what works. In a DM, the all-ages
@@ -6944,6 +6970,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         );
         const sent = await send(r, [message(r, out.text)]);
         return turnOf(r, sent, out.note, before);
+      }
+    }
+
+    // 4·0b. T-599: "@trav wrapped?" / "@trav recap?" get the real Wrapped or a code line, never model text.
+    if (canRequest(r.identity) && mention.addressed && mention.reason !== 'thanks') {
+      const kind = parseRecapAsk(text);
+      if (kind !== undefined) {
+        recordInbound();
+        const ans = recapAnswer(kind, {
+          ...r,
+          ...recapAskFacts(r),
+          mayRun: r.lane === 'group' && r.trip !== null,
+        });
+        if (ans.kind === 'run_wrapped' && r.trip !== null)
+          return { ...(await runWrappedJob(wrappedJobFor(r.trip), true)), note: ans.note };
+        const before = snapshotAudit(r.group.groupId);
+        const line = ans.kind === 'line' ? ans.text : WRAPPED_READY_TEXT;
+        return turnOf(r, await send(r, [message(r, line)]), ans.note, before);
       }
     }
 
@@ -10776,10 +10820,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
 
   /** End-of-trip Wrapped (T-016): compose from the stores, send with its roast lines declared. */
-  async function runWrappedJob(job: ScheduledJob): Promise<TurnResult> {
+  /** T-599: what a recap or Wrapped answer needs beyond the turn: its lane and the trip's mark. */
+  function recapAskFacts(r: Resolved): { lane: 'group' | 'dm'; posted?: WrappedMark } {
+    const posted = r.trip === null ? undefined : wrappedMark(stores, r.trip);
+    return { lane: r.lane === 'group' ? 'group' : 'dm', ...(posted ? { posted } : {}) };
+  }
+
+  /**
+   * End-of-trip Wrapped (T-016): compose from the stores, send with its roast lines declared.
+   * T-599: once per trip, whoever starts it (this job, or an ask once it is due): the per-trip
+   * mark (`recaps/recapAsk.ts`) stops a second post, and a tab question already asked
+   * (`needs_guardian`) is never asked again (an ask gets the waiting line, the job stays quiet).
+   */
+  async function runWrappedJob(job: ScheduledJob, ask = false): Promise<TurnResult> {
     const group = stores.group.groups.get(job.groupId);
     const trip = job.tripId === null ? undefined : stores.group.trips.get(job.tripId);
     if (group === undefined || trip === undefined) return silent('scheduled:wrapped:no_trip');
+    const mark = wrappedMark(stores, trip);
+    if (mark?.state === 'posted') return silent('scheduled:wrapped:already_posted');
     const before = snapshotAudit(group.groupId);
     await tripJournal.flush(group.groupId); // T-234
     const r: Resolved = {
@@ -10849,11 +10907,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           part: 'wrapped_places',
         },
       });
+    if (composed.kind === 'needs_guardian' && mark?.state === 'asked') {
+      if (!ask) return silent('scheduled:wrapped:waiting');
+      const waiting = await send(r, [message(r, WRAPPED_WAITING_TEXT)]);
+      return {
+        outbound: waiting,
+        toolCalls: [],
+        auditEventIds: auditIdsSince(group.groupId, before),
+        silent: waiting.length === 0,
+        modelSources: [],
+        note: 'scheduled:wrapped:waiting',
+      };
+    }
     const roastLines = composed.kind === 'ok' ? composed.render.roastLines : [];
     const extra = composed.kind === 'needs_guardian' ? composed.dms : [];
     const sent = await send(r, [draft, ...extra], (o) =>
       o.id === draft.id ? { roastLines } : undefined,
     );
+    if (sent.some((o) => o.id === draft.id))
+      markWrapped(stores, trip, {
+        state: composed.kind === 'ok' ? 'posted' : 'asked',
+        at: r.now,
+      });
     return {
       outbound: sent,
       toolCalls: [],
