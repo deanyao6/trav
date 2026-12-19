@@ -1307,6 +1307,13 @@ describe('T-450: an item after "for" in a roast line gets its article', () => {
     ['hotel deposit', 'a hotel deposit'],
     ['euro adapter', 'a euro adapter'],
     ['unicorn float', 'a unicorn float'],
+    ['utility bill', 'a utility bill'],
+    ['ukulele', 'a ukulele'],
+    ['usb cable', 'a usb cable'],
+    ['user pass', 'a user pass'],
+    ['x-ray', 'an x-ray'],
+    ['heirloom vase', 'an heirloom vase'],
+    ['hour of karting', 'an hour of karting'],
   ])('%j → %j', (item, out) => {
     expect(withArticle(item)).toBe(out);
   });
@@ -1327,6 +1334,17 @@ describe('T-450: an item after "for" in a roast line gets its article', () => {
     'drinks',
     'gas',
     '',
+    // review of dd1625d: when unsure, as written
+    'cocktails x3',
+    'beer x2',
+    'mojito (x2)',
+    'taxi 2x',
+    "dean's round",
+    "crowley's taxi",
+    "the boys' taxi",
+    'x',
+    'dinner - la boqueria',
+    'taxi - airport',
   ])('%j stays as written', (item) => {
     expect(withArticle(item)).toBe(item);
   });
