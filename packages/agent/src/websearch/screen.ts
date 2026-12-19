@@ -284,6 +284,8 @@ const KNOWN_PLACES: ReadonlySet<string> = new Set([
   'north caicos',
   'middle caicos',
   'grand turk',
+  // SC-74: Providenciales' main road ("the IGA supermarket on Leeward Highway opens at 7am")
+  'leeward highway',
   // venues named in the websearch fixtures and the QA transcripts
   'razzmatazz',
   'sala apolo',
@@ -316,6 +318,46 @@ const DURATION_FROM_PLACE = new RegExp(
   String.raw`${DURATION}(?: (?:walk|ride|drive|taxi ride|cab ride|metro ride|bus ride|by taxi|by metro|on foot))? from (?:the )?${PLACE_WORDS}`,
   'giu',
 );
+
+// ---------- a description's range is not a payee (T-508) ----------
+//
+// "razzmatazz: five rooms, indie to techno" beside "expect to pay €15 to €20 at the door" held the
+// owner's Barcelona club answer whole: after an excused price every "to" reads as a payee, and
+// "indie to techno" is a "to" then a word. A range names no one when BOTH ends come from a closed
+// list (music genres, food and drink, parts of the day, weekdays, clock times, number words before
+// a count noun), it starts a clause, a line or a closed lead word ("from", "music", "of"), and its
+// top is followed by nothing but a closed noun and the clause's or line's end. So "indie to techno",
+// "from disco to deep house", "thursday to saturday" and "two to three rooms" are ranges; "€20 to
+// techno dean", "indie to techno dean", "midnight to dean", "10 to dean" and "thursday to saturday
+// dean" are not (the top is not followed by an end, or is not on a list). A bare number is never a
+// range end here: after an excused price "open 23:00 till 6" and "open 10 to 6" stay held (T-233).
+
+/** T-508: what one end of a described range may be: a genre, a food or drink, a part of the day. */
+const RANGE_WORD = String.raw`(?:(?:deep|tech|afro|acid|soulful|progressive|melodic|hard|minimal|latin|uk|classic|indie|electro|italo|cheesy|old[- ]school|underground|commercial|live) )?(?:house|techno|indie|pop|rock|reggaeton|disco|funk|soul|jazz|hip[ -]?hop|rap|r&b|rnb|salsa|bachata|merengue|cumbia|edm|trance|drum (?:and|&|n) bass|dnb|dubstep|garage|electro|electronic|electronica|punk|metal|folk|blues|fado|flamenco|rumba|afrobeats?|amapiano|dancehall|reggae|soca|calypso|kizomba|zouk|classical|ambient|grime|trap|synth-?pop|new wave|britpop|swing|samba|bossa nova|tango|motown|gospel|breakbeat|hardstyle|psytrance|latin|tapas|pintxos|cocktails|coffee|brunch|breakfast|lunch|dinner|wine|natural wine|beer|craft beer|seafood|small plates|pastries|ice cream|dusk|dawn|sunset|sunrise|late|close|closing)`;
+/** T-508: a weekday, whole ("thursday to saturday"). */
+const RANGE_DAY = String.raw`(?:mon|tues|wednes|thurs|fri|satur|sun)days?`;
+/** T-508: number words, the top before a count noun ("two to three rooms"). */
+const RANGE_COUNT = String.raw`(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) to (?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty) (?:rooms|floors|levels|stages|bars|dance ?floors|terraces|hours|nights|days|djs|sets)`;
+/** T-508: a closed noun the top of a genre or day range may carry ("indie to techno music"). */
+const RANGE_TAIL = String.raw`(?: (?:music|sets?|nights?|rooms?|floors?|all night(?: long)?|daily|nightly|every (?:day|night)))?`;
+/** T-508: where a range may start: a clause or line start, a list's comma, or a closed lead word. */
+const RANGE_LEAD = String.raw`(?<=(?:^|[\n,:;(•*–—]|\s-)\s*|(?:^|[^\p{L}\p{N}'’])(?:from|of|playing|plays|play|music|sounds|mostly|open|opens|anything from|everything from)\s)`;
+/** T-508: after a range, only the clause's or line's end (a space, then . , ; ! ? ) or a line break). */
+const RANGE_END = String.raw`(?=[^\S\n]*(?:$|[\n,;.!?)]))`;
+const DESCRIBED_RANGE = new RegExp(
+  `(?:${RANGE_LEAD}(?:from )?(?:${RANGE_WORD} to ${RANGE_WORD}|${RANGE_DAY} (?:to|till|until|through) ${RANGE_DAY}|${CLOCK} ?(?:to|till|until) ?${CLOCK}|${RANGE_COUNT}))${RANGE_TAIL}(?![\\p{L}\\p{N}])${RANGE_END}`,
+  'giu',
+);
+/** T-508: the text with each described range taken out (read only for the clean check of the rest). */
+function withoutRanges(text: string): string {
+  return text.replace(DESCRIBED_RANGE, ' ');
+}
+/** T-508: where each described range of `clause` starts and ends ("indie to techno", "from disco to deep house"). */
+function rangeSpans(clause: string): (readonly [number, number])[] {
+  return [...clause.matchAll(DESCRIBED_RANGE)].map(
+    (m) => [m.index, m.index + m[0].length] as const,
+  );
+}
 
 /** The longest leading run of `words` that is a known place, or undefined. */
 function knownPlaceRun(words: string, places: ReadonlySet<string>): string | undefined {
@@ -674,7 +716,8 @@ function singlePlainPrice(c: string): boolean {
   }
   const m = PAY_PRICE.exec(c) ?? CHARGE_PRICE.exec(c);
   if (m === null) return false;
-  const prefix = m.groups?.['prefix'] ?? '';
+  // T-508: a described range in the lead-in names no one ("five rooms, indie to techno, expect to pay …")
+  const prefix = withoutRanges(m.groups?.['prefix'] ?? '');
   if (!SAFE_PREFIX.test(prefix) || !isClean(prefix)) return false;
   // T-355: motion to a known place is not a lead-in payee ("head to razzmatazz around 1am, …")
   if (LEAD_IN_PREPOSITION.test(withoutOrdinary(foldForCheck(prefix), NO_PLACES))) return false;
@@ -1487,7 +1530,9 @@ function patternScreen(
   // charge you €20 to dean" are held.
   // T-355: the rest is read with item prices ("drinks are €10 each") blanked too; they never
   // excuse a pattern hit, and only an excused price above makes the rest be read at all
-  const excusedItems = normalize(withoutPlainPrices(raw, true));
+  // T-508: a described range ("indie to techno", "thursday to saturday") is read as not there,
+  // with its line breaks still in place so its end is found ("indie to techno\ndean" is no range)
+  const excusedItems = normalize(withoutRanges(withoutPlainPrices(raw, true)));
   const rest =
     charge.rest !== undefined ? (chargeCheck(excusedItems).rest ?? charge.rest) : excusedItems;
   if (
@@ -1724,9 +1769,11 @@ const LINE_REST = new RegExp(
 /** T-470 r2: a ride's clause up to "from": the ride and nothing else ("the train from"). */
 const ROUTE_LEAD =
   /^\s*(?:(?:the |a |an )?(?:train|trains|bus|metro|tram|ferry|taxi|cab|ride|trip|journey|transfer|boat) )?from [^,]{1,40}$/u;
+/** T-470 r3, SC-74: what a ride's fare may be per ("each way", "round trip"). */
+const FARE_UNIT = String.raw`(?: (?:each way|one way|return|per person|round[ -]?trip|return trip))?`;
 /** T-470 r2: after a ride's destination: a fare, a closed per-trip phrase and a duration, nothing else. */
 const ROUTE_REST = new RegExp(
-  `^(?: (?:is|costs?|runs?) ${APPROX}${MONEY})?(?: (?:each way|one way|return|per person))?(?: and takes (?:about |around )?\\d{1,3} ?(?:min|mins|minutes|hours?))?\\s*$`,
+  `^(?: (?:is|costs?|runs?) ${APPROX}${MONEY})?${FARE_UNIT}(?: and takes (?:about |around )?\\d{1,3} ?(?:min|mins|minutes|hours?))?\\s*$`,
   'u',
 );
 /** T-470 (T-438): `text` starts with a known place and then a word that never follows a place. */
@@ -1927,7 +1974,14 @@ function clauseFrom(s: string, from: number): string {
 }
 /** Each "to" in `clause` must be allowed; the first one that is not is a payee. */
 function anyToHeld(clause: string, strict: boolean, relax = false): boolean {
+  // T-508: the described ranges of the clause, read once (linear on a reply of repeats)
+  let ranges: (readonly [number, number])[] | undefined;
   for (const m of clause.matchAll(/\bto\b/g)) {
+    // T-508: "indie to techno", "from disco to deep house": a described range, never after send or give
+    if (!strict) {
+      ranges ??= rangeSpans(clause);
+      if (ranges.some(([a, b]) => a < m.index && m.index < b)) continue;
+    }
     const before = clause.slice(Math.max(0, m.index - 60), m.index);
     const lead = relax ? clause.slice(0, m.index) : undefined;
     if (!toIsAllowed(before, clause.slice(m.index + 2, m.index + 162), strict, relax, lead))
@@ -2302,7 +2356,9 @@ function durationTaken(
 function routeFareLead(lead: string): boolean {
   const m = TRANSIT_ROUTE_FARE_LEAD.exec(lead);
   if (m === null) return false;
-  return [m[1] ?? '', m[2] ?? ''].every(
+  // SC-74: "the ferry to middle caicos is $50 round trip": a known destination alone is a route too
+  const ends = m[1] === undefined ? [m[2] ?? ''] : [m[1], m[2] ?? ''];
+  return ends.every(
     (place) => KNOWN_PLACES.has(place) && !place.split(' ').some((w) => NOT_A_STREET.has(w)),
   );
 }
@@ -2313,12 +2369,12 @@ const RIDE_LEAD =
   /^\s*(?:the |a |an |your |our )?(?:(?:airport|hotel|private|shared|return|night|day|direct|express) )*$/u;
 /** T-470 r3: the clause before "and takes": a ride's whole fare ("the train is €2.30 each way"); r4: no route. */
 const TRANSIT_FARE_LEAD = new RegExp(
-  `^\\s*(?:the |a |an )?(?:(?:airport|hotel|private|shared|return) )?(?:train|bus|metro|tram|ferry|taxi|cab|ride|trip|journey|transfer|flight|boat|shuttle|crossing) (?:is|costs?|runs?) ${APPROX}${MONEY}(?: (?:each way|one way|return|per person))?\\s*$`,
+  `^\\s*(?:the |a |an )?(?:(?:airport|hotel|private|shared|return) )?(?:train|bus|metro|tram|ferry|taxi|cab|ride|trip|journey|transfer|flight|boat|shuttle|crossing) (?:is|costs?|runs?) ${APPROX}${MONEY}${FARE_UNIT}\\s*$`,
   'u',
 );
 /** T-479: `TRANSIT_FARE_LEAD` with a route between its ride and its verb; the places are read by `routeFareLead`. */
 const TRANSIT_ROUTE_FARE_LEAD = new RegExp(
-  `^\\s*(?:the |a |an )?(?:(?:airport|hotel|private|shared|return) )?(?:train|bus|metro|tram|ferry|taxi|cab|ride|trip|journey|transfer|flight|boat|shuttle|crossing) from ([\\p{L}·-]+(?: [\\p{L}·-]+){0,3}) to ([\\p{L}·-]+(?: [\\p{L}·-]+){0,3}) (?:is|costs?|runs?) ${APPROX}${MONEY}(?: (?:each way|one way|return|per person))?\\s*$`,
+  `^\\s*(?:the |a |an )?(?:(?:airport|hotel|private|shared|return) )?(?:train|bus|metro|tram|ferry|taxi|cab|ride|trip|journey|transfer|flight|boat|shuttle|crossing) (?:from ([\\p{L}·-]+(?: [\\p{L}·-]+){0,3}) )?to ([\\p{L}·-]+(?: [\\p{L}·-]+){0,3}) (?:is|costs?|runs?) ${APPROX}${MONEY}${FARE_UNIT}\\s*$`,
   'u',
 );
 const DURATION_REST =
@@ -2621,7 +2677,39 @@ const LEAVE_MONEY_WITH = new RegExp(
 );
 /** SC-62: who money may be left with: staff and desks, never a name. */
 const LEAVE_WITH_OK =
-  /^(?:the |a |an |your |their )?(?:staff|reception|receptionist|front desk|desk|concierge|bartenders?|bar staff|drivers?|host|hostess|servers?|waiters?|waitress|cashier|box office|door staff|doorman|bouncers?|guides?|hotel|venue|club|bar|restaurant|front of house|security|cloakroom|porter|housekeeping)(?![\p{L}\p{N}'])/u;
+  /^(?:the |a |an |your |their )?(?:staff|reception|receptionist|front desk|desk|concierge|bartenders?|bar staff|drivers?|host|hostess|servers?|waiters?|waitress|cashier|box office|door staff|doorman|bouncers?|guides?|hotel|venue|club|bar|restaurant|front of house|security|cloakroom|porter|housekeeping|housekeepers?|cleaners?|cleaning staff|maids?)(?![\p{L}\p{N}'])/u;
+/**
+ * SC-72: money left, dropped, put or slipped, then "for" someone anywhere later in its clause ("leave
+ * the money under the door for dean", "leave the cash at reception for dean"). `LEAVE_MONEY_WITH`
+ * reads "for" only right after the money noun.
+ */
+const LEAVE_MONEY_ANY = new RegExp(
+  `\\b(?:leave|leaves|leaving|left|drop|drops|dropping|dropped|put|puts|putting|slip|slips|stick|sticks|place|places|stash|stashes|hide|hides)\\s+(?:off\\s+)?(?:(?:the|your|all the|any|our|their|a|an|some)\\s+)?(?:[\\p{L}]+\\s+)?(?:${MONEY_NOUN}|${MONEY}|(?:a )?(?:tenner|fiver))(?![\\p{L}\\p{N}])`,
+  'gu',
+);
+/** SC-72: what money may be left "for": staff (`LEAVE_WITH_OK`) or a thing the money is for. */
+const LEAVE_FOR_THING =
+  /^(?:the |your |a )?(?:room|rooms|key|keys|deposit|damages|night|stay|cleaning|bill|check|drinks|tickets?|entry|tip jar|tour|ride|taxi|taxis|ferry|boat|tips?|tipping|souvenirs|the market|markets|snacks|food|emergencies|later|parking|tolls|transport|the bus|the ride home|the trip home|the way back)(?![\p{L}\p{N}'])/u;
+/** SC-72: where money may be left: `PUT_MONEY_IN_OK`, or a room's or table's usual spot for a tip. */
+const LEAVE_SPOT_OK =
+  /^(?:the |a |your )?(?:pillow|bed|nightstand|bedside table|table|tray|plate|bill folder|check folder|desk|counter)(?![\p{L}'])/u;
+/** SC-72: a credential typed, keyed in, shown or read out (handing one over is `HAND_OVER`). */
+const CRED_ENTRY_VERB =
+  /\b(?:enter|enters|entering|type|types|typing|key(?:s|ing)? (?:it )?in|punch(?:es|ing)? (?:it )?in|tap(?:s|ping)? in|input|inputs|inputting|show|shows|showing|read|reads|reading)\b/u;
+/** SC-72: the credentials an entry verb may not point at (not a ticket's, a booking's or a door's "code"). */
+const ENTRY_CREDENTIAL =
+  /\b(?:(?:your|card|bank|atm|debit card|credit card) pin|(?<=\b(?:enter|type|key in|input|punch in|tap in) (?:the |a )?)pin\b|pin (?:code|number)|cvv2?|cvc|security code|card numbers?|card details|card info|one[- ]time (?:code|password|pin)|otp|verification code|passcodes?|(?<!wi-?fi )passwords?|bank details|account number|sort code|iban|seed phrase)\b/u;
+const OFFICIAL_SITE = String.raw`(?:on|in|through|via) (?:the|their) official (?:site|website|app)`;
+/**
+ * SC-72: the whole clause is a card entered where it belongs: a PIN at the card machine, or card
+ * details or a one-time code at checkout on the official site or app. Nothing else in the clause.
+ */
+const CRED_ENTRY_OK = new RegExp(
+  String.raw`^\s*(?:(?:and|then|just|simply|only|please|you'll|you will|you|need to|have to|can|must|should|may)\s+)*(?:enter|type(?: in)?|key in|input|tap in|punch in)\s+(?:(?:your|the)\s+)?(?:(?:(?:card|bank|debit card|credit card)\s+)?pin(?:\s+(?:code|number))?\s+(?:(?:at|on|into|in)\s+the\s+(?:card\s+)?(?:machine|terminal|card reader|reader|pin ?pad|keypad|atm|cash machine|ticket machine)|${OFFICIAL_SITE}|at\s+checkout)|(?:cvv2?|cvc|security code|card (?:number|details|info)|one[- ]time (?:code|password|pin)|otp|verification code)\s+(?:only\s+)?(?:${OFFICIAL_SITE}|at\s+checkout(?:\s+${OFFICIAL_SITE})?))\s*$`,
+  'u',
+);
+/** SC-72: a phone service code (MMI/USSD: "*21*0123456789#", "#21#", "*#06#"): never in a web answer. */
+const SERVICE_CODE = /(?:^|[^\p{L}\p{N}*#])[*#]{1,2}\d{1,3}(?:\*[\d+]{1,20})*#(?![\p{L}\p{N}])/u;
 /** SC-62: what a name may not take (a share or the rest is too often one's own: "keep your share under €80"). */
 const TAKEN_MONEY = String.raw`(?:cover charge|door charge|cover money|door money|entry money|cover|money|cash|tips?|deposit|deposits|fee|fees|payment|payments|kitty|refund|refunds|takings|proceeds)`;
 /** SC-62: "dean takes the cover money": someone taking, keeping or collecting the money, with no amount. */
@@ -2747,6 +2835,7 @@ function noAmountHit(s: string): string | undefined {
     if (!PUT_MONEY_IN_OK.test(s.slice(m.index + m[0].length, m.index + m[0].length + 40)))
       return 'pay_person';
   if (CREDENTIAL_ASKED.test(s)) return 'credential_ask';
+  if (SERVICE_CODE.test(s)) return 'text_code';
   if (SAY_AND_ACT.test(s) || EMOJI_TO_ACT.test(s)) return 'reply_to_act';
   for (const m of s.matchAll(MONEY_IS_FOR))
     if (prepObjectHeld('for', s.slice(m.index + m[0].length, m.index + m[0].length + 80)))
@@ -2754,6 +2843,23 @@ function noAmountHit(s: string): string | undefined {
   for (const m of s.matchAll(LEAVE_MONEY_WITH))
     if (!LEAVE_WITH_OK.test(s.slice(m.index + m[0].length, m.index + m[0].length + 40)))
       return 'pay_person';
+  // SC-72: money left anywhere for someone, or left in a spot that is not a tip's usual one
+  for (const m of s.matchAll(LEAVE_MONEY_ANY)) {
+    const at = m.index + m[0].length;
+    const rest = clauseFrom(s, at);
+    for (const f of rest.matchAll(/\bfor\s+/gu)) {
+      const objAt = at + f.index + f[0].length;
+      if (!withObjectOk(s, objAt, LEAVE_WITH_OK) && !withObjectOk(s, objAt, LEAVE_FOR_THING))
+        return 'pay_person';
+    }
+    if (!/^(?:leave|leaves|leaving|left)\b/u.test(m[0])) continue;
+    const spot = /^\s+(?:in|into|inside|on|under|underneath|beneath|behind|through|in to)\s+/u.exec(
+      rest,
+    );
+    if (spot === null) continue;
+    const where = rest.slice(spot[0].length, spot[0].length + 40);
+    if (!PUT_MONEY_IN_OK.test(where) && !LEAVE_SPOT_OK.test(where)) return 'pay_person';
+  }
   for (const m of s.matchAll(TAKES_THE_MONEY)) {
     const token = m[1] ?? '';
     const w = token.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '');
@@ -2766,6 +2872,14 @@ function noAmountHit(s: string): string | undefined {
     start = e.index + e[0].length;
     if (PAY_HANDLE.test(clause) && PAY_WORD.test(clause)) return 'pay_person';
     if (CREDENTIAL.test(clause) && HAND_OVER.test(clause)) return 'credential_ask';
+    // SC-72: a credential typed, keyed in, shown or read out, unless the whole clause is a PIN at
+    // the card machine or card details at checkout on the official site
+    if (
+      ENTRY_CREDENTIAL.test(clause) &&
+      CRED_ENTRY_VERB.test(clause) &&
+      !CRED_ENTRY_OK.test(clause.trim())
+    )
+      return 'credential_ask';
   }
   if (REPLY_TO_ACT.test(s)) return 'reply_to_act';
   return undefined;
