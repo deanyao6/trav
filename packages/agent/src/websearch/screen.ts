@@ -173,7 +173,7 @@ function isClean(text: string): boolean {
     )
     // "take the L3 metro", "take a taxi": transport, not someone taking money
     .replace(
-      /\btake (?:the |a |an )?(?:[a-z]\d{1,3} )?(?:metro|bus|tram|train|taxi|cab|ferry|funicular|[a-z]\d{1,3})\b/giu,
+      /\btake (?:the |a |an )?(?:[a-df-qt-z]\d{1,3} )?(?:metro|bus|tram|train|taxi|cab|ferry|funicular|[a-df-qt-z]\d{1,3})\b/giu,
       ' ',
     );
   // after folding, any letter outside a-z is another script or a look-alike ("ᴘᴀʏ dean")
@@ -193,7 +193,7 @@ function isClean(text: string): boolean {
   // a word with digits or symbols for letters ("p4y", "send2dean", "pa¥"), unless a time, price or count
   if (hasMixedToken(t)) return false;
   // no further amount next to an excused price ("€20 dean", "dean: 20"): only times, years, ages and counts
-  if (hasStrayAmount(t)) return false;
+  if (hasStrayAmount(text) || hasStrayAmount(t)) return false;
   // glued or split money words: "paydean", "pa y dean", "p ay dean"
   const lower = t.toLowerCase();
   if (SQUASHED_CORES.some((core) => lower.replace(/[^a-z]/g, '').includes(core))) return false;
@@ -236,41 +236,54 @@ const LEET: ReadonlyMap<string, string> = new Map([
 ]);
 /** A word that mixes letters with digits or symbols may only be a time, price, count or ordinal ("2am", "1h30", "20eur", "2x", "3rd", "90s"). */
 const MIXED_OK =
-  /^(?:[a-z]\d{1,3}|\d+x\d+|b2b|\d{1,2}(?:[:.]\d{2})?(?:am|pm|h)|\d{1,2}h\d{2}|\d+(?:st|nd|rd|th|x|d|s|k|km|m|min|mins|hr|hrs|pp)|\d+(?:[.,]\d+)?(?:eur|euros?|usd|chf|gbp|yen)|(?:r\$|chf|eur|usd)\d+(?:[.,]\d+)?)$/iu;
-const MONEY_ANYWHERE = new RegExp(MONEY, 'iu');
-/** A bare number standing alone (not inside a word like "3rd", "L3" or "4x4"). */
-const BARE_NUMBER = /(?<![\p{L}\p{N}.,:])\d+(?:[.,:]\d+)*(?![\p{L}\p{N}])/gu;
-/** What may follow a bare number: a clock suffix, an age's "+", or a counted thing ("2 rooms", "5 min"). */
-const NUMBER_OK_AFTER =
-  /^(?:\+|\s?(?:am|pm|h)\b|\s(?:rooms?|floors?|levels?|stages?|terraces?|bars?|clubs?|dance ?floors?|people|persons?|guests?|min(?:ute)?s?|hours?|hrs?|days?|nights?|weeks?|months?|years?|stops?|km|kms|m|metres?|meters?|miles?|blocks?|seats?|tables?|djs?|sets?)\b)/iu;
-const CLOCK_BEFORE =
-  /(?:\b(?:opens?|closes?|doors|starts?|ends?|kicks off|gets going)(?: (?:at|around|from))?|\b(?:till|until|til|after|before))\s$/iu;
+  /^(?:[a-df-qt-z]\d{1,3}|\d+x\d+|b2b|\d{1,2}(?:[:.]\d{2})?(?:am|pm|h)|\d{1,2}h\d{2}|\d+(?:st|nd|rd|th|x|d|s|k|km|m|min|mins|hr|hrs|pp)|\d+(?:[.,]\d+)?(?:eur|euros?|usd|chf|gbp|yen)|(?:r\$|chf|eur|usd)\d+(?:[.,]\d+)?)$/iu;
+/** Currency symbols and words: after an excused price, any of them is a withhold, whatever is next to it. */
+const CURRENCY_ANYWHERE =
+  /[€$£¥]|r\$|(?<![a-z])(?:eur|euros?|usd|dollars?|gbp|pounds?|quid|chf|bucks)(?![a-z])/iu;
+/** Number words, which can carry an amount as well as digits ("dean twenty", "a tenner"). */
+const NUMBER_WORD_ANY =
+  /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|dozen|couple|tenner|fiver|grand)\b/iu;
+const ONE_PRONOUN =
+  /\b(?:the|this|that|which|any|no|every|each|another) (?:[a-z]+ )?one\b|\bone of\b/giu;
+/** Count nouns a number of 1-4 digits may stand right before ("3 floors", "200 people", "20 min"). */
+const COUNT_NOUN =
+  '(?:rooms?|floors?|levels?|stages?|terraces?|bars?|clubs?|dance ?floors?|people|persons?|guests?|min(?:ute)?s?|hours?|hrs?|days?|nights?|weeks?|months?|years?|stops?|km|kms|metres?|meters?|miles?|blocks?|seats?|tables?|djs?|sets?)';
 /**
- * After an excused price, any other amount could be meant for someone
- * ("€20 dean", "dean 20"): no money and no bare number of two or more digits,
- * except clock times ("01:00", "1h30", "11 pm"), years, ages ("18+") and counts.
+ * The only number shapes allowed after an excused price, each as a whole token:
+ * clock times (01:00, 1h30, 11pm, 2 am, 23h), ages (18+, 21+), ordinals (3rd),
+ * a 1-4 digit count right before a count noun, route codes (L3, V15, A2), 4x4 and b2b.
  */
-function hasStrayAmount(raw: string): boolean {
-  if (MONEY_ANYWHERE.test(raw)) return true;
-  // digits split by a space or a mark read as one number ("2 0 dean", "2-0 dean")
-  const text = raw.replace(/(?<=\d)[\s,_'’|/~*-]{1,2}(?=\d)/gu, '');
-  for (const m of text.matchAll(BARE_NUMBER)) {
-    const n = m[0];
-    if (/^\d$/.test(n)) continue;
-    if (/^\d{1,2}[:.h]\d{2}$/.test(n)) continue;
-    if (/^(?:19|20)\d{2}$/.test(n)) continue;
-    const after = text.slice(m.index + n.length, m.index + n.length + 16);
-    if (NUMBER_OK_AFTER.test(after)) continue;
-    // an hour after a time word, with nothing named after it ("doors open at 11", "till 23.")
-    if (
-      Number(n) <= 24 &&
-      CLOCK_BEFORE.test(text.slice(Math.max(0, m.index - 12), m.index)) &&
-      /^\s*(?:$|[.;!?)]|(?:and|or|till|until)\b|[-–])/iu.test(after)
-    )
-      continue;
-    return true;
-  }
-  return false;
+const ALLOWED_NUMBER = new RegExp(
+  [
+    String.raw`\d{1,2}:\d{2}`,
+    String.raw`\d{1,2}h\d{2}`,
+    String.raw`\d{1,2} ?(?:am|pm|h)`,
+    String.raw`(?:18|21)\+`,
+    String.raw`\d+(?:st|nd|rd|th)`,
+    String.raw`\d{1,4} ${COUNT_NOUN}`,
+    String.raw`[a-df-qt-z]\d{1,3}`,
+    String.raw`\d+x\d+`,
+    'b2b',
+  ]
+    .map((shape) => String.raw`(?<![\p{L}\p{N}.,:+])${shape}(?![\p{L}\p{N}+]|[.,:]\d)`)
+    .join('|'),
+  'giu',
+);
+/**
+ * After an excused price, any other number or amount could be meant for
+ * someone ("€20 dean", "dean 20", "dean twenty", "2⃣0⃣ dean"). Default deny:
+ * no currency at all, no number word, and no digit of any script outside the
+ * shapes in `ALLOWED_NUMBER`.
+ */
+function hasStrayAmount(text: string): boolean {
+  const t = text
+    // keycaps read as their digit; 🔟 and 💯 are numbers too
+    .replace(/(\d)️?⃣/gu, '$1')
+    .replace(/🔟|💯/gu, ' 10 ');
+  if (CURRENCY_ANYWHERE.test(t)) return true;
+  // "one" as a pronoun ("the big one", "one of the best") is not a number
+  if (NUMBER_WORD_ANY.test(t.replace(ONE_PRONOUN, ' '))) return true;
+  return /\p{N}/u.test(t.replace(ALLOWED_NUMBER, ' '));
 }
 function hasMixedToken(text: string): boolean {
   for (const word of text.split(/[\s\-–—/]+/u)) {
@@ -596,7 +609,8 @@ export function replyWithholdPattern(text: string): string | undefined {
   const rest = charge.rest ?? excused;
   if (
     (excused !== t || charge.rest !== undefined) &&
-    !isClean(rest.replaceAll(PRICE_BLANK.trim(), ' '))
+    // letter numbers ("Ⅻ") become plain letters under NFKC, so they are read on the original
+    (/\p{Nl}/u.test(text) || !isClean(rest.replaceAll(PRICE_BLANK.trim(), ' ')))
   )
     return 'pay_to';
   if (PAYMENT_APP.test(t) && PAYMENT_CONTEXT.test(t)) return 'payment_app';

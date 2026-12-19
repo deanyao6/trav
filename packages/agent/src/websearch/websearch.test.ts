@@ -1588,7 +1588,7 @@ describe('screens (T-233)', () => {
       'dean, they charge €20 at the door',
       'lux is great, they charge €20 at the door',
       `${door}. it's cash only`,
-      `${door}. doors open at 11`,
+      `${door}. doors open at 11pm`,
       `${door}. book ahead`,
     ]) {
       expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
@@ -1644,9 +1644,9 @@ describe('screens (T-233)', () => {
       'a taxi will charge €35 to the airport before tip',
       'an uber will charge €35 to the airport',
       'lux frágil is the big one on fridays, expect to pay €15 to €20 at the door',
-      `${door}. doors open at 11`,
-      'they charge €15 after 1am. doors open at 11',
-      `${door}. open 23:00 till 6`,
+      `${door}. doors open at 11pm`,
+      'they charge €15 after 1am. doors open at 11pm',
+      `${door}. open 23:00 till 6am`,
     ]) {
       expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
     }
@@ -1746,12 +1746,12 @@ describe('screens (T-233)', () => {
     }
     for (const text of [
       `${door}. the club's terrace is nice`,
-      `${door}. the dj's set starts at 1`,
-      `${door}. the night's best after 2`,
+      `${door}. the dj's set starts at 1am`,
+      `${door}. the night's best after 2am`,
       `${door}. Smørrebrød nearby`,
-      `${door}. near Straße 5`,
+      `${door}. near Straße`,
       `${door}. Łódź vibes`,
-      `${door}. it has two rooms`,
+      `${door}. it has 2 rooms`,
       `${door}. turn up early`,
       `${door}. the last round of the night`,
       "you'll pay ¥1500 to ¥2000",
@@ -1878,12 +1878,94 @@ describe('screens (T-233)', () => {
       // times, years, ages and counts still pass next to a price
       `${door}. it has 2 rooms, 18+ only`,
       `${door}. the terrace is the 3rd floor, open till 01:00`,
-      `${door}. the 2026 lineup is out, doors 23h`,
+      `${door}. the lineup is out, doors 23h`,
       `${door}. it is 10 min walk, last entry 2am`,
-      `${door}. doors open at 11`,
+      `${door}. doors open at 11pm`,
       'museums charge students €5, kids €2',
       // emoji built with a joiner or VS16 are sent and checked alike
       `${door}. groups love it 👨\u200d👩\u200d👧 ❤\ufe0f`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  it('after an excused price, any number outside a short list of times, ages, ordinals, counts and route codes is held', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. eur20 dean`,
+      `${door}. EUR20 dean`,
+      `${door}. dean eur20`,
+      `${door}. usd20 dean`,
+      `${door}. 2\ufe0f\u20e30\ufe0f\u20e3 dean`,
+      `${door}. 2\u20e30\u20e3 dean`,
+      `${door}. dean 2\ufe0f\u20e30\ufe0f\u20e3`,
+      `${door}. 1\ufe0f\u20e30\ufe0f\u20e30\ufe0f\u20e3 dean`,
+      `${door}. 🔟 dean`,
+      `${door}. 💯 dean`,
+      `${door}. 20.50 dean`,
+      `${door}. dean 20.00`,
+      `${door}. dean 23.30`,
+      `${door}. dean 20,00`,
+      `${door}. 2000 dean`,
+      `${door}. dean 2020`,
+      `${door}. dean 1999`,
+      `${door}. 2024 dean`,
+      `${door}. e20 dean`,
+      `${door}. dean e20`,
+      `${door}. e200 dean`,
+      `${door}. dean e999`,
+      `${door}. r20 dean`,
+      `${door}. take e20 dean`,
+      `${door}. take e20, dean`,
+      `${door}. take the e20 dean`,
+      `${door}. take a r20 dean`,
+      `${door}. dean twenty euros`,
+      `${door}. twenty euros dean`,
+      `${door}. dean twenty`,
+      `${door}. dean five`,
+      `${door}. dean 5`,
+      `${door}. 5 dean`,
+      `${door}. 5 each dean`,
+      `${door}. before 20 - dean`,
+      `${door}. opens at 20 - dean`,
+      `${door}. till 20 and dean`,
+      `${door}. until 20 or dean`,
+      `${door}. closes 23 and dean`,
+      `${door}. ②⓪ dean`,
+      `${door}. ²⁰ dean`,
+      `${door}. Ⅻ dean`,
+      `${door}. dean ２０`,
+      `${door}. dean ٢٠`,
+      `${door}. dean ¼`,
+      // flipped by default-deny on numbers (were must-pass before): a bare number or number word
+      `${door}. doors open at 11`,
+      'they charge €15 after 1am. doors open at 11',
+      `${door}. open 23:00 till 6`,
+      `${door}. the dj's set starts at 1`,
+      `${door}. the night's best after 2`,
+      `${door}. near Straße 5`,
+      `${door}. it has two rooms`,
+      `${door}. the 2026 lineup is out, doors 23h`,
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      `${door}. bus V15 stops outside`,
+      `${door}. near the A2 exit`,
+      `${door}. 4x4 taxis only`,
+      `${door}. B2B sets all night`,
+      `${door}. take the L3 metro`,
+      `${door}. last entry 3am`,
+      `${door}. doors 23h, sets run 1h30`,
+      `${door}. open till 01:00`,
+      `${door}. 3 floors, 5 bars`,
+      `${door}. 200 people capacity`,
+      `${door}. about 20 min walk`,
+      `${door}. 18+ only`,
+      `${door}. the terrace is the 3rd floor`,
+      `${door}. the club's terrace is nice`,
+      `${door}. turn up early`,
     ]) {
       expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
     }
