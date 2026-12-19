@@ -271,13 +271,44 @@ describe("T-567: a minor's balance ask of any kind is their own line, never the 
   });
 
   it('TCI Lily (14) "@trav did that work?" in the group after the delete: the family-tab line', async () => {
-    // (a DM "did that work?" after a group change is the model's, by design: review r2 in
-    // ledgerClaimReply.loop.test.ts)
     const w = tci('minor');
     await afterMomsDelete(w);
     expect(text(await w.say('h_lily', '@trav did that work?', 'yep, all done'))).toBe(
       FAMILY_TAB_MINE_TEXT,
     );
+  });
+});
+
+describe('T-716 (was T-712): a DM "did that work?" from a kept-off asker is their own line', () => {
+  it.each(['minor', 'unknown'] as const)(
+    'TCI Lily (%s) after Mom\'s group delete: the family-tab line, never "yep, all done"',
+    async (lily) => {
+      const w = tci(lily);
+      await afterMomsDelete(w);
+      for (const ask of ['did that work?', 'did it work?']) {
+        const d = await w.dm('h_lily', ask, 'yep, all done');
+        expect(text(d), ask).toBe(FAMILY_TAB_MINE_TEXT);
+        expect(d.note).toBe('balances:mine');
+      }
+    },
+  );
+
+  it('Barcelona: Crowley (minor) and Chase (unknown age) get their own line in a DM', async () => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    chaseUnconfirmed(w.h);
+    await w.say('h_dean', '@trav delete the taxi');
+    await w.say('h_dean', '@trav yes');
+    expect(text(await w.dm('h_crowley', 'did that work?', 'yep, all done'))).toBe(MINOR_SPLIT);
+    expect(text(await w.dm('h_chase', 'did that work?', 'yep, all done'))).toBe('you owe Dean €12');
+  });
+
+  it('controls: an adult\'s DM "did that work?" stays the model\'s (Mom, Dean)', async () => {
+    const w = tci('unknown');
+    await afterMomsDelete(w);
+    expect(text(await w.dm('h_mom', 'did that work?', 'did what work?'))).toBe('did what work?');
+    const b = await barcelona();
+    expect(text(await b.dm('h_dean', 'did that work?', 'did what work?'))).toBe('did what work?');
   });
 });
 
@@ -444,6 +475,75 @@ describe('T-659: "was the taxi really 25?" + "yeah" to a kept-off asker: the age
     const w = await barcelona();
     expect(text(await w.say('h_dean', ASK, 'yeah'))).toBe('yeah');
   });
+  // round 1 review (1): still the age line with a figure on a logged expense
+  it.each([
+    '@trav was the taxi €30?',
+    '@trav the taxi was €25 right?',
+    '@trav did the taxi cost 25?',
+    '@trav is the taxi 30 or 25?',
+  ])('Crowley (minor) "%s" + "yeah": the under-18 line', async (ask) => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    expect(text(await w.say('h_crowley', ask, 'yeah')), ask).toBe(MINOR_LEDGER_TEXT);
+  });
+
+  it('"did the 2 cocktails cost 30?" + "yeah": never the yes to Chase (unknown age) or Crowley (minor)', async () => {
+    // a drink word takes the age hold or the minor-alcohol refusal before the claim reader
+    // (T-735 files the wording); the pure rule fires on it (ledgerClaimLoose.test.ts)
+    const w = await barcelona();
+    chaseUnconfirmed(w.h);
+    expect(text(await w.say('h_chase', '@trav did the 2 cocktails cost 30?', 'yeah'))).not.toMatch(
+      /^yeah$/u,
+    );
+    const m = await barcelona();
+    makeMinor(m.h);
+    expect(
+      text(await m.say('h_crowley', '@trav did the 2 cocktails cost 30?', 'yeah')),
+    ).not.toMatch(/^yeah$/u);
+  });
+
+  // round 1 review (1): a bare number that is a time, a count, a day or a place: the model's
+  // text goes out, as for anyone
+  const NOT_AMOUNTS = [
+    'is dinner at 8?',
+    'taxi at 25 past?',
+    'is the dinner for 6?',
+    'is dinner on day 2?',
+    'is the taxi at 9 or 10?',
+    'is the taxi to terminal 1?',
+    'do we need 2 taxis?',
+    'can 5 fit in the taxi?',
+    'dinner at 9 tonight?',
+    'dinner for 6 at 9, right?',
+    'is the taxi number 3?',
+    'was dinner good for 2 stars lol',
+  ];
+  const REPLY = 'good question, ask the group';
+  it.each(NOT_AMOUNTS)(
+    '"%s": the model\'s text for Crowley (minor) and Chase (unknown age)',
+    async (ask) => {
+      for (const who of ['h_crowley', 'h_chase'] as const) {
+        const w = await barcelona();
+        await w.say('h_dean', '@trav i paid €66 for dinner, split with everyone');
+        if (who === 'h_crowley') makeMinor(w.h);
+        else chaseUnconfirmed(w.h);
+        expect(text(await w.say(who, `@trav ${ask}`, REPLY)), `${who} ${ask}`).toBe(REPLY);
+      }
+    },
+  );
+  it.each(NOT_AMOUNTS)('"%s": the model\'s text for TCI Lily (14)', async (ask) => {
+    const w = tci('minor');
+    await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+    await w.say('h_mom', '@trav i paid $60 for dinner, split with everyone');
+    expect(text(await w.say('h_lily', `@trav ${ask}`, REPLY)), ask).toBe(REPLY);
+  });
+  it('Chase (unknown age) "did the 2 cocktails get logged?": the model\'s text', async () => {
+    const w = await barcelona();
+    chaseUnconfirmed(w.h);
+    expect(text(await w.say('h_chase', '@trav did the 2 cocktails get logged?', REPLY))).toBe(
+      REPLY,
+    );
+  });
 });
 
 describe('T-653: a family pot with a booking card open: no card line after the family-tab line', () => {
@@ -461,5 +561,174 @@ describe('T-653: a family pot with a booking card open: no card line after the f
     expect(d.note).toBe('balances:total_beside_card');
     expect(text(d)).toMatch(/razzmatazz if it's booked$/u);
     expect(w.h.pending()).toHaveLength(1);
+  });
+});
+
+describe('T-653 r1 (safety M1): "@trav budget?" never shows the budget to a kept-off asker', () => {
+  const BUDGET = /budget|\$|€|left/u;
+
+  it('TCI family pot ($6,000 budget): Lily (unknown age or 14) gets the family-tab line, group and DM; Mom the budget', async () => {
+    for (const lily of ['unknown', 'minor'] as const) {
+      const w = tci(lily);
+      await w.say('h_mom', '@trav i paid $14 for ice cream, split with everyone');
+      const g = await w.say('h_lily', '@trav budget?');
+      expect(text(g), lily).toBe(FAMILY_TAB_MINE_TEXT);
+      expect(g.note).toBe('settings:budget:kept_off');
+      const d = await w.dm('h_lily', 'budget?');
+      expect(text(d), lily).toBe(FAMILY_TAB_MINE_TEXT);
+      const m = await w.say('h_mom', '@trav budget?');
+      expect(m.note).toBe('settings:budget:show');
+      expect(text(m)).toMatch(/\$5,986/u);
+      const md = await w.dm('h_mom', 'budget?');
+      expect(md.note).toBe('settings:budget:show');
+    }
+  });
+
+  it('Barcelona split tab with a budget: Crowley (minor) and Chase (unknown age) get their refusal; Dean the budget', async () => {
+    const w = await barcelona();
+    expect((await w.say('h_dean', '@trav budget 1500')).note).toMatch(/^settings:budget/u);
+    const shown = await w.say('h_dean', '@trav budget?');
+    expect(shown.note).toBe('settings:budget:show');
+    makeMinor(w.h);
+    chaseUnconfirmed(w.h);
+    const c = await w.say('h_crowley', '@trav budget?');
+    expect(c.note).toBe('settings:budget:minor');
+    expect(text(c)).toBe("that's for the adults on the trip");
+    expect(text(await w.dm('h_crowley', 'budget?'))).toBe("that's for the adults on the trip");
+    const ch = await w.say('h_chase', '@trav budget?');
+    expect(ch.note).toBe('settings:budget:age_unconfirmed');
+    expect(text(ch)).not.toMatch(/€|left of/u);
+    const chd = await w.dm('h_chase', 'budget?');
+    expect(chd.note).toBe('settings:budget:age_unconfirmed');
+    // Dean, a confirmed adult, still sees it, group and DM
+    expect((await w.say('h_dean', '@trav budget?')).note).toBe('settings:budget:show');
+    const dd = await w.dm('h_dean', 'budget?');
+    expect(dd.note).toBe('settings:budget:show');
+    expect(text(dd)).toMatch(BUDGET);
+  });
+});
+
+// ---------- T-715 / T-711: what the model sees, and its balances read ----------
+
+/** A TCI world whose chat model records each system prompt and can call get_balances once. */
+function tciModelWorld(lily: 'minor' | 'unknown') {
+  const clock = createSimulatedClock(TCI_NOW);
+  const ids = createDeterministicIdGenerator('t715');
+  const stores = createMemoryStores({ clock, ids });
+  stores.group.groups.create(TCI.group);
+  for (const m of TCI.members) {
+    if (m.memberId === LILY && lily === 'unknown') {
+      const { birthDate: _b, guardianMemberId: _g, ...rest } = m;
+      stores.group.members.upsert({ ...rest, ageBand: 'unknown' } as Member);
+    } else stores.group.members.upsert(m);
+  }
+  stores.group.trips.create(TCI.trip);
+  const channel = createSimulatorChannel({
+    clock,
+    conversations: [
+      {
+        conversationId: TCI.group.conversationId,
+        participants: TCI.members.map((m) => ({
+          handle: m.senderId,
+          displayName: m.displayName,
+          memberId: m.memberId,
+        })),
+      },
+    ],
+  });
+  const off = offlineModel(clock);
+  const seen: string[] = [];
+  const plan: { tool?: 'settle' | 'tab'; text: string } = { text: 'sure' };
+  let called = false;
+  const model: ModelClient = {
+    mode: 'offline',
+    async complete(req) {
+      if (req.systemPromptId !== 'group_chat_v1' && req.systemPromptId !== 'dm_chat_v1')
+        return off.complete(req);
+      seen.push(req.system);
+      const base = {
+        usage: { inputTokens: 0, outputTokens: 0 },
+        source: 'script' as const,
+        scriptKey: deriveScriptKey(req),
+      };
+      if (plan.tool !== undefined && !called) {
+        called = true;
+        return {
+          ...base,
+          text: '',
+          toolCalls: [{ id: 'toolu_b', name: 'get_balances', input: { view: plan.tool } }],
+        };
+      }
+      return { ...base, text: plan.text, toolCalls: [] };
+    },
+    classify: (req) => off.classify(req),
+  };
+  const runtime = createTravRuntime({
+    channel,
+    clock,
+    ids,
+    stores,
+    seed: 'none',
+    offline: true,
+    env: { TRAV_OFFLINE: '1', TRAV_STATE_DIR: tempStateDir() },
+    voice: 'strict',
+    model,
+    bookings: 'off',
+  });
+  const say = async (from: string, t: string, lane?: 'dm') => {
+    clock.advanceMs(MIN);
+    called = false;
+    return runtime.agent.handleInbound(
+      await channel.injectMessage({ from, text: t, ...(lane === undefined ? {} : { lane }) }),
+    );
+  };
+  return { say, seen, plan };
+}
+
+describe("T-715: a kept-off asker's model prompt has no pot, budget, amounts or payers", () => {
+  it.each(['minor', 'unknown'] as const)(
+    'TCI Lily (%s), group and DM; Mom unchanged',
+    async (lily) => {
+      const w = tciModelWorld(lily);
+      await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+      for (const lane of [undefined, 'dm'] as const) {
+        w.seen.length = 0;
+        await w.say(
+          'h_lily',
+          lane === 'dm' ? "how's the trip going?" : "@trav how's the trip going?",
+          lane,
+        );
+        expect(w.seen.length, String(lane)).toBeGreaterThan(0);
+        // the chat transcript itself ("logged: $40 taxi on Mom …", posted in the group for
+        // everyone) stays; the context block above it carries no figures
+        const sys = w.seen.map((x) => x.split('recent messages in the group:')[0]!).join('\n');
+        expect(sys).not.toMatch(/\$40|\$6,000|pot: |paid by Mom|budget: /u);
+        expect(sys).toContain('this member hears only their own share');
+      }
+      w.seen.length = 0;
+      await w.say('h_mom', "@trav how's the trip going?");
+      const mom = w.seen.join('\n');
+      expect(mom).toMatch(/pot: \$40 so far/u);
+      expect(mom).toMatch(/\$40 · paid by Mom/u);
+      expect(mom).not.toContain('this member hears only their own share');
+    },
+  );
+});
+
+describe("T-711: the model's get_balances in the group for a kept-off asker is their own line", () => {
+  it.each([
+    ['minor', 'settle'],
+    ['minor', 'tab'],
+    ['unknown', 'settle'],
+    ['unknown', 'tab'],
+  ] as const)('TCI Lily (%s), view %s: the family-tab line, never a card', async (lily, view) => {
+    const w = tciModelWorld(lily);
+    await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+    w.plan.tool = view;
+    w.plan.text = '';
+    const r = await w.say('h_lily', '@trav can you go over the money for me');
+    expect(text(r)).toBe(FAMILY_TAB_MINE_TEXT);
+    expect(r.note).toBe('tool:get_balances:mine');
+    expect(lines(r).some((o) => o.card !== undefined)).toBe(false);
   });
 });

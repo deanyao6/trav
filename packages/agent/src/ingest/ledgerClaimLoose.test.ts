@@ -613,6 +613,9 @@ describe("T-659: a kept-off asker's question putting an amount on a logged expen
     '@trav did the taxi cost 25?',
     '@trav is the taxi $25?',
     'was the taxi really 25',
+    // round 1 review: still firing
+    '@trav was the taxi €30?',
+    '@trav is the taxi 30 or 25?',
   ];
   const REPLIES = ['yeah', 'yep 👍', 'yes, it was 25', 'no, 40', 'not sure tbh'];
   for (const reply of REPLIES)
@@ -659,5 +662,36 @@ describe("T-659: a kept-off asker's question putting an amount on a logged expen
     const two = [exp('e2', '2 cocktails')];
     expect(asksLoggedAmount('@trav were the 2 cocktails ok?', two)).toBe(false);
     expect(asksLoggedAmount('@trav were the 2 cocktails really 30?', two)).toBe(true);
+    expect(asksLoggedAmount('@trav did the 2 cocktails cost 30?', two)).toBe(true);
+    expect(asksLoggedAmount('@trav did the 2 cocktails get logged?', two)).toBe(false);
+  });
+
+  // round 1 review (1): a bare number that is a time, a count, a day or a place never counts
+  const WITH_DINNER = [exp('e1', 'taxi'), exp('e3', 'dinner')];
+  it.each([
+    '@trav is dinner at 8?',
+    '@trav taxi at 25 past?',
+    '@trav is the dinner for 6?',
+    '@trav is dinner on day 2?',
+    '@trav is the taxi at 9 or 10?',
+    '@trav is the taxi to terminal 1?',
+    '@trav do we need 2 taxis?',
+    '@trav can 5 fit in the taxi?',
+    '@trav dinner at 9 tonight?',
+    '@trav dinner for 6 at 9, right?',
+    '@trav is the taxi number 3?',
+    '@trav was dinner good for 2 stars lol',
+  ])('"%s": no amount, so the reply is read as for anyone', (ask) => {
+    expect(asksLoggedAmount(ask, WITH_DINNER)).toBe(false);
+    expect(
+      claimsLedgerChange({
+        reply: 'yeah',
+        ask,
+        logged: WITH_DINNER,
+        otherToolChanged: false,
+        memberNames: NAMES,
+        keptOff: true,
+      }),
+    ).toBeUndefined();
   });
 });

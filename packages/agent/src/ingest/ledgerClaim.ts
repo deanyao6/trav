@@ -1174,25 +1174,36 @@ const PLAN_Q =
 
 /** Round 2 (M1): the ask (a question) names a change or a state of the tab. */
 /**
- * T-659: a question naming one logged expense with an amount beside it, the amount not part of
- * the expense's own name ("was the taxi really 25?", "the taxi was €25 right?", "did the 2
- * cocktails cost 30?"). Pure.
+ * T-659: a question naming one logged expense with a money figure on it: a currency sign, code
+ * or word beside a number ("was the taxi €30?", "25 euros"), or a number straight after the
+ * expense's name and a cost verb ("was the taxi really 25?", "is the taxi 30 or 25?", "did the
+ * 2 cocktails cost 30?"). A bare number elsewhere is a time, a count or a place ("is the taxi
+ * at 9 or 10?", "is the dinner for 6?", "do we need 2 taxis?") and never counts. Pure.
  */
 export function asksLoggedAmount(ask: string, logged: readonly Expense[]): boolean {
   if (!isQuestionAsk(ask)) return false;
   const t = norm(commandText(ask, { dropEmoji: true }));
   const e = namedLogged(t, logged);
   if (e === undefined) return false;
-  const own = new Set(norm(e.description).split(/[^a-z0-9']+/u));
-  const rest = t
-    .split(/\s+/u)
-    .filter((w) => !own.has(w.replace(/[^a-z0-9']/gu, '')))
-    .join(' ');
-  return LOGGED_AMOUNT.test(rest);
+  if (MONEY_FIGURE.test(t)) return true;
+  const words = norm(e.description)
+    .split(/[^a-z0-9']+/u)
+    .filter((w) => w.length > 0);
+  if (words.length === 0) return false;
+  const name = words.map((w) => `${esc(w.replace(/s$/u, ''))}s?`).join(String.raw`\s+`);
+  const soft = String.raw`(?:really\s+|actually\s+|only\s+|just\s+)?`;
+  return (
+    new RegExp(String.raw`\b(?:was|were|is|are)\s+(?:the\s+)?${name}\s+${soft}\d`, 'u').test(t) ||
+    new RegExp(
+      String.raw`\b${name}\s+(?:was|were|is|are|cost|costs|came\s+to)\s+(?:really\s+|actually\s+|only\s+|just\s+|like\s+)?\d`,
+      'u',
+    ).test(t) ||
+    /\bcost\s+\d/u.test(t)
+  );
 }
-/** T-659: a figure that reads as money: a currency sign, or a number that is no time, count or distance. */
-const LOGGED_AMOUNT =
-  /[€$£]\s?\d|(?<![\d:.,])\b\d+(?:[.,]\d{1,2})?\b(?![:.]\d)(?!\s?(?:am|pm|h|hrs?|hours?|mins?|minutes?|people|ppl|of\s+us|ways?|nights?|days?|km|miles?|times?|x)\b)/u;
+/** T-659: a figure marked as money: a currency sign before it, or a currency word or code after. */
+const MONEY_FIGURE =
+  /[€$£]\s?\d|\d\s?(?:€|£|(?:eur|euros?|usd|dollars?|bucks|quid|pounds?|gbp)\b)/u;
 
 function assertsTabChange(
   ask: string,

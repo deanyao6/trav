@@ -68,7 +68,8 @@ import type { TurnSender } from '../loop.js';
 import { benignPlaceNamesOf } from '../places/ownStays.js'; // T-320
 import * as T from './text.js';
 import { noAdultRefusal } from '../ingest/noAdult.js'; // T-370
-import { isDeleteOfLogged } from '../ingest/correction.js'; // T-394
+import { isDeleteOfLogged, ledgerAgeRefusal } from '../ingest/correction.js'; // T-394, T-653
+import { FAMILY_TAB_MINE_TEXT } from '../balances/ask.js'; // T-653
 
 /** How long Trav's "yes to confirm?" stays answerable by a reply to it. */
 export const SETTINGS_CONFIRM_TTL_MS = 15 * 60 * 1000;
@@ -1073,9 +1074,16 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     if (trip === undefined) return say(ctx, T.NO_TRIP_TEXT, 'settings:budget:no_trip');
     if (cmd.amount === undefined) {
       const line = potBudgetLine(potFor(stores, trip, ctx.now));
-      return line === undefined
-        ? say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none')
-        : say(ctx, line, 'settings:budget:show');
+      if (line === undefined) return say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none');
+      // T-653 r1 (safety M1): the budget left is the group's spend, so never to a minor or a
+      // member the age rules keep off the ledger (the line they get for a balance ask)
+      if (ledgerAgeRefusal(groupNow(ctx), ctx.members, ctx.me, ctx.now) !== undefined)
+        return ledger.isFamilyPot(trip)
+          ? say(ctx, FAMILY_TAB_MINE_TEXT, 'settings:budget:kept_off')
+          : safety.isMinor(ctx.me, ctx.now)
+            ? say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:budget:minor')
+            : say(ctx, budgetAgeRefusal(ctx), 'settings:budget:age_unconfirmed');
+      return say(ctx, line, 'settings:budget:show');
     }
     if (ctx.forwarded === true || ctx.mergedBurst === true)
       return say(ctx, T.BUDGET_TYPED_TEXT, 'settings:budget:not_typed');

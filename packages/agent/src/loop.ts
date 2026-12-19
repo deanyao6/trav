@@ -3951,9 +3951,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       journalExtra?.trip_journal_days === undefined
         ? withJournal
         : withExtra(withJournal, 'trip_journal_days', journalExtra.trip_journal_days);
+    // T-715: a minor or an age-refused asker's prompt carries no pot, budget, amounts or payers
+    const keptOffAsker =
+      safety.isMinor(me, r.now) || ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined;
     const prompt = renderGroupPrompt(ctx, template, {
       lane: r.lane === 'dm' ? 'dm' : 'group',
       ...(bookingsOn ? {} : { bookings: false }),
+      ...(keptOffAsker ? { keptOff: true } : {}),
     });
     // T-213: the group lane never sees a member's DM wording, whatever wrote
     // it into the GroupStore or the transcript; the template is code.
@@ -4910,7 +4914,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // tab or position, but none of the empty-reply branches (the final settle, a
       // tool's line, "nothing to add") stands in for it; the held-reply fallback answers
       const said = text.length > 0 || openerDropped;
-      if (tabReads.length > 0 && (said || settleView) && r.lane === 'group' && r.trip !== null) {
+      if (tabReads.length > 0 && keptOffAsker && r.lane === 'group' && r.trip !== null) {
+        // T-711: a minor's or an age-refused asker's balances read is their own line, as
+        // `balanceTurn(…, 'mine')`, never the group's settle or running card
+        text = mineBalanceText(r, me, event);
+        note = 'tool:get_balances:mine';
+      } else if (
+        tabReads.length > 0 &&
+        (said || settleView) &&
+        r.lane === 'group' &&
+        r.trip !== null
+      ) {
         const rctx = {
           groupId: r.group.groupId,
           members: r.members,
@@ -5278,11 +5292,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         });
         note = keptOff ? 'balances:mine' : 'ledger:status:check';
       }
+      // T-716: a DM "did that work?" from a minor or an age-refused asker is their own line, as
+      // in the group, never the model's reply (an adult's DM stays the model's, review r2)
+      const dmKeptOffCheck =
+        r.lane === 'dm' &&
+        !wrote &&
+        statusAsk === undefined &&
+        event.replyToMessageId === undefined &&
+        isChangeCheckAsk(text) &&
+        (safety.isMinor(me, r.now) ||
+          ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined);
+      if (dmKeptOffCheck) {
+        replaceClaimed({
+          ...recordMessage(r, mineBalanceText(r, me, event), undefined, claimed.id),
+          to: claimed.to,
+        });
+        note = 'balances:mine';
+      }
       const otherToolChanged = results.some(
         (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
       );
       const kind =
-        wrote || statusAsk !== undefined || check !== undefined
+        wrote || statusAsk !== undefined || check !== undefined || dmKeptOffCheck
           ? undefined
           : modelTextId === undefined
             ? // T-492 (round 1): a place answer: only a change Trav claims with the tab or a
