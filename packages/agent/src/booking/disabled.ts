@@ -345,12 +345,59 @@ const IN_CLAUSE_BUY = new RegExp(
   'i',
 );
 
-/** "we have tickets", "we already have our tickets", "we've got a table at 9", "our seats are in section 4". */
-const HELD_CLAUSE =
+/**
+ * T-323 r3: a clause that only says what they already hold: "we have tickets",
+ * "we already have our tickets", "we've got a table at 9", "our seats are in
+ * section 4". Never a negated or still-to-do one ("we have no tickets", "we
+ * have tickets to get", "our tickets are not bought yet"), and never one with
+ * an act verb in it ("we have tickets get henry one too").
+ */
+const HELD_START =
   /^(?:(?:we|i)(?:'ve| have| already have|'ve already got|'ve got| already got| got| have got)\b|(?:our|my)\b.*\b(?:are|is)\b)/i;
+const HELD_DOUBT =
+  /\b(?:no|not|none|yet|still|need|needs|want|wants|missing)\b|n't\b|\bto (?:get|buy|book|grab|find|order|pay)\b/i;
+const ACT_WORD =
+  /\b(?:book|reserve|buy|purchase|order|get|grab|snag|score|secure|sort|hold|find|search|look|price|compare|arrange|make|sign|put|lock|cop|pay|hook|set|add|need|want|send|call)\b/i;
+
+function isHeldClause(c: string): boolean {
+  if (!HELD_START.test(c) || HELD_DOUBT.test(c)) return false;
+  const rest = c.replace(HELD_START, ' ');
+  return !ACT_WORD.test(rest);
+}
 
 /** A clause that adds nothing ("thanks", "pls", "lol"). */
 const EMPTY_CLAUSE = /^(?:thanks|thank you|thx|ty|pls|please|lol|haha|ok|okay|guys|y'all|all)?$/i;
+
+/**
+ * T-323 r3: where a line splits into clauses: sentence punctuation and commas,
+ * a whitespace-bounded joiner (and, n, &, +, then, plus, also, but), and just
+ * before a run-on held clause ("… stadium we have tickets").
+ */
+const CLAUSE_SPLIT =
+  /[?.!;,\n]+|\s+(?:and|n|&|\+|then|plus|also|but)\s+|\s+(?=(?:we|i) (?:have|'ve|already have|already got)\b)/iu;
+
+/** An act verb with a person as its object ("get us", "sign me", "put everyone"): an ask to do something for them. */
+const ACT_FOR_PEOPLE =
+  /\b(?:book|reserve|buy|purchase|order|get|grab|snag|score|secure|sort|hold|find|sign|put|lock|cop|pay|hook|set|add|line|send)\s+(?:us|me|everyone|everybody|all of us|the (?:\w+ )?of us)\b/i;
+
+/**
+ * T-323 r3: every bookable thing in a way-there clause is the destination or
+ * something of theirs: right after "to / from / at" (with an optional "the")
+ * or after "our / my". Anything else ("get us on the 7am flight", "a table for
+ * 8") is read as something to buy.
+ */
+function thingsAreDestinations(c: string): boolean {
+  const re = new RegExp(THING.source, 'gi');
+  for (let m = re.exec(c); m !== null; m = re.exec(c)) {
+    const before = c.slice(0, m.index).trim().toLowerCase().split(/\s+/u).slice(-2);
+    const last = before[before.length - 1] ?? '';
+    const prev = before[before.length - 2] ?? '';
+    const dest =
+      /^(?:to|from|at|our|my)$/u.test(last) || (last === 'the' && /^(?:to|from|at)$/u.test(prev));
+    if (!dest) return false;
+  }
+  return true;
+}
 
 /**
  * T-323: a question about the way somewhere, how far or how long
@@ -365,22 +412,24 @@ function isWayThereClause(c: string): boolean {
 }
 
 /**
- * T-323 r2 (QA Q21): the line is only a way-there question: at least one
- * way-there clause with no buy in it, and every other clause (split at
- * ? . ! ; and commas) says what they already hold ("we have tickets") or
- * nothing. Any other clause ("razzmatazz for the 5 of us", "get us on the
- * guest list") means the line is decided exactly as before T-323.
+ * T-323 r3 (QA Q21): the line is nothing but a way-there question. Split
+ * into clauses (`CLAUSE_SPLIT`); then at least one clause is a way-there
+ * question whose bookable things are all destinations or theirs and which asks
+ * nothing for anyone, and every other clause says what they already hold or
+ * nothing. Anything else, or any doubt, and the line is decided exactly as
+ * before T-323 (readers included).
  */
 function onlyWayThere(t: string): boolean {
   const clauses = t
-    .split(/[?.!;,\n]+/u)
-    .map((c) => c.trim().replace(/^(?:and|but|also|so|then)\s+/iu, ''))
+    .split(CLAUSE_SPLIT)
+    .map((c) => (c ?? '').trim())
     .filter((c) => !EMPTY_CLAUSE.test(c));
   let wayThere = false;
   for (const c of clauses) {
     if (BOOK_ALONE.test(c) || BUY_FOR_US.test(c) || IN_CLAUSE_BUY.test(c)) return false;
-    if (isWayThereClause(c)) wayThere = true;
-    else if (!HELD_CLAUSE.test(c)) return false;
+    if (ACT_FOR_PEOPLE.test(c)) return false;
+    if (isWayThereClause(c) && thingsAreDestinations(c)) wayThere = true;
+    else if (!isHeldClause(c)) return false;
   }
   return wayThere;
 }

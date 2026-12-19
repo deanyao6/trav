@@ -236,6 +236,11 @@ describe('off: chat asks get one honest line and touch nothing', () => {
     '@trav how do we get to the airport, get a rental car',
     '@trav how far is the villa, get a villa nearer the beach',
     '@trav how do we get to the stadium? get us tickets',
+    // r3: joined with no punctuation
+    '@trav how do we get to razzmatazz and get us on the guest list',
+    '@trav how do we get to the stadium then tickets for 5 pls',
+    '@trav how do we get to the airport and get us on the 7am flight',
+    '@trav how do we get to the stadium we need tickets',
   ])('T-323 r2: %s', async (ask) => {
     const { h, exec } = offHarness();
     const turn = await h.say('h_dean', ask);
@@ -669,6 +674,13 @@ describe('reading the chat', () => {
     expect(isBookingAsk(t)).toBe(false);
   });
 
+  const LOOP_READERS = {
+    venueAsk: (t: string) =>
+      parseBookingRequest(t, bundledVenueIndex(), 'Dean', {
+        roster: ['Dean', 'Chase', 'Piotr', 'Arjun', 'Crowley', 'Henry'],
+      }) !== undefined,
+    ticketForMe: (t: string) => parseTicketForMe(t) !== undefined,
+  };
   // T-323 (QA Q21): a way-there, distance or ride question is never a booking ask, even
   // with a stay or a car in it; a buy word in the same line still is
   it.each([
@@ -693,19 +705,17 @@ describe('reading the chat', () => {
     '@trav how long does it take to get to the stadium, we already have our tickets',
     '@trav how do we get to the restaurant, we have a table at 9',
     '@trav how do we get to the venue, our seats are in section 4',
+    // r3: a run-on held clause, a joined held clause, two way-there questions
+    '@trav how do we get to the stadium we have tickets',
+    '@trav how do we get to the airport and our flight is at 6',
+    '@trav how do we get to the hotel plus how far is the beach',
   ])('T-323: a way-there ask, not a booking ask: %s', (t) => {
     expect(isBookingAsk(t)).toBe(false);
+    expect(isBookingAsk(t, LOOP_READERS)).toBe(false);
   });
 
   // T-323 r2 #1: a buy ask joined to a way-there question keeps the decision it had
   // (the readers included); only a line that is nothing but a way-there question changes
-  const LOOP_READERS = {
-    venueAsk: (t: string) =>
-      parseBookingRequest(t, bundledVenueIndex(), 'Dean', {
-        roster: ['Dean', 'Chase', 'Piotr', 'Arjun', 'Crowley', 'Henry'],
-      }) !== undefined,
-    ticketForMe: (t: string) => parseTicketForMe(t) !== undefined,
-  };
   it.each([
     '@trav how do we get from the hotel to razzmatazz? razzmatazz for the 5 of us',
     '@trav how far is razzmatazz, can i get one too',
@@ -721,6 +731,38 @@ describe('reading the chat', () => {
     '@trav best way to get to park guell? grab entry for us',
     '@trav how far is the villa, get a villa nearer the beach',
     '@trav how do we get to the stadium? get us tickets',
+    // r3: joined with no punctuation, verbs not listed, no verb at all, negated held clauses
+    '@trav how do we get to razzmatazz and get us on the guest list',
+    '@trav how do we get to razzmatazz n get us on the guest list',
+    '@trav how do we get to razzmatazz & get us on the guest list',
+    '@trav how do we get to razzmatazz then put us on the guest list',
+    '@trav how do we get to the stadium then tickets for 5 pls',
+    '@trav how do we get to the stadium and tickets for 5 pls',
+    '@trav how do we get to the tour and sign us up',
+    '@trav how do we get to the tour and sign us up for the tour',
+    '@trav how do we get to the club and bottle service for 6',
+    '@trav how do we get to the club and sort us out with bottle service',
+    '@trav how do we get to dinner and lock in a table for 8',
+    '@trav how do we get to dinner and lock in a table',
+    '@trav how do we get to the show and cop 4 tix',
+    '@trav how do we get to the show and cop us tix',
+    '@trav how do we get to the game and pay for tickets',
+    '@trav how do we get to the game and pay for our tickets',
+    '@trav how do we get to the airport and get us on the 7am flight',
+    '@trav how do we get to the airport and get us on a flight home',
+    '@trav how do we get to the airport + a rental car pls',
+    '@trav how do we get to the airport and a rental car for the week',
+    '@trav how do we get to the airport and we need a rental car',
+    '@trav how do we get to the airport and we want a rental car',
+    '@trav how do we get to the stadium we need tickets',
+    '@trav how do we get to the restaurant and get in on a table for 8',
+    '@trav how do we get to the restaurant and get us at a table for 8',
+    '@trav how do we get to camp nou and also tickets',
+    '@trav how do we get to the ferry and passes for all of us',
+    '@trav how do we get to the stadium we have tickets get henry one too',
+    '@trav how do we get to the stadium, we have no tickets',
+    '@trav how do we get to the stadium, we have tickets to get',
+    '@trav how do we get to the stadium, our tickets are not bought yet',
   ])('T-323 r2: a buy joined to a way-there question is still a booking ask: %s', (t) => {
     expect(isBookingAsk(t, LOOP_READERS)).toBe(true);
   });
