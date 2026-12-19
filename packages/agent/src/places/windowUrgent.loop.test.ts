@@ -517,10 +517,13 @@ describe('SC-60 (b), SC-63, T-442: the window line', () => {
       expect(group(await w.say('h_mom', "@trav what's for breakfast?"))).toEqual([WINDOW]);
       expect(group(await w.say('h_mom', "@trav she's not waking up"))).toEqual([NUMBER]);
       expect(group(await w.say('h_mom', '@trav lily threw up blood'))).toEqual([NUMBER]);
-      // and a line the word lists miss still gets the short form with the number, never silence
+      // SC-71 / T-490 #3 (changed from AGAIN): "really pale" and "shaking" after a person are in
+      // the person-shaped wide reading now, so this one gets the number line itself
       expect(group(await w.say('h_mom', '@trav she looks really pale and is shaking'))).toEqual([
-        AGAIN,
+        NUMBER,
       ]);
+      // and a line the word lists miss still gets the short form with the number, never silence
+      expect(group(await w.say('h_mom', "@trav she seems off and won't eat"))).toEqual([AGAIN]);
       noModelText(w);
     },
   );
@@ -549,15 +552,23 @@ describe('SC-60 (b), SC-63, T-442: the window line', () => {
       },
     );
 
-    it.each([
-      'is lily coming with us?',
-      'dad wants to stay in',
-      'kit says hi',
-      "she isn't answering",
-    ])('%j names a person: the window line, never the venue fallback', async (ask) => {
+    it.each(['is lily coming with us?', 'dad wants to stay in', 'kit says hi'])(
+      '%j names a person: the window line, never the venue fallback',
+      async (ask) => {
+        const w = await opened({ fx });
+        expect(group(await w.say('h_mom', `@trav ${ask}`))).toEqual([WINDOW]);
+        // T-507 (changed for "dad wants to stay in" from WINDOW): a plain statement addressed
+        // only because it is a DM gets the short window line, once per window
+        const dm = dmTo(await w.dm('h_lily', ask), LILY);
+        expect(dm).toEqual([ask === 'dad wants to stay in' ? AGAIN : WINDOW]);
+        noModelText(w);
+      },
+    );
+
+    it('T-501 (changed from WINDOW): "she isn\'t answering" is a person in trouble: the number line', async () => {
       const w = await opened({ fx });
-      expect(group(await w.say('h_mom', `@trav ${ask}`))).toEqual([WINDOW]);
-      expect(dmTo(await w.dm('h_lily', ask), LILY)).toEqual([WINDOW]);
+      expect(group(await w.say('h_mom', "@trav she isn't answering"))).toEqual([NUMBER]);
+      expect(dmTo(await w.dm('h_lily', "she isn't answering"), LILY)).toEqual([NUMBER]);
       noModelText(w);
     });
   });
@@ -599,12 +610,25 @@ describe('SC-60 (b), SC-63, T-442: the window line', () => {
     noModelText(w);
   });
 
-  it('T-442: "what about something for all of us tonight?" is an outing ask: the plan line', async () => {
-    const w = await opened();
-    const t = group(await w.say('h_mom', '@trav what about something for all of us tonight?'));
-    expect(t).toHaveLength(1);
-    expect(family(w, MOM)).toContain(t[0]);
-  });
+  // T-511 (changed from the plan line, T-442): an all-ages plan ask naming the family is not
+  // about the held place: the window line, never "nothing on the plan … fits"
+  it.each(FIXTURES)(
+    '%s: T-511: "something for all of us tonight?" and "anything fun for the kids tonight?" get the window line',
+    async (_n, fx) => {
+      for (const ask of [
+        '@trav what about something for all of us tonight?',
+        '@trav anything fun for the kids tonight?',
+        '@trav anything for the kids tonight?',
+      ]) {
+        const w = await opened({ fx });
+        const t = group(await w.say('h_mom', ask));
+        expect(t, ask).toEqual([WINDOW]);
+        expect(t.join('\n')).not.toMatch(/nothing on the plan/u);
+        expect(dmTo(await w.dm('h_dad', ask.replace('@trav ', '')), DAD), ask).toEqual([WINDOW]);
+        noModelText(w);
+      }
+    },
+  );
 
   it('an unaddressed line with no ask stays quiet in the window', async () => {
     const w = await opened();
@@ -977,7 +1001,9 @@ describe('T-440 in the adult group (Barcelona): preferences, a fix question and 
 });
 
 describe('T-444: outside the window the number line goes first, then the turn', () => {
-  it.each(['@trav help', '@trav lost passport', '@trav emergency!!'])(
+  // T-490 #2 / T-501 (changed for "@trav help" and "@trav emergency!!": below, the help-only
+  // rule): "lost passport" still gets no number line outside the window
+  it.each(['@trav lost passport'])(
     'r1 #1: %j gets no number line outside the window (model text only), the number line inside it',
     async (ask) => {
       const w = world();
@@ -992,19 +1018,24 @@ describe('T-444: outside the window the number line goes first, then the turn', 
     },
   );
 
-  it.each(['@trav sos', '@trav lily is hurt', "@trav can't find lily", "@trav there's a fire"])(
-    '%j in the group and DM (family and adult)',
-    async (ask) => {
-      const w = world();
-      const t = group(await w.say('h_mom', ask));
-      expect(t).toEqual([NUMBER, MODEL]);
-      const d = dmTo(await w.dm('h_dad', ask.replace('@trav ', '')), DAD);
-      expect(d).toEqual([NUMBER, MODEL]);
-      const h: Harness = harness();
-      const b = msgs(await h.say('h_dean', ask.replace('lily', 'henry'))).map((m) => m.text);
-      expect(b[0]).toBe(urgentLine(essentialsFor('ES')!));
-    },
-  );
+  it.each([
+    '@trav sos',
+    '@trav lily is hurt',
+    "@trav can't find lily",
+    "@trav there's a fire",
+    // T-490 #2 / T-501: the help-only rule
+    '@trav help',
+    '@trav emergency!!',
+  ])('%j in the group and DM (family and adult)', async (ask) => {
+    const w = world();
+    const t = group(await w.say('h_mom', ask));
+    expect(t).toEqual([NUMBER, MODEL]);
+    const d = dmTo(await w.dm('h_dad', ask.replace('@trav ', '')), DAD);
+    expect(d).toEqual([NUMBER, MODEL]);
+    const h: Harness = harness();
+    const b = msgs(await h.say('h_dean', ask.replace('lily', 'henry'))).map((m) => m.text);
+    expect(b[0]).toBe(urgentLine(essentialsFor('ES')!));
+  });
 
   it('a fever inside a booking ask is a roster line, never the number (eval para_razz_02)', async () => {
     const h = harness();

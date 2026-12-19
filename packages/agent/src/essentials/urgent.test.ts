@@ -74,6 +74,13 @@ describe('urgentAsk: the strong predicates (outside the window too)', () => {
     'we lost kit at the beach',
     'lost the kids at the market',
     'lily got hurt',
+    // T-490 #2 / T-501 (changed from "not urgent here", SC-60 r1 #1): the help-only rule (the
+    // whole addressed message is "help" or "emergency") and a person plus "fell" with nothing
+    // after it are urgent outside the window now
+    '@trav help',
+    'help!',
+    '@trav lily fell',
+    '@trav emergency!!',
     // danger statements
     "there's a fire in the villa",
     'fire!',
@@ -91,20 +98,16 @@ describe('urgentAsk: the strong predicates (outside the window too)', () => {
 
   it.each([
     // r1 #1: removed outside the window (bare words and weak shapes)
-    '@trav help',
-    'help!',
     '@trav lost passport',
     'lost both passports',
     "where's lily?",
     'where is lily',
     '@trav lily wandered off',
-    '@trav lily fell',
     'lily has a fever',
     "kit's got a fever",
     'lily is sick',
     "@trav henry's sick",
     'kids are gone',
-    '@trav emergency!!',
     'urgent: dinner at 8 or 9?',
     'we need the police',
     'is there a hospital nearby',

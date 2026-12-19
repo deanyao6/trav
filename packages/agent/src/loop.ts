@@ -326,6 +326,7 @@ import {
   mapsLink, // T-441
 } from './places/maps.js';
 import {
+  allAgesPlanAsk, // T-511
   ESSENTIALS_KIND,
   namesHeldPlace,
   plainVenueAsk,
@@ -448,10 +449,14 @@ import {
   yesNo,
 } from './onboarding/parse.js';
 import * as OB from './onboarding/text.js';
-import { createPrefsFlow, type PrefsTurnOutcome } from './prefs/flow.js';
+import {
+  ANSWER_WINDOW_MS as PREFS_ANSWER_WINDOW_MS,
+  createPrefsFlow,
+  type PrefsTurnOutcome,
+} from './prefs/flow.js';
 import { blendForModel, blendIsEmpty, publicPart, soleSource } from './prefs/blend.js';
 import { appsAskPointless, goingNow } from './prefs/going.js';
-import { getPrefs } from './prefs/store.js';
+import { getOpenAsk, getPrefs } from './prefs/store.js';
 import {
   offlineSuggestText,
   readSummary,
@@ -547,6 +552,9 @@ import {
   URGENT_WORD, // SC-51 (moved to essentials/urgent.ts)
   urgentAsk, // T-440, T-444, SC-60 (a)
   windowUrgent, // SC-60 (a)
+  wideUrgent, // SC-71, T-490 items 3 and 4
+  allClear, // T-507
+  plainStatement, // T-507
   namesPerson, // SC-60 r1 #2
   windowHoldAgainText, // SC-60 r1 #2
   urgentLine,
@@ -1789,6 +1797,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    */
   const windowLineSentIn = new Map<string, number>();
   const restateSentIn = new Map<string, number>();
+  /** T-507: the short window line went to this member's DM for a plain statement in this window. */
+  const statementSentIn = new Map<string, number>();
   /** True the first time for this member in the live window (and records it). */
   const firstInWindow = (seen: Map<string, number>, r: Resolved, memberId: MemberId): boolean => {
     const start = windowStartMs(r, memberId);
@@ -2744,6 +2754,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     before: ReadonlySet<string>,
     held: HeldAsk,
     force = false,
+    /** SC-73: the emergency number line went in this turn: the hold goes without the hint. */
+    noHint = false,
   ): Promise<readonly Outbound[]> {
     const draftIds = new Set(drafts.map((d) => d.id));
     const wasHeld =
@@ -2770,7 +2782,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-370 hint, only where a lead's "everyone's 18+" would count (never family mode, a known
     // minor or the caution flag: `ageHoldHint`, which reads the profile's flag and the mirror)
     const ageHint = (form: 'hold' | 'note'): string | undefined =>
-      unconfirmed && nightlifeOrDrinkAsk(held.text, ownStaysOf(r))
+      !noHint && unconfirmed && nightlifeOrDrinkAsk(held.text, ownStaysOf(r))
         ? ageHoldHint(r.group, r.members, me, r.now, cautionFlagOrUnreadable(r.group), form)
         : undefined;
     if (r.lane === 'dm')
@@ -5427,22 +5439,37 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (windowAnswer) {
       const country = r.trip === null ? undefined : essentialsFor(r.trip.countryCode);
       const own = splitQuoted(text).remainder;
-      const plainlyVenue =
-        askNamesOne ||
-        namesHeldPlace(own, rememberedPlaces) ||
-        nightlifeOrDrinkAsk(own, ownStaysOf(r)) ||
-        plainVenueAsk(own);
+      const heldNamed = askNamesOne || namesHeldPlace(own, rememberedPlaces);
+      const nightOrDrink = nightlifeOrDrinkAsk(own, ownStaysOf(r));
+      const plainlyVenue = heldNamed || nightOrDrink || plainVenueAsk(own);
+      // T-511: an all-ages plan ask naming the family is not about the held place
+      const familyPlan = allAgesPlanAsk(own) && !heldNamed && !nightOrDrink;
+      // T-507: named to Trav by its words ("@trav …", "trav, …"), not only by the lane or a reply
+      const namedHere =
+        reason === 'at_mention' || reason === 'leading_name' || addressedText(event, own);
       if (urgentFirstSent.has(event)) windowSaid = 'quiet';
       else if (windowUrgent(own, urgentNames) && country !== undefined) {
         const line = urgentLine(country) ?? essentialsLine({ topic: 'emergency' }, country);
         sent.push(...(await send(r, [message(r, line)])));
         note = 'essentials:urgent_window';
+        noteUrgent(r, me);
         windowSaid = 'done';
-      } else if (plainAck(own)) windowSaid = 'quiet';
+      }
+      // T-507: "never mind", "false alarm", "kit is fine btw", "we're heading back": no reply
+      else if (plainAck(own) || allClear(own, urgentNames)) windowSaid = 'quiet';
       else if (!addressedHere && noAskIn(own)) windowSaid = 'quiet';
-      else if (
-        !plainlyVenue &&
-        (namesPerson(own, urgentNames) || ESSENTIALS_KIND.test(own) || !windowOutingAsk(own))
+      // T-507: a plain statement addressed only because it is a DM or a reply to Trav ("kit says
+      // hi"): silence in the group, the short window line at most once per window in a DM
+      else if (!namedHere && plainStatement(own, urgentNames)) {
+        if (r.lane === 'dm' && firstInWindow(statementSentIn, r, me.memberId)) {
+          sent.push(...(await send(r, [message(r, windowHoldAgainText(country))])));
+          note = 'window:statement';
+        } else note = 'window:statement_quiet';
+        windowSaid = 'done';
+      } else if (
+        familyPlan ||
+        (!plainlyVenue &&
+          (namesPerson(own, urgentNames) || ESSENTIALS_KIND.test(own) || !windowOutingAsk(own)))
       ) {
         // (iii) and (v): the window line
         if (r.lane !== 'group' || firstInWindow(windowLineSentIn, r, me.memberId)) {
@@ -5472,6 +5499,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           { kind: 'ask', text: placeAsk },
           // SC-60 (b): an addressed venue follow-up in the window never ends in silence
           droppedWhole || windowSaid === 'fallback',
+          // SC-73: no unlock hint in a turn whose number line already went
+          urgentFirstSent.has(event),
         )),
       );
     settingsOutcome?.afterSend?.(sent);
@@ -7544,6 +7573,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         essentialsSent = await send(r, [message(r, ess.text)]);
         // SC-51 final: the emergency number already went for this message
         if (essentialsSent.length > 0) urgentFirstSent.add(event);
+        noteUrgent(r, me); // T-504
       }
     }
     const withEssentials = (t: TurnResult): TurnResult =>
@@ -8134,6 +8164,37 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         };
       }
     }
+    // T-490 item 4, SC-71 (SAFETY §2.7.1 E): in the window an urgent line, the person-shaped
+    // wide reading included ("@trav lily's gone, is it open late?"), is the whole turn: the
+    // number line alone, before any venue reading, refusal or hint (SC-73).
+    const wide = wideUrgent(own, memberNames0);
+    if (inWindow && (wide || urgentAsk(own, memberNames0))) {
+      const line = urgentLine(c) ?? essentialsLine({ topic: 'emergency' }, c);
+      urgentTurns.add(event);
+      urgentFirstSent.add(event);
+      noteUrgent(r, me);
+      // T-490 r1 #3: an expense in the same message is not logged in this turn; the member is
+      // told, after the number line ("lily is bleeding, i paid 40 for the taxi")
+      if (isLedgerTurn(r, me, event, own, [], '')) {
+        // two sends: one group message per send (VOICE §3.7), as the number-first line does
+        const sent = [
+          ...(await send(r, [message(r, line)])),
+          ...(await send(r, [message(r, LEDGER_RESTATE_TEXT)])),
+        ];
+        return {
+          turn: {
+            outbound: sent,
+            toolCalls: [],
+            auditEventIds: [],
+            silent: sent.length === 0,
+            modelSources: [],
+            note: 'essentials:urgent_window',
+          },
+          sent: [],
+        };
+      }
+      return { turn: await bookingsOffTurn(r, line, 'essentials:urgent_window'), sent: [] };
+    }
     const ess = essentialsReply(own, {
       trip,
       memberNames: memberNames0,
@@ -8143,12 +8204,61 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       urgentTurns.add(event);
       return { turn: await bookingsOffTurn(r, ess.text, ess.note), sent: [] };
     }
-    if (ess?.kind !== 'first') return undefined;
+    // SC-71, T-490 item 3: a DM while the member's preferences question is open: the wide reading
+    // ("lily fell", "lily has a fever", "i don't feel safe") sends the number line first too (a
+    // false one in a DM is cheap); the question stays open, with no re-prompt in this turn.
+    const firstText =
+      ess?.kind === 'first'
+        ? ess.text
+        : wide && r.lane === 'dm' && prefsQuestionOpen(r, me)
+          ? urgentLine(c)
+          : undefined;
+    if (firstText === undefined) return undefined;
     urgentTurns.add(event);
-    const sent = await send(r, [message(r, ess.text)]);
+    noteUrgent(r, me);
+    const sent = await send(r, [message(r, firstText)]);
     // SC-51 final: the emergency number already went for this message
     if (sent.length > 0) urgentFirstSent.add(event);
     return { sent };
+  }
+
+  /** SC-71: Trav's preferences question to this member is open and still answerable. */
+  function prefsQuestionOpen(r: Resolved, me: Member): boolean {
+    if (me.role === 'guest') return false;
+    const open = getOpenAsk(stores, me);
+    return open !== undefined && parseIso(r.now) - parseIso(open.askedAt) <= PREFS_ANSWER_WINDOW_MS;
+  }
+
+  /**
+   * T-504: when this member last got the emergency number line (and whether a DM has been read
+   * since). In memory only: it lasts `AFTER_URGENT_MS`, and after a restart the next DM is read
+   * as before (the follow-up may go once more, never the number less).
+   */
+  const lastUrgent = new Map<string, { readonly atMs: number; seen: boolean }>();
+  /** T-504: after an urgent line, the member's DMs are read gently for this long. */
+  const AFTER_URGENT_MS = 30 * 60_000;
+  function noteUrgent(r: Resolved, me: Member): void {
+    lastUrgent.set(`${r.group.groupId}|${me.memberId}`, { atMs: parseIso(r.now), seen: false });
+    if (lastUrgent.size > 500) lastUrgent.delete(lastUrgent.keys().next().value!);
+  }
+  /**
+   * T-504: how a DM after an urgent line is read by the preferences question: `next` (the first
+   * DM within 30 minutes: only a plain taste answer counts, read by the rules), `recent` (later
+   * DMs within 30 minutes), or undefined. Within the 30 minutes no follow-up prompt goes. Reading
+   * it marks the first DM as seen.
+   */
+  function afterUrgentOf(r: Resolved, me: Member): 'next' | 'recent' | undefined {
+    const k = `${r.group.groupId}|${me.memberId}`;
+    const e = lastUrgent.get(k);
+    if (e === undefined) return undefined;
+    const since = parseIso(r.now) - e.atMs;
+    if (since < 0 || since > AFTER_URGENT_MS) {
+      lastUrgent.delete(k);
+      return undefined;
+    }
+    if (e.seen) return 'recent';
+    e.seen = true;
+    return 'next';
   }
 
   // ---- T-271 r2 (flaw 3): the web-search turn's own gate (`modelTurn`, T-233 / T-238) for one
@@ -8702,6 +8812,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       now: r.now,
       messageId: event.messageId,
       ...(adultsOnly ? { adultsOnly: true } : {}),
+      // SC-73: the emergency number line went first for this message: no unlock hint
+      ...(urgentFirstSent.has(event) ? { noAgeHint: true } : {}),
       ...(named ? { named: true } : {}),
       ...(event.forwarded === true ? { forwarded: true } : {}),
       ...(isMergedBurst(event) ? { mergedBurst: true } : {}),
@@ -10047,7 +10159,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   ): Promise<TurnResult | undefined> {
     if (me.role === 'guest' || !prefs.mayHandle(me, r.lane, text)) return undefined;
     const before = snapshotAudit(r.group.groupId);
+    // T-504: a DM soon after an urgent line ("found her, she was at the pool. sorry!")
+    const afterUrgent = r.lane === 'dm' ? afterUrgentOf(r, me) : undefined;
     const out: PrefsTurnOutcome | undefined = await prefs.turn({
+      ...(afterUrgent !== undefined ? { afterUrgent } : {}),
+      // SC-71: in the window the wide window reading is never an answer either
+      ...(heldVenueAskRecent(r, me.memberId) ? { windowOpen: true } : {}),
       group: r.group,
       trip: r.trip,
       members: r.members,
