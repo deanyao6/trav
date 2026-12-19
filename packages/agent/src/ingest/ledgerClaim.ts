@@ -1018,7 +1018,8 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
   if (input.keptOff === true && asksLoggedAmount(input.ask, input.logged)) return 'fix';
   // T-719: and one putting a figure on what a logged payer paid, naming no expense ("did mom pay
   // 40 for 4 people?", "did dean pay 30?")
-  if (input.keptOff === true && asksPayerAmount(input.ask, input.payerNames ?? [])) return 'fix';
+  if (input.keptOff === true && asksPayerAmount(input.ask, input.payerNames ?? [], input.logged))
+    return 'fix';
   // SC-70: read on the reply. After an ask about the tab, a reply that is only a completion
   // ("done ✅ all sorted", "it's handled", "✅"; a lone 👍 only after "thanks for sorting the
   // taxi") is a claim, whatever the wording of the ask. Round 1 (C5): the plain line, since the
@@ -1233,19 +1234,54 @@ export function asksLoggedAmount(ask: string, logged: readonly Expense[]): boole
 /**
  * T-719: a question putting a figure on what a logged expense's payer paid, naming no expense
  * ("did mom pay 40 for 4 people?", "did dean pay 30?", "mom paid $40?"). `payerNames`: the
- * display names of the logged expenses' payers. A number with a unit or a time never counts
- * (as in `asksLoggedAmount`). Read for a kept-off asker only. Pure.
+ * display names of the logged expenses' payers; `logged`: the trip's logged expenses. Round 2:
+ * the figure is money only with a currency sign before it or a currency word after it, at the end
+ * of the question ("did dean pay 30?"), or before "each" / "total" / "in total", or before "for" /
+ * "on" and the tab, a logged expense's name or the people it covered ("for the taxi", "for 4
+ * people", "for everyone"; T-766: "for the museum" with no museum logged is not one). "did dean pay
+ * 2 rounds?", "did dean pay 3 times this week" never count. Read for a kept-off asker only. Pure.
  */
-export function asksPayerAmount(ask: string, payerNames: readonly string[]): boolean {
+export function asksPayerAmount(
+  ask: string,
+  payerNames: readonly string[],
+  logged: readonly Expense[] = [],
+): boolean {
   if (!isQuestionAsk(ask)) return false;
   const who = firstNames(payerNames);
   if (who.length === 0) return false;
   const t = norm(commandText(ask, { dropEmoji: true }));
-  const num = String.raw`[€$£]?\s?\d+(?:[.,]\d{1,2})?\b(?![.,:]\d)(?!\s*(?:min|mins|minutes?|hours?|hrs?|h|am|pm|km|miles?|people|ppl|of\s+us|ways?|nights?|days?|times?|x|seats?|stars?)\b)`;
-  return new RegExp(
-    String.raw`\b(?:${who.map(esc).join('|')})\s+(?:really\s+|actually\s+|already\s+|just\s+)?pa(?:y|ys|id)\s+(?:like\s+|only\s+|just\s+|about\s+)?${num}`,
+  const lead = new RegExp(
+    String.raw`\b(?:${who.map(esc).join('|')})\s+(?:really\s+|actually\s+|already\s+|just\s+)?pa(?:y|ys|id)\s+(?:like\s+|only\s+|just\s+|about\s+)?(?<sign>[€$£]\s?)?(?<n>\d+(?:[.,]\d{1,2})?)\b(?![.,:]\d)(?<rest>.*)$`,
     'u',
-  ).test(t);
+  );
+  const m = lead.exec(t);
+  if (m?.groups === undefined) return false;
+  const rest = (m.groups.rest ?? '').trim();
+  if (m.groups.sign !== undefined) return true;
+  if (/^(?:€|£|(?:eur|euros?|usd|dollars?|bucks|quid|pounds?|gbp)\b)/u.test(rest)) return true;
+  // the figure ends the question ("did dean pay 30?", "did mom really pay like 40 right?")
+  if (
+    /^(?:(?:right|yeah|then|already|or\s+\d+(?:[.,]\d{1,2})?|lol|tho|though)\b\s*)*[?!.]*$/u.test(
+      rest,
+    )
+  )
+    return true;
+  if (/^(?:each|total|in\s+total)\b/u.test(rest)) return true;
+  const target = /^(?:for|on)\s+(?<x>.+)$/u.exec(rest)?.groups?.x;
+  if (target === undefined) return false;
+  const x = target
+    .replace(/[?!.]+$/u, '')
+    .replace(/\s+(?:right|yeah|lol|tho|though)$/u, '')
+    .trim();
+  if (
+    /^(?:(?:the|our|my)\s+)?(?:tab|bill|costs?|expenses?|total|trip|split)\b/u.test(x) ||
+    /^(?:\d+\s+(?:people|ppl|of\s+us|kids|adults)|everyone|everybody|us|all\s+of\s+us|us\s+all|the\s+(?:group|whole\s+group|family|whole\s+family|lot)|all|both|both\s+of\s+us|the\s+(?:two|three|four|five|six)\s+of\s+us)\b/u.test(
+      x,
+    )
+  )
+    return true;
+  // a logged expense's name ("for the taxi", "on the 2 cocktails")
+  return namedLogged(x, logged) !== undefined;
 }
 
 /** T-659: a figure marked as money: a currency sign before it, or a currency word or code after. */

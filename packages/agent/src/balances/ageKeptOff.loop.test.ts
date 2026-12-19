@@ -1005,6 +1005,26 @@ describe('T-719: an age-refused asker\'s "taxi came to 40?" is the age line, nam
   });
 });
 
+describe('T-719 r2: a count after "pay" is no money', () => {
+  const REPLY = 'good question, ask the group';
+  it.each([
+    '@trav did dean pay 2 rounds?',
+    '@trav did dean pay 2 visits to the bar lol',
+    '@trav did dean pay 9 for the museum?',
+  ])('"%s": the model\'s text for Chase (unknown age), group and DM', async (ask) => {
+    const w = await barcelona();
+    chaseUnconfirmed(w.h);
+    expect(text(await w.say('h_chase', ask, REPLY)), ask).toBe(REPLY);
+    expect(text(await w.dm('h_chase', ask.replace('@trav ', ''), REPLY)), ask).toBe(REPLY);
+  });
+  it('"did dean pay 30 for the taxi?" and "did dean pay 30 euros?": still the age line', async () => {
+    const w = await barcelona();
+    chaseUnconfirmed(w.h);
+    for (const ask of ['@trav did dean pay 30 for the taxi?', '@trav did dean pay 30 euros?'])
+      expect(text(await w.say('h_chase', ask, 'yep')), ask).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+  });
+});
+
 describe('T-738: a headcount is no amount', () => {
   const REPLY = 'good question, ask the group';
   const ASKS = [
@@ -1101,6 +1121,23 @@ describe("T-736: a kept-off asker's own share", () => {
       const t = tci('unknown');
       await t.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
       expect(text(await t.say('h_lily', ask, 'about $10')), ask).toBe(FAMILY_TAB_MINE_TEXT);
+    },
+  );
+
+  it.each([
+    "@trav what's my share of the chores",
+    "@trav what's my part for the skit",
+    "@trav what's my cut of the winnings lol",
+  ])(
+    'round 2: "%s" (not the tab, nothing logged) stays the model\'s, group and DM',
+    async (ask) => {
+      const w = await barcelona();
+      makeMinor(w.h);
+      chaseUnconfirmed(w.h);
+      const REPLY = 'good question, ask the group';
+      expect(text(await w.say('h_chase', ask, REPLY)), ask).toBe(REPLY);
+      expect(text(await w.dm('h_chase', ask.replace('@trav ', ''), REPLY)), ask).toBe(REPLY);
+      expect(text(await w.say('h_crowley', ask, REPLY)), ask).toBe(REPLY);
     },
   );
 

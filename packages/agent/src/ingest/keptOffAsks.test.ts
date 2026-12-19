@@ -96,8 +96,16 @@ describe("T-719: a figure on what a logged expense's payer paid, naming no expen
     '@trav mom paid $40?',
     '@trav did mom really pay like 40?',
     'did Mom pay 40 for everyone',
+    // round 2: a currency word, "each" / "in total", the tab or a logged name after "for"
+    '@trav did dean pay 30 euros?',
+    '@trav did mom pay 10 each?',
+    '@trav did mom pay 40 in total?',
+    '@trav did dean pay 30 for the taxi?',
+    '@trav did mom pay 40 for the tab?',
+    '@trav did mom pay 40 on the 2 cocktails?',
+    '@trav did dean pay 30 right?',
   ])('"%s": an amount question for a kept-off asker (the age line)', (ask) => {
-    expect(asksPayerAmount(ask, payers), ask).toBe(true);
+    expect(asksPayerAmount(ask, payers, LOGGED), ask).toBe(true);
     expect(
       claimsLedgerChange({
         reply: 'yep',
@@ -119,8 +127,28 @@ describe("T-719: a figure on what a logged expense's payer paid, naming no expen
     '@trav did mom pay at 9?', // a time, no figure after pay
     '@trav mom paid 40', // not a question
     '@trav did mom pay 20 min ago?',
+    // round 2 (correctness): a count, never money
+    '@trav did dean pay 2 rounds?',
+    'did dean pay 2 visits to the bar lol',
+    '@trav did dean pay 40 people a visit lol',
+    '@trav did dean pay 3 times this week',
+    // T-766: "for" something that is not on the tab, the tab or the people it covered
+    '@trav did dean pay 9 for the museum?',
+    '@trav did mom pay 2 for parking tomorrow?',
   ])('"%s": not one', (ask) => {
-    expect(asksPayerAmount(ask, payers), ask).toBe(false);
+    expect(asksPayerAmount(ask, payers, LOGGED), ask).toBe(false);
+    expect(
+      claimsLedgerChange({
+        reply: 'good question, ask the group',
+        ask,
+        logged: LOGGED,
+        otherToolChanged: false,
+        memberNames: NAMES,
+        keptOff: true,
+        payerNames: payers,
+      }),
+      ask,
+    ).toBeUndefined();
   });
 
   it("an adult's question is unchanged (the reply goes out)", () => {
@@ -187,16 +215,23 @@ describe('T-736: a share ask, with or without what it is a share of', () => {
     "@trav what's my cut of dinner",
     'how much is my part for the cocktails?',
     'whats my share',
+    "@trav what's my share of the bill?",
+    "what's my part of the total",
   ])('"%s": one', (ask) => {
-    expect(isOwnShareAsk(ask), ask).toBe(true);
+    expect(isOwnShareAsk(ask, LOGGED), ask).toBe(true);
   });
 
   it.each([
     '@trav what should my share of the chores be?',
     '@trav my share of the room is the top bunk right',
     "@trav what's the share link for the album?",
+    // round 2 (correctness): not the tab and not a logged expense
+    "@trav what's my share of the chores",
+    "what's my part for the skit",
+    "@trav what's my cut of the winnings lol",
+    '@trav how much is my share of the boat?', // no boat logged
   ])('"%s": not one', (ask) => {
-    expect(isOwnShareAsk(ask), ask).toBe(false);
+    expect(isOwnShareAsk(ask, LOGGED), ask).toBe(false);
   });
 
   it('"of the taxi" is not a bare share ask (the card path is unchanged)', () => {

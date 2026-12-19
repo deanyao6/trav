@@ -228,7 +228,10 @@ export function keptOffLedgerQuestion(
   const names = members.map((m) => m.displayName.toLowerCase());
   if (parseExpenseStatusAsk(ask, all, names) !== undefined) return 'status';
   if (asksLoggedStatus(ask, logged, names)) return 'status';
-  if (asksLoggedAmount(ask, logged) || asksPayerAmount(ask, loggedPayerNames(logged, members)))
+  if (
+    asksLoggedAmount(ask, logged) ||
+    asksPayerAmount(ask, loggedPayerNames(logged, members), logged)
+  )
     return 'amount';
   return undefined;
 }

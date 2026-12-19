@@ -8011,13 +8011,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const q =
         keptOffNo === undefined
           ? undefined
-          : isOwnShareAsk(text)
-            ? 'status'
-            : keptOffLedgerQuestion(
-                text,
-                stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true }),
-                r.members,
-              );
+          : ((all) =>
+              isOwnShareAsk(text, all) ? 'status' : keptOffLedgerQuestion(text, all, r.members))(
+              stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true }),
+            );
       if (q === 'status') return withResumed(await balanceTurn(r, me, event, 'mine'));
       if (q === 'amount' && keptOffNo !== undefined)
         return withResumed(await textOnlyTurn(r, keptOffNo.text, `correction:${keptOffNo.cause}`));
