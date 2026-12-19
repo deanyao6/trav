@@ -286,7 +286,14 @@ export function parseCorrection(
     const a = amountOf(m, 2);
     if (subject !== undefined && a !== undefined) return with_('refund', a, subject);
   }
-  // deletes
+  // deletes ("delete the beers"; T-369 / T-380: "take the beers off the tab")
+  const off = new RegExp(
+    String.raw`^take\s+${THE}${SUBJ}\s+off(?:\s+(?:the|our)\s+(?:tab|bill))?$`,
+  ).exec(core);
+  if (off !== null) {
+    const subject = subjectOf(off[1]);
+    return subject === undefined ? undefined : { kind: 'delete', subject };
+  }
   const d = /^(?:delete|remove)\s+(.+?)(?:\s+expense)?$/.exec(core);
   if (d !== null) {
     const raw = d[1]!.trim();
@@ -1082,11 +1089,13 @@ export function createCorrectionFlow(): CorrectionFlow {
       // one converted at a reference rate); refunds and deletes keep the
       // friends flows (👎 / undo on the logged line).
       const fxOnly = !ledger.isFamilyPot(trip);
+      // T-380: a delete of a logged expense takes this path too (asked first, below).
       if (
         fxOnly &&
         intent.kind !== 'amount' &&
         intent.kind !== 'maybe' &&
-        intent.kind !== 'unclear'
+        intent.kind !== 'unclear' &&
+        intent.kind !== 'delete'
       )
         return undefined;
       if (safety.isMinor(me, now)) return undefined;
@@ -1109,13 +1118,20 @@ export function createCorrectionFlow(): CorrectionFlow {
       // as a new one: it says who can change it.
       const theirs = (list: readonly Expense[]): CorrectionOutcome | undefined => {
         const e = list.find((x) => !mayChangeExpense(x, me.memberId, now));
-        if (!fxOnly || intent.kind !== 'amount' || e === undefined) return undefined;
+        if (!fxOnly || (intent.kind !== 'amount' && intent.kind !== 'delete') || e === undefined)
+          return undefined;
         // a booking's price follows its receipt, whoever asks
         if (e.sourceRef.kind === 'booking')
           return say(CORRECTION_BOOKING_TEXT, 'correction:booking');
         return say(notYoursText(e, input.members), 'correction:not_yours');
       };
-      if (fxOnly && logged.length === 0 && intent.kind !== 'amount' && intent.kind !== 'maybe')
+      if (
+        fxOnly &&
+        logged.length === 0 &&
+        intent.kind !== 'amount' &&
+        intent.kind !== 'maybe' &&
+        intent.kind !== 'delete'
+      )
         return undefined;
 
       if (intent.kind === 'maybe') {
@@ -1273,7 +1289,9 @@ export function createCorrectionFlow(): CorrectionFlow {
         // else's is said (T-336); an unmarked line or nothing named at all
         // keeps the friends flows, a marked one is asked about.
         const other: Picked =
-          intent.kind === 'amount' ? pickBySubject(all, subject) : { kind: 'none' };
+          intent.kind === 'amount' || intent.kind === 'delete'
+            ? pickBySubject(all, subject)
+            : { kind: 'none' };
         if (other.kind === 'one') return theirs([other.expense]);
         if (other.kind === 'many') return theirs(other.expenses);
         // r1 (correctness #4): no expense of that name at all: the friends
@@ -1284,7 +1302,9 @@ export function createCorrectionFlow(): CorrectionFlow {
         // A delete naming no expense is someone else's command (r4 #5).
         if (picked.kind === 'none') return undefined;
         // Only an exact name deletes outright; anything else is asked.
-        if (picked.kind === 'one' && picked.rank === 2) return run(input, intent, picked.expense);
+        // T-380: on a friends trip a delete is always confirmed first ("yes" takes it off).
+        if (picked.kind === 'one' && picked.rank === 2 && !fxOnly)
+          return run(input, intent, picked.expense);
         return ask(input, intent, picked.kind === 'one' ? [picked.expense] : picked.expenses);
       }
       if (picked.kind === 'none') return say(CORRECTION_WHICH_TEXT, 'correction:which');

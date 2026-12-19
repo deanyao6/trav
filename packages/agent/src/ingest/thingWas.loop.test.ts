@@ -205,3 +205,80 @@ describe('T-326: "the wine was $50 not $45" (USD and EUR)', () => {
     expect(logged(h)).toEqual([['wine', 4500]]);
   });
 });
+
+describe('T-380: "@trav delete the beers" on a friends trip goes to the ledger delete path', () => {
+  const BEERS = '@trav 2 beers €8, me and piotr';
+  const ledgerTypes = (h: Harness): string[] =>
+    h.auditTypes().filter((t) => t.startsWith('ledger.'));
+
+  it.each([
+    '@trav delete the beers',
+    '@trav remove the beers',
+    'trav, delete beers',
+    '@trav take the beers off the tab',
+  ])(
+    '"%s": confirmed first, no model; "yes" takes it off with an audit row; undo puts it back',
+    async (t) => {
+      const h = harness();
+      await say(h, 'h_chase', BEERS);
+      const writes = ledgerTypes(h).length;
+      const q = await say(h, 'h_chase', t);
+      expect(q.modelSources).toEqual([]);
+      expect(text(q)).toMatch(/^you mean the beers .+\? "yes" and i'll take off that one$/);
+      expect(logged(h)).toEqual([['beers', 800]]);
+      expect(ledgerTypes(h)).toHaveLength(writes);
+      const done = await say(h, 'h_chase', 'yes');
+      expect(text(done)).toMatch(/beers/);
+      expect(logged(h)).toEqual([]);
+      expect(ledgerTypes(h).slice(writes)).toContain('ledger.entry_deleted');
+      await say(h, 'h_chase', '@trav undo');
+      expect(logged(h)).toEqual([['beers', 800]]);
+    },
+  );
+
+  it('"no" leaves it', async () => {
+    const h = harness();
+    await say(h, 'h_chase', BEERS);
+    await say(h, 'h_chase', '@trav delete the beers');
+    await say(h, 'h_chase', 'no');
+    expect(logged(h)).toEqual([['beers', 800]]);
+  });
+
+  it("someone else's beers: only the payer can, nothing deleted, no model", async () => {
+    const h = harness();
+    await say(h, 'h_chase', BEERS);
+    const r = await say(h, 'h_dean', '@trav delete the beers');
+    expect(text(r)).toBe('only Chase can change that one');
+    expect(r.modelSources).toEqual([]);
+    expect(logged(h)).toEqual([['beers', 800]]);
+  });
+
+  it('a minor deletes nothing', async () => {
+    const h = harness();
+    await say(h, 'h_chase', BEERS);
+    makeMinor(h);
+    expect(text(await say(h, 'h_crowley', '@trav delete the beers'))).toBe(MINOR_LEDGER_TEXT);
+    expect(logged(h)).toEqual([['beers', 800]]);
+  });
+
+  it("a booking's expense is never deleted this way", async () => {
+    const h = harness();
+    await say(h, 'h_dean', "@trav get the 5 of us Razzmatazz tickets, Henry's sick");
+    await say(h, 'h_dean', 'yes');
+    const before = logged(h);
+    expect(before.length).toBe(1);
+    await say(h, 'h_dean', '@trav delete razzmatazz saturday club night');
+    await say(h, 'h_dean', 'yes');
+    expect(logged(h)).toEqual(before);
+  });
+
+  it('no match: nothing changes ("remove henry from the razzmatazz" is not a ledger delete)', async () => {
+    const h = harness();
+    await say(h, 'h_chase', BEERS);
+    for (const t of ['@trav delete the wine', '@trav remove henry from the razzmatazz']) {
+      const r = await say(h, 'h_chase', t);
+      expect(text(r), t).not.toMatch(/take off|took .* off|deleted/);
+    }
+    expect(logged(h)).toEqual([['beers', 800]]);
+  });
+});
