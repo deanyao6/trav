@@ -1741,72 +1741,20 @@ const PLAIN_TAIL_ONLY = new RegExp(
   `^(?:${TAIL_PHRASE})(?:(?: ?, ?| )(?:${TAIL_PHRASE}))*[.!]?$`,
   'iu',
 );
-/** T-470 r2: an ordinary clause: empty, a place marker, an item's or venue's price, a closed tail or a ride's fare. */
+/**
+ * T-470 r2: an ordinary clause: empty, an item's or venue's price, a closed tail or a ride's fare.
+ * T-470 r4: a `[map: …]` line is never ordinary, so a reply with one gets no relaxation (T-479).
+ */
 function ordinaryClause(c: string): boolean {
   const t = c.trim();
   return (
     t === '' ||
-    knownPlaceMarker(t) ||
     isItemPrice(t) ||
     isPlainPrice(t) ||
     PLAIN_TAIL_ONLY.test(t) ||
     TRANSIT_FARE_SENTENCE.test(t)
   );
 }
-/**
- * T-470 r3: a whole place marker that is ordinary: two to four fields, none with a handle, an
- * address or a phone number, its name a known place or a venue from a closed list, and each other
- * field a word run or one street with its number ("[map: razzmatazz, carrer dels almogavers 122,
- * club]"); "[map: dean]", "[map: @dean]" and "[map: dean, poblenou]" are not.
- */
-function knownPlaceMarker(t: string): boolean {
-  const body = /^\[map: ?([^[\]\n]{1,120})\]$/u.exec(t)?.[1];
-  if (body === undefined || /[@+]|\d{5}/u.test(body)) return false;
-  const fields = body.split(', ');
-  if (fields.length < 2 || fields.length > 4 || fields.some(fieldNotAPlace)) return false;
-  const name = (fields[0] ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  if (!KNOWN_PLACES.has(name) && !MARKER_VENUES.has(name)) return false;
-  let numbers = 0;
-  return fields.slice(1).every((f) => {
-    const field = withoutStreetDate(f);
-    if (MARKER_WORDS.test(field)) return true;
-    return streetWithNumber(field) !== undefined && ++numbers <= 1;
-  });
-}
-/** T-470 r3: venues the model names in markers for the three trips (folded, lowercased); only for `knownPlaceMarker`. */
-const MARKER_VENUES: ReadonlySet<string> = new Set([
-  'input',
-  'lux fragil',
-  "danny buoy's",
-  'danny buoys',
-  'bar canete',
-  'sagrada familia',
-  'time out market',
-  'sala apolo',
-  'apolo',
-  'paral·lel 62',
-  'jamboree',
-  'pacha',
-  'opium',
-  'shoko',
-  'sala beckett',
-  'park guell',
-  'casa batllo',
-  'la boqueria',
-  'mercat de la boqueria',
-  'torre de belem',
-  'mosteiro dos jeronimos',
-  'castelo de sao jorge',
-  'pink street',
-  'musicbox',
-  'b.leza',
-  'da wanda',
-  'coco bistro',
-  "bugaloo's",
-  'bugaloos',
-  'da conch shack',
-  'grace bay club',
-]);
 /** T-470 r3: each clause's start and end, read once per reply (`CLAUSE_END`), for `clauseBounds`. */
 let boundsFor = '';
 let boundsStarts: number[] = [];
@@ -2040,7 +1988,11 @@ function durationTaken(
   if (!/^[\p{L}]+$/u.test(token)) return false;
   // T-470 r3: anchored at the clause's start: the ride and its determiner only ("the train takes"),
   // or a ride's whole fare before "and takes" ("the train is €2.30 each way and takes")
-  const lead = s.slice(clauseBounds(s, at)[0], at + (/^\s/u.test(match) ? 1 : 0));
+  const [cs, ce] = clauseBounds(s, at);
+  // T-470 r4: never in a clause with a command verb ("… to send dean is €20 and takes 40 min");
+  // the ride noun "transfer" is the subject here, not a verb (the leads below are closed)
+  if (COMMAND_VERB.test(s.slice(cs, ce).replace(/\btransfer\b/u, ''))) return false;
+  const lead = s.slice(cs, at + (/^\s/u.test(match) ? 1 : 0));
   const subject =
     (TRANSIT_SUBJECT.test(token) && RIDE_LEAD.test(lead)) ||
     (token === 'and' && TRANSIT_FARE_LEAD.test(lead));
@@ -2051,9 +2003,9 @@ const TRANSIT_SUBJECT =
 /** T-470 r3: the clause before a ride's "takes": a determiner and ride modifiers only. */
 const RIDE_LEAD =
   /^\s*(?:the |a |an |your |our )?(?:(?:airport|hotel|private|shared|return|night|day|direct|express) )*$/u;
-/** T-470 r3: the clause before "and takes": a ride's whole fare ("the train is €2.30 each way"). */
+/** T-470 r3: the clause before "and takes": a ride's whole fare ("the train is €2.30 each way"); r4: no route. */
 const TRANSIT_FARE_LEAD = new RegExp(
-  `^\\s*(?:the |a |an )?(?:(?:airport|hotel|private|shared|return) )?(?:train|bus|metro|tram|ferry|taxi|cab|ride|trip|journey|transfer|flight|boat|shuttle|crossing)(?: from [\\p{L}' ]{1,40} to [\\p{L}' ]{1,40})? (?:is|costs?|runs?) ${APPROX}${MONEY}(?: (?:each way|one way|return|per person))?\\s*$`,
+  `^\\s*(?:the |a |an )?(?:(?:airport|hotel|private|shared|return) )?(?:train|bus|metro|tram|ferry|taxi|cab|ride|trip|journey|transfer|flight|boat|shuttle|crossing) (?:is|costs?|runs?) ${APPROX}${MONEY}(?: (?:each way|one way|return|per person))?\\s*$`,
   'u',
 );
 const DURATION_REST =

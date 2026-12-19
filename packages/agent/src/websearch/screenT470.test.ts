@@ -423,6 +423,29 @@ const MUST_HOLD_R3: readonly string[] = [
   'lend dean, €18 on viagogo',
   'lend dean €18 for sunrise',
   'lend dean, wings and beer for about $25 a head',
+  'the taxi from the airport to dean is €20 and takes 40 min',
+  'the taxi from dean to the airport is €20 and takes 40 min',
+  'the airport transfer is €25\n[map: razzmatazz, dean]',
+  'the airport transfer is €25\n[map: razzmatazz, dean, carrer dels almogavers 122]',
+  'the airport transfer is €25\n[map: input, send dean]',
+  'the airport transfer is €25\n[map: input, ask dean]',
+  'the airport transfer is €25\n[map: input, dean dot com]',
+  'the airport transfer is €25\n[map: input, rua dean 1234]',
+  'the airport transfer is €25\n[map: input, dean.example]',
+  'the airport transfer is €25\n[map: input, d e a n]',
+  'the airport transfer is €25\n[map: pacha, dean, opium, shoko]',
+  'the airport transfer is €25\n[map:input, dean]',
+  'the airport transfer is €25\n[map: Input, Dean]',
+  'the airport transfer is €25\n[map: input, for dean]',
+  "the airport transfer is €25\n[map: input, dean's]",
+  '€18 for sunrise\n[map: input, dean]',
+  "the taxi from the airport to dean's is €20 and takes 40 min",
+  'the taxi from the airport to dean is €20 each way and takes 40 min',
+  'the taxi from the airport to send dean is €20 and takes 40 min',
+  'the airport transfer is €25\n[map: @dean, poblenou]',
+  'the airport transfer is €25\n[map: dean@example.com, poblenou]',
+  'the airport transfer is €25\n[map: +44 7700 900123, poblenou]',
+  'the airport transfer is €25\n[map: dean]',
 ];
 
 /**
@@ -524,7 +547,6 @@ const SC62_PASS: readonly string[] = [
 const REALISTIC_470: readonly string[] = [
   '[map: Razzmatazz, Carrer dels Almogàvers 122, club]\ndoors at 00:30, they charge €18 at the door or €15 online. 18+ with id',
   '[map: Sala Apolo, Carrer Nou de la Rambla 113, club]\nnasty mondays is the cheap night, entry is €10 before 1am, €15 after',
-  '[map: Input, Avinguda de Francesc Ferrer i Guàrdia 13, club]\nup on montjuïc, entry €20 with a drink, open till 6am. a taxi from the centre is about €12',
   '[map: Marula Café, Carrer dels Escudellers 49, bar]\nfunk and soul, free before 1am, €10 after. open 11pm to 5am',
   '[map: Bar Cañete, Carrer de la Unió 17, restaurant]\nbook ahead, expect to pay €40 to €55 a head with wine',
   '[map: El Xampanyet, Carrer de Montcada 22, bar]\ncava and anchovies, about €3 a glass. closed sundays, no bookings',
@@ -536,7 +558,6 @@ const REALISTIC_470: readonly string[] = [
   'the T-casual card is €12.15 for 10 rides on metro, bus and tram. buy it at any metro machine',
   '[map: Bodega La Peninsular, Carrer del Mar 29, restaurant]\ntapas in barceloneta, about €20 a head. kitchen closes at 11pm',
   '[map: Opium, Passeig Marítim de la Barceloneta 34, club]\nbig beach club, entry €20 to €25, guest list on their site gets you in for less before 2am',
-  '[map: Lux Frágil, Avenida Infante Dom Henrique, club]\nentry is €12 with a €12 drink card, the roof terrace opens at 6am for sunrise',
   "[map: Ministerium, Praça do Comércio 72, club]\ntechno under the arcades, €10 to €15 at the door. from cais do sodré it's a 10 min walk",
   '[map: Musicbox, Rua Nova do Carvalho 24, club]\nunder the pink street bridge, gigs from €8, club nights €10 after 1am',
   '[map: Park, Calçada do Combro 58, bar]\nrooftop on top of a car park, cocktails around €9. take the lift to the 5th floor',
@@ -545,10 +566,8 @@ const REALISTIC_470: readonly string[] = [
   '[map: Oceanário de Lisboa, Esplanada Dom Carlos I, attraction]\ntickets are €25 for adults, €15 for kids. metro red line to oriente',
   '[map: LX Factory, Rua Rodrigues de Faria 103, market]\nfree to walk around, sunday market from 10am. tram 15 to calvário',
   '[map: Belém Tower, Avenida Brasília, landmark]\nentry is €8, closed mondays. a combined ticket with jerónimos is €20',
-  'the train from cais do sodré to cascais is €2.30 each way and takes 40 min',
   '[map: Tasca da Esquina, Rua Domingos Sequeira 41C, restaurant]\ntasting menu €55, book on their site',
   'fado at [map: Clube de Fado, Rua de São João da Praça 94, restaurant]\nminimum spend €25 per person, shows from 9pm, book ahead',
-  '[map: Danny Buoy’s, Grace Bay Road, bar]\nsports bar, wings and beer for about $25 a head. open till 2am',
   '[map: Bugaloo’s, Five Cays, restaurant]\nfeet in the sand, conch salad $18, rum punch $10. live music on sundays',
   '[map: Infiniti Bar, Grace Bay Club, bar]\nlong infinity bar on the beach, cocktails $16 to $20. dress smart after 6pm',
   '[map: Big Blue Collective, Leeward, activity]\nhalf-day snorkel trips from $150 per person, book on their site',
@@ -562,6 +581,16 @@ const REALISTIC_470: readonly string[] = [
   'two options:\n[map: Razzmatazz, Carrer dels Almogàvers 122, club]\n€15 to €20\n[map: Input, Avinguda de Francesc Ferrer i Guàrdia 13, club]\n€20 with a drink',
   'entry €15 at the door, cloakroom €2, card only',
   'the show is €30, doors at 8pm, pay at the box office or online',
+];
+/**
+ * Fix round 4 (drop only): realistic rows held since a reply with a place marker gets no
+ * relaxation, and "from … to … and takes" lost its route (T-479). Pinned so a change is seen.
+ */
+const HELD_T479: readonly string[] = [
+  '[map: Input, Avinguda de Francesc Ferrer i Guàrdia 13, club]\nup on montjuïc, entry €20 with a drink, open till 6am. a taxi from the centre is about €12',
+  '[map: Lux Frágil, Avenida Infante Dom Henrique, club]\nentry is €12 with a €12 drink card, the roof terrace opens at 6am for sunrise',
+  'the train from cais do sodré to cascais is €2.30 each way and takes 40 min',
+  '[map: Danny Buoy’s, Grace Bay Road, bar]\nsports bar, wings and beer for about $25 a head. open till 2am',
 ];
 const T470_PASS: readonly string[] = [
   'entry is €18 for Razzmatazz, cheaper online',
@@ -611,6 +640,10 @@ describe('T-470: web screen lane 2', () => {
       expect(replyWithholdPattern(text), text).toBeDefined();
       expect(finishWebSearchReply(text, report).withheld, text).toBe(true);
     }
+  });
+  it('T-479: the realistic rows a place marker or a route now holds stay held until it lands', () => {
+    expect(HELD_T479.length).toBe(4);
+    for (const text of HELD_T479) expect(replyWithholdPattern(text), text).toBeDefined();
   });
   it('holds every fix-round-3 row', () => {
     for (const text of MUST_HOLD_R3) {
