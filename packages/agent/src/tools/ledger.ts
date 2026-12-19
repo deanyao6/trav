@@ -51,7 +51,7 @@ import type { RenderContext } from '../render/common.js';
 import { GROUP, textMessage } from '../render/common.js';
 import type { SettleUpRenderInput } from '../render/settleUp.js';
 import { renderSettleUp } from '../render/settleUp.js';
-import { noteRunningTab, runningTabFooterSaid } from '../settle/runningTab.js';
+import { ASK_TAB_KEY, noteRunningTab, runningTabFooterSaid } from '../settle/runningTab.js';
 import type { ToolContext, ToolDefinition } from './registry.js';
 import {
   activeMembers,
@@ -1025,21 +1025,22 @@ export function renderSettleUpFor(
     const members = ctx.stores.group.members.listByGroup(ctx.groupId);
     return [textMessage(rctx, GROUP, [potSummaryText(s, members, { settle: mode === 'final' })])];
   }
-  // T-126: a running tab says "no rush" once per trip.
+  // T-126: a running tab says "no rush" once per trip (T-412: keyed by this ask).
   const running = mode === 'running';
+  const tabKey = ASK_TAB_KEY;
   const message = renderSettleUp(
     {
       ...r.input,
       ...(opts.showTotal === true ? { showTotal: true } : {}),
       ...(opts.lead !== undefined ? { lead: opts.lead } : {}),
       ...(opts.rails !== undefined && opts.rails.size > 0 ? { rails: opts.rails } : {}),
-      ...(running && runningTabFooterSaid(ctx.stores, ctx.groupId, trip.tripId)
+      ...(running && runningTabFooterSaid(ctx.stores, ctx.groupId, trip.tripId, tabKey)
         ? { footerSaid: true }
         : {}),
     },
     rctx,
   );
-  if (running) noteRunningTab(ctx.stores, ctx.groupId, trip.tripId, message, ctx.now);
+  if (running) noteRunningTab(ctx.stores, ctx.groupId, trip.tripId, message, ctx.now, tabKey);
   return [message];
 }
 
