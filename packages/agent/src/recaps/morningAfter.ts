@@ -74,7 +74,7 @@ import { GROUP, textMessage } from '../render/common.js';
 import type { RecapPhoto, RecapRenderInput, SafetyContext } from '../render/recap.js';
 import { renderRecap } from '../render/recap.js';
 import { renderSettleUp } from '../render/settleUp.js';
-import { noteRunningTab, runningTabFooterSaid } from '../settle/runningTab.js';
+import { morningTabKey, noteRunningTab, runningTabFooterSaid } from '../settle/runningTab.js';
 import { guardianDmMessages, settleUpFor } from '../tools/ledger.js';
 import { potFor } from '../balances/pot.js';
 import type { ToolContext } from '../tools/registry.js';
@@ -628,16 +628,19 @@ export async function composeMorningAfter(
 
   // Non-family quiet: the running tab on its own (VOICE §4.6 A).
   if (mode === 'quiet' && !familyMode && !familyPot) {
-    // T-126: "no rush" on the trip's first running tab only.
+    // T-126: "no rush" on the trip's first running tab only. T-412: keyed by
+    // this morning, so composing it again (T-280) gives the same text, and a
+    // later tab counts it only once this morning was delivered.
+    const tabKey = morningTabKey(date);
     const message = renderSettleUp(
       {
         ...settle.input,
         dayNumber,
-        ...(runningTabFooterSaid(stores, groupId, tripId) ? { footerSaid: true } : {}),
+        ...(runningTabFooterSaid(stores, groupId, tripId, tabKey) ? { footerSaid: true } : {}),
       },
       ctx,
     );
-    noteRunningTab(stores, groupId, tripId, message, now);
+    noteRunningTab(stores, groupId, tripId, message, now, tabKey);
     return {
       kind: 'ok',
       mode,
