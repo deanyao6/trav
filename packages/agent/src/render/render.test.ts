@@ -687,6 +687,36 @@ describe('settle_up (VOICE §4.6)', () => {
     );
   });
 
+  it('running tab: only exactly equal nets are grouped, never amounts a cent apart (T-126 r1 #3)', () => {
+    const bal = [
+      { memberId: 'mem_dean', net: eur(9999 + 30000 + 30001) },
+      { memberId: 'mem_henry', net: eur(-9999) },
+      { memberId: 'mem_chase', net: eur(-10000) },
+      { memberId: 'mem_piotr', net: eur(-10000) },
+      { memberId: 'mem_arjun', net: eur(-10000) },
+      { memberId: 'mem_crowley', net: eur(-30001) },
+    ];
+    const m = renderSettleUp(
+      {
+        mode: 'running',
+        currency: 'EUR',
+        balances: bal,
+        totalSpent: eur(100000),
+        footerSaid: true,
+      },
+      renderCtx(),
+    );
+    expect(m.text.split('\n')).toEqual([
+      'running tab',
+      'Dean is owed €700',
+      'Henry owes €99.99 · Chase, Piotr, Arjun owe €100 each · Crowley owes €300.01',
+    ]);
+    expect(m.card.balances.map((b) => [b.memberId, b.net.amountMinor])).toEqual(
+      bal.map((b) => [b.memberId, b.net.amountMinor]),
+    );
+    expect(m.card.balances.reduce((a, b) => a + b.net.amountMinor, 0)).toBe(0);
+  });
+
   it('final settle with the minimal transfers, and the all-square case', () => {
     const m = renderSettleUp(
       { mode: 'final', currency: 'EUR', balances: BAL, totalSpent: eur(84000) },

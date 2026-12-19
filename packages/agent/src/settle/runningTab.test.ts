@@ -3,7 +3,7 @@
  * tab only, on request as on schedule. Presentation only: the card's
  * balances are the same either way.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { OutboundMessage, SettleUpCard } from '@trav/core';
 import { BARCELONA } from '../compose.js';
 import { RUNNING_TAB_FOOTER } from '../render/settleUp.js';
@@ -62,5 +62,55 @@ describe('running tab footer once per trip (T-126)', () => {
     const row = stores.group.runtime.get(RUNNING_TAB_NS, BARCELONA.groupId, BARCELONA.tripId);
     expect(row?.tripId).toBe(BARCELONA.tripId);
     expect(runningTabFooterSaid(stores, BARCELONA.groupId, 'trip_other')).toBe(false);
+  });
+
+  it('deleteTrip removes the flag with the trip (T-126 r1 #3)', () => {
+    const h = harness();
+    const stores = h.runtime.stores;
+    noteRunningTab(
+      stores,
+      BARCELONA.groupId,
+      BARCELONA.tripId,
+      { text: `running tab\n${RUNNING_TAB_FOOTER}` },
+      h.clock.now(),
+    );
+    expect(runningTabFooterSaid(stores, BARCELONA.groupId, BARCELONA.tripId)).toBe(true);
+    stores.deleteTrip(BARCELONA.tripId);
+    expect(
+      stores.group.runtime.get(RUNNING_TAB_NS, BARCELONA.groupId, BARCELONA.tripId),
+    ).toBeUndefined();
+    expect(runningTabFooterSaid(stores, BARCELONA.groupId, BARCELONA.tripId)).toBe(false);
+  });
+
+  it('a failed mark read or write is logged and never costs the tab (T-126 r1 #2)', async () => {
+    const h = harness();
+    await h.say('h_dean', '@trav i paid €84 for dinner, split with everyone but Henry');
+    const runtime = h.runtime.stores.group.runtime;
+    const realGet = runtime.get.bind(runtime);
+    const realPut = runtime.put.bind(runtime);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      runtime.put = (entry) => {
+        if (entry.namespace === RUNNING_TAB_NS) throw new Error('disk full');
+        realPut(entry);
+      };
+      const first = tabOf((await h.say('h_dean', "@trav who's paid for what so far")).outbound);
+      expect(first.text.split('\n')).toContain(RUNNING_TAB_FOOTER);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^running_tab: mark write failed/));
+      // Nothing was saved, so the next tab says the line again rather than failing.
+      runtime.get = (ns, g, k) => {
+        if (ns === RUNNING_TAB_NS) throw new Error('locked');
+        return realGet(ns, g, k);
+      };
+      const second = tabOf((await h.say('h_chase', "@trav who's paid for what so far")).outbound);
+      expect(second.text.split('\n')).toContain(RUNNING_TAB_FOOTER);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^running_tab: mark read failed/));
+      // The log line carries the error's name only, never group text.
+      for (const [line] of warn.mock.calls) expect(String(line)).not.toMatch(/€|Dean|disk full/);
+    } finally {
+      runtime.put = realPut;
+      runtime.get = realGet;
+      warn.mockRestore();
+    }
   });
 });

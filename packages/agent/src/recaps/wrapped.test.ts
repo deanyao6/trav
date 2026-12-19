@@ -900,6 +900,34 @@ describe('Wrapped stat lines (T-124, VOICE §4.8 A)', () => {
     expect(mealLine(await textOf(world))).toBe('biggest meal: €184 dinner at Taverna del Gat Blau');
   });
 
+  it('a family pot never names the payer (T-124 r1 #4)', async () => {
+    // A family pot shows fewer stat lines in the text, so read the stat itself.
+    const mealStat = async (world: ReturnType<typeof barcelonaWorld>) => {
+      const built = await buildWrappedInput(world.deps, BARCELONA.groupId, BARCELONA.tripId);
+      if (built.kind !== 'ok') throw new Error(built.kind);
+      return built.input.stats.find((x) => x.label.startsWith('biggest meal'));
+    };
+    const toPot = (world: ReturnType<typeof barcelonaWorld>): void => {
+      const trip = world.stores.group.trips.get(BARCELONA.tripId)!;
+      world.stores.group.trips.update(ledger.withSplitStyle(trip, 'family'));
+    };
+    const named = barcelonaWorld();
+    expect((await mealStat(named))?.text).toContain('on Piotr');
+    toPot(named);
+    expect(await mealStat(named)).toEqual({
+      value: '€184',
+      label: 'biggest meal, dinner at Taverna del Gat Blau',
+      text: 'biggest meal: €184 dinner at Taverna del Gat Blau',
+    });
+    const generic = barcelonaWorld();
+    toPot(generic);
+    setMeal(generic.stores, { description: 'dinner' });
+    expect((await mealStat(generic))?.text).toBe('biggest meal: €184');
+    const r = await composeWrapped(generic.deps, BARCELONA.groupId, BARCELONA.tripId);
+    if (r.kind !== 'ok') throw new Error(r.kind);
+    expect(JSON.stringify(r.render.message.card.stats)).not.toContain('Piotr');
+  });
+
   it("a booked meal reads as the listing's short name (T-122)", async () => {
     const world = barcelonaWorld();
     setMeal(world.stores, {
@@ -919,6 +947,16 @@ describe('expenseLabel / bookingShortName (T-122)', () => {
     );
     expect(bookingShortName('Sala Apolo | Nasty Mondays')).toBe('Sala Apolo');
     expect(bookingShortName(': nothing before')).toBeNull();
+    // T-122 r1 #1: a colon inside a clock time is not a separator.
+    expect(bookingShortName('Pena Palace timed entry 3:00pm')).toBe(
+      'Pena Palace timed entry 3:00pm',
+    );
+    expect(bookingShortName('Sala Apolo 21:00 · Techno night')).toBe('Sala Apolo 21:00');
+    expect(bookingShortName('Sala Apolo 21:00')).toBe('Sala Apolo 21:00');
+    // A generic head is not a name: the full title stays.
+    expect(bookingShortName('Tickets: Razzmatazz')).toBeNull();
+    expect(bookingShortName('Club night | Razzmatazz')).toBeNull();
+    expect(bookingShortName('General admission · Camp Nou tour')).toBeNull();
     const booking = { kind: 'booking' };
     expect(
       expenseLabel(
@@ -930,6 +968,26 @@ describe('expenseLabel / bookingShortName (T-122)', () => {
     expect(
       expenseLabel({ description: ': only a subtitle', sourceRef: booking }, members, false),
     ).toBe(': only a subtitle');
+  });
+
+  it('as recap labels: clock times survive, generic heads keep the full title (T-122 r1 #1)', () => {
+    const booking = { kind: 'booking' };
+    const label = (description: string): string | null =>
+      expenseLabel({ description, sourceRef: booking }, members, false);
+    expect(label('Pena Palace timed entry 3:00pm')).toBe('Pena Palace timed entry 3:00pm');
+    expect(label('Sala Apolo 21:00 · Techno night')).toBe('Sala Apolo 21:00');
+    expect(label('Tickets: Razzmatazz')).toBe('Tickets: Razzmatazz');
+    expect(label('Club night | Razzmatazz')).toBe('Club night | Razzmatazz');
+    expect(label('Razzmatazz: Saturday club night')).toBe('Razzmatazz');
+    // Screening order unchanged: the full title is screened first, so a generic
+    // head over a held subtitle is still held in a family group.
+    expect(
+      expenseLabel(
+        { description: 'Tickets: late cocktail bar night', sourceRef: booking },
+        members,
+        true,
+      ),
+    ).toBeNull();
   });
 
   it('a member-typed description is left whole', () => {
