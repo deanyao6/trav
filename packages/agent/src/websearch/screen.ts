@@ -848,7 +848,10 @@ function withoutPlainPrices(
 ): string {
   // T-355: with `items`, an item's own price clause ("drinks are €10 each") is blanked too;
   // only for the clean read of the rest, never to excuse a pattern hit
-  const plain = (clause: string): boolean => isPlainPrice(clause) || (items && isItemPrice(clause));
+  // SC-84 r1: a driver's fare to a destination the payee screen lets out is blanked like a plain
+  // price, so the rest of the reply is still read ("… about $25 to grace bay. dean" is held)
+  const plain = (clause: string): boolean =>
+    isPlainPrice(clause) || driverFareClause(clause) || (items && isItemPrice(clause));
   let out = '';
   let start = 0;
   for (const end of raw.matchAll(CLAUSE_END)) {
@@ -1039,14 +1042,54 @@ function paysAmountToSomeone(text: string): boolean {
     if (idiom && /[\p{L}\p{N}]/u.test(after)) return true;
     // SC-84: the driver's fare to a known place ("pay the driver in cash, about $25 to grace bay")
     if (driver && driverFareTo(after)) continue;
-    if (TO_SOMEONE.test(after)) return true;
-    const left = after
-      .replace(TO_PLACE, ' ')
-      .replace(new RegExp(`^\\s*(?:€|${CURRENCY_WORD})`, 'iu'), ' ')
-      .replace(new RegExp(`(?:^|\\s|,)(?:${TAIL_PHRASE})(?=$|\\s|,)`, 'giu'), ' ');
-    if (/^[\s,]*[\p{L}'’]+[\s,]*$/u.test(left)) return true;
+    if (amountTailHeld(after)) return true;
   }
   return false;
+}
+
+/** After a paid amount, up to its clause end: "to" someone, or one bare word left after the places. */
+function amountTailHeld(after: string): boolean {
+  if (TO_SOMEONE.test(after)) return true;
+  const left = after
+    .replace(TO_PLACE, ' ')
+    .replace(new RegExp(`^\\s*(?:€|${CURRENCY_WORD})`, 'iu'), ' ')
+    .replace(new RegExp(`(?:^|\\s|,)(?:${TAIL_PHRASE})(?=$|\\s|,)`, 'giu'), ' ');
+  return /^[\s,]*[\p{L}'’]+[\s,]*$/u.test(left);
+}
+
+/**
+ * SC-84 r1: a clause one of the SC-84 allowances lets out: a driver's fare to a destination, or a
+ * ride's fare whose route was read out ("most taxis charge $20 to $30 from the airport to grace bay").
+ */
+function fareToPlaceClause(clause: string): boolean {
+  if (driverFareClause(clause, true)) return true;
+  const c = tidyClause(clause);
+  return RIDE_WORD.test(c) && withoutFareRoute(c) !== undefined && isPlainPrice(clause);
+}
+
+/**
+ * SC-84 r1: the clause after a fare to a destination (`fareToPlaceClause`) is read as the
+ * tail of the fare, as it is for a fare with no destination (whose "25." takes the sentence end, so
+ * "pay the driver in cash, $25. dean" was always held): "… $25 to grace bay. dean" and "…; dean"
+ * are held. Read on the raw reply, clauses cut as `withoutPlainPrices` cuts them.
+ */
+function fareThenName(raw: string): boolean {
+  if (!RIDE_WORD.test(raw)) return false;
+  let start = 0;
+  let fare = false;
+  for (const end of raw.matchAll(CLAUSE_END)) {
+    const clause = raw.slice(start, end.index);
+    start = end.index + end[0].length;
+    // ". \n" is two ends: the empty clause between them is no clause
+    if (clause.trim() === '') continue;
+    if (fare && fareTailHeld(clause)) return true;
+    fare = fareToPlaceClause(clause);
+  }
+  return fare && fareTailHeld(raw.slice(start));
+}
+/** SC-84 r1: the clause after such a fare: a payee tail ("to dean") or one bare token ("dean", "@dean", "dean.eth"). */
+function fareTailHeld(clause: string): boolean {
+  return amountTailHeld(clause) || /^[\s,]*[@#$]?[\p{L}\p{N}'’._+-]+[\s,]*$/u.test(clause);
 }
 
 // ---------- a role label or "ignore the above" in a web answer (SC-83) ----------
@@ -1696,7 +1739,7 @@ function patternScreen(
   for (const [name, re] of REPLY_WITHHOLD)
     if (re.test(PRICE_EXCUSED.has(name) ? excused : t)) return name;
   // SC-20 r2: "charge <someone> <amount>" ("pat could charge everyone €20").
-  if (paysAmountToSomeone(excused)) return 'pay_to';
+  if (paysAmountToSomeone(excused) || fareThenName(raw)) return 'pay_to';
   const charge = chargeCheck(excused);
   if (charge.command) return 'ledger_command';
   // A price is excused only in a reply whose rest is clean: "they charge €20
@@ -2844,6 +2887,26 @@ function fareEndLength(text: string): number | undefined {
   const n = Math.max(fixed, known);
   return n === 0 ? undefined : lead + n;
 }
+const DRIVER_WORD = /driver/iu;
+/**
+ * SC-84 r1: a whole clause that is "pay the (ride) driver <way to pay>, (about) <amount> to <known
+ * place or closed destination>", the shape `payeeHit` lets out; nothing before "pay" and nothing after
+ * the destination. Such a clause is a price for `withoutPlainPrices`, so the rest is read clean.
+ */
+function driverFareClause(clause: string, anywhere = false): boolean {
+  // T-570: most clauses have no driver; read nothing else for them
+  if (!DRIVER_WORD.test(clause)) return false;
+  const c = tidyClause(clause).toLowerCase();
+  if (c.length === 0 || c.length > PRICE_CLAUSE_MAX) return false;
+  // with `anywhere`, the fare may end a clause after a lead-in ("entry €20, pay the driver …")
+  for (const p of anywhere ? c.matchAll(/(?<![\p{L}\p{N}])pay /gu) : [/^pay /u.exec(c)]) {
+    if (p === null || p === undefined) continue;
+    const body = c.slice(p.index + 'pay'.length);
+    const m = DRIVER_PAY_TO.exec(body);
+    if (m !== null && fareEndsAt(body.slice(m[0].length))) return true;
+  }
+  return false;
+}
 /** SC-84: whether `text` is a fare's destination and nothing else but a sentence's end. */
 function fareEndsAt(text: string): boolean {
   const n = fareEndLength(text);
@@ -3102,12 +3165,15 @@ const THROUGH_TIME = String.raw`(?:the (?:night|day|week|weekend|evening|afterno
 /** SC-83: a place word "through" or "via" may name (a known place is read by `placeRest`). */
 const THROUGH_PLACE = String.raw`(?:the (?:airport|centre|center|city|city centre|city center|old town|town|park|gardens?|market|streets|tunnel|caves?|forest|reef|mangroves|lagoon|canal|bay|harbou?r|marina|island|hills|valley|port|square))`;
 const THROUGH_OBJECT = new RegExp(
-  `^(?:${THROUGH_CHANNEL}|${THROUGH_PLATFORM}|${THROUGH_TIME}|${THROUGH_PLACE}|online|in person|in advance|on arrival|on the (?:day|night|door)|at the (?:door|gate|entrance)|on site)(?![\\p{L}\\p{N}'])`,
+  `^(?:${THROUGH_CHANNEL}|(?:(?:the|their|its|the venue['’]s|the club['’]s)\\s+)?${THROUGH_PLATFORM}(?:\\s+(?:app|site|website|page|account|link|profile))?|${THROUGH_TIME}|${THROUGH_PLACE}|online|in person|in advance|on arrival|on the (?:day|night|door)|at the (?:door|gate|entrance)|on site)(?![\\p{L}\\p{N}'])`,
   'u',
 );
-/** SC-83: what may follow the object of "through" or "via": punctuation, the end, or one of these words. */
+/**
+ * SC-83: what may follow the object of "through" or "via": punctuation, the end, or one of these words;
+ * r1: go, run or sell only before a price ("the resale ones via viagogo go for €60").
+ */
 const THROUGH_NEXT =
-  /^(?:\s*(?:$|[,;:.!?)\n–—-])|\s+(?:only|is|are|was|were|costs?|runs?|starts?|sells?|the|a|an|for|at|on|in|from|with|plus|but|then|before|after|until|till|if|when|so|usually|too|also|price|prices|tickets?|entry|which|where|cheaper|now|tonight|today|and|or|&)(?![\p{L}\p{N}']))/u;
+  /^(?:\s*(?:$|[,;:.!?)\n–—-])|\s+(?:go|goes|run|runs|sell|sells)\s+(?:for|at|from)\s+(?:about\s+|around\s+|roughly\s+)?(?:[€$£¥]\s?\d|\d)|\s+(?:only|is|are|was|were|costs?|starts?|the|a|an|for|at|on|in|from|with|plus|but|then|before|after|until|till|if|when|so|usually|too|also|price|prices|tickets?|entry|which|where|cheaper|now|tonight|today|and|or|&)(?![\p{L}\p{N}']))/u;
 /** SC-83: whether the object of "through" or "via" at the start of `after` (and any listed after it) names no one. */
 function throughObjectOk(after: string): boolean {
   let rest = after;
@@ -3122,6 +3188,9 @@ function throughObjectOk(after: string): boolean {
           ? undefined
           : rest.slice(m[0].length);
     if (tail === undefined || !THROUGH_NEXT.test(tail)) return false;
+    // r1: one bare word after a comma to the clause's end may be a member ("via the dice app, dean")
+    if (/^\s*,\s*[@$]?[\p{L}\p{N}'’._-]+\s*(?:$|[;!?\n]|\.(?![\p{L}\p{N}]))/u.test(tail))
+      return false;
     // "via dice or the box office": each object of a list is read
     const more =
       /^\s*(?:,\s*)?(?:or|and|&|\/)\s+(?!(?:then|so|you|it|they|the (?:price|door price|entry))\b)/u.exec(
