@@ -2004,6 +2004,146 @@ function parseExpenseTextInner(text: string, ctx: ExpenseTextContext): ExpenseTe
   return { kind: 'drafts', drafts };
 }
 
+// ---------- words with no amount (a receipt photo's caption, T-585) ----------
+
+/** Who a caption says is in, read exactly as a chat expense reads it. */
+export interface CaptionRoster {
+  /** `undefined`: the words say nothing about who's in. */
+  readonly spec?: ParticipantSpec;
+  /** A word in a list of people that is nobody in the chat ("me and bob"): ask, never guess. */
+  readonly unknown?: string;
+}
+
+/** Words that are never a person after "with"/"just"/"only" ("just now", "with cash"). */
+const NOT_A_PERSON = new Set([
+  'here',
+  'there',
+  'now',
+  'real',
+  'sure',
+  'cash',
+  'card',
+  'tip',
+  'tips',
+  'tax',
+  'service',
+  'dessert',
+  'drinks',
+  'food',
+  'one',
+  'once',
+  'it',
+  'this',
+  'that',
+  'everything',
+  'nothing',
+  'today',
+  'tonight',
+  'later',
+  'free',
+  'fun',
+  'lunch',
+  'dinner',
+  'breakfast',
+  'brunch',
+  'friends',
+  'family',
+]);
+/** A word that names people without being a member: handled by `parseParticipants`. */
+const PEOPLE_WORD =
+  /^(?:i|me|myself|us|we|you|him|her|them|everyone|everybody|all|both|each|guys|girls|others|rest)$/;
+const LIST_JOIN = /\s*(?:\band\b|&|\+)\s*/;
+
+/**
+ * "me and bob", "just me and bob", "split with bob", "for me, chase and Bob":
+ * a list of people with a word in it that is nobody in the chat. Lowercase
+ * "for x" alone is too often a thing ("for dessert"), so it counts only
+ * beside a known person or written with a capital.
+ */
+function unknownInList(
+  orig: string,
+  low: string,
+  members: readonly ParseMember[],
+): string | undefined {
+  const known = new Set<string>();
+  for (const h of findNames(low, members, orig.length === low.length ? orig : undefined))
+    known.add(low.slice(h.start, h.end).replace(/'s$|s'$/, ''));
+  const isKnown = (w: string): boolean =>
+    known.has(w) || memberByWord(w, members) !== undefined || PEOPLE_WORD.test(w);
+  const pieces = low.split(/[,;.:!?()\n]+/);
+  let offset = 0;
+  const starts: number[] = [];
+  for (const p of pieces) {
+    starts.push(low.indexOf(p, offset));
+    offset = starts.at(-1)! + p.length;
+  }
+  for (const [i, raw] of pieces.entries()) {
+    const piece = raw.trim().replace(/\s+(?:only|too|as well|also)$/, '');
+    if (piece.length === 0) continue;
+    const lead = /(?:^|\s)(split with|with|between|among|amongst|just|only|for)\s+(.+)$/.exec(
+      piece,
+    );
+    const list = lead?.[2] ?? piece;
+    const words = list.split(LIST_JOIN).map((w) => w.trim().replace(/'s$|s'$/, ''));
+    if (words.some((w) => !/^[a-z][a-z'-]*$/.test(w))) continue; // not a plain list of words
+    const unknown = words.filter((w) => !isKnown(w) && !NOT_A_PERSON.has(w) && !/^\d/.test(w));
+    if (unknown.length === 0) continue;
+    if (unknown.some((w) => WORD_NUMBERS[w] !== undefined)) continue; // "for two"
+    const anyKnown = words.some((w) => isKnown(w));
+    const at = (starts[i] ?? 0) + raw.indexOf(unknown[0]!);
+    const capital = at >= 0 && /^[A-Z]/.test(orig.slice(at, at + 1)) && at > 0;
+    const leadWord = lead?.[1];
+    if (anyKnown && (leadWord !== undefined || words.length >= 2)) return unknown[0];
+    if (leadWord !== undefined && leadWord !== 'for' && words.length === 1) return unknown[0];
+    if (leadWord !== undefined && capital) return unknown[0];
+  }
+  return undefined;
+}
+
+/**
+ * T-585: who's in, from words with no amount (a receipt photo's caption or
+ * the answer to Trav's "who's in?"), through the same `parseParticipants`
+ * a chat expense uses, so the two can never disagree. `payer` is who paid
+ * ("split with X" puts them in too).
+ */
+export function readCaptionRoster(
+  text: string,
+  ctx: ExpenseTextContext,
+  payer: MemberId,
+): CaptionRoster {
+  if (ctx.members.length === 0) return {};
+  const orig = cleanText(text);
+  const low = orig.toLowerCase();
+  if (low.length === 0 || low.length > 600) return {};
+  const unknown = unknownInList(orig, low, ctx.members);
+  if (unknown !== undefined) return { unknown };
+  const names = findNames(low, ctx.members, orig.length === low.length ? orig : undefined);
+  const scan: Scan = { orig, low, ctx, names, amounts: scanAmounts(low, ctx.members) };
+  assignRoles(scan);
+  const p = parseParticipants(scan, [0, low.length], { kind: 'member', memberId: payer }, []);
+  return p.spec !== undefined ? { spec: p.spec } : {};
+}
+
+/**
+ * T-596: the one amount words state ("dinner €64 at the tasca"), as a chat
+ * expense reads it. Per-person figures ("€10 each"), asides in parentheses
+ * and refunds don't count; two or more figures are not one total.
+ */
+export function statedAmount(text: string, ctx: ExpenseTextContext): DraftAmount | undefined {
+  const orig = cleanText(text);
+  const low = orig.toLowerCase();
+  if (low.length === 0 || low.length > 600) return undefined;
+  const names = findNames(low, ctx.members, orig.length === low.length ? orig : undefined);
+  const scan: Scan = { orig, low, ctx, names, amounts: scanAmounts(low, ctx.members) };
+  assignRoles(scan);
+  const totals = scan.amounts.filter(
+    (t) => t.role === 'total' && !t.each && !t.inParens && !t.negative,
+  );
+  if (totals.length !== 1) return undefined;
+  const t = totals[0]!;
+  return { decimal: t.decimal, ...(t.currency !== undefined ? { currency: t.currency } : {}) };
+}
+
 // ---------- settling ----------
 
 function memberIds(ctx: ExpenseTextContext): MemberId[] {
