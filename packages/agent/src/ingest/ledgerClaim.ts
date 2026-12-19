@@ -901,6 +901,11 @@ export interface LedgerClaimInput {
    * an ask about the tab counts as a completion for them.
    */
   readonly keptOff?: boolean;
+  /**
+   * T-719: the display names of the logged expenses' payers. With `keptOff`, a question putting a
+   * figure on what one of them paid ("did mom pay 40 for 4 people?") is read as an amount question.
+   */
+  readonly payerNames?: readonly string[];
 }
 
 /**
@@ -1011,6 +1016,13 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
   // amount, and they never hear an expense's figures (their balance line is the read they get).
   // An adult's is unchanged.
   if (input.keptOff === true && asksLoggedAmount(input.ask, input.logged)) return 'fix';
+  // T-719: and one putting a figure on what a logged payer paid, naming no expense ("did mom pay
+  // 40 for 4 people?", "did dean pay 30?")
+  if (
+    input.keptOff === true &&
+    asksPayerAmount(input.ask, input.payerNames ?? [], input.logged, input.memberNames ?? [])
+  )
+    return 'fix';
   // SC-70: read on the reply. After an ask about the tab, a reply that is only a completion
   // ("done ✅ all sorted", "it's handled", "✅"; a lone 👍 only after "thanks for sorting the
   // taxi") is a claim, whatever the wording of the ask. Round 1 (C5): the plain line, since the
@@ -1204,8 +1216,10 @@ export function asksLoggedAmount(ask: string, logged: readonly Expense[]): boole
     ).test(t) ||
     /\bcost\s+\d/u.test(t) ||
     // r2 (safety): "40 for the taxi right?", "was it 40 for the taxi?", "did mom pay 40 for the taxi?"
+    // T-738: never a headcount ("are we 6 for dinner?", "table for 6 for dinner?", "can we do 2
+    // on the taxi and 4 walking?"): no "we", "us", "do", "be", "table for" or "party of" before it
     new RegExp(
-      String.raw`(?<![\d:.,])\b${num}\s+(?:for|on)\s+(?:the\s+|that\s+|our\s+)?${name}\b`,
+      String.raw`(?<![\d:.,])(?<!\b(?:we|we're|we\s+are|are\s+we|us|do|be|table\s+for|party\s+of)\s+)\b${num}\s+(?:for|on)\s+(?:the\s+|that\s+|our\s+)?${name}\b`,
       'u',
     ).test(t) ||
     // r2 (safety): the figure straight after the name, ending the ask ("taxi 40?", "the taxi, 40?",
@@ -1220,6 +1234,98 @@ export function asksLoggedAmount(ask: string, logged: readonly Expense[]): boole
     )
   );
 }
+/**
+ * T-776: `x` names a logged expense: by its words (`namedLogged`) or as a subject
+ * (`expensesBySubject`, with a leading count dropped: "2 cocktails" names "cocktails").
+ * `live`: the expenses on the tab now (undone ones are filtered out here too). Pure.
+ */
+export function namesLogged(x: string, live: readonly Expense[]): boolean {
+  const onTab = live.filter((e) => e.status === undefined || e.status === 'logged');
+  if (namedLogged(x, onTab) !== undefined) return true;
+  const subject = norm(x).trim();
+  if (subject.length > 0 && expensesBySubject(onTab, subject).length > 0) return true;
+  const uncounted = subject.replace(/^\d+\s+/u, '');
+  return (
+    uncounted !== subject && uncounted.length > 0 && expensesBySubject(onTab, uncounted).length > 0
+  );
+}
+
+/**
+ * T-719: a question putting a figure on what a logged expense's payer paid, naming no expense
+ * ("did mom pay 40 for 4 people?", "did dean pay 30?", "mom paid $40?"). `payerNames`: the
+ * display names of the logged expenses' payers; `logged`: the trip's logged expenses;
+ * `memberNames`: everyone's display names. Round 3 (safety M1): the figure is money unless a
+ * count or a unit comes straight after it ("2 rounds", "3 times this week", "40 people a visit",
+ * "20 min ago") or "for" / "on" and something that is not the tab, the people it covered, a
+ * pronoun, a member or a logged expense ("9 for the museum" with no museum logged, "40 on his
+ * card", T-766): those are the model's. Any other tail keeps it money ("30 back?", "30 to
+ * chase?", "30 yesterday?", "54 altogether?", "30, right?"). Read for a kept-off asker only. Pure.
+ */
+export function asksPayerAmount(
+  ask: string,
+  payerNames: readonly string[],
+  logged: readonly Expense[] = [],
+  memberNames: readonly string[] = [],
+): boolean {
+  if (!isQuestionAsk(ask)) return false;
+  const who = firstNames(payerNames);
+  if (who.length === 0) return false;
+  const t = norm(commandText(ask, { dropEmoji: true }));
+  const lead = new RegExp(
+    String.raw`\b(?:${who.map(esc).join('|')})\s+(?:really\s+|actually\s+|already\s+|just\s+)?pa(?:y|ys|id)\s+(?:like\s+|only\s+|just\s+|about\s+|around\s+|roughly\s+)?(?<sign>[€$£]\s?)?(?<n>\d+(?:[.,]\d{1,2})?)\b(?![.,:]\d)(?<rest>.*)$`,
+    'u',
+  );
+  const m = lead.exec(t);
+  if (m?.groups === undefined) return false;
+  // T-775: "did dean pay 30, right?"
+  const rest = (m.groups.rest ?? '').trim().replace(/^,\s*/u, '');
+  if (m.groups.sign !== undefined) return true;
+  if (/^(?:€|£|(?:eur|euros?|usd|dollars?|bucks|quid|pounds?|gbp)\b)/u.test(rest)) return true;
+  // the figure ends the question ("did dean pay 30?", "did mom really pay like 40 right?")
+  if (
+    /^(?:(?:right|yeah|then|already|too|as\s+well|or\s+so|or\s+\d+(?:[.,]\d{1,2})?|lol|tho|though)\b[\s,]*)*[?!.]*$/u.test(
+      rest,
+    )
+  )
+    return true;
+  if (/^(?:each|total|in\s+total|altogether|overall|all\s+in|in\s+all|combined)\b/u.test(rest))
+    return true;
+  // round 3: a count or a unit straight after the figure is no amount ("2 rounds", "3 times")
+  if (
+    /^(?:min|mins|minutes?|hours?|hrs?|h|am|pm|km|miles?|people|ppl|of\s+us|ways?|nights?|days?|times?|x|seats?|stars?|rounds?|drinks?|(?!(?:this|was|is|has|does|yes|plus|less|minus)\b)[a-z]{2,}s)\b/u.test(
+      rest,
+    )
+  )
+    return false;
+  const target = /^(?:for|on)\s+(?<x>.+)$/u.exec(rest)?.groups?.x;
+  // round 3: any other tail keeps it money ("back", "to chase", "yesterday", "or was it chase")
+  if (target === undefined) return true;
+  const x = target
+    .replace(/[?!.]+$/u, '')
+    .replace(/\s+(?:right|yeah|lol|tho|though)$/u, '')
+    .trim();
+  if (
+    /^(?:(?:the|our|my)\s+)?(?:tab|bill|costs?|expenses?|total|trip|split)\b/u.test(x) ||
+    /^(?:\d+\s+(?:people|ppl|of\s+us|kids|adults)|everyone|everybody|us|all\s+of\s+us|us\s+all|the\s+(?:group|whole\s+group|family|whole\s+family|lot)|all|both|both\s+of\s+us|the\s+(?:two|three|four|five|six)\s+of\s+us)\b/u.test(
+      x,
+    )
+  )
+    return true;
+  // round 3: a pronoun or a person ("for it", "for me", "for the 2 of us", "for chase")
+  const people = [...who, ...firstNames(memberNames)];
+  if (
+    /^(?:it|that|this|those|these|them|him|her|me|you|(?:the\s+)?\d+\s+of\s+us)\b/u.test(x) ||
+    people.some((n) => new RegExp(String.raw`^${esc(n)}\b`, 'u').test(x))
+  )
+    return true;
+  // a logged expense's name ("for the taxi", "on the 2 cocktails")
+  // safety r3: "for the taxi and cocktails": any part naming a logged expense counts (as T-779)
+  return x
+    .split(/\s*,\s*|\s+and\s+/u)
+    .map((p) => p.trim())
+    .some((p) => p.length > 0 && namesLogged(p, logged));
+}
+
 /** T-659: a figure marked as money: a currency sign before it, or a currency word or code after. */
 const MONEY_FIGURE =
   /[€$£]\s?\d|\d\s?(?:€|£|(?:eur|euros?|usd|dollars?|bucks|quid|pounds?|gbp)\b)/u;
