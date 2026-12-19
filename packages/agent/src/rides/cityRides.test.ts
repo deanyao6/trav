@@ -886,6 +886,26 @@ describe('T-321 (QA Q19): "the hotel" in Lisbon and Barcelona is the group\'s st
     expect(reads).toBe(1);
   });
 
+  it('r2 #3: the lodging is never read for an unknown place, or before the age check', () => {
+    let reads = 0;
+    const stays = () => {
+      reads++;
+      return BCN_STAY;
+    };
+    for (const t of [
+      '@trav how much is a taxi from the hotel to razzmatazz',
+      '@trav how much is a taxi from our place to sala apolo',
+    ])
+      expect(cityRideFor(t, [], input({ stays, ageRestricted: true })), t).toBeUndefined();
+    expect(cityRideFor('@trav how much is a taxi to the beach', [], input({ stays }))).toBe(
+      undefined,
+    );
+    expect(cityRideFor('@trav how much is a taxi to hotel neri', [], input({ stays }))).toBe(
+      undefined,
+    );
+    expect(reads).toBe(0);
+  });
+
   it('age-restricted groups: the figures alone, no link; a nightlife place from the hotel is still no answer', () => {
     const r = cityRideFor(
       '@trav how much is a taxi from the airport to the hotel',

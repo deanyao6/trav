@@ -58,8 +58,8 @@ export interface CityRideInput {
   readonly lane?: 'group' | 'dm';
   /**
    * T-321: the trip's lodging (names, venues, addresses), for "to the hotel".
-   * Read only when an end of the ride is not in the gazetteer; never put in
-   * a link or a line (only the gazetteer area it names is).
+   * Read only for an end that is a stay phrase, after the age-restricted
+   * check; never put in a link or a line (only the gazetteer area it names is).
    */
   readonly stays?: () => readonly string[];
 }
@@ -214,12 +214,19 @@ export function cityRideTurn(ask: RideAsk, input: CityRideInput): CityRideTurn |
   const city = cityRidesFor(input.trip);
   if (city === undefined) return undefined;
   if (ask.kind === 'get_there' || ask.kind === 'get_around') return undefined;
+  // geocode both ends and run the age check first: the lodging is read only after both,
+  // and only for an end that is a stay phrase (T-321 r2 #3)
+  const toG = ask.to === undefined ? undefined : geocodeRidePlace(ask.to, city);
+  const fromG = ask.from === undefined ? undefined : geocodeRidePlace(ask.from, city);
+  if (input.ageRestricted && (restrictedPlace(ask.to, toG) || restrictedPlace(ask.from, fromG)))
+    return undefined;
   let staysRead: readonly string[] | undefined;
   const stays = (): readonly string[] => (staysRead ??= input.stays?.() ?? []);
-  const endOf = (phrase: string | undefined): End => {
+  const endOf = (phrase: string | undefined, geocoded: RidePlace | undefined): End => {
     if (phrase === undefined) return { kind: 'none' };
-    const p = geocodeRidePlace(phrase, city);
-    if (p !== undefined) return { kind: 'place', place: p };
+    if (geocoded !== undefined) return { kind: 'place', place: geocoded };
+    // a place the gazetteer does not know and no stay phrase: no coordinates, no guess
+    if (!isStayPhrase(phrase)) return { kind: 'unknown' };
     // T-321: "the hotel", "our place": the stay's area when the lodging names exactly one;
     // no lodging known, or one no area names: one question. A stay word the lodging is
     // not ("the hotel" on a villa trip) is someone else's: the turn it was.
@@ -229,18 +236,13 @@ export function cityRideTurn(ask: RideAsk, input: CityRideInput): CityRideTurn |
         ? { kind: 'ask_stay' }
         : { kind: 'place', place: area, stay: yourStay(phrase) };
     }
-    return isStayPhrase(phrase) && stays().length === 0
-      ? { kind: 'ask_stay' }
-      : { kind: 'unknown' };
+    return stays().length === 0 ? { kind: 'ask_stay' } : { kind: 'unknown' };
   };
-  const toEnd = endOf(ask.to);
-  const fromEnd = endOf(ask.from);
-  // a place the gazetteer does not know: no coordinates, no guess
+  const toEnd = endOf(ask.to, toG);
+  const fromEnd = endOf(ask.from, fromG);
   if (toEnd.kind === 'unknown' || fromEnd.kind === 'unknown') return undefined;
   const to = toEnd.kind === 'place' ? toEnd.place : undefined;
   const from = fromEnd.kind === 'place' ? fromEnd.place : undefined;
-  if (input.ageRestricted && (restrictedPlace(ask.to, to) || restrictedPlace(ask.from, from)))
-    return undefined;
   const note = `rides:links:${ask.kind}`;
   // T-321: a stay that can't be placed: one question, no figure, no link
   if (toEnd.kind === 'ask_stay' || fromEnd.kind === 'ask_stay') {

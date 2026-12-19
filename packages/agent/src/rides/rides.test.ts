@@ -845,6 +845,17 @@ describe('T-321 (QA Q19): "the hotel" / "our hotel" / "our place" is the group\'
     );
   });
 
+  it('r2 #4: a stay on a remote beach whose text also names a listed leg is never that leg', () => {
+    const shore = ['The Shore Club', 'Long Bay Beach, near Grace Bay'];
+    for (const t of [
+      '@trav how much is a taxi from the airport to our hotel',
+      '@trav how much is a taxi to the hotel',
+    ])
+      expect(turn(t, shore)?.text, t).toBe(
+        `${APPS}\ni don't have a fare for that leg, and the remote beaches cost more. ask the driver or your hotel for the total before you get in`,
+      );
+  });
+
   it('a stay on a remote beach: no figure, said so', () => {
     expect(turn('@trav how much is a taxi to our place', ['Long Bay Hills villa'])?.text).toBe(
       `${APPS}\ni don't have a fare for that leg, and the remote beaches cost more. ask the driver or your hotel for the total before you get in`,

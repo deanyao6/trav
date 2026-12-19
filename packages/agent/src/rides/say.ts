@@ -124,15 +124,12 @@ export function stayRoute(stays: readonly string[], table: FareTable): FareRoute
 }
 
 /**
- * T-321: the trip's lodging is on a place the research says costs more
- * (Long Bay, Northwest Point), and names no listed leg at all.
+ * T-321: the trip's lodging names a place the research says costs more (Long
+ * Bay, Northwest Point), whatever else it names.
  */
 function stayCostsMore(stays: readonly string[], table: FareTable): boolean {
   const text = stays.map(foldWords).join(' | ');
-  const anyRoute = table.routes.some((r) =>
-    r.aliases.some((a) => text.includes(foldWords(a.replace(/^(?:the|a|our)\s+/u, '')))),
-  );
-  return !anyRoute && table.costsMore.some((p) => text.includes(foldWords(p)));
+  return table.costsMore.some((p) => text.includes(foldWords(p)));
 }
 
 /**
@@ -245,10 +242,11 @@ export function legOf(
   let to = ask.to === undefined ? undefined : placeOf(ask.to, table);
   if (to === undefined && ask.to !== undefined && stays.length > 0) {
     if (isOwnStay(ask.to, stays)) {
+      // T-321: a stay on a remote beach the table names ("Long Bay Hills"): no figure, said
+      // so, even when its text also names a listed leg ("Long Bay Beach, near Grace Bay")
       const route = stayRoute(stays, table);
-      if (route !== undefined) to = { route };
-      // T-321: a stay on a remote beach the table names ("Long Bay Hills"): no figure, said so
-      else if (stayCostsMore(stays, table)) to = { costsMore: true };
+      if (stayCostsMore(stays, table)) to = { costsMore: true };
+      else if (route !== undefined) to = { route };
     }
   }
   const from = ask.from === undefined ? undefined : placeOf(ask.from, table);
