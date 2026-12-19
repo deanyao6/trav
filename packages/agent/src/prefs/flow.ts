@@ -297,15 +297,25 @@ export interface PrefsTurnOutcome {
   readonly modelSources: readonly ResponseSource[];
 }
 
-/** Adults only: an under-18's preferences are kept only from the group thread (SAFETY §2.7 rule 5). */
-function canBeAsked(group: Group, m: Member, now: IsoDateTime): boolean {
+/**
+ * Adults only: an under-18's preferences are kept only from the group thread
+ * (SAFETY §2.7 rule 5). An unknown age counts only with the group's
+ * attestation, never in family mode (SC-53, `safety.adultsAttested`).
+ */
+export function canBeAsked(
+  group: Group,
+  all: readonly Member[],
+  m: Member,
+  now: IsoDateTime,
+): boolean {
   return (
     m.active &&
     m.leftAt === undefined &&
     m.role !== 'guest' &&
     m.onboarding === undefined &&
     !safety.isMinor(m, now) &&
-    (!safety.isAgeUnknown(m, now) || group.settings.allAdultsConfirmed)
+    // SC-53: the stored attestation never counts in family mode
+    (!safety.isAgeUnknown(m, now) || safety.adultsAttested(group, all, now))
   );
 }
 
@@ -713,7 +723,8 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       member: Member,
       now: IsoDateTime,
     ): Omit<PrefsAskDraft, 'failed'> | undefined {
-      if (!canBeAsked(group, member, now)) return undefined;
+      const all = stores.group.members.listByGroup(group.groupId);
+      if (!canBeAsked(group, all, member, now)) return undefined;
       const message = dm(member, T.newcomerPrefsAskText(member.displayName));
       return {
         memberId: member.memberId,
@@ -751,9 +762,10 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     }): PrefsAskDraft[] {
       const who = input.addressed ? input.members : [input.speaker];
       const out: PrefsAskDraft[] = [];
+      const all = stores.group.members.listByGroup(input.group.groupId);
       for (const m of who) {
         if (askEntry(stores, input.group.groupId, m.memberId) !== 'queued') continue;
-        if (!canBeAsked(input.group, m, input.now) || input.held(m)) continue;
+        if (!canBeAsked(input.group, all, m, input.now) || input.held(m)) continue;
         if (getPrefs(stores, m.memberId, input.group.groupId) !== undefined) {
           // Told Trav already (a "prefs: ..." before the question): never asked.
           setAskEntry(stores, input.group.groupId, m.memberId, 'seeded', input.now);

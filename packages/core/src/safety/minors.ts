@@ -185,7 +185,8 @@ export function groupAgeUnconfirmed(
   now: IsoDateTime,
 ): boolean {
   if (members.some((m) => isOnboardingPending(m) && !hasAdultBirthDate(m, now))) return true;
-  if (group.settings.allAdultsConfirmed) return false;
+  // SC-53: a stored attestation never counts in family mode (as D-092 for the ledger)
+  if (adultsAttested(group, members, now)) return false;
   return activeMembers(members).some((m) => isAgeUnknown(m, now));
 }
 
@@ -238,16 +239,24 @@ export function noLedgerAdult(group: Group, members: readonly Member[], now: Iso
  * active lead (a lead or a guardian, as the settings flow's `isLead`) who is
  * not a minor to type it. Otherwise only whoever runs Trav
  * can fix it (birth dates or `allAdults` in the groups file).
+ *
+ * `profileHint` (T-421): the learned profile's own caution flag (`minorHint`,
+ * which lives in the agent's GroupStore entry, not in core). The settings
+ * mirror `profileAgeCaution` can go stale (a write from an older copy of the
+ * group drops it), so both are read and either one says no (fail closed).
+ * Required, so no caller can leave it out by accident.
  */
 export function leadCanConfirmAdults(
   group: Group,
   members: readonly Member[],
   now: IsoDateTime,
+  profileHint: boolean,
 ): boolean {
   if (isFamilyMode(group, members, now)) return false;
   // T-370 r1: Trav has heard someone here may be under 18 (T-304's caution flag): never point
-  // at the lead's attestation then, only at birth dates from whoever runs Trav
-  if (group.settings.profileAgeCaution === true) return false;
+  // at the lead's attestation then, only at birth dates from whoever runs Trav. T-421: the
+  // profile's own flag or its settings mirror, whichever says so
+  if (group.settings.profileAgeCaution === true || profileHint) return false;
   if (members.some((m) => isOnboardingPending(m))) return false;
   return activeMembers(members).some(
     (m) => (m.role === 'lead' || m.role === 'guardian') && !isMinor(m, now),
@@ -276,6 +285,22 @@ export function isRestrictedContent(tags: readonly ContentTag[]): boolean {
 /** Family mode: derived from members, or forced in settings (VOICE §8). */
 export function isFamilyMode(group: Group, members: readonly Member[], now: IsoDateTime): boolean {
   return group.settings.familyModeForced || groupHasMinor(members, now);
+}
+
+/**
+ * SC-53 (fail closed, D-094): does the group's "everyone's 18+" attestation
+ * (`allAdultsConfirmed`) count? Never in family mode (forced, or a known
+ * minor), whatever is stored: a group that stored it before family mode was
+ * forced, or a groups file that says both, still keeps every member of
+ * unknown age off adult-only plans. The one reader for every age gate (the
+ * ledger's `mayChangeLedger` already ignored it there, D-092).
+ */
+export function adultsAttested(
+  group: Group,
+  members: readonly Member[],
+  now: IsoDateTime,
+): boolean {
+  return group.settings.allAdultsConfirmed === true && !isFamilyMode(group, members, now);
 }
 
 // ---------- text → content tags ----------

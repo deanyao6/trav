@@ -449,6 +449,15 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     });
   }
 
+  /**
+   * T-304's caution flag (someone in the chat spoke of a person here as under
+   * 18). T-421: the profile's own flag (`ctx.ageCaution`) or its settings
+   * mirror, whichever says so (fail closed: a stale mirror never hides it).
+   */
+  function cautionOn(ctx: SettingsTurnContext): boolean {
+    return ctx.ageCaution === true || groupNow(ctx).settings.profileAgeCaution === true;
+  }
+
   function familyOrMinor(ctx: SettingsTurnContext): boolean {
     const group = groupNow(ctx);
     return (
@@ -475,7 +484,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       return say(ctx, T.ROAST_OFF_TEXT, 'settings:roast_off');
     }
     if (familyOrMinor(ctx)) {
-      const msg = line(ctx, T.ROAST_MINOR_TEXT);
+      const msg = line(ctx, T.roastFamilyText(safety.groupHasMinor(ctx.members, ctx.now)));
       audit(ctx, {
         type: 'roast.suppressed',
         actor: { kind: 'trav', id: 'trav' },
@@ -491,7 +500,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       return { drafts: [msg], note: 'settings:roast_on:minor' };
     }
     // T-304: only the chat's caution flag says someone may be under 18: a hedged line
-    if (ctx.ageCaution === true) return say(ctx, T.ROAST_HINT_TEXT, 'settings:roast_on:hint');
+    if (cautionOn(ctx)) return say(ctx, T.ROAST_HINT_TEXT, 'settings:roast_on:hint');
     if (!isLead(ctx.me)) return say(ctx, T.ROAST_LEAD_ONLY_TEXT, 'settings:roast_on:not_lead');
     if (group.settings.roastMode)
       return say(ctx, T.ROAST_ALREADY_ON_TEXT, 'settings:roast_on:already');
@@ -608,6 +617,14 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       }
       return say(ctx, T.MINOR_SETTINGS_TEXT, 'consent:minor');
     }
+    // Fix pass (correctness review 3): in family mode an adult's "roast me" is refused with the
+    // family-mode reason; nothing is stored (roasts can't run here anyway).
+    if (cmd.flag === 'roast' && cmd.on && familyOrMinor(ctx))
+      return say(
+        ctx,
+        T.roastFamilyText(safety.groupHasMinor(ctx.members, ctx.now)),
+        'consent:roast:family',
+      );
 
     const r = changeConsent(
       { stores, clock },
@@ -659,17 +676,46 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
   // ---------- "everyone's 18+" ----------
 
   function adultsConfirmed(ctx: SettingsTurnContext): SettingsOutcome {
-    if (!isLead(ctx.me)) return say(ctx, T.LEAD_ONLY_TEXT, 'settings:adults:not_lead');
+    // T-386: a known minor in the chat is the answer for every sender (the minor asking
+    // included), before who may say it
     if (safety.groupHasMinor(ctx.members, ctx.now))
       return say(ctx, T.ADULTS_HAS_MINOR_TEXT, 'settings:adults:minor');
+    // SC-53 (fail closed, Orchestrator 2026-12-19, pending the founder): in family mode the
+    // line from anyone, typed or not, stores nothing and clears nothing (the caution flag
+    // stays: the loop clears it only on 'settings:adults' / ':already'). Like the other
+    // refusals here, no audit row. The line passes the family screen.
+    if (safety.isFamilyMode(groupNow(ctx), ctx.members, ctx.now))
+      return say(ctx, T.ADULTS_FAMILY_TEXT, 'settings:adults:family');
+    // T-386 (T-128's wording): point at the leads by name, never "ask one of them"
+    if (!isLead(ctx.me))
+      return say(ctx, T.leadCallText(leadNames(ctx)), 'settings:adults:not_lead');
     // T-370 r1: the lead's own typed words only, as a budget change (T-339): a forwarded line
-    // or one the relay joined to another is someone else's or not on its own; nothing changes
-    if (ctx.forwarded === true || ctx.mergedBurst === true)
-      return say(ctx, T.ADULTS_CONFIRM_TYPED_TEXT, 'settings:adults:not_typed');
+    // or one the relay joined to another is someone else's or not on its own; nothing changes.
+    // Never the command while the caution flag is set (T-420), else type it yourself (T-386).
+    if (ctx.forwarded === true || ctx.mergedBurst === true) {
+      const text = cautionOn(ctx) ? T.ADULTS_NOT_TYPED_CAUTION_TEXT : T.ADULTS_NOT_TYPED_TEXT;
+      return say(ctx, text, 'settings:adults:not_typed');
+    }
     if (groupNow(ctx).settings.allAdultsConfirmed)
       return say(ctx, T.ALREADY_SET_TEXT, 'settings:adults:already');
+    // Outside family mode what the typed line may do is unchanged (D-088 open with Dean);
+    // audited by writeSetting.
     writeSetting(ctx, 'allAdultsConfirmed', true);
     return say(ctx, T.ADULTS_CONFIRMED_TEXT, 'settings:adults');
+  }
+
+  /** T-386: the leads (and guardians) in the chat who may say it: active, not a minor. */
+  function leadNames(ctx: SettingsTurnContext): string[] {
+    return ctx.members
+      .filter(
+        (m) =>
+          isLead(m) &&
+          m.active &&
+          m.leftAt === undefined &&
+          !isOnboardingPending(m) &&
+          !safety.isMinor(m, ctx.now),
+      )
+      .map((m) => m.displayName);
   }
 
   // ---------- caps, trip currency, reply mode (requester confirms) ----------
@@ -970,7 +1016,14 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
   function budgetAgeConfirmed(ctx: SettingsTurnContext, m: Member = ctx.me): boolean {
     if (safety.isMinor(m, ctx.now) || isOnboardingPending(m)) return false;
     if (!safety.isAgeUnknown(m, ctx.now)) return true;
-    return groupNow(ctx).settings.allAdultsConfirmed && ctx.ageCaution !== true;
+    // SC-53: in family mode the lead's "everyone's 18+" (still stored there) confirms nobody,
+    // as for the ledger (D-092)
+    const g = groupNow(ctx);
+    return (
+      g.settings.allAdultsConfirmed &&
+      !cautionOn(ctx) &&
+      !safety.isFamilyMode(g, ctx.members, ctx.now)
+    );
   }
 
   /**
@@ -985,8 +1038,12 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       (m) => m.active && m.leftAt === undefined && m.role !== 'guest' && budgetAgeConfirmed(ctx, m),
     );
     if (confirmed.length === 0) {
-      const leadFix =
-        ctx.ageCaution !== true && safety.leadCanConfirmAdults(groupNow(ctx), ctx.members, ctx.now);
+      const leadFix = safety.leadCanConfirmAdults(
+        groupNow(ctx),
+        ctx.members,
+        ctx.now,
+        cautionOn(ctx),
+      );
       return noAdultRefusal('budget', ctx.me, leadFix);
     }
     return confirmed.some(isLead)
@@ -1342,8 +1399,13 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       return switchStyle(ctx, trip, 'family', true);
     }
     // "everyone's 18+?" → yes: confirm ages, then the roast mode the lead asked for.
-    if (familyOrMinor(ctx)) return say(ctx, T.ROAST_MINOR_TEXT, 'settings:roast_on:minor');
-    if (ctx.ageCaution === true) return say(ctx, T.ROAST_HINT_TEXT, 'settings:roast_on:hint'); // T-304
+    if (familyOrMinor(ctx))
+      return say(
+        ctx,
+        T.roastFamilyText(safety.groupHasMinor(ctx.members, ctx.now)),
+        'settings:roast_on:minor',
+      );
+    if (cautionOn(ctx)) return say(ctx, T.ROAST_HINT_TEXT, 'settings:roast_on:hint'); // T-304
     if (!isLead(ctx.me)) return say(ctx, T.ROAST_LEAD_ONLY_TEXT, 'settings:roast_on:not_lead');
     // T-170: someone new arrived between the question and the "yes".
     if (ctx.members.some(isOnboardingPending))

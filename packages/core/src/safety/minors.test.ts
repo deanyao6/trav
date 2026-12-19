@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_PLAUSIBLE_AGE,
+  adultsAttested,
   ageOn,
   audienceIncludesMinor,
   birthDateIssue,
@@ -564,24 +565,59 @@ describe('T-370 noLedgerAdult / leadCanConfirmAdults (read-only; who may is T-34
   });
 
   it('a lead\'s "everyone\'s 18+" helps only outside family mode, with no newcomer, with a lead', () => {
-    expect(leadCanConfirmAdults(group(), [lead, unknown], NOW)).toBe(true);
+    expect(leadCanConfirmAdults(group(), [lead, unknown], NOW, false)).toBe(true);
     // T-370 r1: the T-304 caution flag (someone here may be under 18): never the lead's way
-    expect(leadCanConfirmAdults(group({ profileAgeCaution: true }), [lead, unknown], NOW)).toBe(
-      false,
-    );
-    expect(leadCanConfirmAdults(group(), [unknown], NOW)).toBe(false);
-    expect(leadCanConfirmAdults(group(), [lead, kid], NOW)).toBe(false);
-    expect(leadCanConfirmAdults(group({ familyModeForced: true }), [lead, unknown], NOW)).toBe(
-      false,
-    );
-    expect(leadCanConfirmAdults(group(), [lead, unknown, newcomer], NOW)).toBe(false);
+    expect(
+      leadCanConfirmAdults(group({ profileAgeCaution: true }), [lead, unknown], NOW, false),
+    ).toBe(false);
+    expect(leadCanConfirmAdults(group(), [unknown], NOW, false)).toBe(false);
+    expect(leadCanConfirmAdults(group(), [lead, kid], NOW, false)).toBe(false);
+    expect(
+      leadCanConfirmAdults(group({ familyModeForced: true }), [lead, unknown], NOW, false),
+    ).toBe(false);
+    expect(leadCanConfirmAdults(group(), [lead, unknown, newcomer], NOW, false)).toBe(false);
     const minorLead = member({
       memberId: 'm',
       displayName: 'Max',
       role: 'lead',
       ageBand: 'under18',
     });
-    expect(leadCanConfirmAdults(group(), [minorLead, unknown], NOW)).toBe(false);
+    expect(leadCanConfirmAdults(group(), [minorLead, unknown], NOW, false)).toBe(false);
+  });
+
+  it("T-421: the profile's own caution flag counts even when the settings mirror is stale", () => {
+    // the mirror is gone (a write from an older copy of the group dropped it); the profile says so
+    expect(leadCanConfirmAdults(group(), [lead, unknown], NOW, true)).toBe(false);
+    // either one alone is enough (fail closed), both together too
+    expect(
+      leadCanConfirmAdults(group({ profileAgeCaution: true }), [lead, unknown], NOW, false),
+    ).toBe(false);
+    expect(
+      leadCanConfirmAdults(group({ profileAgeCaution: true }), [lead, unknown], NOW, true),
+    ).toBe(false);
+    // control: neither says caution, the lead's way stands
+    expect(leadCanConfirmAdults(group(), [lead, unknown], NOW, false)).toBe(true);
+    // never widens: every other no stays a no with the hint off
+    expect(leadCanConfirmAdults(group(), [lead, kid], NOW, false)).toBe(false);
+    expect(leadCanConfirmAdults(group(), [lead, unknown, newcomer], NOW, false)).toBe(false);
+  });
+
+  it('SC-53: a stored attestation counts only outside family mode (adultsAttested, groupAgeUnconfirmed)', () => {
+    const on = { allAdultsConfirmed: true };
+    // outside family mode: unchanged (D-088)
+    expect(adultsAttested(group(on), [lead, unknown], NOW)).toBe(true);
+    expect(groupAgeUnconfirmed(group(on), [lead, unknown], NOW)).toBe(false);
+    // forced family mode, nobody known under 18: it counts for nothing
+    const forced = { ...on, familyModeForced: true };
+    expect(adultsAttested(group(forced), [lead, unknown], NOW)).toBe(false);
+    expect(groupAgeUnconfirmed(group(forced), [lead, unknown], NOW)).toBe(true);
+    // a known minor: the same
+    expect(adultsAttested(group(on), [lead, unknown, kid], NOW)).toBe(false);
+    expect(groupAgeUnconfirmed(group(on), [lead, unknown, kid], NOW)).toBe(true);
+    // never stored: never counts
+    expect(adultsAttested(group(), [lead, unknown], NOW)).toBe(false);
+    // everyone's age known: not unconfirmed in any mode
+    expect(groupAgeUnconfirmed(group(forced), [adult], NOW)).toBe(false);
   });
 
   it('the predicates never change mayChangeLedger', () => {

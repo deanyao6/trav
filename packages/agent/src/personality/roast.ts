@@ -4,6 +4,11 @@
  * either a VOICE §7.5 refusal or ONE line built from the tab (amounts, counts,
  * times, patterns), never model prose. Order of checks:
  *
+ *  0. A group with a minor or in family mode (T-097): the family-mode reason
+ *     (`ROAST_MINOR_TEXT` with a minor known, else `ROAST_FAMILY_TEXT`, which
+ *     claims no minor) for every ask, in any lane and any mode, before the
+ *     topic, the target or "roast mode is off" (which would invite a change
+ *     that is blocked here); a minor named as the target still gets "nope".
  *  1. DM lane: roasts never go to a DM.
  *  2. Target is a minor: "nope" (one word, any group, any mode).
  *  3. Topic (gate 2, `safety.roastTopicBlocked`) on every part of the ask: a
@@ -58,9 +63,10 @@ import {
   ROAST_AGE_UNCONFIRMED_REQUEST_TEXT,
   ROAST_NEWCOMER_REQUEST_TEXT,
   ROAST_HINT_TEXT,
-  ROAST_MINOR_TEXT,
+  roastFamilyText,
   ROAST_TRIP_NOT_STARTED_TEXT,
   ROAST_TRIP_OVER_TEXT,
+  ROAST_WHO_TEXT,
   SELF_NOT_OPTED_IN_TEXT,
   notOptedInText,
   refuseOutsiderText,
@@ -157,16 +163,74 @@ export interface RoastContext {
 type Target =
   | { readonly kind: 'group' }
   | { readonly kind: 'member'; readonly member: Member }
+  /**
+   * T-097: "my brother", "my mom": a kin word Trav can't tie to one member in
+   * the chat. Never called an outsider (the person may well be here); the
+   * asker is asked for the name once the group gates pass.
+   */
+  | { readonly kind: 'kin' }
   | { readonly kind: 'outsider' };
+
+/** "my brother", "my mum", "my little sister": the kin word, normalised. */
+const KIN_TARGET =
+  /^(?:my|our)\s+(?:(?:little|big|baby|older|younger|twin|kid|lil)\s+)?(mom|mum|mother|mama|dad|father|papa|parents?|brother|bro|sister|sis|siblings?|son|daughter|kids?|child|cousin|aunt|auntie|uncle|grandma|grandpa|granny|grandmother|grandfather)s?$/u;
+const PARENT = new Set(['mom', 'mum', 'mother', 'mama', 'dad', 'father', 'papa', 'parent']);
+const CHILD = new Set(['son', 'daughter', 'kid', 'child']);
+
+/** Active roster members (never a guest or someone still in setup). */
+function chatMembers(ctx: RoastContext): Member[] {
+  return ctx.members.filter(
+    (m) => m.active && m.leftAt === undefined && m.role !== 'guest' && !isOnboardingPending(m),
+  );
+}
+
+/**
+ * T-097: "my dad" is the member the group calls that (their name or a
+ * groups-file alias, "Dad" / "mom"), or, said by a minor, their guardian;
+ * "my son" / "my kid", said by a guardian, is their one minor in the chat.
+ * Siblings and the rest are only ever a name or an alias. Nothing else is
+ * guessed, and the learned profile is never read here (SAFETY §2.7.2 rule 7).
+ */
+function kinMember(word: string, ctx: RoastContext): Member | undefined {
+  const others = chatMembers(ctx).filter((m) => m.memberId !== ctx.me.memberId);
+  const named = others.filter(
+    (m) =>
+      m.displayName.toLowerCase() === word ||
+      (m.nameAliases ?? []).some((a) => a.toLowerCase() === word),
+  );
+  if (named.length === 1) return named[0];
+  if (named.length > 1) return undefined;
+  if (PARENT.has(word) && ctx.me.guardianMemberId !== undefined)
+    return others.find((m) => m.memberId === ctx.me.guardianMemberId);
+  if (CHILD.has(word)) {
+    const kids = others.filter((m) => m.guardianMemberId === ctx.me.memberId);
+    if (kids.length === 1) return kids[0];
+  }
+  return undefined;
+}
 
 function resolveTarget(req: RoastRequest, ctx: RoastContext): Target {
   if (req.targetText === 'everyone') return { kind: 'group' };
   const words = req.targetText.replace(/[,.].*$/u, '').trim();
   if (/^(?:me|myself)$/u.test(words)) return { kind: 'member', member: ctx.me };
+  const kin = KIN_TARGET.exec(words);
+  if (kin !== null) {
+    const word = kin[1]!
+      .replace(/s$/u, '')
+      .replace(/^bro$/u, 'brother')
+      .replace(/^sis$/u, 'sister');
+    const m = kinMember(word, ctx);
+    return m !== undefined ? { kind: 'member', member: m } : { kind: 'kin' };
+  }
   const first = words.split(/\s+/u)[0] ?? '';
   const found = ctx.members.find((m) => {
     const name = m.displayName.toLowerCase();
-    return name === words || name === first || name.split(/\s+/u)[0] === first;
+    return (
+      name === words ||
+      name === first ||
+      name.split(/\s+/u)[0] === first ||
+      (m.nameAliases ?? []).some((a) => a.toLowerCase() === words)
+    );
   });
   return found !== undefined ? { kind: 'member', member: found } : { kind: 'outsider' };
 }
@@ -226,6 +290,17 @@ export function answerRoast(req: RoastRequest, ctx: RoastContext): RoastAnswer {
     ...(topicCategory !== undefined ? { topicCategory } : {}),
   });
 
+  // 0. T-097: a minor in the group or family mode: the true, minor-safe reason for every ask
+  // (never "not in the chat" for a kin word, never "roast mode is off, a lead can turn it on").
+  // A minor named as the target keeps "nope" (VOICE §7.5).
+  if (
+    safety.groupHasMinor(ctx.members, ctx.now) ||
+    safety.isFamilyMode(ctx.group, ctx.members, ctx.now)
+  ) {
+    return target.kind === 'member' && safety.isMinor(target.member, ctx.now)
+      ? refuse(NOPE_TEXT, 'minor_in_group', 'minor')
+      : refuse(roastFamilyText(safety.groupHasMinor(ctx.members, ctx.now)), 'minor_in_group');
+  }
   // 1. never in a DM (VOICE §7.2).
   if (ctx.lane === 'dm') return refuse(REFUSE_DM_TEXT, 'wrong_place');
   // 2. a minor, ever, in any group (VOICE §7.4): one word.
@@ -258,11 +333,16 @@ export function answerRoast(req: RoastRequest, ctx: RoastContext): RoastAnswer {
   // 4. group gate (SAFETY §2.8 gate 1, group half).
   const groupBlock = safety.groupRoastBlock(ctx.group, ctx.members, ctx.trip, ctx.now);
   if (groupBlock === 'minor_in_group' || groupBlock === 'family_mode') {
-    return refuse(ROAST_MINOR_TEXT, 'minor_in_group');
+    return refuse(roastFamilyText(safety.groupHasMinor(ctx.members, ctx.now)), 'minor_in_group');
   }
   if (groupBlock === 'mode_off') return refuse(REFUSE_MODE_OFF_TEXT, 'mode_off');
   // T-304: only the chat's caution flag (no provisioned minor): the hedged line
-  if (groupBlock === 'age_hint') return refuse(ROAST_HINT_TEXT, 'minor_in_group');
+  // T-422: reported before an unconfirmed age now; with a newcomer still in setup the lead's
+  // "everyone's 18+" can't cover them (T-170), so their line, which never points at it
+  if (groupBlock === 'age_hint')
+    return ctx.members.some(isOnboardingPending)
+      ? refuse(ROAST_NEWCOMER_REQUEST_TEXT, 'age_unconfirmed')
+      : refuse(ROAST_HINT_TEXT, 'minor_in_group');
   if (groupBlock === 'age_unconfirmed') {
     // T-170: "everyone's 18+" can't cover a newcomer still in setup, so don't suggest it.
     if (ctx.members.some(isOnboardingPending))
@@ -273,6 +353,10 @@ export function answerRoast(req: RoastRequest, ctx: RoastContext): RoastAnswer {
   if (groupBlock === 'trip_not_started') {
     return refuse(ROAST_TRIP_NOT_STARTED_TEXT, 'trip_not_started');
   }
+
+  // T-097: a kin word that is nobody Trav can tell in the chat: ask for the name (never
+  // "not in the chat", which may be false; never a guess)
+  if (target.kind === 'kin') return refuse(ROAST_WHO_TEXT, 'target_not_member');
 
   // 5. target gate (SAFETY §2.8 gate 1, target half; consent defaults false).
   if (target.kind === 'member') {

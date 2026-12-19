@@ -153,6 +153,13 @@ export function groupAgeRestricted(
   );
 }
 
+/** People in the chat as the roster counts them: active, set up, not a guest. */
+function inTheChat(members: readonly Member[]): number {
+  return members.filter(
+    (m) => m.active && m.leftAt === undefined && m.role !== 'guest' && m.onboarding !== 'pending',
+  ).length;
+}
+
 /** Folds one member's own group-lane line into the profile (never throws past the caller's guard). */
 export function observeGroupMessage(
   input: ProfileTurnInput & { readonly text: string },
@@ -163,7 +170,9 @@ export function observeGroupMessage(
     text: input.text,
     sender: input.me,
     members: input.members,
-    allAdultsConfirmed: input.group.settings.allAdultsConfirmed === true,
+    // SC-53: the attestation counts only outside family mode
+    allAdultsConfirmed: safety.adultsAttested(input.group, input.members, input.now),
+    familyMode: safety.isFamilyMode(input.group, input.members, input.now),
     messageId: input.messageId,
     now: input.now,
   });
@@ -185,6 +194,39 @@ function mirrorAgeCaution(
   if (g === undefined || (g.settings.profileAgeCaution === true) === on) return;
   const { profileAgeCaution: _old, ...settings } = g.settings;
   store.groups.update({ ...g, settings: on ? { ...settings, profileAgeCaution: true } : settings });
+}
+
+/**
+ * T-421: the group as every gate should read it. The profile's caution flag is
+ * the source; `settings.profileAgeCaution` is its mirror for core (the roast
+ * gates, `safety.leadCanConfirmAdults`). A write from an older copy of the
+ * group can drop the mirror, so the loop calls this once per turn: a flag the
+ * profile holds and the mirror lost is put back (stored, and in the group
+ * returned). It only ever turns the mirror on (fail closed); clearing stays
+ * with a lead's "everyone's 18+" (`clearProfileMinorHint`). A failed write
+ * still returns the copy with the mirror set; a failed profile read returns
+ * the copy with the mirror set too (fail closed, safety review of fb91260).
+ */
+export function withAgeCautionMirror(
+  store: Pick<GroupStore, 'runtime' | 'groups'>,
+  group: Group,
+): Group {
+  if (group.settings.profileAgeCaution === true) return group;
+  let hint: boolean;
+  try {
+    hint = loadGroupProfile(store, group.groupId).minorHint;
+  } catch {
+    // fail closed: an unreadable profile may hold the flag, so this turn reads it as set
+    // (in the copy only; nothing is stored, and the next readable turn decides again)
+    return { ...group, settings: { ...group.settings, profileAgeCaution: true } };
+  }
+  if (!hint) return group;
+  try {
+    mirrorAgeCaution(store, group.groupId, true);
+  } catch {
+    // the copy below still carries it for this turn
+  }
+  return { ...group, settings: { ...group.settings, profileAgeCaution: true } };
 }
 
 function emptyObs(): ProfileObservation {
@@ -210,7 +252,9 @@ export function groupProfileViewOf(
     members,
     now,
     ageRestricted: groupAgeRestricted(group, members, now),
-    allAdultsConfirmed: group.settings.allAdultsConfirmed === true,
+    // SC-53: the attestation counts only outside family mode
+    allAdultsConfirmed: safety.adultsAttested(group, members, now),
+    familyMode: safety.isFamilyMode(group, members, now),
   });
 }
 
@@ -260,11 +304,28 @@ export function runProfileCommand(
   const restricted = groupAgeRestricted(group, members, now);
   const profile = loadGroupProfile(store, group.groupId);
   switch (cmd.type) {
-    case 'what':
+    case 'what': {
+      // T-337: what provisioning says counts too, in family mode (the people in the chat
+      // counted, nobody named, no age). Lane round 2: "a family" only when the setup says so (a
+      // guardian, or a member linked to one); a groups-file family mode on friends is "an
+      // all-ages group". A stated kind is shown as stated (kindPhrase). Where anyone may be
+      // under 18 the example fits that.
+      const familyMode = safety.isFamilyMode(group, members, now);
+      const n = inTheChat(members);
+      const setupFamily = members.some(
+        (m) =>
+          m.active &&
+          m.leftAt === undefined &&
+          (m.role === 'guardian' || m.guardianMemberId !== undefined),
+      );
       return {
-        text: profileSummaryText(groupProfileViewOf(store, group, members, now)),
+        text: profileSummaryText(groupProfileViewOf(store, group, members, now), {
+          restricted,
+          ...(familyMode ? (setupFamily ? { familyOf: n } : { allAgesOf: n }) : {}),
+        }),
         note: 'profile:what',
       };
+    }
     case 'forget_all':
       saveGroupProfile(store, group.groupId, forgetEverything(profile, now));
       return { text: PROFILE_CLEARED_TEXT, note: 'profile:forget_all' };

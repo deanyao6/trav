@@ -118,13 +118,23 @@ const LOOK_ALIKES =
 const KIND_END = String.raw`(?![-\w])(?!\s+with\b)(?!\s+of\b(?!\s+(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b))`;
 
 /**
- * What may follow a stated kind: nothing (the command), or the occasion
- * ("we're college friends here for a birthday"). Anything else ("we're all
- * friends here", "we're mates from uni") is evidence, as the command parser
- * does not take it either.
+ * What may follow a stated kind: nothing (the command), the occasion
+ * ("we're college friends here for a birthday"), "of four", a filler or a
+ * conjunction. T-304e: also a bare "here" ("we're all friends here"), where
+ * they know each other from ("we're mates from uni", "we're old friends from
+ * school", "… since college") and a question after a comma ("we're a family,
+ * any beach ideas?"). The kind word's own guard (`KIND_END`) still turns away
+ * "we're friends with the owner", "we're a couple of hours away" and "we're
+ * family-friendly" before this is read.
  */
 const STATED_TAIL =
-  /^(?:[,;]?\s*(?:here\s+for|in\s+town\s+for|celebrating|for\s+(?:a|an|my|our|his|her|their|the)\b|on\s+(?:a|an|our|my)\s+(?:honeymoon|babymoon|bachelor|bachelorette|anniversary|birthday|reunion|work|team|company|family|friends'?|girls'?|guys'?|boys'?|bro)\b)|of\s+(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b|(?:actually|lol|haha|btw|fyi|now)\b|,?\s*(?:and|but|so)\b|[.!]*$)/u;
+  /^(?:[,;]?\s*(?:here\s+for|in\s+town\s+for|celebrating|for\s+(?:a|an|my|our|his|her|their|the)\b|on\s+(?:a|an|our|my)\s+(?:honeymoon|babymoon|bachelor|bachelorette|anniversary|birthday|reunion|work|team|company|family|friends'?|girls'?|guys'?|boys'?|bro)\b)|of\s+(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b|(?:actually|lol|haha|btw|fyi|now)\b|,?\s*(?:and|but|so)\b|here\s*(?:[.!,;?]|$)|(?:(?:all\s+)?(?:the\s+way\s+)?(?:from|since)\s+(?:back\s+in\s+)?(?:uni|university|college|school|high\s+school|grade\s+school|middle\s+school|kindergarten|childhood|work|the\s+office|freshman\s+year|way\s+back))\b|[,;]\s*(?:any|got|what|where|when|how|which|can|could|would|should|ideas?|suggestions?|recs?|recommendations?|we\b|we're|we\s+are|nothing|not)\b|[.!]*$)/u;
+
+/**
+ * T-337: a family trip named by who is on it ("a father and son trip",
+ * "mother-daughter trip", "a sisters' trip"): a family.
+ */
+const KIN_PAIR = String.raw`(?:(?:father|dad|mother|mom|mum|parents?)[\s-]+(?:and|&|n|\+)?[\s-]*(?:sons?|daughters?|kids?|child(?:ren)?)|(?:sisters|brothers|siblings|cousins)'?)`;
 
 /**
  * The only shape that states the group's kind: a line that starts with
@@ -132,7 +142,7 @@ const STATED_TAIL =
  */
 const STATED_KIND = new RegExp(
   String.raw`^(?:(?:actually|so|ok|okay|fyi|btw|hey|hi|yo|heads up|just so you know|for the record)[\s,]+)*(?:we'?re|we are)\s+(?:just\s+|all\s+|only\s+)?(?:a\s+|an\s+|one\s+)?(?:(?:big|whole|small|old|college|uni|school|high school|best|good|close|work)\s+)?(family|friends|mates|buddies|pals|couple|coworkers|co-workers|colleagues|(?:a\s+)?mix\s+of\s+family\s+and\s+friends)${KIND_END}` +
-    String.raw`|^(?:(?:actually|so|ok|okay|fyi|btw|hey|hi|yo|heads up)[\s,]+)*(?:this\s+is|it'?s)\s+(?:a\s+|our\s+)?(?:(family|friends'?|girls'?|guys'?|boys'?|bro|lads'?)\s+trip|(work|team|company)\s+(?:trip|offsite|off-site|retreat))\b`,
+    String.raw`|^(?:(?:actually|so|ok|okay|fyi|btw|hey|hi|yo|heads up)[\s,]+)*(?:this\s+is|it'?s)\s+(?:a\s+|our\s+)?(?:(family|friends'?|girls'?|guys'?|boys'?|bro|lads'?|${KIN_PAIR})\s+trip|(work|team|company)\s+(?:trip|offsite|off-site|retreat))\b`,
   'u',
 );
 
@@ -156,7 +166,7 @@ const KIND_PATTERNS: readonly (readonly [RegExp, StatedGroupKind])[] = [
   ],
   [
     new RegExp(
-      String.raw`\bwe(?:'re| are)\s+(?:a\s+|one\s+|all\s+)?(?:big\s+|whole\s+|small\s+)?family${KIND_END}|\bfamily\s+(?:trip|holiday|vacation|reunion|getaway|dinner|photo|pic|picture|game)\b|\b(?:with|and)\s+(?:my|the)\s+(?:family|fam)${KIND_END}|\bour\s+(?:kids|grandkids)\b(?!\s+(?:are|were|stayed|stay)\s+(?:back\s+)?(?:at\s+)?home)|\bnap ?time\b|\b(?:hi|hey|thanks|thank you|love you|ok|okay|sure|yes|no)\s+(?:mom|dad|mum)\b`,
+      String.raw`\bwe(?:'re| are)\s+(?:a\s+|one\s+|all\s+)?(?:big\s+|whole\s+|small\s+)?family${KIND_END}|\bfamily\s+(?:trip|holiday|vacation|reunion|getaway|dinner|photo|pic|picture|game)\b|\b(?:with|and)\s+(?:my|the)\s+(?:family|fam)${KIND_END}|\bour\s+(?:kids|grandkids)\b(?!\s+(?:are|were|stayed|stay)\s+(?:back\s+)?(?:at\s+)?home)|\bnap ?time\b|\b(?:hi|hey|thanks|thank you|love you|ok|okay|sure|yes|no)\s+(?:mom|dad|mum)\b|\b${KIN_PAIR}\s+(?:trip|weekend|holiday|vacation|getaway)\b`,
       'u',
     ),
     'family',
@@ -221,6 +231,37 @@ const OCCASION_KIND: Readonly<Partial<Record<GroupOccasion, StatedGroupKind>>> =
   anniversary: 'couple',
   offsite: 'work',
 };
+
+/**
+ * T-338: a line that corrects someone's birth date or birthday ("@trav we're
+ * all adults, kit's birthday was wrong", "fix lily's birth date", "dean's bday
+ * is in may actually") or states an age under 18 ("she turns 15 in june") is
+ * never a trip purpose: no occasion is read from it. Correctness review 2 of
+ * fb91260: only those. "we're here for chase's birthday, he turns 30", "my
+ * birthday is on friday", "here for a birthday, all adults" and "birthday trip
+ * for all ages" still teach the birthday.
+ */
+const BIRTH_WORD = String.raw`(?:birth\s*dates?|birthdates?|date\s+of\s+birth|dob|d\.o\.b|birthdays?|bdays?|b-days?)`;
+const FIX_WORD = String.raw`(?:wrong|incorrect|correct|corrected|correction|typo|mistyped|missing|fix|fixed|update|updated|change|changed|actually|meant)`;
+const AGE_FIX = new RegExp(
+  String.raw`\b${BIRTH_WORD}\b.*\b${FIX_WORD}\b|\b${FIX_WORD}\b.*\b${BIRTH_WORD}\b`,
+  'u',
+);
+const NUMBERED_AGE = new RegExp(
+  String.raw`\b(?:turns?|turned|turning|is\s+turning|aged?)\s+(\d{1,3})\b|\b(\d{1,3})\s*(?:years?\s+old|yrs?\s+old|y\/o|yo)\b|\bage\s+(?:of\s+)?(\d{1,3})\b`,
+  'gu',
+);
+const UNDER_18_WORDS = /\b(?:under\s*-?\s*(?:18|eighteen)|underage|minors?|not\s+(?:yet\s+)?18)\b/u;
+
+/** T-338: a correction of a birth date or birthday, or an age under 18 stated as a number or word. */
+function ageFixOrMinorAge(t: string): boolean {
+  if (AGE_FIX.test(t) || UNDER_18_WORDS.test(t) || youngAgeShape(t)) return true;
+  for (const m of t.matchAll(NUMBERED_AGE)) {
+    const n = Number(m[1] ?? m[2] ?? m[3]);
+    if (Number.isFinite(n) && n < 18) return true;
+  }
+  return false;
+}
 
 // ---------- interests ----------
 
@@ -292,7 +333,7 @@ const BUDGET: readonly (readonly [RegExp, ProfileBudget])[] = [
     'mid',
   ],
   [
-    /\b(?:on a budget|budget[- ]friendly|keep it cheap|cheap eats|cheap(?:er)? (?:options|places|spots|eats)|nothing (?:too )?expensive|tight budget)\b/u,
+    /\b(?:on a budget|budget[- ]friendly|keep it cheap|cheap eats|cheap(?:er)? (?:options|places|spots|eats)|nothing (?:too |that |super )?(?:expensive|pricey|spendy)|not (?:too |that |super )?(?:expensive|pricey|spendy)|tight budget)\b/u,
     'cheap',
   ],
 ];
@@ -596,10 +637,46 @@ const MINOR_WORDS =
 /** An explicit joke marker: "we're in high school lol jk". */
 const JOKING = /\b(?:jk|j\/k|just\s+kidding|kidding)\b/u;
 
+/**
+ * Lane round 2 (both reviewers): under-18 age shapes the flag used to miss.
+ * Caution only: these can only ever SET the flag (and block an occasion), so
+ * a false set is preferred over a miss. Guarded against the obvious adult
+ * lines: an ordinal needs a person's possessive before it and never a venue
+ * ("the 5th birthday of the bar", "the bar's 5th birthday", "our 10th
+ * anniversary" is not a birthday); the sender's own age and "<kid> is N" use
+ * `AGE_AFTER`, so a unit never reads as an age ("i'm 16 minutes away").
+ */
+const YOUNG_WHO = String.raw`(?:kid|kiddo|child|son|daughter|stepson|stepdaughter|sister|brother|sis|bro|sibling|niece|nephew|cousin|grandson|granddaughter|grandkid|grandchild|baby|boy|girl|teen|teenager|little one|youngest|oldest|eldest)`;
+const NOT_A_PERSON_OWNER = String.raw`(?:bar|bars|restaurant|club|pub|cafe|café|shop|store|company|business|brand|blog|podcast|hotel|place|venue|band|festival|show|event|app|website|site|church|school|team)`;
+const YOUNG_ORDINAL = new RegExp(
+  String.raw`(?:(?<!\b${NOT_A_PERSON_OWNER})'s|\b(?:my|our|his|her|their|your))\s+(?:\p{L}+\s+)?(\d{1,2})(?:st|nd|rd|th)\s+(?:birthday|bday|b-day)\b`,
+  'gu',
+);
+const SWEET_16 = /\bsweet\s+(?:16|sixteen)\b/u;
+
+function youngAgeShape(t: string): boolean {
+  if (SWEET_16.test(t)) return true;
+  for (const m of t.matchAll(YOUNG_ORDINAL)) {
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n >= 1 && n < 18) return true;
+  }
+  const who = new RegExp(
+    String.raw`\b${YOUNG_WHO}(?:'s)?(?:\s+is|\s+just\s+turned|\s+turned|\s+turns|\s+is\s+turning|'s\s+turning|\s+will\s+be|\s+will\s+turn)\s+(?:only\s+|just\s+)?${AGE_NUM}\b${AGE_AFTER}` +
+      String.raw`|\bi(?:'?m|\s+am|\s+turn|\s+just\s+turned|\s+turned|\s+am\s+turning|'m\s+turning|'ll\s+be|\s+will\s+be|\s+will\s+turn)\s+(?:only\s+|just\s+)?${AGE_NUM}\b${AGE_AFTER}`,
+    'gu',
+  );
+  for (const m of t.matchAll(who)) {
+    const n = ageOf(m[1] ?? m[2] ?? '');
+    if (Number.isFinite(n) && n >= 1 && n < 18) return true;
+  }
+  return false;
+}
+
 function minorHint(t: string, msg: ProfileMessage): boolean {
   // Explicit ages first: a joke marker never hides one ("my daughter is 16 jk
   // she's 15", "i was kidding about bars, my son is 14"). When unsure: set it.
   if (MINOR_WORDS.test(t)) return true;
+  if (youngAgeShape(t)) return true;
   for (const m of t.matchAll(AGE_NOUN)) {
     const n = Number(m[1] ?? m[2]);
     if (Number.isFinite(n) && n >= 0 && n < 18) return true;
@@ -672,7 +749,7 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
       : said[1] !== undefined
         ? statedKindWord(said[1])
         : said[2] !== undefined
-          ? said[2] === 'family'
+          ? said[2] === 'family' || new RegExp(String.raw`^${KIN_PAIR}$`, 'u').test(said[2])
             ? 'family'
             : 'friends'
           : said[3] !== undefined
@@ -692,7 +769,10 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
   }
 
   const occasions: Stated<GroupOccasion>[] = [];
-  for (const [re, occ] of OCCASIONS) {
+  // T-338: never a trip purpose from a line that corrects a birth date or birthday, states an age
+  // under 18, or hints a minor
+  const ageTalk = hint || ageFixOrMinorAge(t);
+  for (const [re, occ] of ageTalk ? [] : OCCASIONS) {
     if (!re.test(t)) continue;
     occasions.push({ value: occ, stated: addressed });
     const k = OCCASION_KIND[occ];
@@ -701,6 +781,8 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
     break;
   }
 
+  // Unaddressed lines are evidence only, as on main (correctness review round 2 of the lane:
+  // a one-message "said" path read sarcasm as said); only a line addressed to Trav is said.
   const like = mention || LIKE_CUE.test(t);
   const dislike = !mention && DISLIKE_CUE.test(t);
   const interests: (Stated<ProfileInterest> & { negative: boolean })[] = [];

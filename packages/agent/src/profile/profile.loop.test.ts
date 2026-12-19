@@ -39,7 +39,11 @@ import {
   GROUP_PROFILE_SYSTEM,
 } from './render.js';
 import { loadGroupProfile } from './store.js';
-import { PROFILE_NOTHING_YET_TEXT } from './text.js';
+import {
+  PROFILE_FIX_HINT_TEXT,
+  PROFILE_NOTHING_YET_FAMILY_TEXT,
+  PROFILE_NOTHING_YET_TEXT,
+} from './text.js';
 import { ROAST_HINT_TEXT } from '../settings/text.js';
 
 interface GroupFixture {
@@ -628,20 +632,20 @@ describe('T-304 r3: "what do you know" with nothing it would print says "nothing
     expect(groupTexts(shown).join('\n')).toMatch(/^you're friends/u);
   });
 
-  it('family group: talk only gives "nothing yet"', async () => {
+  it('family group: talk only gives what the setup says (T-337: a family of 4), never "nothing yet"', async () => {
     const t = tci();
     for (const line of shorts) await t.say('h_mom', line);
     const turn = await t.say('h_dad', '@trav what do you know about us?');
-    expect(groupTexts(turn)).toEqual([PROFILE_NOTHING_YET_TEXT]);
+    expect(groupTexts(turn)).toEqual([`you're a family of 4\n${PROFILE_FIX_HINT_TEXT}`]);
   });
 
-  it('unconfirmed-age group: a hidden kind and talk give "nothing yet"', async () => {
+  it('unconfirmed-age group: a hidden kind and talk give "nothing yet", with the family example (T-337)', async () => {
     const { h } = barcelona();
     unconfirmed(h);
     await h.say('h_dean', "@trav we're just friends");
     for (const line of shorts) await h.say('h_dean', line);
     expect(profileOf(h).statedKind?.value).toBe('friends');
     const turn = await h.say('h_chase', '@trav what do you know about us?');
-    expect(groupTexts(turn)).toEqual([PROFILE_NOTHING_YET_TEXT]);
+    expect(groupTexts(turn)).toEqual([PROFILE_NOTHING_YET_FAMILY_TEXT]);
   });
 });

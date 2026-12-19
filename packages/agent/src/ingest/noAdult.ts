@@ -43,14 +43,19 @@ export function noAdultRefusal(what: 'tab' | 'budget', me: Member, leadFix: bool
 
 /**
  * The tab line when nobody in the group may change the ledger by age, else
- * undefined (someone may: the caller keeps its own line).
+ * undefined (someone may: the caller keeps its own line). `profileHint`
+ * (T-421): the learned profile's caution flag, where the caller has it. The
+ * group's settings mirror is read as well; the loop restores a stale mirror
+ * from the profile at the start of every turn (`profile.withAgeCautionMirror`),
+ * so a caller without the profile still sees the flag.
  */
 export function noAdultTabRefusal(
   group: Group,
   members: readonly Member[],
   me: Member,
   now: IsoDateTime,
+  profileHint = false,
 ): string | undefined {
   if (!safety.noLedgerAdult(group, members, now)) return undefined;
-  return noAdultRefusal('tab', me, safety.leadCanConfirmAdults(group, members, now));
+  return noAdultRefusal('tab', me, safety.leadCanConfirmAdults(group, members, now, profileHint));
 }

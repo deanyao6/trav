@@ -166,14 +166,19 @@ export function otherAdultPlansTonight(
   return plans.filter((a) => a.activityId !== activity.activityId && still.has(a.activityId));
 }
 
-/** `keptOffMembers` with the group's own attestation read from the store. */
+/**
+ * `keptOffMembers` with the group's own attestation read from the store,
+ * counted only outside family mode (`safety.adultsAttested`, SC-53).
+ */
 export function keptOffFor(
   group: GroupStore,
   activity: Activity,
   members: readonly Member[],
   now: IsoDateTime,
 ): ReadonlySet<MemberId> {
-  const confirmed = group.groups.get(activity.groupId)?.settings.allAdultsConfirmed ?? false;
+  // SC-53: the stored attestation never counts in family mode (forced or a known minor)
+  const g = group.groups.get(activity.groupId);
+  const confirmed = g !== undefined && safety.adultsAttested(g, members, now);
   return keptOffMembers(activity, members, now, confirmed);
 }
 

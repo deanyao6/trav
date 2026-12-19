@@ -436,6 +436,8 @@ export interface ViewContext {
   readonly ageRestricted: boolean;
   /** The group's "everyone is 18+" attestation (a member with no age is then not "unconfirmed"). */
   readonly allAdultsConfirmed?: boolean;
+  /** Family mode (forced or a known minor): the attestation never counts (SC-53). */
+  readonly familyMode?: boolean;
 }
 
 /** Kinds that are withheld wherever ages are restricted: only family or mixed are said. */
@@ -450,14 +452,20 @@ export function relationshipAllowed(
   word: RelationshipWord,
   from: Member | undefined,
   to: Member | undefined,
-  ctx: { readonly now: IsoDateTime; readonly allAdultsConfirmed: boolean },
+  ctx: {
+    readonly now: IsoDateTime;
+    readonly allAdultsConfirmed: boolean;
+    /** SC-53: in family mode the attestation never counts (as D-092 for the ledger). */
+    readonly familyMode: boolean;
+  },
 ): boolean {
   if (KIN_WORDS.includes(word)) return true;
+  const attested = ctx.allAdultsConfirmed && !ctx.familyMode;
   const adult = (m: Member | undefined): boolean =>
     m !== undefined &&
     !isOnboardingPending(m) &&
     !safety.isMinor(m, ctx.now) &&
-    (safety.isConfirmedAdult(m, ctx.now) || ctx.allAdultsConfirmed);
+    (safety.isConfirmedAdult(m, ctx.now) || attested);
   return adult(from) && adult(to);
 }
 
@@ -502,6 +510,7 @@ export function profileView(p: GroupProfile, ctx: ViewContext): ProfileView {
       relationshipAllowed(r.word, from, to, {
         now: ctx.now,
         allAdultsConfirmed: ctx.allAdultsConfirmed === true,
+        familyMode: ctx.familyMode === true,
       })
       ? [{ from, to, word: r.word }]
       : [];
@@ -583,6 +592,8 @@ export interface LearnInput {
   readonly sender: Member;
   readonly members: readonly Member[];
   readonly allAdultsConfirmed: boolean;
+  /** Family mode (forced or a known minor): the attestation never counts (SC-53). */
+  readonly familyMode?: boolean;
   readonly messageId: MessageId;
   readonly now: IsoDateTime;
 }
@@ -602,7 +613,11 @@ export function learnFromMessage(
     members: input.members,
   });
   const byId = new Map(input.members.map((m) => [m.memberId, m] as const));
-  const ages = { now: input.now, allAdultsConfirmed: input.allAdultsConfirmed };
+  const ages = {
+    now: input.now,
+    allAdultsConfirmed: input.allAdultsConfirmed,
+    familyMode: input.familyMode === true,
+  };
   const observation: ProfileObservation = {
     ...read,
     relationships: read.relationships.filter((r) =>

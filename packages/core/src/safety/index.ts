@@ -16,6 +16,7 @@ export {
   CONTENT_TERMS,
   MAX_PLAUSIBLE_AGE,
   RESTRICTED_TAGS,
+  adultsAttested,
   ageOn,
   audienceIncludesMinor,
   blankBenignPhrases,

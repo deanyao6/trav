@@ -80,7 +80,7 @@ describe('T-370 r1: "everyone\'s 18+" must be the lead\'s own typed line', () =>
     const h = setup();
     const r = await forwarded(h, 'h_dean', ATTEST);
     expect(r.note).toBe('settings:adults:not_typed');
-    expect(texts(r)).toEqual([T.ADULTS_CONFIRM_TYPED_TEXT]);
+    expect(texts(r)).toEqual([T.ADULTS_NOT_TYPED_TEXT]);
     expect(confirmed(h)).toBe(false);
     expect(adultsAudits(h)).toEqual([]);
   });
@@ -105,7 +105,7 @@ describe('T-370 r1: "everyone\'s 18+" must be the lead\'s own typed line', () =>
       mergedMessageIds: [`${first.messageId}_0`, `${first.messageId}_1`],
     });
     expect(r.note).toBe('settings:adults:not_typed');
-    expect(texts(r)).toEqual([T.ADULTS_CONFIRM_TYPED_TEXT]);
+    expect(texts(r)).toEqual([T.ADULTS_NOT_TYPED_TEXT]);
     expect(confirmed(h)).toBe(false);
   });
 
@@ -120,7 +120,8 @@ describe('T-370 r1: "everyone\'s 18+" must be the lead\'s own typed line', () =>
     const h = setup();
     const r = await h.say('h_chase', ATTEST);
     expect(r.note).toBe('settings:adults:not_lead');
-    expect(texts(r)).toEqual([T.LEAD_ONLY_TEXT]);
+    // T-386: the lead by name, never "ask one of them"
+    expect(texts(r)).toEqual(["that's Dean's call"]);
     expect(confirmed(h)).toBe(false);
   });
 
