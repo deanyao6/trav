@@ -158,8 +158,11 @@ describe('SC-61 r3 rule 2 (safety F1, F3): status questions are answered by code
     const g = await say(h, 'h_dean', '@trav did you take the taxi off?');
     expect(g.note).toBe('balances:mine');
     expect(text(g)).not.toBe("yes, it's off");
+    // T-653: the asker's own transfers only, never the trip total ("€54 on the tab so far")
+    expect(text(g)).toBe('Chase owes you €27');
     const d = await dm(h, 'h_dean', 'is the taxi off the tab?');
     expect(d.note).toBe('balances:mine');
+    expect(text(d)).toBe('Chase owes you €27');
     expect(calls.n).toBe(0);
   });
 

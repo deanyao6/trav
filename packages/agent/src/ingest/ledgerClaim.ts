@@ -1006,6 +1006,11 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
     assertsTabChange(input.ask, input.logged, names)
   )
     if (isBareAffirmative(input.reply, names)) return looseLedgerAsk(input.ask) ?? 'other';
+  // T-659: a minor's or age-refused asker's question putting an amount on a logged expense
+  // ("was the taxi really 25?"): the age line, whatever the reply. The model can't know the
+  // amount, and they never hear an expense's figures (their balance line is the read they get).
+  // An adult's is unchanged.
+  if (input.keptOff === true && asksLoggedAmount(input.ask, input.logged)) return 'fix';
   // SC-70: read on the reply. After an ask about the tab, a reply that is only a completion
   // ("done ✅ all sorted", "it's handled", "✅"; a lone 👍 only after "thanks for sorting the
   // taxi") is a claim, whatever the wording of the ask. Round 1 (C5): the plain line, since the
@@ -1168,6 +1173,57 @@ const PLAN_Q =
   /^(?:should|shall|can|could|would|will|wanna|want\s+to|do\s+we\s+(?:need|want))\b(?!\s+(?:you|u)\s+(?:please\s+)?(?:confirm|check|verify|double[- ]check)\b)|\bmistake\s+to\b/u;
 
 /** Round 2 (M1): the ask (a question) names a change or a state of the tab. */
+/**
+ * T-659: a question naming one logged expense with a money figure on it: a currency sign, code
+ * or word beside a number ("was the taxi €30?", "25 euros"), or a number straight after the
+ * expense's name and a cost verb ("was the taxi really 25?", "is the taxi 30 or 25?", "did the
+ * 2 cocktails cost 30?"). A bare number elsewhere is a time, a count or a place ("is the taxi
+ * at 9 or 10?", "is the dinner for 6?", "do we need 2 taxis?") and never counts. Pure.
+ */
+export function asksLoggedAmount(ask: string, logged: readonly Expense[]): boolean {
+  if (!isQuestionAsk(ask)) return false;
+  const t = norm(commandText(ask, { dropEmoji: true }));
+  const e = namedLogged(t, logged);
+  if (e === undefined) return false;
+  if (MONEY_FIGURE.test(t)) return true;
+  const words = norm(e.description)
+    .split(/[^a-z0-9']+/u)
+    .filter((w) => w.length > 0);
+  if (words.length === 0) return false;
+  const name = words.map((w) => `${esc(w.replace(/s$/u, ''))}s?`).join(String.raw`\s+`);
+  const soft = String.raw`(?:really\s+|actually\s+|only\s+|just\s+)?`;
+  // r2 (correctness): a number followed by a unit, or a time ("10:30"), is no amount
+  const num = String.raw`\d+(?:[.,]\d{1,2})?\b(?![.,:]\d)(?!\s*(?:min|mins|minutes?|hours?|hrs?|h|am|pm|km|miles?|people|ppl|of\s+us|ways?|nights?|days?|times?|x|seats?|stars?)\b)`;
+  return (
+    new RegExp(String.raw`\b(?:was|were|is|are)\s+(?:the\s+)?${name}\s+${soft}${num}`, 'u').test(
+      t,
+    ) ||
+    new RegExp(
+      String.raw`\b${name}\s+(?:was|were|is|are|cost|costs|came\s+to)\s+(?:really\s+|actually\s+|only\s+|just\s+|like\s+)?${num}`,
+      'u',
+    ).test(t) ||
+    /\bcost\s+\d/u.test(t) ||
+    // r2 (safety): "40 for the taxi right?", "was it 40 for the taxi?", "did mom pay 40 for the taxi?"
+    new RegExp(
+      String.raw`(?<![\d:.,])\b${num}\s+(?:for|on)\s+(?:the\s+|that\s+|our\s+)?${name}\b`,
+      'u',
+    ).test(t) ||
+    // r2 (safety): the figure straight after the name, ending the ask ("taxi 40?", "the taxi, 40?",
+    // "so the taxi = 40?")
+    new RegExp(
+      String.raw`\b${name}\s*(?:[,=:-]\s*)?${soft}${num}(?:\s+(?:right|yeah|yes|yep|correct|or\s+\d+(?:[.,]\d{1,2})?))?\s*[?!.]*\s*$`,
+      'u',
+    ).test(t) ||
+    // r2 (safety): "did mom pay 40?", "she paid like 40 for it?"
+    new RegExp(String.raw`\bpa(?:y|ys|id)\s+(?:like\s+|only\s+|just\s+|about\s+)?${num}`, 'u').test(
+      t,
+    )
+  );
+}
+/** T-659: a figure marked as money: a currency sign before it, or a currency word or code after. */
+const MONEY_FIGURE =
+  /[€$£]\s?\d|\d\s?(?:€|£|(?:eur|euros?|usd|dollars?|bucks|quid|pounds?|gbp)\b)/u;
+
 function assertsTabChange(
   ask: string,
   logged: readonly Expense[],

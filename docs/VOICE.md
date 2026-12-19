@@ -631,6 +631,9 @@ Card: none (text only). Notes: no emoji. "just saying" / "no action needed" are 
 
 (T-370: the same, where someone is a confirmed adult but no lead is, so "a lead can" would be false)
 
+**Seeing the trip budget ("@trav budget?", T-653 r1, T-718).** A confirmed adult gets the budget line. Anyone else never hears a figure: on a family pot, `you don't owe anything. it's all on the family tab`; on a split tab a minor gets `that's for the adults on the trip`, and a member whose age isn't confirmed (also when nobody is) gets one fixed read line, never the change refusal:
+> the trip budget's for confirmed adults. whoever set me up can add birth dates
+
 **Nobody on the trip is a confirmed adult (T-370, SAFETY §2.7.1).** No birth dates, no `allAdults`, nobody self-attested: nobody can change the tab or the budget, so the refusal says why and what fixes it, never an age, a birth date or a name. Where a lead's typed "everyone's 18+" would count (not family mode, nobody still in Trav's setup DM, a lead in the chat), it points there; a lead hears it as their own step:
 > nobody on the trip is a confirmed adult yet, so i can't change the tab. if everyone's 18+, a lead can tell me "@trav everyone's 18+"
 
