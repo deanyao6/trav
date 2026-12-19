@@ -80,6 +80,7 @@ import {
   parseIso,
   safety,
   TravError,
+  zonedWallTimeToMs,
 } from '@trav/core';
 import type {
   AlbumAdapter,
@@ -267,6 +268,7 @@ import {
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
+  droppedNameForms, // SC-25
   familyBlockedDestination,
   markerPlaces, // T-294
   namesNightlifeVenue,
@@ -275,6 +277,8 @@ import {
   screenPlaceKinds,
   stripPlaceMarkers,
 } from './places/maps.js';
+import { namesDroppedPlace, type DroppedNameContext } from './places/restrictedVenues.js'; // SC-25
+import { fareTableFor } from './rides/fares.js'; // SC-25 r2: the fare zones are areas
 // T-243: tickets and prices (read-only information plus code-screened links)
 import {
   TICKETS_CANT_CHECK_TEXT,
@@ -1472,6 +1476,140 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       followUpAnchors.delete(r.group.groupId);
     }
   };
+  /**
+   * SC-25 (SAFETY §2.7.1 E): per lane, the places the age rules dropped from
+   * Trav's replies there (each marker's place text as the model wrote it,
+   * "Cielo, Grace Bay, bar"), each kept until the trip's end date plus a day
+   * (the end of the day after `endDate`, trip time) when the group has a
+   * trip, otherwise 7 days (r2: two minutes let "is cielo far?" through three
+   * minutes later). In that time a model draft naming one is held and the
+   * fallback goes, and the meaning check is told about them. Beside the
+   * follow-up anchor in the same runtime store (`laneScope`: the group lane
+   * under the group, a DM lane in that member's private partition), filed
+   * under the trip when there is one, so "forget this trip"
+   * (`forgetRuntimeState` → `evictTrip`, `Stores.deleteTrip`), "@trav leave"
+   * (`evictGroup`, `Stores.deleteGroup`) and a member's "delete my data" (their
+   * DM lane, `evictOwner`) remove it. Not on the anchor itself: the anchor is
+   * group-lane only, replaced by every anchored reply and deleted by any other
+   * Trav group text, and a minor's DM has no anchor. Place text only, no
+   * member words; at most 30 per lane (the oldest go first); expired entries
+   * are dropped on the next read or write.
+   */
+  interface DroppedPlacesSeen {
+    readonly tripId: TripId | null;
+    readonly places: readonly { readonly place: string; readonly untilMs: number }[];
+  }
+  const droppedPlacesSeen = new PersistedMap<DroppedPlacesSeen>(
+    stateDeps,
+    'dropped_places',
+    (key, v) => {
+      const s = laneScope(key);
+      if (v.tripId === null) return s;
+      if (s.kind === 'group') return groupScope(s.groupId, v.tripId);
+      if (s.kind === 'private') return privateScope(s.ownerId, s.groupId, v.tripId);
+      return s;
+    },
+  );
+  /** At most this many remembered places per lane (a week of asks; the oldest go first). */
+  const DROPPED_PLACES_CAP = 30;
+  const DROPPED_PLACES_NO_TRIP_MS = 7 * 24 * 60 * 60 * 1000;
+  /** Until when a place dropped now is held: the trip's end date plus a day, else 7 days. */
+  const droppedUntilMs = (r: Resolved): number => {
+    const now = parseIso(r.now);
+    if (r.trip === null) return now + DROPPED_PLACES_NO_TRIP_MS;
+    const end = zonedWallTimeToMs(addDays(r.trip.endDate, 2), 0, 0, r.trip.timeZone);
+    return end > now ? end : now + DROPPED_PLACES_NO_TRIP_MS;
+  };
+  const rememberDroppedPlaces = (
+    r: Resolved,
+    memberId: MemberId,
+    places: readonly string[],
+  ): void => {
+    if (places.length === 0) return;
+    const key = laneKey(r.group.groupId, r.lane, memberId);
+    const now = parseIso(r.now);
+    const untilMs = droppedUntilMs(r);
+    const fresh = places.map((p) => p.slice(0, 200));
+    const old = (droppedPlacesSeen.get(key)?.places ?? []).filter(
+      (e) => e.untilMs >= now && !fresh.includes(e.place),
+    );
+    const next = [...old, ...fresh.map((place) => ({ place, untilMs }))];
+    droppedPlacesSeen.set(key, {
+      tripId: r.trip?.tripId ?? null,
+      places: next.slice(-DROPPED_PLACES_CAP),
+    });
+  };
+  /** The places still held for this turn: the group lane's, and in a DM the DM's own. */
+  const rememberedDroppedPlaces = (r: Resolved, memberId: MemberId | null): string[] => {
+    const keys = [laneKey(r.group.groupId, 'group', null)];
+    if (r.lane === 'dm' && memberId !== null) keys.push(laneKey(r.group.groupId, 'dm', memberId));
+    const now = parseIso(r.now);
+    const out: string[] = [];
+    for (const key of keys) {
+      const seen = droppedPlacesSeen.get(key);
+      if (seen === undefined) continue;
+      const live = seen.places.filter((e) => e.untilMs >= now);
+      if (live.length === 0) droppedPlacesSeen.delete(key);
+      else if (live.length < seen.places.length)
+        droppedPlacesSeen.set(key, { ...seen, places: live });
+      for (const e of live) if (!out.includes(e.place)) out.push(e.place);
+    }
+    return out;
+  };
+  /**
+   * SC-25 r2: what a dropped name's forms are read against in this group: the
+   * members' names, the areas (trip city, the places in its activities and
+   * lodging, the fare table's zones, the bundled areas in `KNOWN_AREAS`) and
+   * the lodging names, whose first words never stand for a dropped place.
+   */
+  const dropContextOf = (r: Resolved): DroppedNameContext => {
+    const activities = r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId);
+    const fares = r.trip === null ? undefined : fareTableFor(r.trip);
+    return {
+      exclude: r.members.flatMap((m) => [
+        m.displayName,
+        ...m.displayName.split(/\s+/u),
+        ...(m.nameAliases ?? []),
+      ]),
+      areas: [
+        ...(r.trip === null ? [] : [r.trip.city]),
+        ...activities.flatMap((a) => [a.venue ?? '', a.address ?? '']),
+        ...(fares === undefined
+          ? []
+          : [
+              fares.area,
+              ...fares.routes.flatMap((x) => [x.name, ...x.aliases]),
+              ...fares.costsMore,
+              ...fares.origin.aliases,
+            ]),
+      ].filter((x) => x.length > 0),
+      kept: lodgingOf(r),
+    };
+  };
+  /**
+   * SC-25 r2: the drafts of a code-arranged answer that carries stored or
+   * model words (journal answers, the preferences blend) that name a place
+   * this lane still holds, in an age-restricted group. They are not sent; the
+   * caller's fallback answers.
+   */
+  const heldForDroppedNames = (
+    r: Resolved,
+    me: Member | null,
+    drafts: readonly Outbound[],
+  ): Set<string> => {
+    const held = new Set<string>();
+    if (!groupAgeRestricted(r)) return held;
+    const places = rememberedDroppedPlaces(r, me?.memberId ?? null);
+    if (places.length === 0) return held;
+    const forms = droppedNameForms(places, dropContextOf(r));
+    for (const d of drafts) if (!isReaction(d) && namesDroppedPlace(d.text, forms)) held.add(d.id);
+    return held;
+  };
+  /** Family mode, an age not confirmed, or the T-304 caution flag where it gates. */
+  const groupAgeRestricted = (r: Pick<Resolved, 'group' | 'members' | 'now'>): boolean =>
+    safety.isFamilyMode(r.group, r.members, r.now) ||
+    safety.groupAgeUnconfirmed(r.group, r.members, r.now) ||
+    groupProfile.profileHintGates(stores.group, r.group, r.members, r.now);
   /** Expense from chat text (T-010): parser first, one question when a money fact is missing. */
   // T-226 r4: family-pot corrections' open questions ("which taxi?").
   const corrections = createCorrectionFlow();
@@ -2077,9 +2215,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     /**
      * Words the draft stands for, read with it in brackets: T-243 r3 (S5) a
      * ticket line's linked page ("the linked page: …"); SC-20 a place line's
-     * marked place ("the place: …").
+     * marked place ("the place: …"); SC-25 the places left out of the reply
+     * ("left out for this group: …"). Each note in its own brackets.
      */
-    context?: (o: OutboundMessage) => string | undefined,
+    context?: (o: OutboundMessage) => string | readonly string[] | undefined,
   ): Promise<TurnSendContext['optionsFor']> {
     if (!safety.isFamilyMode(r.group, r.members, r.now)) return optionsFor;
     const ctx = screenCtxOf(r);
@@ -2099,8 +2238,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
       if (dry.outbound === null || isReaction(dry.outbound)) continue;
       checked.add(d.id);
-      const page = context?.(d); // T-243 r3 (S5), SC-20
-      texts.push(page === undefined ? dry.outbound.text : `${dry.outbound.text}\n(${page})`);
+      const page = context?.(d); // T-243 r3 (S5), SC-20, SC-25
+      const notes = page === undefined ? [] : typeof page === 'string' ? [page] : page;
+      texts.push([dry.outbound.text, ...notes.map((n) => `(${n})`)].join('\n'));
     }
     if (checked.size === 0) return optionsFor;
     const verdict = await familyVerdict(texts);
@@ -2196,9 +2336,30 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     pick: (o: OutboundMessage) => boolean = () => true,
   ): Promise<readonly Outbound[]> {
     const before = snapshotAudit(r.group.groupId);
-    const sent = await send(r, drafts, await familyChecked(r, drafts, pick));
+    // SC-25 r2: a stored line naming a place the age rules dropped in this lane is not sent
+    const named = heldForDroppedNames(r, me, drafts);
+    if (named.size > 0)
+      audit(r, {
+        type: 'content.suppressed',
+        actor: TRAV_ACTOR,
+        visibility: r.lane === 'dm' && me !== null ? 'owner' : 'group',
+        ...(r.lane === 'dm' && me !== null ? { ownerId: me.memberId } : {}),
+        payload: {
+          cause: safety.isFamilyMode(r.group, r.members, r.now)
+            ? 'minor_nightlife'
+            : 'age_restricted',
+          detail: 'dropped_place_named',
+          places: 0,
+          proseLines: 0,
+          heldDrafts: named.size,
+          messageDraftId: [...named][0],
+          part: held.kind,
+        },
+      });
+    const keep = drafts.filter((d) => !named.has(d.id));
+    const sent = await send(r, keep, await familyChecked(r, keep, pick));
     if (me === null || sent.some((o) => !isReaction(o))) return sent;
-    return [...sent, ...(await heldFallback(r, me, drafts, before, held))];
+    return [...sent, ...(await heldFallback(r, me, drafts, before, held, named.size > 0))];
   }
 
   // ---------- end T-277 ----------
@@ -3763,8 +3924,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-240 (§2.7.1 E): in an age-restricted group a place with a restricted
     // kind is dropped whole before anything reads the reply, and only a
     // family-safe kind may get a link.
+    // SC-25: member names, areas and the lodging never stand alone for a dropped place
+    const dropCtx = ageRestricted ? dropContextOf(r) : {};
     const kinds =
-      placeTurn && ageRestricted ? screenPlaceKinds(stripMarkdown(rawReply)) : undefined;
+      placeTurn && ageRestricted ? screenPlaceKinds(stripMarkdown(rawReply), dropCtx) : undefined;
+    /**
+     * SC-25 (§2.7.1 E): the places the age rules dropped from this reply (as
+     * marked), and how many lines naming one were removed outside their block.
+     */
+    const turnDroppedPlaces: string[] = [...(kinds?.droppedPlaces ?? [])];
+    let proseRemovedCount = kinds?.proseRemoved ?? 0;
     /**
      * T-278 (#4, the T-254 review): a place the age rules dropped before the
      * screen (a restricted kind, §2.7.1 E) leaves no audit row; when nothing
@@ -3839,10 +4008,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const notSplitText = (given: string): string => {
       const ageRule = placeNameRestore(ageRestricted);
       // T-240 (§2.7.1 E): a place marked with a restricted kind never goes out
-      const screened = ageRestricted ? screenPlaceKinds(given) : undefined;
+      const screened = ageRestricted ? screenPlaceKinds(given, dropCtx) : undefined;
       if ((screened?.dropped ?? 0) > 0) placesDropped = true;
       // the same reply may be screened twice (the split, then this): counted once
       placesDroppedCount = Math.max(placesDroppedCount, screened?.dropped ?? 0);
+      proseRemovedCount = Math.max(proseRemovedCount, screened?.proseRemoved ?? 0); // SC-25
+      for (const p of screened?.droppedPlaces ?? [])
+        if (!turnDroppedPlaces.includes(p)) turnDroppedPlaces.push(p);
       // T-294: every place dropped by kind and only an opener left ("for the two of
       // you:"): it never goes out alone, the held-reply fallback answers instead.
       // Prose that is left ("about 15 min by taxi.") still goes, as before.
@@ -4028,6 +4200,32 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // answer still goes out after it, so a change never happens unsaid.
     if (settingsOutcome !== undefined) drafts.push(...settingsOutcome.drafts);
 
+    // SC-25 (§2.7.1 E): in an age-restricted group (never a routed or adult's-own-DM answer,
+    // where `ageRestricted` is false), a model draft that names a place the age rules dropped,
+    // this turn or earlier in the lane's follow-up window, is held; so is every model draft of a
+    // turn whose ask names a remembered one ("how far is cielo?" → "about a 5 minute walk").
+    // What is left goes; when nothing is, the forced fallback below answers.
+    const rememberedPlaces = ageRestricted ? rememberedDroppedPlaces(r, me.memberId) : [];
+    /** Every place left out of this lane's answers in the window, for the meaning check too. */
+    const leftOutPlaces = [...new Set([...turnDroppedPlaces, ...rememberedPlaces])];
+    let heldByName = 0;
+    if (ageRestricted && leftOutPlaces.length > 0) {
+      const forms = droppedNameForms(leftOutPlaces, dropCtx);
+      const askNamesOne = namesDroppedPlace(placeAsk, droppedNameForms(rememberedPlaces, dropCtx));
+      for (let i = drafts.length - 1; i >= 0; i -= 1) {
+        const d = drafts[i]!;
+        if (isReaction(d) || !modelDraftIds.has(d.id)) continue;
+        if (!askNamesOne && !namesDroppedPlace(d.text, forms)) continue;
+        drafts.splice(i, 1);
+        heldByName += 1;
+      }
+      if (heldByName > 0) placesDropped = true;
+    }
+    const leftOutNote =
+      leftOutPlaces.length > 0
+        ? `left out for this group: ${leftOutPlaces.slice(0, 6).join('; ')}`
+        : undefined;
+
     // T-237 (VOICE §3.7): the place messages are the one other sanctioned
     // multi-message turn. Each goes through the whole send path on its own,
     // in order (screen, private-wording guard, voice lint, pacing, audit).
@@ -4088,7 +4286,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       (o) => {
         // T-243 r3 (S5): a seller line's linked page; SC-20: a place line's marked place
         const page = ticketPageText.get(o.id);
-        return page !== undefined ? `the linked page: ${page}` : placeNotes.get(o.id);
+        const own = page !== undefined ? `the linked page: ${page}` : placeNotes.get(o.id);
+        // SC-25: every model draft of the reply (and a follow-up's in the window) also says
+        // what was left out, so the check knows what "it" or "there" is
+        return [own, modelDraftIds.has(o.id) ? leftOutNote : undefined].filter(
+          (n): n is string => n !== undefined,
+        );
       },
     );
     const sent: Outbound[] = [];
@@ -4109,7 +4312,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // SC-20 r2: an unconfirmed-age group too (ageRestricted), not only family mode
     const droppedWhole = placesDropped && (familyGroup || ageRestricted); // T-294
     // SC-20: a place dropped whole for its kind or name leaves a row (ids and a count only)
-    if (placesDroppedCount > 0 && ageRestricted)
+    // SC-25: with the lines removed for naming a dropped place (`proseLines`) and the drafts
+    // held for it (`heldDrafts`); counts only. A follow-up held for a remembered place alone
+    // writes the same row with `places: 0` and detail `dropped_place_named`.
+    if ((placesDroppedCount > 0 || heldByName > 0) && ageRestricted)
       audit(r, {
         type: 'content.suppressed',
         actor: TRAV_ACTOR,
@@ -4117,11 +4323,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         ...(r.lane === 'dm' ? { ownerId: me.memberId } : {}),
         payload: {
           cause: familyGroup ? 'minor_nightlife' : 'age_restricted',
-          detail: 'place_dropped',
+          detail: placesDroppedCount > 0 ? 'place_dropped' : 'dropped_place_named',
           places: placesDroppedCount,
+          proseLines: proseRemovedCount,
+          heldDrafts: heldByName,
           messageId: event.messageId,
         },
       });
+    // SC-25: this turn's dropped places are remembered for the lane's follow-up window
+    if (ageRestricted) rememberDroppedPlaces(r, me.memberId, turnDroppedPlaces);
     if (!routed && sent.length === 0 && (drafts.length > 0 || droppedWhole))
       sent.push(
         // T-276: on an inherited turn the line fits the joined ask (the member's two lines)
@@ -8421,6 +8631,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       now: r.now,
     };
     const section = ideasMod.renderIdeasSection(res.ideas).join('\n');
+    // SC-25 r2: an idea naming a place the age rules dropped in the group lane: no ideas
+    if (groupAgeRestricted(r)) {
+      const places = rememberedDroppedPlaces(r, null);
+      if (
+        places.length > 0 &&
+        namesDroppedPlace(section, droppedNameForms(places, dropContextOf(r)))
+      )
+        return false;
+    }
     const alone = safety.screenOutbound(
       { id: `${msg.id}:ideas`, groupId: msg.groupId, to: msg.to, text: section },
       ctx,
@@ -8447,7 +8666,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // The ideas the message carries (fitting it may have dropped the last); all of them if unsure.
     const shown = ideasMod.ideasIn(msg.text, all);
     const ideas = shown.length > 0 ? shown : all;
-    const verdict = await familyVerdict([ideasMod.renderIdeasSection(ideas).join('\n')]);
+    // SC-25 r2: the check is told which places were left out for this group
+    const leftOut = rememberedDroppedPlaces(r, null);
+    const note =
+      leftOut.length > 0 ? `\n(left out for this group: ${leftOut.slice(0, 6).join('; ')})` : '';
+    const verdict = await familyVerdict([
+      `${ideasMod.renderIdeasSection(ideas).join('\n')}${note}`,
+    ]);
     if (!verdict.hold) return false;
     audit(r, {
       type: 'content.suppressed',

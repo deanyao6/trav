@@ -41,7 +41,16 @@ import { safety } from '@trav/core';
 import { loadAllTicketInventories } from '@trav/adapters';
 import { stripInvisible } from '../untrusted.js';
 import { cleanLinks, screenQueries } from '../websearch/screen.js';
-import { blankBenignPlaceNames, restrictedVenueIn } from './restrictedVenues.js';
+import {
+  blankBenignPlaceNames,
+  droppedPlaceForms,
+  mergeDroppedForms,
+  namesDroppedPlace,
+  type DroppedForms,
+  type DroppedNameContext,
+  restrictedVenueIn,
+  venueFold,
+} from './restrictedVenues.js';
 
 /** At most this many place messages per answer. */
 export const MAX_PLACES = 3;
@@ -725,8 +734,19 @@ export function placeKindOf(place: string): {
  * link); every other marker loses its kind, and only a place whose kind is
  * on the family-safe allowlist may get a link (`linkable`). A marker with no
  * kind, or one on neither list, keeps its text and gets no link.
+ *
+ * SC-25: the dropped places are returned (`droppedPlaces`), and any line
+ * left outside their blocks (the opener, a line between or after blocks)
+ * that names one by `droppedPlaceForms` is removed too; a kept marker line
+ * keeps only its markers, and a kept place whose own name names a dropped
+ * one is dropped with its block. Prose that names no dropped place still
+ * goes (T-294).
  */
-export function screenPlaceKinds(text: string): {
+export function screenPlaceKinds(
+  text: string,
+  /** SC-25: what a dropped place's name forms are read against (member names, areas, lodging). */
+  opts: DroppedNameContext = {},
+): {
   readonly text: string;
   readonly linkable: (place: string) => boolean;
   readonly dropped: number;
@@ -736,6 +756,13 @@ export function screenPlaceKinds(text: string): {
    * check reads it with the place's message (the kind is gone from the text).
    */
   readonly original: (place: string) => string | undefined;
+  /**
+   * SC-25: each place dropped for its kind or name, as the model wrote its
+   * marker ("Cielo, Grace Bay, bar"), in reply order, once each.
+   */
+  readonly droppedPlaces: readonly string[];
+  /** SC-25: lines outside a dropped block that named a dropped place and were removed. */
+  readonly proseRemoved: number;
 } {
   const safe = new Set<string>();
   const originals = new Map<string, string>();
@@ -749,14 +776,17 @@ export function screenPlaceKinds(text: string): {
     stays = [];
     blockText = '';
   };
-  const out: string[] = [];
+  /** Kept lines: whether each is a (kept) marker line, and its block (-1: before any marker). */
+  const out: { line: string; marker: boolean; block: number }[] = [];
+  let block = -1;
   let dropping = false;
   let dropped = 0;
+  const droppedPlaces: string[] = [];
   for (const line of text.split('\n')) {
     const spans = markerSpans(line);
     if (spans.length === 0) {
       if (!dropping) {
-        out.push(line);
+        out.push({ line, marker: false, block });
         blockText += `\n${line}`;
       }
       continue;
@@ -767,9 +797,17 @@ export function screenPlaceKinds(text: string): {
     if (read.some((v) => v?.verdict === 'restricted')) {
       dropping = true;
       dropped += 1;
+      // SC-25: only the restricted places are named as dropped (a safe one on the same line
+      // goes with the line, but its name is not held elsewhere)
+      spans.forEach((s, i) => {
+        const p = s.place?.trim();
+        if (read[i]?.verdict === 'restricted' && p !== undefined && p.length > 0)
+          if (!droppedPlaces.includes(p)) droppedPlaces.push(p);
+      });
       continue;
     }
     dropping = false;
+    block += 1;
     let rewritten = line;
     for (let i = spans.length - 1; i >= 0; i -= 1) {
       const s = spans[i]!;
@@ -783,21 +821,99 @@ export function screenPlaceKinds(text: string): {
       if (s.place !== undefined) originals.set(fold(sanitizePlaceText(v.place)), s.place.trim());
       rewritten = `${rewritten.slice(0, s.start)}[map: ${v.place.replace(/[[\]]/g, ' ')}]${rewritten.slice(s.end)}`;
     }
-    out.push(rewritten);
+    out.push({ line: rewritten, marker: true, block });
     blockText = line;
   }
   closeBlock();
+  // SC-25 (§2.7.1 E): a kept line that names a dropped place goes too, wherever it is (the
+  // opener, between or after the blocks). A kept place whose own name names a dropped one is
+  // dropped with its block (fails closed). A kept marker line keeps only its markers.
+  // r2: the reply's kept places' first words never stand for a dropped place
+  const keptNames = out
+    .filter((e) => e.marker)
+    .flatMap((e) => markerSpans(e.line).map((s) => markerName(s.place ?? '')))
+    .filter((n) => n.length > 0);
+  const forms = {
+    ...droppedNameForms(droppedPlaces, {
+      ...opts,
+      kept: [...(opts.kept ?? []), ...keptNames],
+    }),
+    // r3: a capitalised word in the reply's own markers may still take the one-edit match
+    markerWords: [...droppedPlaces.map((p) => markerName(p) || p), ...keptNames]
+      .flatMap((n) => venueFold(n).split(' '))
+      .filter((w) => w.length > 0),
+  };
+  let proseRemoved = 0;
+  let kept = out;
+  if (droppedPlaces.length > 0) {
+    const dropBlocks = new Set<number>();
+    for (const e of out)
+      if (
+        e.marker &&
+        markerSpans(e.line).some(
+          (s) => s.place !== undefined && namesDroppedPlace(s.place.split(',')[0] ?? '', forms),
+        )
+      )
+        dropBlocks.add(e.block);
+    dropped += dropBlocks.size;
+    kept = [];
+    for (const e of out) {
+      if (e.block >= 0 && dropBlocks.has(e.block)) continue;
+      if (!e.marker) {
+        if (namesDroppedPlace(e.line, forms)) proseRemoved += 1;
+        else kept.push(e);
+        continue;
+      }
+      const spans = markerSpans(e.line);
+      let outside = '';
+      let at = 0;
+      for (const s of spans) {
+        outside += ` ${e.line.slice(at, s.start)}`;
+        at = s.end;
+      }
+      outside += ` ${e.line.slice(at)}`;
+      if (!namesDroppedPlace(outside, forms)) {
+        kept.push(e);
+        continue;
+      }
+      proseRemoved += 1;
+      kept.push({ ...e, line: spans.map((s) => e.line.slice(s.start, s.end)).join(' ') });
+    }
+  }
   return {
     // Merge of SC-20 with T-294: prose left after a dropped place still goes ("about 15 min by
-    // taxi."); an opener left alone never does (the loop's `openerOnly` check sends the fallback)
-    text: out.join('\n'),
+    // taxi."); an opener left alone never does (the loop's `openerOnly` check sends the fallback).
+    // SC-25: unless it names a dropped place.
+    text: kept.map((e) => e.line).join('\n'),
     linkable: (place) => {
       const key = fold(sanitizePlaceText(place));
       return safe.has(key) && !denied.has(key);
     },
     dropped,
     original: (place) => originals.get(fold(sanitizePlaceText(place))),
+    droppedPlaces,
+    proseRemoved,
   };
+}
+
+/**
+ * SC-25: the forms by which text names any of `places` (markers' place text as
+ * written, "Cielo, Grace Bay, bar"): `droppedPlaceForms` of each name part,
+ * read with that marker's own area parts as areas too.
+ */
+export function droppedNameForms(
+  places: readonly string[],
+  ctx: DroppedNameContext = {},
+): DroppedForms {
+  return mergeDroppedForms(
+    places.map((p) => {
+      const parts = p.split(',').map((x) => x.trim());
+      return droppedPlaceForms(markerName(p) || (parts[0] ?? ''), {
+        ...ctx,
+        areas: [...(ctx.areas ?? []), ...parts.slice(1)],
+      });
+    }),
+  );
 }
 
 /**
