@@ -84,13 +84,22 @@ const CHANGE_VERB = String.raw`(?:removed|deleted|scrapped|nixed|wiped|cleared|z
  * "taxi's gone", "sorted", "all set", "taken care of", "no longer on the tab", ✅ / 👍 alone,
  * and the same in a few other languages. Off the strict tier it counts only beside a tab word.
  */
+const PAY_STATE_PARTS = [
+  String.raw`\bowes?\s+(?:[\w']+\s+){0,2}?nothing\b`,
+  String.raw`\bnothing\s+(?:owed|owing|to\s+pay)\b`,
+  String.raw`\b(?:are|is|'re|'s)\s+(?:now\s+)?(?:all\s+)?(?:even|square|squared(?:\s+up)?|settled(?:\s+up)?|paid\s+up|clear)\b(?!\s+(?:close|better|worse|more|less|if|though|so|of|on|about))`,
+  String.raw`\b(?:all|now)\s+(?:even|square|settled|clear)\b`,
+  String.raw`\b(?:balance|tab|total)(?:'s|\s+is)\s+(?:now\s+)?(?:at\s+)?(?:zero|nil|empty|clear|[€$£]\s?0(?:[.,]00)?)\b`,
+];
+/**
+ * Review r3 (M2): the payment states ("owes … nothing", "even", "square", "settled up",
+ * "paid up", "balance is zero"). Real balance questions are answered by code before the
+ * model, so a model reply asserting one of these is always unverified.
+ */
+const PAY_STATE = new RegExp(PAY_STATE_PARTS.join('|'), 'iu');
 const STATE = new RegExp(
   [
-    String.raw`\bowes?\s+(?:[\w']+\s+){0,2}?nothing\b`,
-    String.raw`\bnothing\s+(?:owed|owing|to\s+pay)\b`,
-    String.raw`\b(?:are|is|'re|'s)\s+(?:now\s+)?(?:all\s+)?(?:even|square|squared(?:\s+up)?|settled(?:\s+up)?|paid\s+up|clear)\b(?!\s+(?:close|better|worse|more|less|if|though|so|of|on|about))`,
-    String.raw`\b(?:all|now)\s+(?:even|square|settled|clear)\b`,
-    String.raw`\b(?:balance|tab|total)(?:'s|\s+is)\s+(?:now\s+)?(?:at\s+)?(?:zero|nil|empty|clear|[€$£]\s?0(?:[.,]00)?)\b`,
+    ...PAY_STATE_PARTS,
     String.raw`\bgone\b`,
     String.raw`\bsorted\b`,
     String.raw`\ball\s+set\b`,
@@ -118,7 +127,10 @@ function clauses(reply: string): string[] {
     readable(reply)
       .split(/(?<=[.!?\n…])/u)
       .filter((s) => !/\?\s*$/u.test(s))
-      .flatMap((s) => s.split(/[,;:.!\n…]|\s[-–—]\s|\s(?:but|though|although)\s/u))
+      // review r3 (M1): an emoji ends a clause too ("i'll consider it done ✅ the taxi's gone")
+      .flatMap((s) =>
+        s.split(/[,;:.!\n…]|\p{Extended_Pictographic}|\s[-–—]\s|\s(?:but|though|although)\s/u),
+      )
       .map((c) => c.trim())
       // an offer, a condition or a how-to is not a claim ("i'll take it off the tab once…")
       .filter((c) => c.length > 0 && !FUTURE.test(c))
@@ -227,6 +239,20 @@ export function claimsState(reply: string, logged: readonly Expense[] = []): boo
   const name = loggedNames(logged);
   const NAME = name === undefined ? undefined : new RegExp(String.raw`\b${name}\b`, 'iu');
   return clauses(reply).some((c) => STATE.test(c) && (TAB_WORD.test(c) || NAME?.test(c) === true));
+}
+
+/**
+ * Review r3 (M2): a payment state (`PAY_STATE`) in a statement, with the reply speaking of
+ * money anywhere (`TAB_WORD`, owes / owed / owing / paid, or a logged expense's whole name):
+ * "all set, dean owes you nothing now", "dean's paid, you two are even". Read whatever the
+ * ask was, question or not.
+ */
+export function claimsPaymentState(reply: string, logged: readonly Expense[] = []): boolean {
+  if (!clauses(reply).some((c) => PAY_STATE.test(c))) return false;
+  const r = norm(reply);
+  if (TAB_WORD.test(r) || /\b(?:owes?|owed|owing|paid)\b/u.test(r)) return true;
+  const name = loggedNames(logged);
+  return name !== undefined && new RegExp(String.raw`\b${name}\b`, 'iu').test(r);
 }
 
 /** The reply speaks of the tab: a tab word, or a logged expense's whole name. */
@@ -376,7 +402,9 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
   const askNamed = namedLogged(input.ask, input.logged) !== undefined;
   const claim =
     claimsOwnDoing(input.reply, input.logged, askNamed) ||
-    // a state line counts only when the ask was not a question about where things stand
+    // a payment state beside money words, whatever the ask (review r3, M2)
+    claimsPaymentState(input.reply, input.logged) ||
+    // a bare state word counts in its clause only, and only when the ask was no question
     (!isQuestionAsk(input.ask) && claimsState(input.reply, input.logged));
   if (!claim) return undefined;
   return looseLedgerAsk(input.ask) ?? 'other';

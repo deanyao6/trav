@@ -147,6 +147,12 @@ describe('parseBalanceAsk (SC-61 r3 rule 3): balance questions', () => {
     '@trav is the hotel paid?',
     '@trav did chase pay for dinner?',
     '@trav is it good with you?',
+    // SC-61 r3 review: "good / ok" is a balance only with the whole group, or a money word
+    '@trav am i good with that?',
+    '@trav am i ok with heights?',
+    '@trav is henry good with me?',
+    '@trav is chase ok with me now',
+    '@trav am i good now',
   ])('%s → not a balance ask', (ask) => expect(parseBalanceAsk(ask)).toBeUndefined());
 });
 
@@ -166,5 +172,7 @@ describe('parseBalanceQuestion (SC-61 r3 rule 1): a payment statement with "?"',
     '@trav chase paid me back', // no "?": the strict change ask
     "@trav we're all square on the plan?",
     '@trav chase paid me back, should i log the rest?',
+    "@trav i'm good?",
+    "@trav i'm all good?",
   ])('%s → none', (ask) => expect(parseBalanceQuestion(ask)).toBeUndefined());
 });

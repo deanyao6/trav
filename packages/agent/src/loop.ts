@@ -7465,8 +7465,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // SC-61 r3 (rule 2): "did you take the taxi off?", "is the taxi off the tab?", "did you
     // fix the taxi?": where the expense stands, from the ledger, never the model's word. A
     // minor, or anyone the age rules keep off the ledger, gets the balance answer they
-    // already get (no expense line, no amounts beyond it).
-    if (canRequest(r.identity) && r.trip !== null) {
+    // already get (no expense line, no amounts beyond it). A quote-reply on any line (a card,
+    // a fix question, a logged line) keeps its own path.
+    if (
+      canRequest(r.identity) &&
+      r.trip !== null &&
+      boundRef === undefined &&
+      event.replyToMessageId === undefined
+    ) {
       const all = stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true });
       const status = parseExpenseStatusAsk(
         text,

@@ -174,7 +174,6 @@ describe('a loose or ordinary ask: the model text goes out unless Trav claims th
 
   it.each([
     // a state word on its own, with neither the tab nor a logged name in its clause (rule 4)
-    ['@trav thanks', 'all set, chase owes you nothing now'],
     ['@trav thanks', 'sorted ✅'],
     ['@trav thanks', 'you two are even, nice'],
     [
@@ -192,9 +191,7 @@ describe('a loose or ordinary ask: the model text goes out unless Trav claims th
     ],
     ['@trav tips', 'the expense of eating out is high, tapas are sorted by price on the menu'],
     ["@trav we're all square on the plan?", 'yep, plan is all set for tomorrow'],
-    // a question about where things stand: a true state line goes out
-    ['@trav am i good with everyone?', "yep, you're all square, you owe nothing"],
-    ['@trav quick check, do i owe chase anything', 'nope, the tab says you owe chase nothing'],
+    ['@trav are we done for today?', "you're done for the day, the tab's at €54"],
     [
       '@trav who paid for the taxi?',
       'you did, €30, split with chase. it was updated when you fixed it',
@@ -371,4 +368,23 @@ describe('isQuestionAsk (SC-61 r3): on the raw text', () => {
     ['@trav chase paid me back', false],
     ['@trav thanks', false],
   ] as const)('%s → %s', (ask, q) => expect(isQuestionAsk(ask)).toBe(q));
+});
+
+describe('review r3 (M1, M2): emoji clauses and payment states', () => {
+  it.each([
+    ['@trav sort out the taxi please', "i'll consider it done ✅ the taxi's gone", 'fix'],
+    ['@trav whats up', 'all set, dean owes you nothing now', 'other'],
+    ['@trav whats up', "dean's paid, you two are even", 'other'],
+    ['@trav sort out the taxi please', 'all set, dean owes you nothing now', 'fix'],
+    ['@trav thanks', 'all set, chase owes you nothing now', 'other'],
+    // a payment state is read whatever the ask: real balance questions never reach the model
+    ['@trav am i good with that?', "yep, you're all square, you owe nothing", 'other'],
+  ] as const)('%s → "%s": withheld (%s)', (ask, reply, kind) => {
+    expect(claimsLedgerChange({ ...base, reply, ask })).toBe(kind);
+  });
+  it('a payment state with no money word anywhere is not read', () => {
+    expect(
+      claimsLedgerChange({ ...base, reply: 'you two are even, nice', ask: '@trav thanks' }),
+    ).toBeUndefined();
+  });
 });

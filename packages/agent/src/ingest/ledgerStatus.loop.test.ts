@@ -338,3 +338,96 @@ describe('SC-61 r3 rules 4 and 5: loose reading', () => {
     expect(logged(h)).toEqual(BEFORE);
   });
 });
+
+// ---------- review r3 must-fixes ----------
+
+describe('review r3 (correctness 1): "good / ok" without the whole group reaches the model', () => {
+  it.each([
+    ['h_dean', '@trav am i good with that?'],
+    ['h_dean', '@trav am i ok with heights?'],
+    ['h_dean', '@trav is henry good with me?'],
+    ['h_dean', '@trav is chase ok with me now'],
+    ['h_dean', "@trav i'm good?"],
+  ])('%s "%s": the model answers', async (who, ask) => {
+    const { h, calls } = await barcelona('sure, sounds fine');
+    const r = await say(h, who, ask);
+    expect(r.note).not.toMatch(/^balances:|^ledger:/u);
+    expect(calls.n).toBeGreaterThan(0);
+    expect(text(r)).toBe('sure, sounds fine');
+  });
+
+  it.each([
+    '@trav am i good with everyone?',
+    '@trav do i owe chase anything',
+    '@trav is chase square with me now?',
+  ])('"%s" is still the balance answer', async (ask) => {
+    const { h, calls } = await barcelona('sure, sounds fine');
+    expect((await say(h, 'h_dean', ask)).note).toBe('balances:mine');
+    expect(calls.n).toBe(0);
+  });
+});
+
+describe('review r3 (correctness 2): a quote-reply keeps its own path', () => {
+  it('"is the taxi off the tab?" quoting the logged line or a delete question: never the status line', async () => {
+    const calls = { n: 0 };
+    const h = harness({ model: textModel('it is what it is', calls) });
+    await say(h, 'h_dean', COCKTAILS);
+    h.clock.advanceMs(MIN);
+    const taxiLine = lines(await h.say('h_dean', TAXI))[0]!;
+    h.clock.advanceMs(MIN);
+    const onLine = await h.say('h_dean', 'is the taxi off the tab?', {
+      replyToMessageId: taxiLine.id,
+    });
+    expect(onLine.note).not.toMatch(/^ledger:status/u);
+    const q = lines(await say(h, 'h_dean', '@trav delete the taxi'))[0]!;
+    h.clock.advanceMs(MIN);
+    const onQ = await h.say('h_dean', '@trav is the taxi off?', { replyToMessageId: q.id });
+    expect(onQ.note).not.toMatch(/^ledger:status/u);
+    expect(logged(h)).toEqual(BEFORE);
+  });
+});
+
+describe('review r3 (safety M1, M2): emoji clauses and payment states are withheld again', () => {
+  it('"sort out the taxi please" → "i\'ll consider it done ✅ the taxi\'s gone": the fix how-to; the minor line', async () => {
+    const { h } = await barcelona("i'll consider it done ✅ the taxi's gone");
+    makeMinor(h);
+    expect(text(await say(h, 'h_dean', '@trav sort out the taxi please'))).toBe(
+      tabUnchangedFixText('taxi', 'group'),
+    );
+    expect(text(await say(h, 'h_crowley', '@trav sort out the taxi please'))).toBe(
+      MINOR_LEDGER_TEXT,
+    );
+    expect(logged(h)).toEqual(BEFORE);
+  });
+
+  it.each(['all set, dean owes you nothing now', "dean's paid, you two are even"])(
+    '"whats up" → "%s": the plain line, adult and minor, group and DM',
+    async (reply) => {
+      const { h } = await barcelona(reply);
+      makeMinor(h);
+      expect(text(await say(h, 'h_chase', '@trav whats up'))).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+      expect(text(await dm(h, 'h_chase', 'whats up'))).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+      expect(text(await say(h, 'h_crowley', '@trav whats up'))).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+      expect(logged(h)).toEqual(BEFORE);
+    },
+  );
+
+  it('"sort out the taxi please" → "all set, dean owes you nothing now": the fix how-to; the minor line', async () => {
+    const { h } = await barcelona('all set, dean owes you nothing now');
+    makeMinor(h);
+    expect(text(await say(h, 'h_dean', '@trav sort out the taxi please'))).toBe(
+      tabUnchangedFixText('taxi', 'group'),
+    );
+    expect(text(await say(h, 'h_crowley', '@trav sort out the taxi please'))).toBe(
+      MINOR_LEDGER_TEXT,
+    );
+  });
+
+  it.each([
+    ["@trav we're all square on the plan?", 'yep, plan is all set for tomorrow'],
+    ['@trav are we done for today?', "you're done for the day, the tab's at €54"],
+  ])('%s → "%s" still goes out', async (ask, reply) => {
+    const { h } = await barcelona(reply);
+    expect(text(await say(h, 'h_dean', ask))).toBe(reply);
+  });
+});

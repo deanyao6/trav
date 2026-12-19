@@ -50,12 +50,15 @@ const MINE: readonly RegExp[] = [
   // SC-61 r3 (rule 3): "am i good with everyone", "do i owe chase anything", "is chase
   // square with me now", "does chase owe me anything", "did chase pay me back". The
   // asker's own position from the ledger, never the model's balance statement. "am i
-  // good / ok / fine" on its own may be about anything, so it needs "with …".
-  /^am i (?:square|even|all square|settled|settled up|clear|good|ok|okay|all good|fine|all set) (?:with|w) (?:everyone|everybody|people|the group|you guys|y'all|all of you|[a-z][\w'-]*)(?: (?:now|then|still|money wise|moneywise|on money|on the tab))?$/,
-  /^am i (?:square|even|all square|settled|settled up|clear|all good|good|ok|okay|all set) (?:money wise|moneywise|on money|on the tab|now)$/,
+  // good / ok / fine" may be about anything ("am i good with that", "am i ok with
+  // heights"), so it needs the whole group after "with"; a name only with a money word.
+  /^am i (?:good|ok|okay|fine|all good|all set|clear) (?:with|w) (?:everyone|everybody|the group|you guys|y'all)(?: (?:now|then|still|money wise|moneywise|on money|on the tab))?$/,
+  /^am i (?:square|even|all square|settled|settled up) (?:with|w) (?:everyone|everybody|people|the group|you guys|y'all|all of you|[a-z][\w'-]*)(?: (?:now|then|still|money wise|moneywise|on money|on the tab))?$/,
+  /^am i (?:square|even|all square|settled|settled up|clear|all good|good|ok|okay|all set) (?:money wise|moneywise|on money|on the tab)$/,
+  /^am i (?:square|even|all square|settled|settled up) now$/,
   /^do i (?:still )?owe (?!for\b|on\b|in\b|at\b)[a-z][\w'-]*(?: (?:anything|any money|money))?(?: (?:still|now|so far|right now|atm))?$/,
-  /^(?:is|are) (?!it\b|that\b|this\b|the\b|we\b|everyone\b|everybody\b)[a-z][\w'-]* (?:all )?(?:square|even|settled(?: up)?|good|ok|okay|clear|paid up) with me(?: (?:now|yet|still))?$/,
-  /^are (?!we\b)[a-z][\w'-]* and i (?:all )?(?:square|even|settled(?: up)?|good|ok|okay|clear)(?: (?:now|yet|still))?$/,
+  /^(?:is|are) (?!it\b|that\b|this\b|the\b|we\b|everyone\b|everybody\b)[a-z][\w'-]* (?:all )?(?:square|even|settled(?: up)?|paid up) with me(?: (?:now|yet|still))?$/,
+  /^are (?!we\b)[a-z][\w'-]* and i (?:all )?(?:square|even|settled(?: up)?)(?: (?:now|yet|still))?$/,
   /^(?:does|do) (?!i\b|you\b|we\b)[a-z][\w'-]* (?:still )?owe me(?: (?:anything|money|any money))?(?: (?:now|still|so far|atm))?$/,
   /^(?:did|has|have) (?!i\b|you\b|we\b)[a-z][\w'-]* (?:already |actually |finally )?(?:pa(?:y|id) me(?: back)?|settled? up with me|squared? up with me)(?: (?:yet|already|now))?$/,
 ];
@@ -137,7 +140,7 @@ const PAYMENT_QUESTION: readonly { readonly re: RegExp; readonly kind: BalanceAs
     kind: 'mine',
   },
   {
-    re: /^(?:i'?m|i am) (?:all )?(?:square|even|settled(?: up)?|good|all good|clear)(?: with (?:everyone|everybody|[a-z][\w'-]*))?(?: now)?$/,
+    re: /^(?:i'?m|i am) (?:all )?(?:square|even|settled(?: up)?|clear)(?: with (?:everyone|everybody|[a-z][\w'-]*))?(?: now)?$/,
     kind: 'mine',
   },
   {
