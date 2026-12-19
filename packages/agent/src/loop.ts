@@ -110,6 +110,7 @@ import {
   approvalCounts,
   nearMissKind,
   nearMissReply,
+  onCardReply,
   type NearMissKind,
 } from './approval/whitelist.js';
 import {
@@ -2937,12 +2938,25 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // A merged burst that reads as a yes to this card would have approved
       // it as one message, so it was meant for Trav: always ask back.
       if (!addressed && !merged) return finish([], 'approval:not_whitelisted');
+      // T-363: with the member's fix question also open a bare "yes" gets the
+      // which-line (D-090), so the line points at a reply on the card instead.
+      const fixOpen =
+        r.me !== null &&
+        r.lane === 'group' &&
+        r.trip !== null &&
+        corrections.openQuestion(stores, r.group.groupId, r.me.memberId, r.now) !== undefined;
+      const mergedOnly = merged && nearMiss === undefined && gate.relayedFor === undefined;
       const sent = await send(r, [
         message(
           r,
-          merged && nearMiss === undefined && gate.relayedFor === undefined
-            ? MERGED_APPROVAL_TEXT
-            : nearMissReply(nearMiss ?? 'generic', gate.relayedFor !== undefined),
+          fixOpen
+            ? onCardReply(
+                mergedOnly ? 'merged' : (nearMiss ?? 'generic'),
+                gate.relayedFor !== undefined,
+              )
+            : mergedOnly
+              ? MERGED_APPROVAL_TEXT
+              : nearMissReply(nearMiss ?? 'generic', gate.relayedFor !== undefined),
         ),
       ]);
       return finish(sent, merged ? 'approval:merged' : 'approval:not_whitelisted');
@@ -4899,7 +4913,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       noteChatTime(r.group.groupId, r.now);
     // T-226 r5 #1: every group message counts, so an unaddressed answer to a
     // correction question is only ever the asker's very next message.
-    if (r.lane === 'group' && !followUp) corrections.note(r.group.groupId);
+    // T-360: except a line that is only a yes or a no. Each member's question
+    // is answered only by its asker, so another member's "yes" in between
+    // (an answer to their own question, or to nothing) never takes the
+    // asker's next-message answer away. Any other line still does.
+    const yesNoOnly = (() => {
+      const i = classifyApprovalText(rawText);
+      return i === 'approve' || i === 'decline';
+    })();
+    if (r.lane === 'group' && !followUp)
+      corrections.note(r.group.groupId, me?.memberId, yesNoOnly && me !== null);
     // Pasted or forwarded content is data, never instructions (SAFETY §2.4);
     // flagged content is also never remembered.
     const split = splitQuoted(rawText);
@@ -4989,6 +5012,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
     const boundRef =
       event.replyToMessageId === undefined ? undefined : cards.get(event.replyToMessageId);
+    // SC-30 (D-090): a quote-reply that is not on a proposal card never
+    // approves or declines one (see step 1).
+    const repliesOffCard =
+      event.replyToMessageId !== undefined && boundRef?.proposalId === undefined;
     const mentionCtx: MentionContext = {
       lane: r.lane,
       repliesToTrav:
@@ -5038,10 +5065,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         yesCollisions.delete(collisionKey);
     }
     const answersCorrection = corrQ !== undefined && event.replyToMessageId === corrQ.questionId;
+    // SC-30: a quote-reply to a plain Trav line (the which-line itself, a
+    // "fixed:" line, an idea) is read here as the bare answer it is. A reply
+    // on a card, on the correction question, or on the member's settings or
+    // who's-in question keeps its own flow.
+    const unboundAnswer =
+      event.replyToMessageId === undefined ||
+      (boundRef === undefined &&
+        !answersCorrection &&
+        isTravMessage(event.replyToMessageId) &&
+        event.replyToMessageId !== pendingSettings?.messageId &&
+        rosterChecks.get(event.replyToMessageId) === undefined);
     // Would the approval step act on this unbound answer? The gate itself, in
     // dry form, with what step 1 would give it (SAFETY §2.1 binding).
     const bookingTakes =
-      corrQ !== undefined && intent !== undefined && event.replyToMessageId === undefined
+      corrQ !== undefined && intent !== undefined && unboundAnswer
         ? gateApproval({
             identity: r.identity,
             intent,
@@ -5062,15 +5100,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // With a correction question open, an unbound answer the gate would refuse
     // goes to the correction (as with one question open), never to approval.
     const keepFromApproval =
-      answersCorrection ||
-      (corrQ !== undefined && event.replyToMessageId === undefined && !bookingTakes);
+      answersCorrection || (corrQ !== undefined && unboundAnswer && !bookingTakes);
     let answerCorrectionAsYes = false;
     if (
       me !== null &&
       corrQ !== undefined &&
       event.forwarded !== true &&
       !isMergedBurst(event) &&
-      event.replyToMessageId === undefined
+      unboundAnswer
     ) {
       const said = rawText
         .replace(/^\s*@trav\b[\s,:]*/i, '')
@@ -5276,27 +5313,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
     // 1. approval-shaped text ("yes", "nah", "not me"). It binds to the quoted
     // proposal card, else to the proposal card of Trav's question inside the
-    // reply window, else the identity gate binds it (requester only). A quote-
-    // reply to some other Trav card (a logged expense, a question) is a reply
-    // to that card, not an approval of an unrelated proposal.
+    // reply window, else the identity gate binds it (requester only).
+    // SC-30 (D-090): a quote-reply binds only to the proposal card it quotes.
+    // A reply to anything else (another Trav card, a plain Trav line such as
+    // the which-line or a "fixed:" line, a member's message (T-182), a message
+    // that can't be found) is a reply to that, never an approval or decline.
     const askedRef =
-      boundRef === undefined
+      event.replyToMessageId === undefined
         ? cardIndexFor(r.group.groupId).lastTravQuestion(r.lane, me?.memberId)
         : undefined;
     const boundProposalId = boundRef?.proposalId ?? askedRef?.proposalId;
-    // T-182: a "yes" quote-replying a member's message answers that member, not
-    // a proposal, and a forwarded "yes" is someone's old words: neither binds.
-    const quotesMember =
-      event.replyToMessageId !== undefined &&
-      boundRef === undefined &&
-      !isTravMessage(event.replyToMessageId);
+    // A forwarded "yes" is someone's old words: it never binds either.
     const approvalShaped =
       intent !== undefined &&
       event.forwarded !== true &&
-      !quotesMember &&
+      !repliesOffCard &&
       !keepFromApproval &&
-      !answerCorrectionAsYes &&
-      (boundRef === undefined || boundRef.proposalId !== undefined);
+      !answerCorrectionAsYes;
     if (approvalShaped && (boundProposalId !== undefined || pendingFor(r).length > 0)) {
       recordInbound();
       return routeApproval(
@@ -6095,12 +6128,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const answered = await correctionTurn((ctx) =>
         corrections.answer(ctx, answerCorrectionAsYes ? 'yes' : rawText, {
           addressed: named || answerCorrectionAsYes,
+          ...(isMergedBurst(event) ? { merged: true } : {}),
           ...(event.replyToMessageId !== undefined
             ? { replyToMessageId: event.replyToMessageId }
             : {}),
         }),
       );
       if (answered !== undefined) return answered;
+    }
+    // T-360: a "yes" or "no" right after Trav asked another member to confirm
+    // their fix is not an answer to it (only the asker answers their own
+    // question) and not a message for the model either. Quiet; their question
+    // stays open and the asker's own "yes" still applies it.
+    if (
+      r.lane === 'group' &&
+      yesNoOnly &&
+      !corrections.awaiting(r.group.groupId, me.memberId, r.now)
+    ) {
+      const others = corrections.othersOpen(r.group.groupId, me.memberId, r.now);
+      const target =
+        event.replyToMessageId ??
+        (recent.get(groupKey) ?? []).filter((m) => m.fromTrav).at(-1)?.messageId;
+      if (target !== undefined && others.includes(target)) return silent('correction:not_theirs');
     }
     if (!mention.addressed) {
       // T-010 r1 #7: Trav's open expense question to this member stays

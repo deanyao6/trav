@@ -147,7 +147,8 @@ function isProposalButton(actionId: string): actionId is ActionId {
 
 /**
  * Rules: a button tap or a 👍/👎 on a card binds to that card; a text alias
- * binds to the replied-to card, else to the card of Trav's last question in
+ * that quote-replies binds to the quoted proposal card or to nothing (SC-30);
+ * an unquoted one binds to the card of Trav's last question in
  * the reply window, else (requester only) to their single pending proposal
  * (two or more ⇒ `ambiguous`, Trav asks which). A text alias that binds to
  * nothing is still returned as an event without `proposalId`: the loop's
@@ -234,11 +235,12 @@ export function normalizeApprovalEvent(
         inbound.replyToMessageId === undefined
           ? undefined
           : index.byMessageId(inbound.replyToMessageId);
-      // A quote-reply to one of Trav's other cards (a logged expense, a
-      // question) is a reply to that card, never an approval of some
-      // unrelated proposal: it must not fall through to the reply window or
-      // the requester's own proposal.
-      if (bound !== undefined && bound.proposalId === undefined) return none;
+      // SC-30 (D-090): a quote-reply binds only to the card it quotes. A reply
+      // to anything else (another Trav card, a plain Trav line such as the
+      // which-line, a member's message, a message that can't be found) is a
+      // reply to that, never an approval or decline of some proposal: it must
+      // not fall through to the reply window or the requester's own proposal.
+      if (inbound.replyToMessageId !== undefined && bound?.proposalId === undefined) return none;
       if (bound?.proposalId !== undefined) {
         return {
           kind: 'event',

@@ -282,15 +282,26 @@ describe('normalizeApprovalEvent: buttons, tapbacks and text become one Approval
         NOW,
       ),
     ).toEqual({ kind: 'none' });
-    // An unknown replied-to message (not one of Trav's cards) still falls through as before.
-    expect(
-      normalizeApprovalEvent(
-        message('yes', { replyToMessageId: 'msg_nobody' }),
-        idx,
-        'mem_dean',
-        NOW,
-      ),
-    ).toMatchObject({ kind: 'event', event: { proposalId: 'p9' } });
+    // SC-30 (D-090): a reply to a message that is not a proposal card (a
+    // plain Trav line such as the which-line, a member's line, or one that
+    // can't be found) binds to nothing either. Before SC-30 it fell through
+    // to the reply-window card (p9) here.
+    for (const t of ['yes', 'no', 'not me']) {
+      expect(
+        normalizeApprovalEvent(
+          message(t, { replyToMessageId: 'msg_nobody' }),
+          idx,
+          'mem_dean',
+          NOW,
+        ),
+        t,
+      ).toEqual({ kind: 'none' });
+    }
+    // Unquoted, the same "yes" still binds to the reply-window card as before.
+    expect(normalizeApprovalEvent(message('yes'), idx, 'mem_dean', NOW)).toMatchObject({
+      kind: 'event',
+      event: { proposalId: 'p9' },
+    });
   });
 
   it('two pending proposals of the requester ⇒ ambiguous (Trav asks which); never a guess', () => {

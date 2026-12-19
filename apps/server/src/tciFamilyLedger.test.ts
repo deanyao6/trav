@@ -798,3 +798,111 @@ describe('T-336 r2 #2: the family pot, a waiting "yes" after someone else change
     w.runtime.close();
   });
 });
+
+describe('T-360 (QA Q38): only the asker answers their fix question; a "yes" from anyone else never takes it', () => {
+  const WINE = '@trav i paid $45 for a bottle of wine, me and pat';
+  async function asked(): Promise<{ w: ReturnType<typeof world>; question: OutboundMessage }> {
+    const w = world();
+    await w.say('Sam', WINE);
+    const fix = await w.say('Sam', '@trav make it 8');
+    expect(fix.note).toBe('correction:confirm_amount');
+    expect(oneLine(fix)).toBe('change the $45 bottle of wine on Sam to $8? "yes" and i\'ll do it');
+    return { w, question: groupLines(fix)[0]! };
+  }
+  const wine = (w: ReturnType<typeof world>): number =>
+    w.expenses().find((e) => e.d === 'bottle of wine')!.minor;
+
+  it.each([
+    ['Robin', 'yes'],
+    ['Kit', 'yes'],
+    ['Robin', 'no'],
+    ['Kit', 'no'],
+    ['Robin', '@trav yes'],
+    ['Pat', 'yes'],
+  ])(
+    '%s says "%s" first: quiet, nothing changes; then Sam\'s bare "yes" applies his fix',
+    async (who, t) => {
+      const { w } = await asked();
+      const calls = w.audit().length;
+      const other = await w.say(who, t);
+      expect(other.note).toBe('correction:not_theirs');
+      expect(groupLines(other)).toEqual([]);
+      expect(other.modelSources).toEqual([]);
+      expect(wine(w)).toBe(4500);
+      expect(
+        w
+          .audit()
+          .slice(calls)
+          .filter((e) => e.type.startsWith('ledger.')),
+      ).toEqual([]);
+      const sam = await w.say('Sam', 'yes');
+      expect(oneLine(sam)).toMatch(/^fixed: bottle of wine \$45 → \$8 on Sam/);
+      expect(wine(w)).toBe(800);
+      w.runtime.close();
+    },
+  );
+
+  it('a quote-reply "yes" from someone else on Sam\'s question is quiet too; Sam\'s quote-reply still applies it', async () => {
+    const { w, question } = await asked();
+    expect((await w.say('Robin', 'yes', { replyTo: question.id })).note).toBe(
+      'correction:not_theirs',
+    );
+    expect((await w.say('Kit', 'no', { replyTo: question.id })).note).toBe('correction:not_theirs');
+    expect(wine(w)).toBe(4500);
+    expect(oneLine(await w.say('Sam', 'yes', { replyTo: question.id }))).toMatch(/^fixed:/);
+    expect(wine(w)).toBe(800);
+    w.runtime.close();
+  });
+
+  it('Sam\'s own "no" after Robin\'s "yes" is his, never quieted, and changes nothing', async () => {
+    const { w } = await asked();
+    await w.say('Robin', 'yes');
+    const no = await w.say('Sam', 'no');
+    expect(no.note).not.toBe('correction:not_theirs');
+    expect(wine(w)).toBe(4500);
+    w.runtime.close();
+  });
+
+  it('a 👍 or 👎 from someone else on Sam\'s question changes nothing; Sam\'s "yes" still applies', async () => {
+    const { w, question } = await asked();
+    await w.react('Robin', question.id, '👍');
+    expect(wine(w)).toBe(4500);
+    expect(oneLine(await w.say('Sam', 'yes'))).toMatch(/^fixed:/);
+    expect(wine(w)).toBe(800);
+
+    const b = await asked();
+    await b.w.react('Kit', b.question.id, '👎');
+    expect(wine(b.w)).toBe(4500);
+    expect(oneLine(await b.w.say('Sam', 'yes'))).toMatch(/^fixed:/);
+    w.runtime.close();
+    b.w.runtime.close();
+  });
+
+  it('when Robin has her own open question, each "yes" answers only its own asker\'s', async () => {
+    const w = world();
+    await w.say('Robin', '@trav i paid $20 for lunch, me and kit');
+    await w.say('Sam', WINE);
+    expect((await w.say('Sam', '@trav make it 8')).note).toBe('correction:confirm_amount');
+    expect((await w.say('Robin', '@trav change the lunch to 2')).note).toBe(
+      'correction:confirm_amount',
+    );
+    const robin = await w.say('Robin', 'yes');
+    expect(oneLine(robin)).toMatch(/^fixed: lunch \$20 → \$2 on Robin/);
+    expect(wine(w)).toBe(4500);
+    expect(oneLine(await w.say('Sam', '@trav yes'))).toMatch(/^fixed: bottle of wine \$45 → \$8/);
+    expect(w.expenses().map((e) => [e.d, e.minor])).toEqual([
+      ['lunch', 200],
+      ['bottle of wine', 800],
+    ]);
+    w.runtime.close();
+  });
+
+  it('another member\'s ordinary line in between still makes Sam\'s bare "yes" not an answer (r5 #1 unchanged)', async () => {
+    const { w } = await asked();
+    await w.say('Robin', 'should we get ice cream later?');
+    await w.say('Sam', 'yes');
+    expect(wine(w)).toBe(4500);
+    expect(oneLine(await w.say('Sam', '@trav yes'))).toMatch(/^fixed:/);
+    w.runtime.close();
+  });
+});
