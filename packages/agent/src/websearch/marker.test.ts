@@ -107,7 +107,11 @@ describe('T-361: place markers and ordinary venue words after an excused price',
       '[map: Razzmatazz, Carrer dels Almogàvers 122 20, club]',
       '[map: Razzmatazz, Carrer 20, Rua 30, club]',
       '[map: Razzmatazz, Carrer dels Almogàvers 912345678, club]',
-      '[map: Paral·lel 62, Avinguda del Paral·lel 62, venue]',
+      // T-355: a digit in a name only for a known numbered venue ("Paral·lel 62"), never another
+      '[map: Sala 62, Avinguda del Paral·lel 62, venue]',
+      '[map: Paral·lel 62 20, Poblenou, venue]',
+      '[map: Paral·lel 62, Avinguda del Paral·lel 62 20, venue]',
+      '[map: Dean·s, Carrer Nou 62, venue]',
       // a number outside the marker on its line
       '[map: Razzmatazz, Carrer dels Almogàvers 122, club] 20',
       // malformed: unclosed, doubled, nested, over the cap, fake, no field split

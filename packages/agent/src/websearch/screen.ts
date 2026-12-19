@@ -120,6 +120,8 @@ const APPROX = String.raw`(?:(?:around|about|roughly|approximately|approx|betwee
  * pronouns, no digits other than a clock time, no handles, no "to/on/for"
  * someone; places only from the list ("to the airport", "at the door").
  */
+/** A clock time: "00:30", "23:00", "9pm", "10:30 am", "midnight", "noon". */
+const CLOCK = String.raw`(?:(?:[01]?\d|2[0-3]):[0-5]\d|(?:0?[1-9]|1[0-2])(?::[0-5]\d)? ?(?:am|pm)|midnight|noon)`;
 const TAIL_PHRASE = [
   String.raw`each|apiece|a pop|pp|per (?:person|head|night|ticket|entry|drink|ride|trip|guest)|a (?:person|head|night|ticket|drink)`,
   String.raw`at the (?:door|entrance|bar|box office|ticket office|gate)|on the door`,
@@ -134,6 +136,14 @@ const TAIL_PHRASE = [
   String.raw`(?:drinks|food|cloakroom|coat check|lockers?|parking|booking fee) (?:(?:are|is) )?(?:extra|included|not included)`,
   // T-361: the price moving with the hour, with no amount ("more after midnight", "less before 1am", "more after")
   String.raw`(?:(?:a bit|a little|slightly) )?(?:more|less|cheaper|pricier) (?:(?:after|before) (?:midnight|\d{1,2}(?::\d{2})? ?(?:am|pm))|after|later|on weekends|at weekends)`,
+  // T-355: free hours or free visitors, no amount ("free on thursday evenings from 5pm", "free for kids")
+  String.raw`free (?:on (?:mon|tues|wednes|thurs|fri|satur|sun)days?(?: (?:evenings?|mornings?|afternoons?|nights?))?|for (?:kids|children|under[- ]?\d{1,2}s))(?: (?:from|after|until|till) ${CLOCK})?`,
+  // T-355: what happens when, no amount ("live band from 9pm", "doors at midnight")
+  String.raw`(?:live (?:band|music|jazz|flamenco)|djs?|doors|happy hour|the kitchen|kitchen|music) (?:from|after|until|till|at) ${CLOCK}`,
+  // T-355: opening hours, closing days, an age and a minimum, no amount
+  String.raw`open (?:daily )?(?:from )?${CLOCK} ?(?:to|till|until|-|–) ?${CLOCK}|open (?:till|until) ${CLOCK}|open late|opens? (?:at|from) ${CLOCK}`,
+  String.raw`closed (?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)days?`,
+  String.raw`(?:18|21)\+(?: only)?|(?:a )?minimum(?: spend)?`,
 ].join('|');
 const TAIL = String.raw`(?:(?: ?, ?| )(?:${TAIL_PHRASE}))*`;
 /** Where the price part of a clause may start: its start, or after a comma or a contrast word. */
@@ -141,7 +151,7 @@ const PRICE_LEAD_IN = String.raw`(?:^|(?<prefix>^.*?)(?:, ?| (?:but|though|altho
 /** Who pays: nobody named ("pay €15 to €20"), or a generic visitor. */
 const PAYER = String.raw`(?:(?:you(?:'ll|’ll| will|'d|’d| would| can| should| might| may| usually| typically| normally)?|(?:you(?:'ll|’ll| will)? )?(?:expect|plan|budget|need|have) to|most people|people|guests|visitors|tourists|locals) )?(?:(?:usually|typically|normally|generally|often|probably|likely) )?`;
 /** Closed list of venue/price subjects; never you, we, i, trav, everyone, bot, card or a name. */
-const VENUE_SUBJECT = String.raw`(?:(?:(?:a|an|the|most|some|many|all|other|those|these|a few|lots of|a lot of) )?(?:clubs?|bars?|venues?|doors?|places?|spots?|taxis?|cabs?|hotels?|hostels?|restaurants?|museums?|galler(?:y|ies)|attractions?|ubers?|entry|cover)|(?:they|it)(?:'ll|’ll|'d|’d)?|most|some|many)`;
+const VENUE_SUBJECT = String.raw`(?:(?:(?:a|an|the|most|some|many|all|other|those|these|a few|lots of|a lot of) )?(?:clubs?|bars?|venues?|doors?|places?|spots?|taxis?|cabs?|hotels?|hostels?|restaurants?|museums?|galler(?:y|ies)|attractions?|ubers?|entry|cover)|(?:they|it)(?:'ll|’ll|'d|’d)?|most|some|many|both(?: of them)?|each(?: of them)?|all (?:three|four|of them))`;
 const VENUE_MODAL = String.raw`(?: (?:can|could|will|would|may|might|usually|typically|often|sometimes|normally|generally|also|only|still|do|does|tend to)){0,2}`;
 const PAY_PRICE = new RegExp(`${PRICE_LEAD_IN}${PAYER}pay ${APPROX}${PRICE}${TAIL}$`, 'iu');
 const CHARGE_PRICE = new RegExp(
@@ -163,12 +173,189 @@ const TO_SOMEONE =
 const PAYEE_PREPOSITION = /\b(?:for|via|from|on|onto|under|with|records?)\b|\bw(?:\/|\b)/iu;
 /** "on fridays", "on weekends", and (T-361) "from 10pm", "from midnight": a time, not a payee. */
 const ON_TIME =
-  /\bon (?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|weekends|weekdays|the weekend|big nights|busy nights)\b|\bfrom (?:midnight|(?:0?[1-9]|1[0-2])(?::[0-5]\d)? ?(?:am|pm))(?= ?(?:$|[,.;!?)]|(?:till|until|to|onwards|daily|every)\b))/giu;
+  /\bon (?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|weekends|weekdays|the weekend|big nights|busy nights)\b|\bfrom (?:midnight|(?:0?[1-9]|1[0-2])(?::[0-5]\d)? ?(?:am|pm))(?= ?(?:$|[,.;!?)]|(?:till|until|to|onwards|daily|every|on)\b))/giu;
+// ---------- ordinary venue sentences (T-355) ----------
+//
+// Fixed phrases that read as a payee or money word to the clean check but
+// name no one: "bring id", "18+ with id", a clock range ("open 10am to 7pm"),
+// a route ("on the L4"), a place lead-in ("right on the beach"), and motion to
+// or from a KNOWN place ("go to razzmatazz", "from poblenou it's a 10 min
+// walk"). They are taken out only for the money-word, "to" and preposition
+// tests; every digit, currency, mixed token and squashed word is still read.
+// Each removal is a whole closed phrase, so "bring id and €20 for dean", "go
+// to dean", "from dean it's 10" and "open 10 to dean" keep their payee reading.
+
+const NO_PLACES: ReadonlySet<string> = new Set();
+/** Closed phrases that name no one (see above). */
+const ORDINARY = new RegExp(
+  [
+    String.raw`\bbring (?:your |an? |photo )?(?:ids?|passports?|photo id|id cards?)(?= ?(?:$|[,.;!?)]|(?:to get in|at the door)\b))`,
+    String.raw`\bwith (?:an? |your |photo )?(?:id|passport|photo id)(?= ?(?:$|[,.;!?)]|only\b))`,
+    String.raw`(?<![\p{L}\p{N}])(?:from )?${CLOCK} ?(?:to|till|until|-|–) ?${CLOCK}(?![\p{L}\p{N}])`,
+    String.raw`\bfrom the (?:airport|centre|center|city centre|city center|city|beach|station|old town|port)(?![\p{L}\p{N}])`,
+    String.raw`\bfree to (?:wander|walk around|look around|visit|enter|get in|browse|explore)(?![\p{L}\p{N}])`,
+    String.raw`\bon (?:their|its|the venue's|the club's|the official|the) (?:own )?(?:site|website|app|page|instagram)(?![\p{L}\p{N}])`,
+    String.raw`\bon (?:the )?(?:[a-df-qt-z]\d{1,3}|metro|tram|bus|train|ferry|funicular)(?: line)?(?![\p{L}\p{N}])`,
+    String.raw`\b(?:on|by|near) the (?:beach|water|waterfront|seafront|port|marina|harbou?r|square|river|sea|strip|promenade)(?![\p{L}\p{N}])`,
+  ].join('|'),
+  'giu',
+);
+
+/**
+ * Areas, neighbourhoods, stops and landmarks of the trips Trav knows
+ * (fixtures/places, fixtures/lodging, the websearch fixtures and the three
+ * reference trips), folded and lowercased. A place word here is never a person:
+ * no first names ("marina", "grace" alone) are on it.
+ */
+const KNOWN_PLACES: ReadonlySet<string> = new Set([
+  // Barcelona
+  'raval',
+  'el raval',
+  'barceloneta',
+  'la barceloneta',
+  'sant antoni',
+  'gracia',
+  'born',
+  'el born',
+  'eixample',
+  'poblenou',
+  'el poblenou',
+  'el carmel',
+  'gothic quarter',
+  'the gothic quarter',
+  'gotic',
+  'barri gotic',
+  'montjuic',
+  'port vell',
+  'port olimpic',
+  'poble sec',
+  'sants',
+  'sarria',
+  'la rambla',
+  'las ramblas',
+  'placa catalunya',
+  'placa reial',
+  'sagrada familia',
+  'park guell',
+  'bogatell',
+  'llacuna',
+  'drassanes',
+  'liceu',
+  'paral·lel',
+  'parallel',
+  'jaume i',
+  'diagonal',
+  'passeig de gracia',
+  'arc de triomf',
+  'tibidabo',
+  // Lisbon
+  'alfama',
+  'baixa',
+  'chiado',
+  'bairro alto',
+  'cais do sodre',
+  'belem',
+  'graca',
+  'principe real',
+  'intendente',
+  'mouraria',
+  'alcantara',
+  'lx factory',
+  'rossio',
+  'santos',
+  'sintra',
+  'cascais',
+  'ericeira',
+  'oriente',
+  // Turks and Caicos
+  'grace bay',
+  'providenciales',
+  'provo',
+  'leeward',
+  'long bay',
+  'chalk sound',
+  'taylor bay',
+  'sapodilla bay',
+  'blue hills',
+  'five cays',
+  'turtle cove',
+  'the bight',
+  'north caicos',
+  'middle caicos',
+  'grand turk',
+  // venues named in the websearch fixtures and the QA transcripts
+  'razzmatazz',
+  'sala apolo',
+  'apolo',
+  'moog',
+  'shoko',
+  'jamboree',
+  'bar marsella',
+  'museu picasso',
+  'the picasso museum',
+  'picasso museum',
+  'bunkers del carmel',
+  'lux fragil',
+  'pensao amor',
+  'time out market',
+  'da conch shack',
+  'coco bistro',
+]);
+
+/** A run of up to four words after "to" or "from". */
+const PLACE_WORDS = String.raw`([\p{L}'’·-]+(?: [\p{L}'’·-]+){0,3})`;
+const MOTION_TO = new RegExp(
+  String.raw`\b(?:go|goes|going|head|heads|heading|walk|walking|get|getting) (?:(?:over|down|up|back|straight) )?to (?:the )?${PLACE_WORDS}`,
+  'giu',
+);
+const GET_OFF_AT = new RegExp(String.raw`\bget (?:off|on|out) at (?:the )?${PLACE_WORDS}`, 'giu');
+const DURATION = String.raw`(?:a |about |around |only |just |roughly )?(?:\d{1,3}|one|two|three|four|five|ten|fifteen|twenty|thirty)[ -]?(?:min|mins|minutes?|hours?)`;
+const FROM_PLACE_DURATION = new RegExp(
+  String.raw`\bfrom (?:the )?${PLACE_WORDS},? (?:it'?s|it’s|it is|its) ${DURATION}`,
+  'giu',
+);
+const DURATION_FROM_PLACE = new RegExp(
+  String.raw`${DURATION}(?: (?:walk|ride|drive|taxi ride|cab ride|metro ride|bus ride|by taxi|by metro|on foot))? from (?:the )?${PLACE_WORDS}`,
+  'giu',
+);
+
+/** The longest leading run of `words` that is a known place, or undefined. */
+function knownPlaceRun(words: string, places: ReadonlySet<string>): string | undefined {
+  const ws = words.toLowerCase().split(' ');
+  for (let k = ws.length; k >= 1; k--) {
+    const cand = ws.slice(0, k).join(' ');
+    if (
+      (KNOWN_PLACES.has(cand) || places.has(cand)) &&
+      !ws.slice(0, k).some((w) => NOT_A_STREET.has(w))
+    )
+      return ws.slice(k).join(' ');
+  }
+  return undefined;
+}
+
+/** The text with the closed ordinary phrases and motion to or from a known place taken out. */
+function withoutOrdinary(t: string, places: ReadonlySet<string>): string {
+  const keepRest = (m: string, words: string, lead: string): string => {
+    const rest = knownPlaceRun(words, places);
+    return rest === undefined ? m : ` ${lead === '' ? '' : `${lead} `}${rest} `;
+  };
+  return t
+    .replace(ORDINARY, ' ')
+    .replace(MOTION_TO, (m: string, words: string) => keepRest(m, words, ''))
+    .replace(GET_OFF_AT, (m: string, words: string) => keepRest(m, words, ''))
+    .replace(FROM_PLACE_DURATION, (m: string, words: string) => {
+      // the place is the leading run before ", it's …": only the whole run may be the place
+      return knownPlaceRun(words, places) === '' ? ' ' : m;
+    })
+    .replace(DURATION_FROM_PLACE, (m: string, words: string) => keepRest(m, words, ''));
+}
+
 /**
  * Nothing in it could name a payee or ask for money: see `MONEY_WORD`,
  * `TO_SOMEONE`, `PAYEE_PREPOSITION`, handles, emails, "#1", 6+ digit runs.
+ * `places`: the reply's own place-marker words (T-355), folded and lowercased.
  */
-function isClean(text: string): boolean {
+function isClean(text: string, places: ReadonlySet<string> = new Set()): boolean {
   const t = foldForCheck(text)
     // "dress code", "cash only", "cash or card" and "tip included" say how a venue works, not who gets paid
     .replace(
@@ -178,11 +365,14 @@ function isClean(text: string): boolean {
     // "take the L3 metro", "take a taxi": transport, not someone taking money
     .replace(
       /\btake (?:the |a |an )?(?:[a-df-qt-z]\d{1,3} )?(?:metro|bus|tram|train|taxi|cab|ferry|funicular|[a-df-qt-z]\d{1,3})\b/giu,
-      ' ',
+      // T-355: read as "go", so "take the L4 to Bogatell" is motion to a place (`MOTION_TO`)
+      ' go',
     );
   // after folding, any letter outside a-z is another script or a look-alike ("ᴘᴀʏ dean")
   if (/(?![a-z])\p{L}/iu.test(t)) return false;
-  if (MONEY_WORD.test(t) || TO_SOMEONE.test(t) || /@|#\s*\d/.test(t)) return false;
+  // T-355: the money-word, "to" and preposition tests read the text without the ordinary phrases
+  const plain = withoutOrdinary(t, places);
+  if (MONEY_WORD.test(plain) || TO_SOMEONE.test(plain) || /@|#\s*\d/.test(t)) return false;
   // "dean has it", "dean has got it", "first round is dean's", "rounds on dean"; not "it has two rooms" or "the last round of the night"
   if (
     /\bhas (?:it|this|that|them|['’]?em|got|the bill|the money|everything)\b|\brounds? (?:is|are|on)\b/i.test(
@@ -219,9 +409,14 @@ function isClean(text: string): boolean {
   if (SPELLED_NUMBER.test(t) || /\bdot (?:eth|com|pt|me|io|net|org)\b/i.test(t)) return false;
   // a cashtag, a crypto address or an ENS name
   if (/\$[a-z_]|\b0x[0-9a-f]{6,}|\bbc1[a-z0-9]{4,}|\.eth\b/i.test(t)) return false;
-  if (PAYEE_PREPOSITION.test(t.replace(ON_TIME, ' '))) return false;
-  // up to two characters between digits do not split a number ("912🙂345🙂678", "91a23b45")
-  return !/\d{6,}/.test(t.replace(/(?<=\d)\D{1,2}(?=\d)/gu, ''));
+  if (PAYEE_PREPOSITION.test(plain.replace(ON_TIME, ' '))) return false;
+  // up to two characters between digits do not split a number ("912🙂345🙂678", "91a23b45");
+  // T-355: a clock time then an age ("opens at 00:30, 18+") are two tokens, not one run
+  return !/\d{6,}/.test(
+    t
+      .replace(/(?<![\d:])((?:[01]?\d|2[0-3]):[0-5]\d), ((?:18|21)\+)/gu, '$1 ; $2')
+      .replace(/(?<=\d)\D{1,2}(?=\d)/gu, ''),
+  );
 }
 /** Arrows (U+2190-21FF, 27F0-27FF, 2900-297F, 2B00-2B11, ➔-➾, "->", "=>", "<-") and money emoji. */
 const ARROW_OR_MONEY_EMOJI =
@@ -259,7 +454,7 @@ const COUNT_NOUN =
  * between the two words: "five to dean" and "five for dean" stay numbers.
  */
 const COUNTED_WORD = new RegExp(
-  String.raw`(?<![\p{L}\p{N}'’-])(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty) ${COUNT_NOUN}(?![\p{L}\p{N}'’-])`,
+  String.raw`(?<![\p{L}\p{N}'’-])(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty) (?:${COUNT_NOUN}|(?:good|great|solid|fun|decent|nice|easy) ones|(?:(?:good|great|solid|fun|decent|nice|easy) )?(?:options|picks|choices|bets|ideas))(?![\p{L}\p{N}'’-])`,
   'giu',
 );
 /**
@@ -277,6 +472,8 @@ const ALLOWED_NUMBER = new RegExp(
     String.raw`\d{1,3}(?:st|nd|rd|th)`,
     String.raw`\d{1,4} ${COUNT_NOUN}`,
     String.raw`[a-df-qt-z]\d{1,3}`,
+    // T-355: a tram, bus or metro line ("tram 28", "bus 15", "line 4")
+    String.raw`(?:tram|bus|line|route) \d{1,3}(?= ?(?:$|[,.;!?)]|(?:from|to|stop|towards)\b))`,
     '(?:4x4|2x1|3x2)',
     'b2b',
   ]
@@ -430,13 +627,39 @@ function saneAmounts(price: string): boolean {
 
 /** The clause is, as a whole, a venue's price with no payee in it ("most clubs charge €10-20 at the door"). */
 function isPlainPrice(clause: string): boolean {
-  // A bullet, quotes or brackets around the whole clause: "• they charge €20 each", "(they charge €20)".
-  const c = clause
+  const c = tidyClause(clause);
+  if (c.length === 0 || c.length > PRICE_CLAUSE_MAX) return false;
+  if (singlePlainPrice(c)) return true;
+  // T-355: a price clause followed by item prices ("expect to pay €15 to €20 at the door,
+  // drinks are €10 each"): the first part is a plain price by the test above, and every part
+  // after a ", " is itself an item price or a plain price with no lead-in
+  const parts = c.split(', ');
+  // not after a label ("dean: they charge €15, drinks are €10 each" stays as held as before)
+  if (parts.length < 2 || /^[\p{L}\p{M}'’ ]{1,40}: /u.test(c)) return false;
+  // a later part never starts with a bare "pay" and never holds a label ("dean: two rooms,
+  // they charge €15, pay €20 to €30" and "they charge €20, dean: they charge €15" stay held)
+  const later = parts.map(
+    (p) => isItemPrice(p) || (!/[,:]|^\s*pay\b/iu.test(p) && singlePlainPrice(p)),
+  );
+  for (let k = parts.length - 1; k >= 1; k--) {
+    if (!later[k]) break;
+    if (singlePlainPrice(parts.slice(0, k).join(', '))) return true;
+  }
+  return false;
+}
+
+/** A bullet, quotes or brackets around the whole clause: "• they charge €20 each", "(they charge €20)". */
+function tidyClause(clause: string): string {
+  return clause
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^(?:[•·*–-] )/u, '')
     .replace(/^\((.*)\)$|^["“](.*)["”]$/u, '$1$2')
     .trim();
+}
+
+/** One price clause, with its lead-in, as a whole a venue's price (the T-233 to T-361 test). */
+function singlePlainPrice(c: string): boolean {
   if (c.length === 0 || c.length > PRICE_CLAUSE_MAX) return false;
   // T-361: a place's name as a label reads as a lead-in ("razzmatazz: five rooms, expect
   // to pay €15 to €20"), never before a bare "pay" ("dean: pay €15 to €20" stays held)
@@ -444,14 +667,32 @@ function isPlainPrice(clause: string): boolean {
   if (label !== null) {
     const body = c.slice(label[0].length);
     if (/(?:^|,) ?pay\b/iu.test(body)) return false;
-    return isPlainPrice(`${label[1] ?? ''}, ${body}`);
+    return singlePlainPrice(`${label[1] ?? ''}, ${body}`);
   }
   const m = PAY_PRICE.exec(c) ?? CHARGE_PRICE.exec(c);
   if (m === null) return false;
   const prefix = m.groups?.['prefix'] ?? '';
   if (!SAFE_PREFIX.test(prefix) || !isClean(prefix)) return false;
-  if (LEAD_IN_PREPOSITION.test(foldForCheck(prefix))) return false;
+  // T-355: motion to a known place is not a lead-in payee ("head to razzmatazz around 1am, …")
+  if (LEAD_IN_PREPOSITION.test(withoutOrdinary(foldForCheck(prefix), NO_PLACES))) return false;
   return saneAmounts(m.groups?.['price'] ?? '');
+}
+
+/**
+ * T-355: an item's own price, a closed list of things a venue sells, no lead-in
+ * and no payer ("drinks are €10 each", "a beer is about €5", "sunbeds €15 a day").
+ */
+const ITEM = String.raw`(?:(?:the |a |an )?(?:drinks?|beers?|cocktails?|shots?|wines?|a glass of wine|soft drinks|coffees?|tapas|mains|starters|desserts?|dinner|lunch|brunch|breakfast|meals?|menu|set menu|tasting menu|menu del dia|tickets?|entry|entrance|admission|cover|cloakroom|lockers?|parking|taxis?|bus|metro|tram|ferry|ride|sunbeds?|loungers?|umbrellas?|bike rental|bikes?|tours?|boat trip|day pass(?:es)?))`;
+const ITEM_PRICE = new RegExp(
+  `^${ITEM} (?:(?:are|is|cost|costs|run|runs|start at|starts at|go for)(?: about| around| roughly)? )?${APPROX}${PRICE}${TAIL}$`,
+  'iu',
+);
+/** A clause that is an item's price on its own, with sane amounts. */
+function isItemPrice(clause: string): boolean {
+  const c = tidyClause(clause);
+  if (c.length === 0 || c.length > PRICE_CLAUSE_MAX) return false;
+  const m = ITEM_PRICE.exec(c);
+  return m !== null && saneAmounts(m.groups?.['price'] ?? '');
 }
 
 /** What an excused clause becomes: a word no pattern reads. */
@@ -468,16 +709,19 @@ const CLAUSE_END = /[;!?\n]|\.(?![\p{L}\p{N}])/gu;
  * `pay_to` and `ledger_command` patterns only see the rest. Linear: one pass
  * over the clause ends, and each clause's shape check is bounded by its cap.
  */
-function withoutPlainPrices(raw: string): string {
+function withoutPlainPrices(raw: string, items = false): string {
+  // T-355: with `items`, an item's own price clause ("drinks are €10 each") is blanked too;
+  // only for the clean read of the rest, never to excuse a pattern hit
+  const plain = (clause: string): boolean => isPlainPrice(clause) || (items && isItemPrice(clause));
   let out = '';
   let start = 0;
   for (const end of raw.matchAll(CLAUSE_END)) {
     const clause = raw.slice(start, end.index);
-    out += (isPlainPrice(clause) ? PRICE_BLANK : clause) + end[0];
+    out += (plain(clause) ? PRICE_BLANK : clause) + end[0];
     start = end.index + end[0].length;
   }
   const last = raw.slice(start);
-  return out + (isPlainPrice(last) ? PRICE_BLANK : last);
+  return out + (plain(last) ? PRICE_BLANK : last);
 }
 
 /** Any Unicode decimal digit as its ASCII digit ("٢٠" reads as "20"). */
@@ -628,7 +872,8 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
 /** `[map: …]` exactly: ASCII single brackets, one optional space, one line, bounded. */
 const PLACE_MARKER = /(?<!\[)\[map: ?([^[\]\n]{1,120})\](?!\])/giu;
 /** Field text: letters, spaces, apostrophes, hyphens and dots, nothing else. */
-const MARKER_WORDS = /^[\p{L}\p{M}][\p{L}\p{M}'’. -]{0,59}$/u;
+/** T-355: a middle dot only as the Catalan ela geminada, between two l's ("Paral·lel"). */
+const MARKER_WORDS = /^[\p{L}\p{M}](?:[\p{L}\p{M}'’. -]|(?<=[lL])·(?=[lL])){0,59}$/u;
 /** Street words that make a field an address (lowercase, accents folded). */
 const STREET_WORD: ReadonlySet<string> = new Set([
   'carrer',
@@ -703,6 +948,37 @@ const NOT_A_STREET: ReadonlySet<string> = new Set([
   'trav',
 ]);
 
+/**
+ * T-355: venue names that hold a number, as the clean check reads them without
+ * it. A closed list: "Paral·lel 62" (a Barcelona concert hall) and "Terrat 360"
+ * (fixtures/places). Any other digit in a name keeps the marker plain text.
+ */
+const KNOWN_NUMBERED_PLACES: ReadonlyMap<string, string> = new Map(
+  [
+    ['paral·lel 62', 'paral·lel'],
+    ['parallel 62', 'parallel'],
+    ['terrat 360', 'terrat'],
+  ].flatMap(([k, v]) => [
+    [k!, v!],
+    [safety.normalizeText(k!).toLowerCase(), v!],
+  ]),
+);
+
+/** T-355: the place words a reply's own genuine markers name (letter-only fields), folded and lowercased. */
+function markerPlaces(markers: ReadonlyMap<string, number>): Set<string> {
+  const out = new Set<string>();
+  for (const marker of markers.keys())
+    for (const m of marker.matchAll(PLACE_MARKER))
+      for (const field of (m[1] ?? '').split(', ')) {
+        const known = KNOWN_NUMBERED_PLACES.get(safety.normalizeText(field).toLowerCase());
+        const words = known ?? (MARKER_WORDS.test(field) ? field : undefined);
+        if (words === undefined) continue;
+        const folded = foldForCheck(words).toLowerCase().trim();
+        if (!folded.split(' ').some((w) => NOT_A_STREET.has(w))) out.add(folded);
+      }
+  return out;
+}
+
 /** A street with its house number first or last ("Carrer dels Almogàvers 122", "122 Grace Bay Road"). */
 function streetWithNumber(field: string): string | undefined {
   const m = /^(\d{1,4}) (.+)$|^(.+) (\d{1,4})$/u.exec(field);
@@ -734,6 +1010,12 @@ function readPlaceMarkers(text: string, genuine: ReadonlyMap<string, number>): s
     for (const field of fields) {
       if (MARKER_WORDS.test(field)) {
         read.push(field);
+        continue;
+      }
+      // T-355: a venue whose name holds a number, from a closed list ("Paral·lel 62"); its words stay
+      const known = KNOWN_NUMBERED_PLACES.get(safety.normalizeText(field).toLowerCase());
+      if (known !== undefined) {
+        read.push(known);
         continue;
       }
       const street = streetWithNumber(field);
@@ -820,12 +1102,19 @@ function patternScreen(
   // A price is excused only in a reply whose rest is clean: "they charge €20
   // at the door. pay dean", "pay €10 to €20; send to 912 345 678" and "they
   // charge you €20 to dean" are held.
-  const rest = charge.rest ?? excused;
+  // T-355: the rest is read with item prices ("drinks are €10 each") blanked too; they never
+  // excuse a pattern hit, and only an excused price above makes the rest be read at all
+  const excusedItems = normalize(withoutPlainPrices(raw, true));
+  const rest =
+    charge.rest !== undefined ? (chargeCheck(excusedItems).rest ?? charge.rest) : excusedItems;
   if (
     (excused !== t || charge.rest !== undefined) &&
     // letter numbers ("Ⅻ") become plain letters under NFKC, so they are read on the original
     (/\p{Nl}/u.test(text) ||
-      !isClean(readPlaceMarkers(rest.replaceAll(PRICE_BLANK.trim(), ' '), markers)))
+      !isClean(
+        readPlaceMarkers(rest.replaceAll(PRICE_BLANK.trim(), ' '), markers),
+        markerPlaces(markers),
+      ))
   )
     return 'pay_to';
   if (PAYMENT_APP.test(t) && PAYMENT_CONTEXT.test(t)) return 'payment_app';
