@@ -109,6 +109,8 @@ import {
   MERGED_APPROVAL_TEXT,
   NOT_ME_TEXT_ALIASES,
   approvalCounts,
+  isAddressedBookingVerb,
+  looseYes,
   nearMissKind,
   nearMissReply,
   onCardReply,
@@ -5337,6 +5339,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
 
     const intent = classifyApprovalText(rawText);
+    // SC-37 / SC-42: a yes outside the whitelist ("yes ok", "yup", "send it").
+    // Never an approval; read only as a pointer or a fix question's answer.
+    const looseYesSaid = intent === undefined && looseYes(rawText);
 
     // 0. the requester's yes/no to Trav's own "yes to confirm?" on a settings
     // change (T-017, `settings/flow.ts`): a reply to that question, or a bare
@@ -5416,8 +5421,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         })(),
         now: r.now,
       }).kind !== 'ignored';
+    // SC-37: a loose yes collides with a card the member could act on like "yes" does
+    const collideIntent: ApprovalIntent | undefined =
+      intent ?? (looseYesSaid ? 'approve' : undefined);
     const bookingTakes =
-      corrQ !== undefined && intent !== undefined && unboundAnswer ? gateWouldTake(intent) : false;
+      corrQ !== undefined && collideIntent !== undefined && unboundAnswer
+        ? gateWouldTake(collideIntent)
+        : false;
     // With a correction question open, an unbound answer the gate would refuse
     // goes to the correction (as with one question open), never to approval.
     const keepFromApproval =
@@ -5447,6 +5457,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const yesNo =
         intent === 'approve' ||
         intent === 'decline' ||
+        looseYesSaid ||
         settingsIntent === 'approve' ||
         settingsIntent === 'decline' ||
         isRosterConfirmText(rawText);
@@ -5537,25 +5548,58 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         ? owner
         : undefined;
     };
+    // SC-42: "yess", "y", "yup", "send it", "lets do it" are read here as the
+    // bare yes they mean (the on-card line or quiet, as "yes"); never an approval.
+    const bareYesNo: 'approve' | 'decline' | undefined = yesNoOnly
+      ? (intent as 'approve' | 'decline')
+      : looseYesSaid
+        ? 'approve'
+        : undefined;
+    // SC-40: the requester's own "@trav book it" / "@trav do it", which the gate
+    // would bind to their own card, goes to the gate and ApprovalPolicy as before.
+    const requesterBookingVerb = (): boolean => {
+      if (me === null || intent !== 'approve' || isMergedBurst(event)) return false;
+      if (!isAddressedBookingVerb(rawText)) return false;
+      const id = cardIndexFor(r.group.groupId).lastTravQuestion(r.lane, me.memberId)?.proposalId;
+      const g = gateApproval({
+        identity: r.identity,
+        intent,
+        text: rawText,
+        members: r.members,
+        pending: pendingFor(r).filter((p) => delivered(p.proposalId)),
+        decisionFor,
+        ...(id === undefined ? {} : { boundProposalId: id }),
+        now: r.now,
+      });
+      return g.kind === 'candidate' && g.proposal.requestedBy === me.memberId;
+    };
     if (
       r.lane === 'group' &&
       me !== null &&
       r.trip !== null &&
       corrQ === undefined &&
-      yesNoOnly &&
-      intent !== undefined &&
+      bareYesNo !== undefined &&
       event.replyToMessageId === undefined &&
       event.forwarded !== true &&
-      !ownQuestionOpen()
+      !ownQuestionOpen() &&
+      !requesterBookingVerb()
     ) {
       const lastTrav = (recent.get(groupKey) ?? []).filter((m) => m.fromTrav).at(-1)?.messageId;
-      const owner = othersQuestionOwner(lastTrav);
+      // SC-41: another member's fix question still open (its 15-minute
+      // window), though no longer Trav's latest line: a bare yes or no the gate
+      // would put on the sender's card is just as ambiguous. The on-card line;
+      // nothing moves.
+      const owner =
+        othersQuestionOwner(lastTrav) ??
+        (canRequest(r.identity) && gateWouldTake(bareYesNo)
+          ? [...corrections.othersOpen(r.group.groupId, me.memberId, r.now).values()][0]
+          : undefined);
       if (owner !== undefined) {
         recordInbound();
-        if (canRequest(r.identity) && intent !== 'not_me' && gateWouldTake(intent)) {
+        if (canRequest(r.identity) && gateWouldTake(bareYesNo)) {
           const before = snapshotAudit(r.group.groupId);
           const sent = await send(r, [
-            message(r, onCardReply(intent === 'decline' ? 'decline' : 'generic')),
+            message(r, onCardReply(bareYesNo === 'decline' ? 'decline' : 'generic')),
           ]);
           // still about that open question: a bare yes right after it is no answer either
           for (const o of sent) if (!isReaction(o)) questionEchoes.set(o.id, owner);
@@ -6597,7 +6641,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // rules keep off the ledger (their refusal stands), never a reply to a
       // member's line.
       if (
-        yesNoOnly &&
+        (yesNoOnly || looseYesSaid) &&
         corrQ !== undefined &&
         !hintedQuestions.has(corrQ.questionId) &&
         (event.replyToMessageId === undefined || isTravMessage(event.replyToMessageId)) &&

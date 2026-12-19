@@ -61,6 +61,7 @@ import { echoLabel, sanitizeInline } from '../context/groupContext.js';
 import { potSoFar } from '../render/expenseConfirm.js';
 import { commandText } from '../settings/parse.js';
 import { normalizeDecimal } from './expenseText.js';
+import { looseYes } from '../approval/whitelist.js';
 import { noAdultTabRefusal } from './noAdult.js';
 
 interface AmountFields {
@@ -917,9 +918,11 @@ export function createCorrectionFlow(): CorrectionFlow {
         seqOf(g) === p.askSeq + 1 &&
         parseIso(ctx.now) - parseIso(p.nextAt ?? p.askedAt) <= CORRECTION_NEXT_MESSAGE_MS;
       if (!quoted && !via.addressed && !next) return undefined;
-      const t = commandText(text)
+      const said = commandText(text)
         .replace(/[.!?]+$/, '')
         .trim();
+      // SC-37: "yes ok", "yess", "send it": the asker's yes, through the same checks
+      const t = looseYes(said) ? 'yes' : said;
       if (t.length === 0 || t.length > 40) return undefined;
       const done = (): void => {
         pending.delete(key(g, ctx.me.memberId));
@@ -979,7 +982,7 @@ export function createCorrectionFlow(): CorrectionFlow {
           done();
           const target = logged.find((e) => e.expenseId === p.expenseId);
           if (target === undefined) return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:gone');
-          if (!mayCorrect(ctx, target, 'maybe')) return undefined; // T-261 r3
+          if (!mayCorrect(ctx, target)) return undefined; // T-261 r3
           // T-336 r2 #2: changed since it was asked: never applied to what it holds now
           if (versionOf(ctx.stores, target) !== p.version)
             return changedSince(ctx, amountIntent(p.intent), target);
@@ -1004,7 +1007,7 @@ export function createCorrectionFlow(): CorrectionFlow {
       }
       const candidates = p.expenseIds
         .map((id) => logged.find((e) => e.expenseId === id))
-        .filter((e): e is Expense => e !== undefined && mayCorrect(ctx, e, p.intent.kind));
+        .filter((e): e is Expense => e !== undefined && mayCorrect(ctx, e));
       const choose = (e: Expense): CorrectionOutcome => {
         done();
         // T-336 r2 #2: changed since it was asked: never applied to what it holds now
@@ -1088,7 +1091,7 @@ export function createCorrectionFlow(): CorrectionFlow {
       const all = loggedOf(stores, trip);
       // T-261 r3: on a friends trip only the asker's own expenses (they logged
       // or paid it, as for undo) are candidates.
-      const logged = all.filter((e) => mayCorrect(input, e, intent.kind));
+      const logged = all.filter((e) => mayCorrect(input, e));
       if (intent.kind === 'unclear')
         return fxOnly && logged.length === 0
           ? undefined
@@ -1103,16 +1106,25 @@ export function createCorrectionFlow(): CorrectionFlow {
           return say(CORRECTION_BOOKING_TEXT, 'correction:booking');
         return say(notYoursText(e, input.members), 'correction:not_yours');
       };
-      if (fxOnly && logged.length === 0 && intent.kind !== 'amount') return undefined;
+      if (fxOnly && logged.length === 0 && intent.kind !== 'amount' && intent.kind !== 'maybe')
+        return undefined;
 
       if (intent.kind === 'maybe') {
         // Only when that thing was logged this trip day: else a new expense, as before.
         const today = tripDay(now, trip.timeZone);
-        const same = newestFirst(
-          logged.filter(
-            (e) => rank(e, intent.subject) === 2 && tripDay(e.occurredAt, trip.timeZone) === today,
-          ),
-        );
+        const sameDay = (list: readonly Expense[]): Expense[] =>
+          newestFirst(
+            list.filter(
+              (e) =>
+                rank(e, intent.subject) === 2 && tripDay(e.occurredAt, trip.timeZone) === today,
+            ),
+          );
+        const own = sameDay(logged);
+        // SC-38: on a friends trip, one of that name today that the asker may not
+        // change (someone else's) is never changed and never silently logged
+        // twice: only "a new one?", as for a member the age rules keep off the tab.
+        const othersOnly = fxOnly && own.length === 0;
+        const same = othersOnly ? sameDay(all) : own;
         if (same.length === 0) return undefined;
         if (intent.currency !== undefined && intent.currency !== trip.currency) return undefined;
         let to: Money;
@@ -1126,7 +1138,10 @@ export function createCorrectionFlow(): CorrectionFlow {
         // T-343 (r1): never the change half for a member who may not change the
         // ledger by age: only "a new one?" (so nothing is logged twice silently);
         // yes or "a new one" logs it, as the adult's "a new one" does.
-        if (ageNo !== undefined && (same.length > 1 || to.amountMinor !== e.amount.amountMinor)) {
+        if (
+          (ageNo !== undefined || othersOnly) &&
+          (same.length > 1 || to.amountMinor !== e.amount.amountMinor)
+        ) {
           pending.set(key(trip.groupId, me.memberId), {
             kind: 'another',
             orNew,
@@ -1224,7 +1239,7 @@ export function createCorrectionFlow(): CorrectionFlow {
         // Trav, never from the reply window or a follow-up.
         if (input.named !== true)
           return fxOnly ? undefined : say(CORRECTION_WHICH_TEXT, 'correction:which');
-        const mine = near.filter((e) => mayCorrect(input, e, intent.kind));
+        const mine = near.filter((e) => mayCorrect(input, e));
         if (near.length === 1 && mine.length === 1) {
           const e = mine[0]!;
           // r1 (correctness #2): and only while nobody (Trav included) has
@@ -1359,18 +1374,14 @@ function ageRefusalOf(
 /**
  * T-261 r3: what this correction reader may touch. A family pot: any logged
  * expense, as before. A friends trip: only an expense the asker logged or
- * paid; T-336: any such expense for an explicit correction ("actually …",
- * "… not €24", "should be", "change … to"), and for an unmarked "<thing> was
- * N" (`maybe`) still only one converted at a live rate.
+ * paid (`mayChangeExpense`). SC-38 / T-326: that holds for an unmarked "the
+ * taxi was 25" (`maybe`) too, which before read only an expense converted at
+ * a live rate; the maybe path still asks first ("change the €20 taxi to €25,
+ * or a new one?") and only about one of that name logged this trip day.
  */
-function mayCorrect(
-  ctx: Pick<CorrectionContext, 'trip' | 'me' | 'now'>,
-  e: Expense,
-  kind: CorrectionIntent['kind'],
-): boolean {
+function mayCorrect(ctx: Pick<CorrectionContext, 'trip' | 'me' | 'now'>, e: Expense): boolean {
   if (ledger.isFamilyPot(ctx.trip)) return true;
-  if (!mayChangeExpense(e, ctx.me.memberId, ctx.now)) return false;
-  return kind === 'maybe' ? isLiveConverted(e) : true;
+  return mayChangeExpense(e, ctx.me.memberId, ctx.now);
 }
 
 /** T-336: the expense was `not` ("26 not 24"), in the trip currency or as paid. */
