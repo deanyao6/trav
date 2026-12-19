@@ -510,6 +510,28 @@ describe("T-323 (QA Q21): a way-there ask from the stay is the directions answer
     expect(texts).toEqual([DIRECTIONS_OFFLINE_TEXT]);
   });
 
+  it('r2 #2: a way-there ask that mentions a held booking is the directions turn', async () => {
+    for (const t of [
+      '@trav how do we get to the airport for our flight',
+      '@trav how do we get to the airport for our flights?',
+      '@trav how do we get to the stadium, we have tickets',
+      '@trav how long does it take to get to the stadium, we already have our tickets',
+      '@trav how do we get to the restaurant, we have a table at 9',
+      '@trav how do we get to the venue, our seats are in section 4',
+    ]) {
+      const h = build({ adults: true, reply: 'about 15 min by car' });
+      const { turn, texts } = await h.say('h_pat', t);
+      expect(turn.note ?? '', t).not.toMatch(/^bookings_off|^rides:/u);
+      expect(h.chatCalls(), t).toBe(1);
+      expect(h.systems[0], t).toContain('directions, this turn:');
+      expect(texts, t).toEqual(['about 15 min by car']);
+    }
+    // the control: a buy in its own clause is still a booking ask
+    const h = build({ reply: 'x' });
+    const { turn } = await h.say('h_pat', '@trav how do we get to the stadium? get us tickets');
+    expect(turn.note).toBe('bookings_off:ask');
+  });
+
   it('real booking asks still get the bookings-off line', async () => {
     for (const t of [
       '@trav get us tickets',

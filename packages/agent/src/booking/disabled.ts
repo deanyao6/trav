@@ -334,13 +334,23 @@ const BUY_FOR_US =
   /\b(?:get|grab|snag|buy|score|secure|sort)\s+(?:us|me|the \d+ of us|all of us|everyone)\s+(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|some)\b/i;
 
 /**
- * T-323: words that ask Trav to buy or hold inventory even inside a
- * way-there question ("how far is the stadium? get us tickets", "book us a
- * taxi to the hotel"). "get", "grab", "sort" and "check" are not among them:
- * they are how people say "go" ("how do we get to …").
+ * T-323 r2: inside a way-there clause, an ask to buy: "book" / "reserve", a
+ * buy for people ("get us 4"), or an act verb right before the thing ("find
+ * us a table", "get a rental car"). The words between the verb and the thing
+ * are never a preposition or a possessive, so "get to the car rental" and
+ * "get to the airport for our flight" are not buys.
  */
-const STRONG_BOOKING =
-  /\b(?:book|booking|reserve|buy|purchase|order|snag|score|secure|hold|find (?:us|me)|search|look for|look up|price|compare|tickets?|tix|passes|seats?|tables?|reservations?|flights?|rooms?)\b/i;
+const IN_CLAUSE_BUY = new RegExp(
+  `\\b(?:book|reserve|buy|purchase|order|get|grab|snag|score|secure|sort|hold|find|search for|look for|price|compare|arrange|make)\\s+(?:(?!(?:to|from|there|into|at|for|our|my|your|their|his|her|we|in|on|near|by|with|the way)\\b)[\\w']+\\s+){0,3}${THING.source}`,
+  'i',
+);
+
+/** "we have tickets", "we already have our tickets", "we've got a table at 9", "our seats are in section 4". */
+const HELD_CLAUSE =
+  /^(?:(?:we|i)(?:'ve| have| already have|'ve already got|'ve got| already got| got| have got)\b|(?:our|my)\b.*\b(?:are|is)\b)/i;
+
+/** A clause that adds nothing ("thanks", "pls", "lol"). */
+const EMPTY_CLAUSE = /^(?:thanks|thank you|thx|ty|pls|please|lol|haha|ok|okay|guys|y'all|all)?$/i;
 
 /**
  * T-323: a question about the way somewhere, how far or how long
@@ -348,10 +358,31 @@ const STRONG_BOOKING =
  * ask to act (`rideAskOf`, T-253: a fare, the way there, getting around, an
  * app or taxi question).
  */
-function isWayThereAsk(t: string): boolean {
-  if (isDirectionsAsk(t)) return true;
-  const ride = rideAskOf(t);
+function isWayThereClause(c: string): boolean {
+  if (isDirectionsAsk(c)) return true;
+  const ride = rideAskOf(c);
   return ride !== undefined && ride.kind !== 'ride_action';
+}
+
+/**
+ * T-323 r2 (QA Q21): the line is only a way-there question: at least one
+ * way-there clause with no buy in it, and every other clause (split at
+ * ? . ! ; and commas) says what they already hold ("we have tickets") or
+ * nothing. Any other clause ("razzmatazz for the 5 of us", "get us on the
+ * guest list") means the line is decided exactly as before T-323.
+ */
+function onlyWayThere(t: string): boolean {
+  const clauses = t
+    .split(/[?.!;,\n]+/u)
+    .map((c) => c.trim().replace(/^(?:and|but|also|so|then)\s+/iu, ''))
+    .filter((c) => !EMPTY_CLAUSE.test(c));
+  let wayThere = false;
+  for (const c of clauses) {
+    if (BOOK_ALONE.test(c) || BUY_FOR_US.test(c) || IN_CLAUSE_BUY.test(c)) return false;
+    if (isWayThereClause(c)) wayThere = true;
+    else if (!HELD_CLAUSE.test(c)) return false;
+  }
+  return wayThere;
 }
 
 /** What else recognises a booking ask (the deterministic readers the loop already has). */
@@ -390,18 +421,18 @@ export function isBookingAsk(text: string, readers: BookingAskReaders = {}): boo
   const t = text.replace(/@trav\b/gi, ' ').trim();
   if (t.length === 0) return false;
   if (statesPrice(t)) return false;
-  // T-323 (QA Q21): a way-there, distance or ride question ("how do we get to chalk sound
-  // from the hotel?", "how far is X from the villa", "should we get a taxi to the hotel")
-  // asks for no booking: the stay or car in it is where they are, not inventory. Only
-  // an unmistakable buy word in the same line keeps it a booking ask.
-  if (isWayThereAsk(t) && !STRONG_BOOKING.test(t) && !BUY_FOR_US.test(t)) return false;
-  return (
+  const asBefore =
     BOOK_ALONE.test(t) ||
     (ACT.test(t) && THING.test(t)) ||
     BUY_FOR_US.test(t) ||
     readers.ticketForMe?.(text) === true ||
-    readers.venueAsk?.(text) === true
-  );
+    readers.venueAsk?.(text) === true;
+  // T-323 (QA Q21): a line that is only a way-there, distance or ride question ("how do
+  // we get to chalk sound from the hotel?", "how do we get to the airport for our flight",
+  // "how do we get to the stadium, we have tickets") asks for no booking: the stay, car or
+  // held ticket in it is where they are going or what they have, not inventory. Anything
+  // else in the line keeps the decision it had before (readers included).
+  return asBefore && !onlyWayThere(t);
 }
 
 /**

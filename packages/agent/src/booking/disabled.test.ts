@@ -47,6 +47,9 @@ import {
   parseBookingsEnv,
 } from './disabled.js';
 import type { BookingExecutor, ProviderRegistry } from './executor.js';
+import { parseBookingRequest } from './request.js';
+import { bundledVenueIndex } from '../model/offline/asks.js';
+import { parseTicketForMe } from '../roster/index.js';
 
 const G = BARCELONA.groupId;
 const BARCA_ASK = '@trav get the 6 of us barça tickets for sunday';
@@ -219,6 +222,43 @@ describe('off: chat asks get one honest line and touch nothing', () => {
     expect(h.pending()).toEqual([]);
     expect(exec.calls).toBe(0);
     expect(spied.calls()).toBe(0);
+    noMoney(h);
+  });
+
+  // T-323 r2 #1: a way-there question joined to a buy ask keeps the bookings-off line
+  it.each([
+    '@trav how do we get from the hotel to razzmatazz? razzmatazz for the 5 of us',
+    '@trav how far is razzmatazz, can i get one too',
+    '@trav how do we get to razzmatazz? get us on the guest list',
+    '@trav how do we get to the club, bottle service for 6',
+    '@trav how do we get to the tour, sign us up',
+    '@trav how far is the hotel, find a closer hotel',
+    '@trav how do we get to the airport, get a rental car',
+    '@trav how far is the villa, get a villa nearer the beach',
+    '@trav how do we get to the stadium? get us tickets',
+  ])('T-323 r2: %s', async (ask) => {
+    const { h, exec } = offHarness();
+    const turn = await h.say('h_dean', ask);
+    expect(turn.note).toBe('bookings_off:ask');
+    expect(texts(turn)).toEqual([BOOKINGS_OFF_TEXT]);
+    expect(exec.calls).toBe(0);
+    noMoney(h);
+  });
+
+  // T-323 r2 #2: a way-there question that mentions something already held is not a buy
+  it.each([
+    '@trav how do we get to the airport for our flight',
+    '@trav how do we get to the airport for our flights?',
+    '@trav how do we get to the stadium, we have tickets',
+    '@trav how long does it take to get to the stadium, we already have our tickets',
+    '@trav how do we get to the restaurant, we have a table at 9',
+    '@trav how do we get to the venue, our seats are in section 4',
+  ])('T-323 r2: never the bookings-off line: %s', async (ask) => {
+    const { h, exec } = offHarness();
+    const turn = await h.say('h_dean', ask);
+    expect(turn.note ?? '').not.toMatch(/^bookings_off/u);
+    expect(texts(turn)).not.toContain(BOOKINGS_OFF_TEXT);
+    expect(exec.calls).toBe(0);
     noMoney(h);
   });
 
@@ -646,10 +686,43 @@ describe('reading the chat', () => {
     '@trav should we get a taxi to the hotel',
     '@trav how much is a taxi from the airport to our hotel?',
     '@trav how do we get to razzmatazz',
+    // T-323 r2 #2: a held booking mentioned is not a buy
+    '@trav how do we get to the airport for our flight',
+    '@trav how do we get to the airport for our flights?',
+    '@trav how do we get to the stadium, we have tickets',
+    '@trav how long does it take to get to the stadium, we already have our tickets',
+    '@trav how do we get to the restaurant, we have a table at 9',
+    '@trav how do we get to the venue, our seats are in section 4',
   ])('T-323: a way-there ask, not a booking ask: %s', (t) => {
     expect(isBookingAsk(t)).toBe(false);
-    // and the readers that recognise venue and ticket asks do not override it
-    expect(isBookingAsk(t, { venueAsk: () => true, ticketForMe: () => true })).toBe(false);
+  });
+
+  // T-323 r2 #1: a buy ask joined to a way-there question keeps the decision it had
+  // (the readers included); only a line that is nothing but a way-there question changes
+  const LOOP_READERS = {
+    venueAsk: (t: string) =>
+      parseBookingRequest(t, bundledVenueIndex(), 'Dean', {
+        roster: ['Dean', 'Chase', 'Piotr', 'Arjun', 'Crowley', 'Henry'],
+      }) !== undefined,
+    ticketForMe: (t: string) => parseTicketForMe(t) !== undefined,
+  };
+  it.each([
+    '@trav how do we get from the hotel to razzmatazz? razzmatazz for the 5 of us',
+    '@trav how far is razzmatazz, can i get one too',
+    '@trav how do we get to razzmatazz? get us on the guest list',
+    '@trav how do we get to the club, bottle service for 6',
+    '@trav how do we get to the tour, sign us up',
+    '@trav how far is the hotel, find a closer hotel',
+    '@trav how do we get to the airport, get a rental car',
+    '@trav how do we get to the airport, grab a rental car',
+    '@trav how do we get to the airport, arrange a transfer',
+    '@trav how do we get to the airport, arrange a car',
+    '@trav how do we get to the airport? grab a transfer',
+    '@trav best way to get to park guell? grab entry for us',
+    '@trav how far is the villa, get a villa nearer the beach',
+    '@trav how do we get to the stadium? get us tickets',
+  ])('T-323 r2: a buy joined to a way-there question is still a booking ask: %s', (t) => {
+    expect(isBookingAsk(t, LOOP_READERS)).toBe(true);
   });
 
   it.each([
