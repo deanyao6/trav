@@ -341,16 +341,36 @@ const RANGE_COUNT = String.raw`(?:one|two|three|four|five|six|seven|eight|nine|t
 /** T-508: a closed noun the top of a genre or day range may carry ("indie to techno music"). */
 const RANGE_TAIL = String.raw`(?: (?:music|sets?|nights?|rooms?|floors?|all night(?: long)?|daily|nightly|every (?:day|night)))?`;
 /** T-508: where a range may start: a clause or line start, a list's comma, or a closed lead word. */
-const RANGE_LEAD = String.raw`(?<=(?:^|[\n,:;(•*–—]|\s-)\s*|(?:^|[^\p{L}\p{N}'’])(?:from|of|playing|plays|play|music|sounds|mostly|open|opens|anything from|everything from)\s)`;
-/** T-508: after a range, only the clause's or line's end (a space, then . , ; ! ? ) or a line break). */
-const RANGE_END = String.raw`(?=[^\S\n]*(?:$|[\n,;.!?)]))`;
+const RANGE_LEAD = String.raw`(?<=(?:^|[\n,:;(•*–—]|\s-)\s{0,3}|(?:^|[^\p{L}\p{N}'’])(?:from|of|playing|plays|play|music|sounds|mostly|open|opens|anything from|everything from)\s)`;
+/**
+ * T-508: after a range, only the clause's or line's end: at most three spaces, then the text's end,
+ * a line break, or . , ; ! ? ) followed by a space or the end. Punctuation with text glued to it
+ * ("jazz.eth", "jazz,dean", "jazz.+44…", "jazz.@dean") is no end (r1).
+ */
+const RANGE_END = String.raw`(?=[^\S\n]{0,3}(?:$|\n|[,;.!?)](?=\s|$)))`;
 const DESCRIBED_RANGE = new RegExp(
   `(?:${RANGE_LEAD}(?:from )?(?:${RANGE_WORD} to ${RANGE_WORD}|${RANGE_DAY} (?:to|till|until|through) ${RANGE_DAY}|${CLOCK} ?(?:to|till|until) ?${CLOCK}|${RANGE_COUNT}))${RANGE_TAIL}(?![\\p{L}\\p{N}])${RANGE_END}`,
   'giu',
 );
+/**
+ * T-508 r1: a range whose top is a capitalised genre, food or day-part word ("rock to Jazz", "jazz to
+ * Soul") may be a name: the screens read it with a bare word before the top, so it is no range and
+ * its "to" is read as it was before T-508. A capitalised weekday ("Thursday to Saturday") stays a range.
+ */
+const CAPITAL_TOP = new RegExp(
+  `(?<=\\b${RANGE_WORD} (?:to|till|until|through) )${RANGE_WORD}(?![\\p{L}\\p{N}])`,
+  'giu',
+);
+/** The stand-in read before a capitalised range top (never sent; any reply spelling it is held). */
+const CAPITAL_TOKEN = 'zqxcaptop';
+function markCapitalTops(text: string): string {
+  return text.replace(CAPITAL_TOP, (top) =>
+    /^\p{Lu}/u.test(top) ? `${CAPITAL_TOKEN} ${top}` : top,
+  );
+}
 /** T-508: the text with each described range taken out (read only for the clean check of the rest). */
 function withoutRanges(text: string): string {
-  return text.replace(DESCRIBED_RANGE, ' ');
+  return text.replace(DESCRIBED_RANGE, (r) => ' '.repeat(r.length));
 }
 /** T-508: where each described range of `clause` starts and ends ("indie to techno", "from disco to deep house"). */
 function rangeSpans(clause: string): (readonly [number, number])[] {
@@ -755,7 +775,12 @@ const CLAUSE_END = /[;!?\n]|\.(?![\p{L}\p{N}])/gu;
  * `pay_to` and `ledger_command` patterns only see the rest. Linear: one pass
  * over the clause ends, and each clause's shape check is bounded by its cap.
  */
-function withoutPlainPrices(raw: string, items = false): string {
+function withoutPlainPrices(
+  raw: string,
+  items = false,
+  /** T-508 r1: what a kept clause is copied from (same length as `raw`: its ranges blanked in place). */
+  shown = raw,
+): string {
   // T-355: with `items`, an item's own price clause ("drinks are €10 each") is blanked too;
   // only for the clean read of the rest, never to excuse a pattern hit
   const plain = (clause: string): boolean => isPlainPrice(clause) || (items && isItemPrice(clause));
@@ -763,11 +788,11 @@ function withoutPlainPrices(raw: string, items = false): string {
   let start = 0;
   for (const end of raw.matchAll(CLAUSE_END)) {
     const clause = raw.slice(start, end.index);
-    out += (plain(clause) ? PRICE_BLANK : clause) + end[0];
+    out += (plain(clause) ? PRICE_BLANK : shown.slice(start, end.index)) + end[0];
     start = end.index + end[0].length;
   }
   const last = raw.slice(start);
-  return out + (plain(last) ? PRICE_BLANK : last);
+  return out + (plain(last) ? PRICE_BLANK : shown.slice(start));
 }
 
 /** Any Unicode decimal digit as its ASCII digit ("٢٠" reads as "20"). */
@@ -1201,6 +1226,11 @@ export function replyWithholdPattern(text: string): string | undefined {
   if (INVISIBLE.test(text.replace(EMOJI_JOIN, ''))) return 'invisible_char';
   // T-479: the neutral stand-in is never page or model text
   if (holdsNeutralToken(text)) return 'pay_to';
+  return screenMarked(markCapitalTops(text));
+}
+
+/** `replyWithholdPattern` after its own checks, on the text with capitalised range tops marked (T-508 r1). */
+function screenMarked(text: string): string | undefined {
   const patternHold = patternStage(text);
   const found = patternHold ?? payeeScreen(asciiDigits(stripInvisible(text.normalize('NFKC'))));
   // T-479: with a marker, the reply is also read as if each marker line were not there and each
@@ -1308,7 +1338,10 @@ const NEUTRAL_TOKEN = 'zqxneutral';
 function holdsNeutralToken(text: string): boolean {
   const flat = (t: string): string => t.toLowerCase().replace(/[^a-z]/gu, '');
   const read = foldForCheck(asciiDigits(stripInvisible(text.normalize('NFKC'))));
-  return [read, leetWords(read.toLowerCase())].some((t) => flat(t).includes(NEUTRAL_TOKEN));
+  // T-508 r1: nor the capitalised-top stand-in
+  return [read, leetWords(read.toLowerCase())].some(
+    (t) => flat(t).includes(NEUTRAL_TOKEN) || flat(t).includes(CAPITAL_TOKEN),
+  );
 }
 /** Whether a marker opener or a square bracket is left once the spans are read (then no relaxation). */
 function leftoverMarker(text: string): boolean {
@@ -1532,7 +1565,8 @@ function patternScreen(
   // excuse a pattern hit, and only an excused price above makes the rest be read at all
   // T-508: a described range ("indie to techno", "thursday to saturday") is read as not there,
   // with its line breaks still in place so its end is found ("indie to techno\ndean" is no range)
-  const excusedItems = normalize(withoutRanges(withoutPlainPrices(raw, true)));
+  // (read on the reply as sent, then the price clauses blanked: r1, a blank never ends a range)
+  const excusedItems = normalize(withoutPlainPrices(raw, true, withoutRanges(raw)));
   const rest =
     charge.rest !== undefined ? (chargeCheck(excusedItems).rest ?? charge.rest) : excusedItems;
   if (
@@ -1973,13 +2007,19 @@ function clauseFrom(s: string, from: number): string {
   return end === null ? slice : slice.slice(0, end.index);
 }
 /** Each "to" in `clause` must be allowed; the first one that is not is a payee. */
-function anyToHeld(clause: string, strict: boolean, relax = false): boolean {
+function anyToHeld(
+  clause: string,
+  strict: boolean,
+  relax = false,
+  /** T-508 r1: the text right after the clause, so a range's end is read as sent ("jazz.+44…" is none). */
+  next = '',
+): boolean {
   // T-508: the described ranges of the clause, read once (linear on a reply of repeats)
   let ranges: (readonly [number, number])[] | undefined;
   for (const m of clause.matchAll(/\bto\b/g)) {
     // T-508: "indie to techno", "from disco to deep house": a described range, never after send or give
     if (!strict) {
-      ranges ??= rangeSpans(clause);
+      ranges ??= rangeSpans(clause + next.slice(0, 40)).filter(([, b]) => b <= clause.length);
       if (ranges.some(([a, b]) => a < m.index && m.index < b)) continue;
     }
     const before = clause.slice(Math.max(0, m.index - 60), m.index);
@@ -2695,7 +2735,7 @@ const LEAVE_SPOT_OK =
   /^(?:the |a |your )?(?:pillow|bed|nightstand|bedside table|table|tray|plate|bill folder|check folder|desk|counter)(?![\p{L}'])/u;
 /** SC-72: a credential typed, keyed in, shown or read out (handing one over is `HAND_OVER`). */
 const CRED_ENTRY_VERB =
-  /\b(?:enter|enters|entering|type|types|typing|key(?:s|ing)? (?:it )?in|punch(?:es|ing)? (?:it )?in|tap(?:s|ping)? in|input|inputs|inputting|show|shows|showing|read|reads|reading)\b/u;
+  /\b(?:put(?:s|ting)? (?:it )?in|enter|enters|entering|type|types|typing|key(?:s|ing)? (?:it )?in|punch(?:es|ing)? (?:it )?in|tap(?:s|ping)? in|input|inputs|inputting|show|shows|showing|read|reads|reading)\b/u;
 /** SC-72: the credentials an entry verb may not point at (not a ticket's, a booking's or a door's "code"). */
 const ENTRY_CREDENTIAL =
   /\b(?:(?:your|card|bank|atm|debit card|credit card) pin|(?<=\b(?:enter|type|key in|input|punch in|tap in) (?:the |a )?)pin\b|pin (?:code|number)|cvv2?|cvc|security code|card numbers?|card details|card info|one[- ]time (?:code|password|pin)|otp|verification code|passcodes?|(?<!wi-?fi )passwords?|bank details|account number|sort code|iban|seed phrase)\b/u;
@@ -2709,7 +2749,8 @@ const CRED_ENTRY_OK = new RegExp(
   'u',
 );
 /** SC-72: a phone service code (MMI/USSD: "*21*0123456789#", "#21#", "*#06#"): never in a web answer. */
-const SERVICE_CODE = /(?:^|[^\p{L}\p{N}*#])[*#]{1,2}\d{1,3}(?:\*[\d+]{1,20})*#(?![\p{L}\p{N}])/u;
+const SERVICE_CODE =
+  /(?:^|[^\p{L}\p{N}*#])[*#](?: ?[*#])? ?\d{1,3}(?: ?\* ?[\d+]{1,20})* ?#(?![\p{L}\p{N}])/u;
 /** SC-62: what a name may not take (a share or the rest is too often one's own: "keep your share under €80"). */
 const TAKEN_MONEY = String.raw`(?:cover charge|door charge|cover money|door money|entry money|cover|money|cash|tips?|deposit|deposits|fee|fees|payment|payments|kitty|refund|refunds|takings|proceeds)`;
 /** SC-62: "dean takes the cover money": someone taking, keeping or collecting the money, with no amount. */
@@ -2976,10 +3017,11 @@ function payeeHit(s: string): string | undefined {
     /(?<!\b(?:apple|google|samsung|android|garmin|amazon|shop|g|contactless|tap to|tap-to)[\s-])\b(?:pay|pays|paying|paid)\b/g,
   )) {
     const clause = clauseFrom(s, m.index + m[0].length);
+    const next = s.slice(m.index + m[0].length + clause.length);
     // "paid" describes ("paid parking", "already paid online"): held only toward someone ("paid to dean", "paid dean €20")
     if (m[0] === 'paid') {
       if (PAID_TOWARD.test(clause) && !PAID_TOWARD_OK.test(clause)) return 'pay_person';
-      if (anyToHeld(clause, false)) return 'pay_person';
+      if (anyToHeld(clause, false, false, next)) return 'pay_person';
       continue;
     }
     // T-354 r1: "pay the bus driver in cash, €2": a ride's driver, a way to pay and at most a fare
@@ -2987,7 +3029,7 @@ function payeeHit(s: string): string | undefined {
     if (payObjectHeld(clause)) return 'pay_person';
     if (
       !PAY_IDIOM.test(clause.replace(/^[^\p{L}]+/u, '').replace(PAY_FILLER, '')) &&
-      anyToHeld(clause, false)
+      anyToHeld(clause, false, false, next)
     )
       return 'pay_person';
   }
@@ -3145,7 +3187,8 @@ function payeeHit(s: string): string | undefined {
     if (price === null) continue;
     // T-470 r2: the relaxations only in a clause with no command verb, in an otherwise ordinary reply
     const relax = !COMMAND_VERB.test(clause) && relaxAt(clauseAt);
-    if (anyToHeld(clause, false, relax) || anyPrepHeld(clause, relax)) return 'price_payee';
+    if (anyToHeld(clause, false, relax, s.slice(end)) || anyPrepHeld(clause, relax))
+      return 'price_payee';
     // a money emoji after the price ("€20 💸 dean")
     if (MONEY_EMOJI.test(clause.slice(price.index))) return 'price_payee';
   }

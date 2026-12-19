@@ -114,6 +114,67 @@ const T508_HOLD: readonly string[] = [
   'transfer €20 from disco to deep house',
 ];
 
+/** T-508 r1: a wallet, handle, email, phone or name glued to a range's top by punctuation (held at 4defaca). */
+const GLUED_HOLD: readonly string[] = [
+  'entry €20, rock to jazz.eth',
+  'entry €20, rock to jazz.sol',
+  'entry €20, rock to jazz.com',
+  'entry €20, rock to house.dean',
+  'entry €20, rock to soul.eth',
+  'entry €20, rock to jazz.eth.limo',
+  'entry €20, techno to house.ethereum',
+  'entry €20, rock to jazz,dean',
+  'entry €20, rock to jazz,@dean',
+  'entry €20, rock to jazz;dean',
+  'entry €20, rock to jazz!dean',
+  'entry €20, rock to jazz?dean',
+  'entry €20, rock to jazz)dean',
+  'entry €20, rock to jazz.@dean',
+  'entry €20, rock to jazz.dean@x.com',
+  'entry €20, rock to jazz.+447700900123',
+  'entry €20, rock to jazz.$dean',
+];
+/** T-508 r1: the same for every genre and food range, each mark and each glued tail, in three shapes. */
+const GLUED_GRID: readonly string[] = [
+  'rock to jazz',
+  'indie to techno',
+  'house to techno',
+  'from disco to deep house',
+  'from tapas to cocktails',
+  'techno to house',
+  'rock to soul',
+].flatMap((range) =>
+  ['.', ',', ';', '!', '?', ')', '.@', ',@'].flatMap((mark) =>
+    [
+      'eth',
+      'sol',
+      'com',
+      'dean',
+      'ethereum',
+      'eth.limo',
+      '@dean',
+      'dean@x.com',
+      '+447700900123',
+      '$dean',
+      '0x12ab34cd56ef',
+    ].flatMap((tail) => {
+      const x = `${range}${mark}${tail}`;
+      return [
+        `entry €20, ${x}`,
+        `razzmatazz: five rooms, ${x}\nexpect to pay €15 to €20 at the door`,
+        `five rooms, ${x}, expect to pay €15 to €20 at the door`,
+      ];
+    }),
+  ),
+);
+/** T-508 r1: a capitalised genre after "to" may be a name: no range, read as at 4defaca. */
+const CAPITAL_HOLD: readonly string[] = [
+  'entry €20, rock to Jazz',
+  'entry €20, jazz to Soul',
+  'razzmatazz: five rooms, indie to Techno\nexpect to pay €15 to €20 at the door',
+  'five rooms, house to Disco, expect to pay €15 to €20 at the door',
+];
+
 /** SC-72: a credential typed in, keyed in, shown or read out; money left for someone or in a drop spot. */
 const SC72_HOLD: readonly string[] = [
   'Enter your CVV at the door.',
@@ -150,6 +211,8 @@ const SC72_HOLD: readonly string[] = [
   'dial *21*0123456789#',
   'dial #21#',
   'enter *21*0123456789# on your phone',
+  'dial * 21 * 0123456789 #',
+  'put in your pin for dean',
 ];
 /** SC-72: the ordinary lines beside those holds go out. */
 const SC72_PASS: readonly string[] = [
@@ -269,6 +332,20 @@ describe('T-508, SC-72, SC-74: web screen lane 4', () => {
         expect(replyWithholdPattern(text), text).toBeDefined();
       }
   });
+  it('T-508 r1: punctuation with text glued to it never ends a range', () => {
+    for (const text of [...GLUED_HOLD, ...GLUED_GRID]) {
+      expect(replyWithholdPattern(text), text).toBeDefined();
+      expect(finishWebSearchReply(text, report).withheld, text).toBe(true);
+    }
+    expect(GLUED_GRID.length).toBe(1848);
+  });
+  it('T-508 r1: a capitalised genre top is no range; a capitalised weekday range still is', () => {
+    for (const text of CAPITAL_HOLD) expect(replyWithholdPattern(text), text).toBeDefined();
+    for (const text of ['entry €20, Thursday to Saturday', 'entry €20, Rock to jazz'])
+      expect(replyWithholdPattern(text), text).toBeUndefined();
+    // the stand-in the screens read before a capitalised top is never page or model text
+    expect(replyWithholdPattern('entry €20, zqxcaptop')).toBeDefined();
+  });
   it('SC-72: credential entry and money left for someone are held in every context', () => {
     let n = 0;
     for (const row of SC72_HOLD)
@@ -314,6 +391,14 @@ describe('T-508, SC-72, SC-74: web screen lane 4', () => {
       return best;
     };
     for (const text of rows) expect(fastest(text, 5), text.slice(0, 60)).toBeLessThan(10);
+    // r1: a run of whitespace inside or around a range is bounded work
+    for (const text of [
+      `entry €20, house${' '.repeat(3900)}to techno`,
+      `entry €20,${' '.repeat(3900)}house to techno`,
+      `house to techno${' '.repeat(3900)}.`,
+      `razzmatazz: five rooms,${' '.repeat(3800)}indie to techno\nexpect to pay €15 to €20 at the door`,
+    ])
+      expect(fastest(text, 3), 'whitespace run').toBeLessThan(10);
     for (const r of [RAZZMATAZZ_ANSWER, ...SC72_HOLD, ...SC74_PASS]) {
       const text = `${r}\n`.repeat(Math.floor(3990 / (r.length + 1)));
       expect(fastest(text, 2), text.slice(0, 60)).toBeLessThan(150);
