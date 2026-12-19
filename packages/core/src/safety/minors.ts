@@ -238,16 +238,24 @@ export function noLedgerAdult(group: Group, members: readonly Member[], now: Iso
  * active lead (a lead or a guardian, as the settings flow's `isLead`) who is
  * not a minor to type it. Otherwise only whoever runs Trav
  * can fix it (birth dates or `allAdults` in the groups file).
+ *
+ * `profileHint` (T-421): the learned profile's own caution flag (`minorHint`,
+ * which lives in the agent's GroupStore entry, not in core). The settings
+ * mirror `profileAgeCaution` can go stale (a write from an older copy of the
+ * group drops it), so both are read and either one says no (fail closed).
+ * Required, so no caller can leave it out by accident.
  */
 export function leadCanConfirmAdults(
   group: Group,
   members: readonly Member[],
   now: IsoDateTime,
+  profileHint: boolean,
 ): boolean {
   if (isFamilyMode(group, members, now)) return false;
   // T-370 r1: Trav has heard someone here may be under 18 (T-304's caution flag): never point
-  // at the lead's attestation then, only at birth dates from whoever runs Trav
-  if (group.settings.profileAgeCaution === true) return false;
+  // at the lead's attestation then, only at birth dates from whoever runs Trav. T-421: the
+  // profile's own flag or its settings mirror, whichever says so
+  if (group.settings.profileAgeCaution === true || profileHint) return false;
   if (members.some((m) => isOnboardingPending(m))) return false;
   return activeMembers(members).some(
     (m) => (m.role === 'lead' || m.role === 'guardian') && !isMinor(m, now),

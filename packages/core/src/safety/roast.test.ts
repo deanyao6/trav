@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_ROAST_BLOCKLIST,
   ROAST_IDIOMS,
+  groupAgeUnconfirmed,
+  groupHasMinor,
+  groupRoastBlock,
+  isFamilyMode,
   roastAllowed,
   roastTopicBlocked,
   tripAllowsRoast,
   tripRoastBlock,
 } from './index.js';
 import type { RoastTopicCategory } from './index.js';
+import { isOnboardingPending } from '../domain/group.js';
 import {
   BCN_NOW,
   barcelonaMembers,
@@ -351,5 +356,76 @@ describe('roastTopicBlocked (gate 2 blocklist)', () => {
       roastTopicBlocked('Crowley and the karaoke machine', [{ term: 'karaoke', category: 'body' }]),
     ).toBe('body');
     expect(roastTopicBlocked('anything', [{ term: '  ', category: 'body' }])).toBeNull();
+  });
+});
+
+describe('T-422: the caution flag is reported before an unconfirmed age (reason only)', () => {
+  const members = barcelonaMembers();
+  const unknown = member({ memberId: 'alex', displayName: 'Alex', ageBand: 'unknown' });
+  const newcomer = {
+    ...member({ memberId: 'nina', displayName: 'Nina', role: 'guest', active: false }),
+    onboarding: 'pending' as const,
+  };
+  const lily = member({ memberId: 'lily', displayName: 'Lily', birthDate: '2012-06-10' });
+
+  it('flag + unconfirmed age, flag + newcomer in setup: age_hint, still blocked', () => {
+    const flagged = group({ roastMode: true, profileAgeCaution: true });
+    expect(groupRoastBlock(flagged, [...members, unknown], trip(), BCN_NOW)).toBe('age_hint');
+    expect(groupRoastBlock(flagged, [...members, newcomer], trip(), BCN_NOW)).toBe('age_hint');
+    // without the flag the same rosters keep the unconfirmed cause
+    const on = group({ roastMode: true });
+    expect(groupRoastBlock(on, [...members, unknown], trip(), BCN_NOW)).toBe('age_unconfirmed');
+    expect(groupRoastBlock(on, [...members, newcomer], trip(), BCN_NOW)).toBe('age_unconfirmed');
+  });
+
+  it('the provisioned causes and mode off still come first', () => {
+    expect(
+      groupRoastBlock(
+        group({ roastMode: true, profileAgeCaution: true }),
+        [...members, lily],
+        trip(),
+        BCN_NOW,
+      ),
+    ).toBe('minor_in_group');
+    expect(
+      groupRoastBlock(
+        group({ roastMode: true, profileAgeCaution: true, familyModeForced: true }),
+        members,
+        trip(),
+        BCN_NOW,
+      ),
+    ).toBe('family_mode');
+    expect(
+      groupRoastBlock(group({ profileAgeCaution: true }), [...members, unknown], trip(), BCN_NOW),
+    ).toBe('mode_off');
+  });
+
+  it('outcome table: blocked exactly when it was blocked before, whatever the combination', () => {
+    // the pre-T-422 order, copied here as the reference
+    const before = (g: ReturnType<typeof group>, ms: Parameters<typeof groupRoastBlock>[1]) => {
+      if (g.settings.roastMode !== true) return 'mode_off';
+      if (groupHasMinor(ms, BCN_NOW)) return 'minor_in_group';
+      if (isFamilyMode(g, ms, BCN_NOW)) return 'family_mode';
+      if (ms.some(isOnboardingPending) || groupAgeUnconfirmed(g, ms, BCN_NOW))
+        return 'age_unconfirmed';
+      if (g.settings.profileAgeCaution === true) return 'age_hint';
+      return tripRoastBlock(trip(), BCN_NOW);
+    };
+    const rosters = [members, [...members, unknown], [...members, newcomer], [...members, lily]];
+    for (const roastMode of [false, true])
+      for (const profileAgeCaution of [false, true])
+        for (const familyModeForced of [false, true])
+          for (const allAdultsConfirmed of [false, true])
+            for (const ms of rosters) {
+              const g = group({
+                roastMode,
+                profileAgeCaution,
+                familyModeForced,
+                allAdultsConfirmed,
+              });
+              const after = groupRoastBlock(g, ms, trip(), BCN_NOW);
+              expect(after === null).toBe(before(g, ms) === null);
+              if (profileAgeCaution) expect(after).not.toBeNull();
+            }
   });
 });

@@ -21,6 +21,13 @@ import {
 
 export const PROFILE_NOTHING_YET_TEXT =
   'nothing yet. i pick it up as you chat, or just tell me ("@trav we\'re college friends here for a birthday")';
+/**
+ * T-337: the same where anyone may be under 18 (family mode, ages not
+ * confirmed): an example that fits a family and says nothing about friends,
+ * nights out or an occasion.
+ */
+export const PROFILE_NOTHING_YET_FAMILY_TEXT =
+  'nothing yet. i pick it up as you chat, or just tell me ("@trav we love the beach and slow mornings")';
 
 export const PROFILE_CLEARED_TEXT = "done, i've cleared what i'd picked up about the group";
 
@@ -32,9 +39,24 @@ function andList(items: readonly string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items.at(-1)!}`;
 }
 
-function kindPhrase(v: ProfileView): string | undefined {
+/**
+ * T-337: what the setup already says, for the answer only. `familyOf`: the
+ * group is in family mode (a minor on the roster, or the groups file's
+ * `"familyMode": true`), with this many people in the chat; used as the kind
+ * when nothing was learned. `restricted`: anyone may be under 18 (family mode
+ * or ages not confirmed), so the nothing-yet example is a family one.
+ * Never an age, a birth date or a name.
+ */
+export interface ProfileSummaryOptions {
+  readonly familyOf?: number;
+  readonly restricted?: boolean;
+}
+
+function kindPhrase(v: ProfileView, o: ProfileSummaryOptions): string | undefined {
   const k = v.kind;
   const occasion = v.occasion === undefined ? '' : `, here for ${OCCASION_LABEL[v.occasion.value]}`;
+  if (k.kind === 'unknown' && o.familyOf !== undefined)
+    return `you're a family${o.familyOf >= 2 ? ` of ${String(o.familyOf)}` : ''}${occasion}`;
   if (k.kind === 'unknown')
     return v.occasion === undefined ? undefined : `here for ${OCCASION_LABEL[v.occasion.value]}`;
   const label = KIND_LABEL[k.kind];
@@ -54,10 +76,11 @@ export const PROFILE_SUMMARY_MAX_CHARS = 279;
  *   into the beach, food and hiking · early starts · mid-range budget
  *   to drop any of it, "@trav forget that …"
  */
-export function profileSummaryText(v: ProfileView): string {
-  if (isEmptySummary(v)) return PROFILE_NOTHING_YET_TEXT;
+export function profileSummaryText(v: ProfileView, o: ProfileSummaryOptions = {}): string {
+  if (isEmptySummary(v) && o.familyOf === undefined)
+    return o.restricted === true ? PROFILE_NOTHING_YET_FAMILY_TEXT : PROFILE_NOTHING_YET_TEXT;
   const build = (rels: number, interests: number, pace: number): string => {
-    const lines = [kindPhrase(v) ?? "here's what i've picked up"];
+    const lines = [kindPhrase(v, o) ?? "here's what i've picked up"];
     if (v.relationships.length > 0 && rels > 0) {
       const shown = v.relationships.slice(0, rels).map(relationshipPhrase);
       const more = v.relationships.length - shown.length;

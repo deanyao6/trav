@@ -15,6 +15,7 @@ import { emptyGroupProfile, isReaction, money } from '@trav/core';
 import { BARCELONA } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import { saveGroupProfile } from '../profile/store.js';
+import { clearProfileMinorHint } from '../profile/turn.js';
 import { harness, type Harness } from '../runtime.testkit.js';
 import * as T from './text.js';
 
@@ -195,7 +196,12 @@ describe('T-339: a minor or a member of unknown age never changes it', () => {
     const held = await h.say('h_dean', '@trav no budget');
     expect(held.note).toBe('settings:budget:age_unconfirmed');
     expect(trip(h).budget).toEqual(SET);
-    saveGroupProfile(h.runtime.stores.group, BARCELONA.groupId, emptyGroupProfile());
+    // T-421: the turn put the flag's settings mirror back from the profile, so clearing it
+    // takes both (as a lead's "everyone's 18+" does, `clearProfileMinorHint`)
+    expect(h.runtime.stores.group.groups.get(BARCELONA.groupId)!.settings.profileAgeCaution).toBe(
+      true,
+    );
+    clearProfileMinorHint(h.runtime.stores.group, BARCELONA.groupId, h.clock.now());
     expect((await h.say('h_dean', '@trav no budget')).note).toBe('settings:budget:off');
     expect(trip(h).budget).toBeUndefined();
   });

@@ -118,13 +118,23 @@ const LOOK_ALIKES =
 const KIND_END = String.raw`(?![-\w])(?!\s+with\b)(?!\s+of\b(?!\s+(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b))`;
 
 /**
- * What may follow a stated kind: nothing (the command), or the occasion
- * ("we're college friends here for a birthday"). Anything else ("we're all
- * friends here", "we're mates from uni") is evidence, as the command parser
- * does not take it either.
+ * What may follow a stated kind: nothing (the command), the occasion
+ * ("we're college friends here for a birthday"), "of four", a filler or a
+ * conjunction. T-304e: also a bare "here" ("we're all friends here"), where
+ * they know each other from ("we're mates from uni", "we're old friends from
+ * school", "… since college") and a question after a comma ("we're a family,
+ * any beach ideas?"). The kind word's own guard (`KIND_END`) still turns away
+ * "we're friends with the owner", "we're a couple of hours away" and "we're
+ * family-friendly" before this is read.
  */
 const STATED_TAIL =
-  /^(?:[,;]?\s*(?:here\s+for|in\s+town\s+for|celebrating|for\s+(?:a|an|my|our|his|her|their|the)\b|on\s+(?:a|an|our|my)\s+(?:honeymoon|babymoon|bachelor|bachelorette|anniversary|birthday|reunion|work|team|company|family|friends'?|girls'?|guys'?|boys'?|bro)\b)|of\s+(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b|(?:actually|lol|haha|btw|fyi|now)\b|,?\s*(?:and|but|so)\b|[.!]*$)/u;
+  /^(?:[,;]?\s*(?:here\s+for|in\s+town\s+for|celebrating|for\s+(?:a|an|my|our|his|her|their|the)\b|on\s+(?:a|an|our|my)\s+(?:honeymoon|babymoon|bachelor|bachelorette|anniversary|birthday|reunion|work|team|company|family|friends'?|girls'?|guys'?|boys'?|bro)\b)|of\s+(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b|(?:actually|lol|haha|btw|fyi|now)\b|,?\s*(?:and|but|so)\b|here\s*(?:[.!,;?]|$)|(?:(?:all\s+)?(?:the\s+way\s+)?(?:from|since)\s+(?:back\s+in\s+)?(?:uni|university|college|school|high\s+school|grade\s+school|middle\s+school|kindergarten|childhood|work|the\s+office|freshman\s+year|way\s+back))\b|[,;]\s*(?:any|got|what|where|when|how|which|can|could|would|should|ideas?|suggestions?|recs?|recommendations?|we\b|we're|we\s+are|nothing|not)\b|[.!]*$)/u;
+
+/**
+ * T-337: a family trip named by who is on it ("a father and son trip",
+ * "mother-daughter trip", "a sisters' trip"): a family.
+ */
+const KIN_PAIR = String.raw`(?:(?:father|dad|mother|mom|mum|parents?)[\s-]+(?:and|&|n|\+)?[\s-]*(?:sons?|daughters?|kids?|child(?:ren)?)|(?:sisters|brothers|siblings|cousins)'?)`;
 
 /**
  * The only shape that states the group's kind: a line that starts with
@@ -132,7 +142,7 @@ const STATED_TAIL =
  */
 const STATED_KIND = new RegExp(
   String.raw`^(?:(?:actually|so|ok|okay|fyi|btw|hey|hi|yo|heads up|just so you know|for the record)[\s,]+)*(?:we'?re|we are)\s+(?:just\s+|all\s+|only\s+)?(?:a\s+|an\s+|one\s+)?(?:(?:big|whole|small|old|college|uni|school|high school|best|good|close|work)\s+)?(family|friends|mates|buddies|pals|couple|coworkers|co-workers|colleagues|(?:a\s+)?mix\s+of\s+family\s+and\s+friends)${KIND_END}` +
-    String.raw`|^(?:(?:actually|so|ok|okay|fyi|btw|hey|hi|yo|heads up)[\s,]+)*(?:this\s+is|it'?s)\s+(?:a\s+|our\s+)?(?:(family|friends'?|girls'?|guys'?|boys'?|bro|lads'?)\s+trip|(work|team|company)\s+(?:trip|offsite|off-site|retreat))\b`,
+    String.raw`|^(?:(?:actually|so|ok|okay|fyi|btw|hey|hi|yo|heads up)[\s,]+)*(?:this\s+is|it'?s)\s+(?:a\s+|our\s+)?(?:(family|friends'?|girls'?|guys'?|boys'?|bro|lads'?|${KIN_PAIR})\s+trip|(work|team|company)\s+(?:trip|offsite|off-site|retreat))\b`,
   'u',
 );
 
@@ -156,7 +166,7 @@ const KIND_PATTERNS: readonly (readonly [RegExp, StatedGroupKind])[] = [
   ],
   [
     new RegExp(
-      String.raw`\bwe(?:'re| are)\s+(?:a\s+|one\s+|all\s+)?(?:big\s+|whole\s+|small\s+)?family${KIND_END}|\bfamily\s+(?:trip|holiday|vacation|reunion|getaway|dinner|photo|pic|picture|game)\b|\b(?:with|and)\s+(?:my|the)\s+(?:family|fam)${KIND_END}|\bour\s+(?:kids|grandkids)\b(?!\s+(?:are|were|stayed|stay)\s+(?:back\s+)?(?:at\s+)?home)|\bnap ?time\b|\b(?:hi|hey|thanks|thank you|love you|ok|okay|sure|yes|no)\s+(?:mom|dad|mum)\b`,
+      String.raw`\bwe(?:'re| are)\s+(?:a\s+|one\s+|all\s+)?(?:big\s+|whole\s+|small\s+)?family${KIND_END}|\bfamily\s+(?:trip|holiday|vacation|reunion|getaway|dinner|photo|pic|picture|game)\b|\b(?:with|and)\s+(?:my|the)\s+(?:family|fam)${KIND_END}|\bour\s+(?:kids|grandkids)\b(?!\s+(?:are|were|stayed|stay)\s+(?:back\s+)?(?:at\s+)?home)|\bnap ?time\b|\b(?:hi|hey|thanks|thank you|love you|ok|okay|sure|yes|no)\s+(?:mom|dad|mum)\b|\b${KIN_PAIR}\s+(?:trip|weekend|holiday|vacation|getaway)\b`,
       'u',
     ),
     'family',
@@ -222,6 +232,20 @@ const OCCASION_KIND: Readonly<Partial<Record<GroupOccasion, StatedGroupKind>>> =
   offsite: 'work',
 };
 
+/**
+ * T-338: a line about someone's birth date or age ("@trav we're all adults,
+ * kit's birthday was wrong", "fix lily's birth date", "she turns 15 in june")
+ * is never a trip purpose: no occasion is read from it.
+ */
+const AGE_TALK = new RegExp(
+  String.raw`\b(?:birth\s*dates?|birthdates?|date\s+of\s+birth|dob|d\.o\.b|born|(?<!\b(?:for|in)\s)ages?|aged|adults?|grown[\s-]*ups?|minors?|under\s*-?\s*age|underage|how\s+old|years?\s+old|yrs?\s+old|y\/o)\b` +
+    String.raw`|\b(?:over|under)\s+(?:18|21|eighteen|twenty[\s-]one)\b|(?:18|21)\+` +
+    String.raw`|\b(?:turns?|turned|turning|is\s+turning)\s+\d{1,3}\b` +
+    String.raw`|\b(?:birthday|bday|b-day)\s+(?:is|was|'s|are|were)\s+(?:wrong|right|off|incorrect|correct|a\s+typo|mistyped|missing|on|in|the)\b` +
+    String.raw`|\b(?:wrong|right|correct|fix|fixed|update|updated|change|changed|check)\s+(?:\p{L}+'s\s+|my\s+|our\s+|his\s+|her\s+|their\s+|the\s+)?(?:birthday|bday|b-day)s?\b`,
+  'u',
+);
+
 // ---------- interests ----------
 
 const INTERESTS: readonly (readonly [RegExp, ProfileInterest])[] = [
@@ -250,6 +274,15 @@ const INTERESTS: readonly (readonly [RegExp, ProfileInterest])[] = [
 
 const LIKE_CUE =
   /\b(?:love|loves|loved|like|likes|into|want|wants|wanna|keen|down for|up for|let'?s|lets|can we|could we|should we|we should|how about|excited|obsessed|fan of|big on|sounds (?:good|fun|great|amazing)|who'?s in|i'?m in|more)\b/u;
+/**
+ * T-337: the group saying what it likes in its own first person ("we love
+ * snorkeling and seafood", "we're really into hiking"). Counted as said, even
+ * when not addressed to Trav, for interests and pace only (never a kind, an
+ * occasion or a budget): an ordinary like cue ("let's", "sounds fun") still
+ * needs a second message.
+ */
+const WE_LIKE =
+  /\bwe\s+(?:all\s+|really\s+|both\s+|just\s+)?(?:love|like|enjoy|adore)\b|\bwe(?:'re|\s+are)\s+(?:all\s+|really\s+|both\s+|big\s+)?(?:into|fans?\s+of)\b/u;
 const DISLIKE_CUE =
   /\bnot\s+(?:really\s+|exactly\s+|big\s+|much\s+of\s+)?(?:a\s+|an\s+)?(?:[\w-]+\s+){1,2}(?:people|person|fans?|types?|crowd)\b|\b(?:not into|not big on|not a fan|don'?t (?:like|love|want|need)|no more|hate|hates|sick of|tired of|skip|not really into|not keen|never again|enough)\b/u;
 
@@ -292,7 +325,7 @@ const BUDGET: readonly (readonly [RegExp, ProfileBudget])[] = [
     'mid',
   ],
   [
-    /\b(?:on a budget|budget[- ]friendly|keep it cheap|cheap eats|cheap(?:er)? (?:options|places|spots|eats)|nothing (?:too )?expensive|tight budget)\b/u,
+    /\b(?:on a budget|budget[- ]friendly|keep it cheap|cheap eats|cheap(?:er)? (?:options|places|spots|eats)|nothing (?:too |that |super )?(?:expensive|pricey|spendy)|not (?:too |that |super )?(?:expensive|pricey|spendy)|tight budget)\b/u,
     'cheap',
   ],
 ];
@@ -672,7 +705,7 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
       : said[1] !== undefined
         ? statedKindWord(said[1])
         : said[2] !== undefined
-          ? said[2] === 'family'
+          ? said[2] === 'family' || new RegExp(String.raw`^${KIN_PAIR}$`, 'u').test(said[2])
             ? 'family'
             : 'friends'
           : said[3] !== undefined
@@ -692,7 +725,9 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
   }
 
   const occasions: Stated<GroupOccasion>[] = [];
-  for (const [re, occ] of OCCASIONS) {
+  // T-338: never a trip purpose from a line about a birth date or an age (nor while it hints a minor)
+  const ageTalk = hint || AGE_TALK.test(t);
+  for (const [re, occ] of ageTalk ? [] : OCCASIONS) {
     if (!re.test(t)) continue;
     occasions.push({ value: occ, stated: addressed });
     const k = OCCASION_KIND[occ];
@@ -703,17 +738,18 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
 
   const like = mention || LIKE_CUE.test(t);
   const dislike = !mention && DISLIKE_CUE.test(t);
+  const weSaid = addressed || (!dislike && WE_LIKE.test(t));
   const interests: (Stated<ProfileInterest> & { negative: boolean })[] = [];
   if (like || dislike) {
     for (const [re, interest] of INTERESTS) {
       if (!re.test(t)) continue;
-      interests.push({ value: interest, stated: addressed, negative: dislike });
+      interests.push({ value: interest, stated: dislike ? addressed : weSaid, negative: dislike });
     }
   }
 
   const pace: Stated<ProfilePace>[] = PACE.filter(([re]) => re.test(t)).map(([, value]) => ({
     value,
-    stated: addressed,
+    stated: weSaid,
   }));
 
   const budgetHit = MONEY_TROUBLE.test(t) ? undefined : BUDGET.find(([re]) => re.test(t));

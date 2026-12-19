@@ -264,15 +264,37 @@ describe('T-304 r2: a stated kind needs the "we\'re …" shape', () => {
     },
   );
 
-  it.each(["@trav we're all friends here", "@trav we're mates from uni"])(
-    'a line the command parser does not take is evidence, not stated: %s',
-    (text) => {
-      expect(parseProfileCommand(text)).toBeUndefined();
-      const p = feed(r, [[a, text]]);
-      expect(p.statedKind).toBeUndefined();
-      expect(p.kindEvidence.friends).toBe(1);
-    },
-  );
+  // T-304e (replaces D-088 6c's "evidence only" for these): a "we're <kind> here / from uni /
+  // from school / , <question>" line said to Trav states the kind. Still not a profile command
+  // (the loop goes on to answer the rest), so it is learned by the observer.
+  it.each([
+    ["@trav we're all friends here", 'friends'],
+    ["@trav we're mates from uni", 'friends'],
+    ["@trav we're old friends from school", 'friends'],
+    ["@trav we're a family, any beach ideas?", 'family'],
+  ] as const)('T-304e: a stated kind: %s', (text, kind) => {
+    expect(parseProfileCommand(text)).toBeUndefined();
+    const p = feed(r, [[a, text]]);
+    expect(p.statedKind).toMatchObject({ value: kind, source: 'stated' });
+    expect(answer(p, r)).toMatch(new RegExp(`^you're ${kind}`, 'u'));
+  });
+
+  it.each([
+    "@trav we're friends with the owner",
+    "@trav we're a couple of hours away",
+    "@trav we're family-friendly",
+  ])('T-304e control: no kind at all: %s', (text) => {
+    const p = feed(r, [[a, text]]);
+    expect(p.statedKind).toBeUndefined();
+    expect(readGroupKind(p).kind).toBe('unknown');
+    expect(answer(p, r)).toMatch(/^nothing yet/u);
+  });
+
+  it('T-304e: the same lines unaddressed are evidence only (a statement is said to Trav)', () => {
+    const p = feed(r, [[a, "we're all friends here"]]);
+    expect(p.statedKind).toBeUndefined();
+    expect(p.kindEvidence.friends).toBe(1);
+  });
 
   it('the nothing-yet example is a statement (kind and occasion)', () => {
     const p = feed(r, [[a, "@trav we're college friends here for a birthday"]]);

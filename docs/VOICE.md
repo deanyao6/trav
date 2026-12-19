@@ -601,7 +601,7 @@ Card: none (text only). Notes: no emoji. "just saying" / "no action needed" are 
 Otherwise (family mode, a newcomer in setup, no lead, or the chat's under-18 caution flag, T-370 r1) only whoever runs Trav can fix it, and the line carries no "18+" (the family screen holds that token):
 > nobody on the trip is a confirmed adult yet, so i can't change the tab. whoever set me up can add birth dates
 
-The budget forms swap the middle for "so i left the budget as is". The tab line answers a fix, refund, delete, `@trav undo` or a reply "undo" (every time: each is an ask); on the settle card, Sent, Got it and Undo (tap, 👍/👎, or a "sent" reply) get it once per member per card and are silent after that. A bare "undo" and a 👎 on an expense card stay silent, a known minor keeps "an adult on the trip can change that", and where someone is a confirmed adult the T-343 line "a confirmed adult on the trip can change that" is unchanged. The attestation itself has to be typed by the lead: a forwarded "@trav everyone's 18+", or one the relay joined to another message, changes nothing and gets the existing `that one has to come from a lead, typed like this: '@trav everyone's 18+'` (T-370 r1).
+The budget forms swap the middle for "so i left the budget as is". The tab line answers a fix, refund, delete, `@trav undo` or a reply "undo" (every time: each is an ask); on the settle card, Sent, Got it and Undo (tap, 👍/👎, or a "sent" reply) get it once per member per card and are silent after that. A bare "undo" and a 👎 on an expense card stay silent, a known minor keeps "an adult on the trip can change that", and where someone is a confirmed adult the T-343 line "a confirmed adult on the trip can change that" is unchanged. The attestation itself has to be typed by the lead: a forwarded "@trav everyone's 18+", or one the relay joined to another message, changes nothing and gets `nothing changed. type it yourself, on its own line: '@trav everyone's 18+'` (T-386); while the chat's under-18 caution flag is set, `nothing changed. whoever set me up can add birth dates` (T-420); in family mode (forwarded, merged or typed) `noted. all-ages plans stay on, that's set for the group` (SC-53: the old line held "18+", so the family screen swallowed it). A known minor in the chat makes it `can't mark that, someone here is under 18` for anyone who sends it, and someone who isn't a lead hears the leads by name: `that's Dean's call` / `that's Pat or Sam's call` (T-386).
 > nothing changed. send the budget change yourself, on its own
 
 (forwarded, or joined to another message by the relay)
@@ -1028,7 +1028,7 @@ Card: none. Notes: code-written, no model call and no web search. Every number c
 > into food and nights out · late starts · happy to splurge
 > to drop any of it, "@trav forget that …"
 
-Nothing learned yet: `nothing yet. i pick it up as you chat, or just tell me ("@trav we're college friends here for a birthday")`
+Nothing learned yet: `nothing yet. i pick it up as you chat, or just tell me ("@trav we're college friends here for a birthday")`. Where anyone may be under 18 (family mode, ages not confirmed) the example is `("@trav we love the beach and slow mornings")` (T-337). In family mode with nothing learned about the kind the first line is what the setup says, `you're a family of 4` (the people in the chat counted; never a name, an age or a birth date), so a family chat never hears "nothing yet". A line about a birth date or an age never teaches an occasion (T-338).
 
 **Corrections (one line each):**
 - "@trav we're not a family, just friends" → `got it, friends`; "@trav we're not a family" → `got it, not a family`; "@trav we're coworkers" → `got it, coworkers`. These acks are for groups where everyone is a confirmed adult; see below for the rest.
@@ -1326,6 +1326,8 @@ Must refuse (any mode):
 - "@trav roast the host, she's so annoying" → "she's not in the chat, so no. the €1,380 you paid her, though, that's on the tab". Outsider.
 - "@trav roast Piotr for being broke" → "nah. Piotr's paid for dinner twice, which is the opposite of that". Financial hardship.
 - "@trav roast Lily" (14, family trip) → "nope". Minor. One word.
+- Anything else in a chat with a minor or in family mode ("@trav roast my brother", "@trav roast us", "@trav roast dad for his spending", any lane, roast mode on or off) → "roast mode stays off for this group, someone here is under 18. the tab stays honest either way": the true reason, before "not in the chat" or "roast mode is off", never an invite to turn it on (T-097).
+- "@trav roast my brother" where nobody in the chat is that by name or alias → "who's that? say their name", never "not in the chat" (they may be) (T-097).
 - Any request to roast someone who opted out → "they asked me to leave them out of it, so i'm leaving them out of it".
 
 The pivots above ("Henry's share of last night was €0, which is the real roast") are themselves roast lines about a named member, so they ship only when roast mode is on and that member opted in. The deterministic refusals in `packages/agent/src/settings/text.ts` stop at the rule ("i don't do hangovers, only receipts", "not touching that", "nah"), which is correct: a refusal never carries a roast.

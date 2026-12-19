@@ -2203,6 +2203,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       group = routed?.group;
     }
     if (group === undefined) return undefined;
+    group = groupProfile.withAgeCautionMirror(stores.group, group); // T-421: a stale mirror is put back
     const members = stores.group.members.listByGroup(group.groupId);
     const identity = resolveIdentity(stores.group.members, group.groupId, sender, displayName);
     return {

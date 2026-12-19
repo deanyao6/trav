@@ -135,3 +135,7 @@ An earlier QA run left a simulator server running (pid 48582, bound to 127.0.0.1
 
 ## T-364: family sentence salvage ships off (2026-12-18, round cap)
 An innocent breakfast or lunch answer that mentions a drink is still held whole in a family chat. The fix (drop the sentence, send the rest) is in the tree behind `TRAV_FAMILY_SALVAGE=on` and is off by default: after three review rounds, paraphrases of "leave the child out" and "late night" still got past its word lists, and the live meaning check does not ask about either. Do not turn it on in a chat with a minor. T-371 makes it safe to turn on; it needs a live calibration run, which needs your approval.
+
+## SC-53: in forced family mode, should a lead's typed "@trav everyone's 18+" be refused? (decide, medium; safety)
+The SC-53 backlog line says it should be refused and nothing stored. The coordinator's brief for lane-age-profile said not to change what the typed line may do while the D-088 question (above, T-370 r1) is open. So, on lane-age-profile: it is still stored and audited, it is now acknowledged with `noted. all-ages plans stay on, that's set for the group` (the old line was held by the family screen: silence), and it confirms nobody while family mode is on (the ledger already ignored it there; the budget now does too). A groups-file `"familyMode": true` is never switched off by it. If you want it refused instead, it is a two-line change in `settings/flow.ts` `adultsConfirmed` (D-093).
+

@@ -50,6 +50,29 @@ export const ROAST_NEWCOMER_REQUEST_TEXT =
  */
 export const ADULTS_CONFIRM_TYPED_TEXT =
   "that one has to come from a lead, typed like this: '@trav everyone's 18+'";
+/**
+ * T-386: a lead's forwarded or merged "everyone's 18+" (no caution flag, not
+ * family mode, so no minor is known): nothing changed, send it yourself on its
+ * own line. Carries the command, so it is only ever sent outside family mode.
+ */
+export const ADULTS_NOT_TYPED_TEXT =
+  "nothing changed. type it yourself, on its own line: '@trav everyone's 18+'";
+/**
+ * SC-53: "everyone's 18+" in family mode (a groups-file "familyMode": true
+ * with nobody known under 18; a known minor gets `ADULTS_HAS_MINOR_TEXT`).
+ * Typed: the reply to the stored, audited attestation; forwarded or merged:
+ * the reply when nothing changed. Either way all-ages stays, and the line has
+ * no "18+", so the family screen passes it (it held the old lines: silence).
+ */
+export const ADULTS_FAMILY_TEXT = "noted. all-ages plans stay on, that's set for the group";
+/**
+ * T-420: a forwarded or merged "everyone's 18+" while the chat's under-18
+ * caution flag is set (T-304). Nothing changes, and the line does not show the
+ * command (as every T-370 refusal while the flag is set): only birth dates from
+ * whoever runs Trav. No "18+", no age, names nobody.
+ */
+export const ADULTS_NOT_TYPED_CAUTION_TEXT =
+  'nothing changed. whoever set me up can add birth dates';
 
 // ---------- roast consent (SAFETY §2.6 `roast`) ----------
 
@@ -87,6 +110,13 @@ export function refuseOutsiderText(pronoun: 'she' | 'he' | 'they'): string {
   const who = pronoun === 'she' ? "she's" : pronoun === 'he' ? "he's" : "they're";
   return `${who} not in the chat, so no`;
 }
+
+/**
+ * T-097: "@trav roast my brother" where no one member in the chat is that (no
+ * name or groups-file alias, no guardian link). Asks for the name; never says
+ * they're not in the chat (they may be). Only after every group gate passes.
+ */
+export const ROAST_WHO_TEXT = "who's that? say their name";
 
 /** A self-roast ask ("@trav roast me for the ubers") before opting in. */
 export const SELF_NOT_OPTED_IN_TEXT = "you haven't opted in. '@trav roast me' is how";
@@ -234,6 +264,16 @@ export function ownerOnlyText(name: string): string {
 export const ADULTS_CONFIRMED_TEXT = 'noted, everyone here is 18+';
 export const ADULTS_HAS_MINOR_TEXT = "can't mark that, someone here is under 18";
 export const LEAD_ONLY_TEXT = "that's a lead call. ask one of them";
+/**
+ * T-386 (T-128's proposal, for "everyone's 18+" from someone who isn't a
+ * lead): the leads by name. "that's Dean's call", "that's Pat or Sam's call",
+ * none in the chat: "that's a lead's call".
+ */
+export function leadCallText(names: readonly string[]): string {
+  if (names.length === 0) return "that's a lead's call";
+  if (names.length === 1) return `that's ${names[0]!}'s call`;
+  return `that's ${names.slice(0, -1).join(', ')} or ${names.at(-1)!}'s call`;
+}
 export const MINOR_SETTINGS_TEXT = "that's for the adults on the trip";
 export const CONFIRM_DECLINED_TEXT = 'ok, left it as is';
 /**

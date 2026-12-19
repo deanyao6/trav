@@ -89,11 +89,13 @@ export function groupRoastBlock(
   if (group.settings.roastMode !== true) return 'mode_off';
   if (groupHasMinor(members, now)) return 'minor_in_group';
   if (isFamilyMode(group, members, now)) return 'family_mode';
+  // T-304: the chat's under-18 caution flag. T-422: reported before an unconfirmed age, so
+  // the refusal gives the more specific reason; either one blocks, so the outcome is the same
+  if (group.settings.profileAgeCaution === true) return 'age_hint';
   // T-170: nobody's attestation covers a newcomer still in setup; T-305 keeps that for
   // roasts even when their provisioned birth date says adult
   if (members.some(isOnboardingPending) || groupAgeUnconfirmed(group, members, now))
     return 'age_unconfirmed';
-  if (group.settings.profileAgeCaution === true) return 'age_hint'; // T-304
   return tripRoastBlock(trip, now);
 }
 

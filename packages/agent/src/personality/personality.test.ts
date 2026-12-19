@@ -1119,3 +1119,169 @@ describe('T-017 r2: roast details', () => {
     expect(mine).not.toContain('999');
   });
 });
+
+describe('T-097: family-mode roast refusals give the true, minor-safe reason', () => {
+  const tci = (me: MemberId, o: WorldOpts = {}) =>
+    world('turks-and-caicos', { roastMode: false, me, ...o });
+  const LILY = 'mem_tci_lily' as MemberId;
+  const DEAN = 'mem_tci_dean' as MemberId;
+  const DAD = 'mem_tci_dad' as MemberId;
+
+  // every phrasing, roast mode off and on, from an adult and from the minor
+  const ASKS = [
+    '@trav roast my brother',
+    '@trav roast my sister',
+    '@trav roast my mom',
+    '@trav roast dad for his spending',
+    '@trav roast us',
+    '@trav roast everyone for the uber count',
+    '@trav roast Dean for the ubers',
+    "@trav roast Dad's outfit",
+    '@trav roast the host, she is so annoying',
+    '@trav roast my brother for being hungover',
+  ];
+  for (const roastMode of [false, true])
+    for (const me of [DEAN, LILY, DAD])
+      it.each(ASKS)(`roast mode ${roastMode ? 'on' : 'off'}, as ${me}: %s`, (text) => {
+        const a = ask(
+          text,
+          tci(me, { roastMode, optedIn: [DEAN, DAD, 'mem_tci_mom' as MemberId] }),
+        );
+        expect(a).toMatchObject({
+          kind: 'refuse',
+          cause: 'minor_in_group',
+          text: T.ROAST_MINOR_TEXT,
+        });
+        // never "not in the chat" (Dean is, as her brother), never an invite to turn it on
+        expect(textOf(a)).not.toMatch(/not in the chat|roast mode on|turn it on|lead can/u);
+        expect(lint(textOf(a), 'refusal', [])).toEqual([]);
+      });
+
+  it('a minor named as the target, by name or by kin word, keeps "nope" (VOICE §7.5)', () => {
+    expect(ask('@trav roast Lily', tci(DEAN))).toMatchObject({
+      text: 'nope',
+      cause: 'minor_in_group',
+    });
+    // Lily's guardian is Dad: "my daughter" from Dad is Lily
+    expect(ask('@trav roast my daughter', tci(DAD))).toMatchObject({ text: 'nope' });
+    expect(ask('@trav roast my kid for the snacks', tci(DAD))).toMatchObject({ text: 'nope' });
+  });
+
+  it('in a DM in a family group: the family reason too (never "only in the group chat")', () => {
+    expect(ask('@trav roast dad', tci(DEAN, { lane: 'dm' }))).toMatchObject({
+      text: T.ROAST_MINOR_TEXT,
+    });
+  });
+
+  it('forced family mode with nobody known under 18: the same line', () => {
+    const ctx = tci(DEAN);
+    const forced: RoastContext = {
+      ...ctx,
+      group: { ...ctx.group, settings: { ...ctx.group.settings, familyModeForced: true } },
+      members: ctx.members.map((m) =>
+        m.memberId === LILY
+          ? ({ ...m, birthDate: undefined, ageBand: 'unknown' } as unknown as Member)
+          : m,
+      ),
+    };
+    expect(ask('@trav roast us', forced)).toMatchObject({ text: T.ROAST_MINOR_TEXT });
+  });
+
+  it('"my dad" / "my mom" resolve to the member in the chat (name, alias, guardian)', () => {
+    const on = { roastMode: true, optedIn: [DEAN, DAD, 'mem_tci_mom' as MemberId] };
+    // an adult group (Lily away): the kin word finds Dad by his roster name and gets past the
+    // outsider check to the tab (the roast line, never "not in the chat")
+    const ctx = tci(DEAN, on);
+    const adults: RoastContext = {
+      ...ctx,
+      members: ctx.members.filter((m) => m.memberId !== LILY),
+    };
+    const a = ask('@trav roast my dad', adults);
+    expect(a.targets).toEqual([DAD]);
+    expect(textOf(a)).not.toMatch(/not in the chat/u);
+    // a groups-file alias ("dad" for Sam)
+    const sam: RoastContext = {
+      ...adults,
+      members: adults.members.map((m) =>
+        m.memberId === DAD ? { ...m, displayName: 'Sam', nameAliases: ['dad'] } : m,
+      ),
+    };
+    expect(ask('@trav roast my dad', sam).targets).toEqual([DAD]);
+    expect(ask('@trav roast dad', sam).targets).toEqual([DAD]);
+  });
+
+  it('a kin word Trav cannot tie to anyone: asks for the name (never "not in the chat")', () => {
+    const bcn = world('barcelona', { optedIn: ALL_BCN });
+    const a = ask('@trav roast my brother', bcn);
+    expect(a).toMatchObject({ kind: 'refuse', text: T.ROAST_WHO_TEXT });
+    // with roast mode off the true reason comes first
+    expect(ask('@trav roast my brother', world('barcelona', { roastMode: false }))).toMatchObject({
+      text: T.REFUSE_MODE_OFF_TEXT,
+    });
+    // a named outsider is still an outsider
+    expect(textOf(ask('@trav roast Kevin', bcn))).toBe("they're not in the chat, so no");
+  });
+
+  it('outcome: no family-mode ask is ever a roast line or "nothing", in any combination', () => {
+    for (const roastMode of [false, true])
+      for (const me of [DEAN, LILY, DAD, 'mem_tci_mom' as MemberId])
+        for (const text of [
+          ...ASKS,
+          '@trav roast Lily',
+          '@trav roast my daughter',
+          '@trav roast me for the ubers',
+        ]) {
+          const a = ask(
+            text,
+            tci(me, { roastMode, optedIn: [DEAN, DAD, LILY, 'mem_tci_mom' as MemberId] }),
+          );
+          expect(a.kind).toBe('refuse');
+        }
+  });
+});
+
+describe('T-422: the caution flag before an unconfirmed age, in the roast ask', () => {
+  const flagged = (o: { unknown?: boolean; newcomer?: boolean }): RoastContext => {
+    const ctx = world('barcelona', { optedIn: ALL_BCN });
+    const members = ctx.members.map((m) =>
+      o.unknown === true && m.memberId === 'mem_chase'
+        ? ({ ...m, birthDate: undefined, ageBand: 'unknown' } as unknown as Member)
+        : m,
+    );
+    return {
+      ...ctx,
+      group: {
+        ...ctx.group,
+        settings: { ...ctx.group.settings, allAdultsConfirmed: false, profileAgeCaution: true },
+      },
+      members:
+        o.newcomer === true
+          ? [
+              ...members,
+              {
+                ...members[0]!,
+                memberId: 'mem_new' as MemberId,
+                displayName: 'Nia',
+                role: 'guest',
+                active: false,
+                onboarding: 'pending',
+              } as Member,
+            ]
+          : members,
+    };
+  };
+
+  it('flag + an unknown age: the hedged hint (the more specific reason), still refused', () => {
+    expect(ask('@trav roast us', flagged({ unknown: true }))).toMatchObject({
+      kind: 'refuse',
+      text: T.ROAST_HINT_TEXT,
+    });
+  });
+
+  it('flag + a newcomer in setup: the newcomer line (never the attestation it cannot cover)', () => {
+    expect(ask('@trav roast us', flagged({ newcomer: true }))).toMatchObject({
+      kind: 'refuse',
+      text: T.ROAST_NEWCOMER_REQUEST_TEXT,
+    });
+  });
+});
