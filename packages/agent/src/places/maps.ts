@@ -36,6 +36,7 @@
  *   opener goes too.
  * - No marker, no split: the caller sends the reply as ordinary text.
  */
+import { countOpenerStale, isSubjectlessFragment } from './leftovers.js';
 import type { Member } from '@trav/core';
 import { safety } from '@trav/core';
 import { loadAllTicketInventories } from '@trav/adapters';
@@ -320,7 +321,7 @@ export function placeNameRestore(
 /** A marker opener anywhere in a line ("[map:", "[[map:"), for the bracket scan. */
 const MARKER_OPEN = /\[(\[?)[ \t]*map[ \t]*:/gi;
 
-interface MarkerSpan {
+export interface MarkerSpan {
   readonly start: number;
   readonly end: number;
   /** The place text inside the brackets; undefined when the marker never closes. */
@@ -332,7 +333,7 @@ interface MarkerSpan {
  * bracket that closes it (nested brackets counted), or, when nothing closes
  * it on the line, it is only its opener.
  */
-function markerSpans(line: string): MarkerSpan[] {
+export function markerSpans(line: string): MarkerSpan[] {
   const spans: MarkerSpan[] = [];
   MARKER_OPEN.lastIndex = 0;
   let m: RegExpExecArray | null;
@@ -372,7 +373,7 @@ function markerSpans(line: string): MarkerSpan[] {
 }
 
 /** The name part of a marker's place text: before its first comma, sanitised. */
-function markerName(place: string): string {
+export function markerName(place: string): string {
   const name = place.split(',')[0] ?? '';
   return sanitizePlaceText(name.replace(/[[\]]/g, ' ')).replace(/,/g, '').trim();
 }
@@ -503,6 +504,17 @@ export function readsAsNightOut(
   if (STRONG_NIGHT_WORDING.test(t)) return true;
   if (opts.bareLateHour !== false && BARE_LATE_HOUR.test(t)) return true;
   return namesNightlifeVenue(t);
+}
+
+/**
+ * T-364: the strong night-out wording alone ("open late", "dj", "after
+ * midnight", a 1–6 am hour) or a nightlife venue by name, without the core
+ * tagger's restricted words: what tells a drink sentence ("rum punch at
+ * sunset") from a night out.
+ */
+export function strongNightWording(text: string): boolean {
+  const t = text.replace(DAYTIME_PHRASES, ' ');
+  return STRONG_NIGHT_WORDING.test(t) || BARE_LATE_HOUR.test(t) || namesNightlifeVenue(t);
 }
 
 /**
@@ -1079,6 +1091,23 @@ export function screenPlaceKinds(
       proseRemoved += 1;
       kept.push({ ...e, line: spans.map((s) => e.line.slice(s.start, s.end)).join(' ') });
     }
+  }
+  // T-365 (§2.7.1 E): after a drop, a line before the first place that counts places the
+  // reply no longer has ("two good ones:" over one place) goes, never re-said; with no place
+  // kept at all, a line with no subject of its own ("about 5 min by car") goes with it
+  if (dropped > 0) {
+    const keptMarkers = kept
+      .filter((e) => e.marker)
+      .reduce((n, e) => n + markerSpans(e.line).length, 0);
+    kept = kept.filter(
+      (e) =>
+        e.marker ||
+        e.block >= 0 ||
+        !(
+          countOpenerStale(e.line, keptMarkers) ||
+          (keptMarkers === 0 && isSubjectlessFragment(e.line))
+        ),
+    );
   }
   return {
     // Merge of SC-20 with T-294: prose left after a dropped place still goes ("about 15 min by

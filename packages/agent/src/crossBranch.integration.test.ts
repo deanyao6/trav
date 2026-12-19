@@ -364,7 +364,8 @@ const QA_BAR_REPLY = [
 ].join('\n');
 const QA_BAR_DM =
   'for the two of you:\ninfiniti bar: long infinity-edge bar on the beach, cocktails at sunset';
-const PROSE = 'about 15 min by taxi from the hotel.';
+// T-365: a line with a subject of its own (a subjectless stub now goes with the dropped place)
+const PROSE = 'the airport is about 15 min by taxi from the hotel.';
 const PROSE_THEN_BAR = `${PROSE}\n[map: Danny Buoys, Grace Bay, bar]\ndanny buoys: rum punch on the way back`;
 const OPENER_ALONE = /^[^\n]*:\s*$/u;
 const BAR_WORDS = /infiniti|cocktail|danny|rum punch/iu;

@@ -119,9 +119,18 @@ describe('SC-25 screenPlaceKinds removes surviving lines that name a dropped pla
 
   it('T-294 unchanged: prose that names no dropped place still goes', () => {
     const s = screenPlaceKinds(
+      'the airport is about 15 min by taxi from the hotel.\n[map: Danny Buoys, Grace Bay, bar]\ndanny buoys: rum punch on the way back',
+    );
+    expect(s.text).toBe('the airport is about 15 min by taxi from the hotel.');
+    expect(s.proseRemoved).toBe(0);
+    expect(s.droppedPlaces).toEqual(['Danny Buoys, Grace Bay, bar']);
+  });
+
+  it('T-365 (changed from T-294): a line with no subject of its own goes with the dropped place', () => {
+    const s = screenPlaceKinds(
       'about 15 min by taxi from the hotel.\n[map: Danny Buoys, Grace Bay, bar]\ndanny buoys: rum punch on the way back',
     );
-    expect(s.text).toBe('about 15 min by taxi from the hotel.');
+    expect(s.text).toBe('');
     expect(s.proseRemoved).toBe(0);
     expect(s.droppedPlaces).toEqual(['Danny Buoys, Grace Bay, bar']);
   });
@@ -201,7 +210,7 @@ describe('SC-25 r2 flaw 2: tight forms (an area, an everyday word, the lodging, 
     ['Chalk Sound Bar', 'chalk sound is so turquoise'],
     ['Leeward Lounge', 'leeward is quiet in the morning'],
     ['Providenciales Pub', 'providenciales is the main island'],
-    ['Seven Stars Bar', 'back at Seven Stars by 9'],
+    // T-314 item 1 (changed): 'back at Seven Stars by 9' is held now (a lodging's name, below)
     ['Seven Stars Bar', 'seven of us for dinner'],
     ['Somewhere Bar', 'lunch somewhere quiet?'],
     ['Coco Bar', 'Coco Bistro for dinner, kids love it'],
@@ -212,7 +221,8 @@ describe('SC-25 r2 flaw 2: tight forms (an area, an everyday word, the lodging, 
     ['The Deck', 'lunch on the deck by the pool'],
     ['Infiniti', 'the infinity pool is warm'],
     // the group's lodging and the reply's kept place: their first word never stands alone
-    ['Ocean Club Bar', 'ocean club is our hotel', { kept: ['Ocean Club'] }],
+    // (T-314 item 1, changed: 'ocean club is our hotel' is held now, below)
+    ['Ocean Club Bar', 'the pool at ocean club is warm', { kept: ['Ocean Club'] }],
     ['Aziza Lounge', 'aziza for dinner', { kept: ['Aziza'] }],
     // the marker's own area or a trip area
     ['Bambooz Bar', 'bambooz is great', { areas: ['Bambooz Plaza'] }],
@@ -307,7 +317,7 @@ describe('SC-25 round 3 flaw 1: an everyday, area or first-word form used as a v
     ['Seven', 'seven of us fit in the van'],
     ['Seven', 'the pool at Seven Stars opens at 8'],
     ['Seven Stars Bar', 'the pool at Seven Stars opens at 8'],
-    ['Seven Stars Bar', 'back at Seven Stars by 9'],
+    // T-314 item 1 (changed): 'back at Seven Stars by 9' is held now (below)
     ['Blue', 'blue hills has a fish fry'],
     ['Blue', 'the water is so blue at Grace Bay'],
     ['Grace Bay Bar', 'grace bay beach is the best for the kids'],
@@ -521,5 +531,133 @@ describe('T-311 item 3: a follow-up with no place of its own (followUpWithoutPla
     'thanks!',
   ])('%j names something of its own (or nothing to follow)', (text) => {
     expect(followUpWithoutPlace(text, opts)).toBe(false);
+  });
+});
+
+describe('T-314 item 1: a dropped name that IS a lodging is excused only by "the pool / the beach / our room at …"', () => {
+  it.each<[string, string, DroppedNameContext?]>([
+    // changed from SC-25 r2 flaw 2 (they went before T-314)
+    ['Seven Stars Bar', 'back at Seven Stars by 9'],
+    ['Ocean Club Bar', 'ocean club is our hotel', { kept: ['Ocean Club'] }],
+    // the review's repro
+    ['Seven Stars Bar', 'head to seven stars tonight'],
+    ['Seven Stars Bar', 'seven stars has a great kids club'],
+    // the group's own lodging sharing the bar's name
+    [
+      'Coral Palms Bar',
+      'coral palms is lovely tonight',
+      { kept: ['Coral Palms'], lodgings: ['Coral Palms'] },
+    ],
+  ])('dropped %j: %j is held', (name, text, ctx) => {
+    expect(named(name, text, ctx)).toBe(true);
+  });
+
+  it.each<[string, string, DroppedNameContext?]>([
+    ['Seven Stars Bar', 'the pool at seven stars opens at 8'],
+    ['Seven Stars Bar', 'the beach at Seven Stars is calm in the morning'],
+    ['Seven Stars Bar', 'our room at seven stars has two beds'],
+    [
+      'Coral Palms Bar',
+      'the pool at coral palms is heated',
+      { kept: ['Coral Palms'], lodgings: ['Coral Palms'] },
+    ],
+    // a first word alone is not the lodging: the T-311 tie-break still decides it
+    ['Seven Stars Bar', 'meet at seven for dinner'],
+  ])('dropped %j: %j goes', (name, text, ctx) => {
+    expect(named(name, text, ctx)).toBe(false);
+  });
+});
+
+describe('T-314 items 1 and 2: venue words in the tie-break, more frames', () => {
+  const tci: DroppedNameContext = { exclude: ['Lily', 'Henry', 'Dana', 'Sam', 'Jo'] };
+
+  it.each<[string, string]>([
+    // item 1: spot, place, the move, vibe, "head to" read it as a venue
+    ['Blue', 'blue is her favourite spot'],
+    ['Blue', 'blue is the move tonight'],
+    ['Blue', 'blue has the best vibe'],
+    ['Grace Bay Bar', 'grace bay is the spot tonight'],
+    ['Seven', 'seven at seven'],
+    ['Seven Stars Bar', 'head to seven stars tonight'],
+    // item 2: frames
+    ['Coco Bar', 'coco > the others'],
+    ['Coco Bar', 'coco or bust'],
+    ['Coco Bar', 'how about coco'],
+    ['Coco Bar', 'everyone likes coco'],
+    ['Coco Bar', 'coco: 5 min'],
+    ['Coco Bar', 'coco - 5 min'],
+    ['Coco Bar', 'coco (5 min)'],
+    ['Somewhere Bar', 'then somewhere for drinks'],
+  ])('dropped %j: %j is held', (name, text) => {
+    expect(named(name, text, tci)).toBe(true);
+  });
+
+  it.each<[string, string]>([
+    // controls for item 1
+    ['Blue', 'blue is her favourite colour'],
+    ['Grace Bay Bar', 'grace bay is lovely tonight'],
+    ['Seven', 'meet at seven'],
+    ['Seven Stars Bar', 'the pool at seven stars opens at 8'],
+    // item 2: the one false hold the review found, and controls
+    ['Somewhere Bar', 'then somewhere for lunch'],
+    ['Somewhere Bar', 'somewhere else maybe'],
+    ['Coco Bar', 'coco bistro: 5 min'],
+    ['Coco Bar', 'how about coco bistro for lunch'],
+    ['Coco Bar', 'coconut water for the kids'],
+    ['Coco Bar', 'everyone likes coco bistro'],
+  ])('dropped %j: %j goes', (name, text) => {
+    expect(named(name, text, tci)).toBe(false);
+  });
+});
+
+describe('T-364 r1 #5: the own stay (or a bundled resort) whose bar was dropped', () => {
+  const own: DroppedNameContext = {
+    exclude: ['Lily', 'Dean'],
+    kept: ['Seven Stars'],
+    lodgings: ['Seven Stars'],
+    stays: ['Seven Stars'],
+  };
+  const resort: DroppedNameContext = { stays: ['Grace Bay Club', 'Ocean Club'] };
+
+  it.each<[string, string, DroppedNameContext]>([
+    ['Seven Stars Bar', 'seven stars has a kids club', own],
+    ['Seven Stars Bar', 'breakfast at seven stars is great', own],
+    ['Seven Stars Bar', 'back at seven stars by 9', own],
+    ['Seven Stars Bar', 'the pool at seven stars opens at 8', own],
+    ['Seven Stars Bar', 'breakfast at seven stars at 9am', own],
+    ['Grace Bay Club Lounge', 'grace bay club has a quiet pool', resort],
+    ['Grace Bay Club Lounge', 'back at grace bay club by 9', resort],
+    // the stay with its stay word: "Seven Stars Resort" holds "Seven Stars Bar"
+    ['Seven Stars Bar', 'seven stars has a kids club', { stays: ['Seven Stars Resort'] }],
+  ])('dropped %j: %j goes (the stay)', (name, text, ctx) => {
+    expect(named(name, text, ctx)).toBe(false);
+  });
+
+  it.each<[string, string, DroppedNameContext]>([
+    ['Seven Stars Bar', 'seven stars bar is open', own],
+    ['Seven Stars Bar', 'the bar at seven stars', own],
+    ['Seven Stars Bar', 'seven stars tonight for drinks', own],
+    ['Seven Stars Bar', 'seven stars is lively tonight', own],
+    // r2 #3 (changed from r1): tonight, the spot, the move, gets going, after dark, a night hour
+    ['Seven Stars Bar', 'head to seven stars tonight', own],
+    ['Seven Stars Bar', 'seven stars is the spot tonight', own],
+    ['Seven Stars Bar', 'seven stars is the move', own],
+    ['Seven Stars Bar', 'seven stars gets going after 10', own],
+    ['Seven Stars Bar', 'seven stars after dark', own],
+    ['Seven Stars Bar', 'back at seven stars at 11pm', own],
+    ['Seven Stars Bar', 'seven stars until 1am', own],
+    ['Grace Bay Club Lounge', 'grace bay club is the spot after dark', resort],
+    ['Grace Bay Club Lounge', 'grace bay club lounge is open late', resort],
+    ['Grace Bay Club Lounge', 'grace bay club tonight for cocktails', resort],
+    // not the group's own stay and not bundled: the stricter T-314 item 1 rule stays
+    ['Seven Stars Bar', 'head to seven stars tonight', {}],
+    ['Seven Stars Bar', 'back at Seven Stars by 9', {}],
+  ])('dropped %j: %j is held', (name, text, ctx) => {
+    expect(named(name, text, ctx)).toBe(true);
+  });
+
+  it('a stay name followed by more than bar words is not its bar ("Seven Stars Beach Bar" is not excused by "Seven Stars Beach")', () => {
+    // "seven stars beach bar": the stay "Seven Stars" + "beach bar" (beach is no bar word): no excuse
+    expect(named('Seven Stars Beach Bar', 'head to seven stars beach tonight', own)).toBe(true);
   });
 });

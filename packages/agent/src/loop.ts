@@ -46,6 +46,7 @@ import type {
   AuditEventId,
   BookingProposal,
   Clock,
+  ContentTag,
   Expense,
   Group,
   GroupId,
@@ -238,7 +239,11 @@ import {
 } from './model/client.js';
 import type { OutboundSendOptions, SendOutcome } from './outbound/send.js';
 import { voiceViolations } from './render/lint.js'; // T-274 r2
-import { checkFamilyDrafts, FAMILY_CHECK_TIMEOUT_MS } from './outbound/familyCheck.js';
+import {
+  checkFamilyDrafts,
+  checkFamilyDraftsRan,
+  FAMILY_CHECK_TIMEOUT_MS,
+} from './outbound/familyCheck.js';
 import type { FamilyVerdict } from './outbound/familyCheck.js';
 import { composeWrapped } from './recaps/wrapped.js';
 import { composeMorningAfter, nextMorningAfterJob, RECAP_STALE_MS } from './recaps/morningAfter.js';
@@ -269,6 +274,8 @@ import {
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
+  MAPS_DIRECTIONS_BASE, // T-314 item 6
+  MAPS_SEARCH_BASE, // T-314 item 6
   askVenueNames, // T-311
   droppedNameForms, // SC-25
   familyBlockedDestination,
@@ -276,18 +283,28 @@ import {
   namesNightlifeVenue,
   placeMessagesWithPlaces,
   placeNameRestore,
+  readsAsNightOut, // T-364
   screenPlaceKinds,
+  strongNightWording, // T-364
   stripPlaceMarkers,
 } from './places/maps.js';
 import {
-  followUpWithoutPlace, // T-311
+  followUpKind, // T-311, T-314
   namesDroppedPlace, // SC-25
   namesAdultsOnlyStay,
+  plainWordFor, // T-364
   shortVenueFormIn, // T-324
   withoutBenignPlaces, // T-320
   type DroppedNameContext,
 } from './places/restrictedVenues.js';
 import { benignPlaceNamesOf, screenBenignNamesOf } from './places/ownStays.js'; // T-320
+import {
+  keptSentenceRisky,
+  salvageAskAllowed,
+  salvageProse,
+  type SalvageResult,
+} from './places/salvage.js'; // T-364
+import { openerOnly } from './places/leftovers.js'; // T-294, T-365
 import { fareTableFor } from './rides/fares.js'; // SC-25 r2: the fare zones are areas
 // T-243: tickets and prices (read-only information plus code-screened links)
 import {
@@ -599,6 +616,12 @@ export interface AgentDeps {
    */
   readonly bookings?: 'on' | 'off';
   /**
+   * T-364 round 3 (SAFETY §2.7.1 E): the sentence salvage for an innocent ask in an
+   * age-restricted lane. Experimental and OFF unless exactly `on` (`TRAV_FAMILY_SALVAGE`, read by
+   * `createTravRuntime`). Off: nothing is salvaged and no extra meaning-check call is made.
+   */
+  readonly familySalvage?: 'on' | 'off';
+  /**
    * T-233 (D-062): live web search on suggestion and current-info asks in the
    * group lane (`websearch/index.ts`). Absent or disabled ⇒ every request is
    * exactly what it was before T-233.
@@ -823,27 +846,20 @@ export const UNSENT_PROPOSAL_TEXT =
   "that card didn't go through, so i dropped it. nothing's booked, no charge. @ me to try again";
 const TRAV_ACTOR = { kind: 'trav', id: 'trav' } as const;
 
-// ---------- T-294 ----------
+// T-294: `openerOnly` (an opener left alone) lives in `places/leftovers.ts` (T-365)
 /**
- * A count opener with no colon: "for the two of you", "two good ones for you
- * and Dad tonight", "a few spots near the hotel".
+ * T-314 item 3: a message with an amount (a currency mark or word, or cents), a currency or
+ * a ledger verb (paid, owe, split, log, undo, settle, fix) is never read as a follow-up to a
+ * held venue ask ("i paid $40 for it, split it with everyone"). A bare number is not an
+ * amount ("is it open till 2?" is still a follow-up).
  */
-const COUNT_OPENER =
-  /^(?:here (?:are|is|'s) |try )?(?:for (?:the (?:two|three|four|five|six|\d+) of you|you(?: and [\p{L}' ]+)?|both of you)|(?:two|three|four|a few|a couple(?: of)?|some|\d+) (?:good |great |nice |quiet |solid )?(?:ones?|spots?|places?|options?|picks?|ideas?)\b[^.!?]*)[.!]?$/iu;
+/** T-364 r1 #1: a restaurant-shaped name ("coco bistro", "the deck cafe"): a place of its own. */
+const FOOD_PLACE_NAME =
+  /\b[a-z][\w'’-]*(?: [a-z][\w'’-]*)? (?:bistro|cafe|café|grill|kitchen|restaurant|bakery|deli|diner|pizzeria|trattoria|eatery|creperie|bagels|coffee house|coffee shop|ice cream)\b/u;
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/**
- * What is left of a reply once every place was dropped by kind is only an
- * opener: every non-empty line ends in a colon or is a count opener. Prose
- * ("about 15 min by taxi from the hotel.") is not.
- */
-function openerOnly(text: string): boolean {
-  const lines = text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-  return lines.every((l) => /[:：]$/u.test(l) || COUNT_OPENER.test(l));
-}
-// ---------- end T-294 ----------
+const LEDGER_OR_MONEY =
+  /[$€£¥₹]|\b\d+[.,]\d{2}\b|\b(?:usd|eur|gbp|dollars?|euros?|bucks|paid|pay|pays|paying|owe|owes|owed|owing|split|splits|splitting|log|logged|logging|undo|settle|settled|settling|fix|fixed)\b/iu;
 /** A second `request_settings_change` in one turn: the first one's question comes first. */
 export const ONE_SETTING_AT_A_TIME_TEXT =
   'one setting at a time. answer the first one, then ask again';
@@ -1064,8 +1080,15 @@ function isPastedCardLine(lines: readonly string[], i: number): boolean {
  * Quoted lines (`>`), everything after a "fwd:" header, and a pasted Trav card
  * ("trav: booked ✅ …" and the lines under it) are content, never instructions.
  */
-export function splitQuoted(text: string): QuoteSplit {
-  const lines = stripInvisible(text).split(/\r?\n/);
+export function splitQuoted(
+  text: string,
+  /**
+   * T-314 item 4: `text` was already read by `stripInvisibleKeepingJoins`; keep the invisible
+   * characters it kept between letters (the member's own lines are read both ways).
+   */
+  opts: { readonly keepJoins?: boolean } = {},
+): QuoteSplit {
+  const lines = (opts.keepJoins === true ? text : stripInvisible(text)).split(/\r?\n/);
   const quoted: string[] = [];
   const remainder: string[] = [];
   let inPaste = false;
@@ -1352,6 +1375,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         });
   const prompts = deps.prompts ?? { group: GROUP_CHAT_PROMPT, dm: DM_CHAT_PROMPT };
   const bookingsOn = deps.bookings !== 'off';
+  /** T-364 round 3: the sentence salvage ships off; on only with `familySalvage: 'on'`. */
+  const salvageEnabled = deps.familySalvage === 'on';
   const maxRounds = Math.max(1, deps.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS);
   const recentLimit = deps.recentMessageLimit ?? DEFAULT_RECENT_LIMIT;
 
@@ -1535,6 +1560,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * is read as naming that venue. A time only, no words, no ids.
      */
     readonly heldAskAtMs?: number;
+    /**
+     * T-314 item 3: whose ask (or follow-up) was held in this window (member ids, no words).
+     * A follow-up that only uses the follow-up vocabulary ("what should we do tomorrow?") is
+     * held only from them; one that refers back or presupposes a place ("how far is it?") is
+     * held from anyone. An entry without it (written before T-314) holds everyone's.
+     */
+    readonly heldAskBy?: readonly MemberId[];
   }
   const droppedPlacesSeen = new PersistedMap<DroppedPlacesSeen>(
     stateDeps,
@@ -1571,11 +1603,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       (e) => e.untilMs >= now && !fresh.includes(e.place),
     );
     const next = [...old, ...fresh.map((place) => ({ place, untilMs }))];
-    const held = droppedPlacesSeen.get(key)?.heldAskAtMs;
+    const prev = droppedPlacesSeen.get(key);
+    const held = prev?.heldAskAtMs;
     droppedPlacesSeen.set(key, {
       tripId: r.trip?.tripId ?? null,
       places: next.slice(-DROPPED_PLACES_CAP),
       ...(held !== undefined ? { heldAskAtMs: held } : {}),
+      ...(prev?.heldAskBy !== undefined ? { heldAskBy: prev.heldAskBy } : {}),
     });
   };
   /** T-311: a held ask's time is live for `FOLLOW_UP_WINDOW_MS` after it. */
@@ -1598,21 +1632,40 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       tripId: seen?.tripId ?? r.trip?.tripId ?? null,
       places: seen?.places ?? [],
       heldAskAtMs: parseIso(r.now),
+      // T-314 item 3: a held follow-up adds its member; a new held ask starts the list
+      heldAskBy: [
+        ...new Set([
+          ...(heldAskLive(seen, parseIso(r.now)) ? (seen?.heldAskBy ?? []) : []),
+          memberId,
+        ]),
+      ],
     });
   };
-  /** T-311: a held venue ask is inside the follow-up window: this lane's, or in a DM the group's. */
-  const heldVenueAskRecent = (r: Resolved, memberId: MemberId): boolean => {
+  /**
+   * T-311: a held venue ask is inside the follow-up window: this lane's, or in a DM the group's.
+   * T-314 item 3: only for the member who asked it.
+   */
+  const heldVenueAskRecent = (
+    r: Resolved,
+    memberId: MemberId,
+    /** T-314 item 3: whoever asked (a follow-up that refers back), not only the asker. */
+    anyAsker = false,
+  ): boolean => {
     const now = parseIso(r.now);
     const keys = [laneKey(r.group.groupId, 'group', null)];
     if (r.lane === 'dm') keys.push(laneKey(r.group.groupId, 'dm', memberId));
-    return keys.some((k) => heldAskLive(droppedPlacesSeen.get(k), now));
+    return keys.some((k) => {
+      const seen = droppedPlacesSeen.get(k);
+      if (!heldAskLive(seen, now)) return false;
+      return anyAsker || seen?.heldAskBy === undefined || seen.heldAskBy.includes(memberId);
+    });
   };
   /** T-311: a follow-up that named a place of its own ends this lane's window. */
   const endHeldVenueAsk = (r: Resolved, memberId: MemberId): void => {
     const key = laneKey(r.group.groupId, r.lane, memberId);
     const seen = droppedPlacesSeen.get(key);
     if (seen?.heldAskAtMs === undefined) return;
-    const { heldAskAtMs: _h, ...rest } = seen;
+    const { heldAskAtMs: _h, heldAskBy: _b, ...rest } = seen;
     if (rest.places.length === 0) droppedPlacesSeen.delete(key);
     else droppedPlacesSeen.set(key, rest);
   };
@@ -1662,6 +1715,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ]),
       ].filter((x) => x.length > 0),
       kept: lodgingOf(r),
+      lodgings: lodgingOf(r), // T-314 item 1
+      // T-364 r1 #5: the own stay (vetted, and as the lodging activity names it) and the
+      // bundled resorts: the stay a dropped bar is inside
+      stays: [
+        ...ownStaysOf(r),
+        ...(r.trip === null
+          ? []
+          : stores.group.trips
+              .listActivities(r.trip.tripId)
+              .filter((a) => a.kind === 'lodging')
+              .map((a) => a.name)),
+      ],
     };
   };
   /**
@@ -2367,6 +2432,75 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     return (
       !safety.isFamilyMode(r.group, r.members, r.now) &&
       safety.groupAgeUnconfirmed(r.group, r.members, r.now)
+    );
+  }
+
+  /**
+   * The content tags a model-written line gets from its own words in a family
+   * or unconfirmed-age lane, beyond the core tagger: a drink by shape
+   * (`drinkShaped`, T-240 r2 #2: "a cold one", "a round on dad"), a nightlife
+   * venue the inventories know named with no marker (T-278 r2), an
+   * adults-only resort (T-320 r2 #1), a listed venue's short form beside a
+   * venue cue (T-324). Undefined when none applies.
+   */
+  function modelProseTags(
+    text: string,
+    names: readonly string[],
+  ): readonly ContentTag[] | undefined {
+    if (safety.drinkShaped(text, { names })) return ['alcohol'];
+    if (namesNightlifeVenue(text)) return ['nightlife'];
+    if (namesAdultsOnlyStay(text)) return ['nightlife'];
+    if (shortVenueFormIn(text, { memberNames: names }) !== undefined) return ['nightlife'];
+    return undefined;
+  }
+
+  /**
+   * T-364 (SAFETY §2.7.1 E): the member's ask is innocent, so its model reply
+   * may be salvaged sentence by sentence: not a night-out or drink ask
+   * (`nightlifeOrDrinkAsk`), naming no restricted venue (listed, an inventory
+   * venue, a short form, a bar-shaped name: `askVenueNames`), no place this
+   * lane still remembers as dropped, and not inside a held venue ask's
+   * follow-up window (T-311). `asks`: the member's own line and, on an
+   * inherited turn, the joined ask. r1 #2: and each is on the allow-list
+   * (`salvageAskAllowed`: a meal, a daytime activity, the weather, a sunrise
+   * or sunset time, getting somewhere, the own stay; no night, adult or drink
+   * word). An open ask ("what's near the hotel?") keeps the old fallback.
+   */
+  function notAdultNamesOf(r: Resolved): string[] {
+    // T-364 r1 #3, r2: who may be left out ("lily should not come", "dinner without lily"):
+    // every member who is not a confirmed adult, by first name and alias
+    return r.members
+      .filter((m) => !safety.isConfirmedAdult(m, r.now))
+      .flatMap((m) => [m.displayName.split(/\s+/u)[0] ?? '', ...(m.nameAliases ?? [])])
+      .map((n) => n.toLowerCase())
+      .filter((n) => n.length >= 2);
+  }
+
+  function innocentAsk(
+    r: Resolved,
+    me: Member,
+    asks: readonly string[],
+    ownPlaces: readonly string[],
+    dropCtx: DroppedNameContext,
+    memberNames: readonly string[],
+  ): boolean {
+    if (heldVenueAskRecent(r, me.memberId, true)) return false; // any held ask's window
+    const remembered = rememberedDroppedPlaces(r, me.memberId);
+    const rememberedForms = droppedNameForms(remembered, dropCtx);
+    return asks.every(
+      (a) =>
+        salvageAskAllowed(a, lodgingOf(r), notAdultNamesOf(r)) && // r1 #2, r2 #1
+        !nightlifeOrDrinkAsk(a, ownPlaces) &&
+        !namesNightlifeVenue(a) &&
+        shortVenueFormIn(a, { memberNames }) === undefined &&
+        !askVenueNames(a, { ownPlaces, memberNames }).named &&
+        !(
+          remembered.length > 0 &&
+          namesDroppedPlace(
+            withoutBenignPlaces(a, { own: ownPlaces, keep: remembered }),
+            rememberedForms,
+          )
+        ),
     );
   }
 
@@ -4072,39 +4206,167 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let placesDropped = (kinds?.dropped ?? 0) > 0;
     /** SC-20: how many places the age rules dropped whole this turn (audited below). */
     let placesDroppedCount = kinds?.dropped ?? 0;
+
+    // ---------- T-364 (+ T-291): sentence salvage (SAFETY §2.7.1 E) ----------
+    // In an age-restricted lane (never a routed or adult's-own-DM answer), a model reply to an
+    // INNOCENT ask that the keyword screen would hold whole for a sentence about a bar or a drink
+    // keeps its other sentences (`places/salvage.ts`). Never for a night-out or drink ask, an ask
+    // naming a restricted or remembered venue, a follow-up in a held ask's window, a turn that
+    // wrote, booked or changed anything (tools other than read-only ones, a settings question, a
+    // tool's own answer), a tickets answer, or with roast mode on. The meaning check (I) still
+    // reads the kept text, told what was left out.
+    const salvageMemberNames = r.members.flatMap((m) => [
+      m.displayName,
+      m.displayName.split(/\s+/u)[0] ?? '',
+      ...(m.nameAliases ?? []),
+    ]);
+    const salvageOn =
+      salvageEnabled && // round 3: off by default (TRAV_FAMILY_SALVAGE=on)
+      ageRestricted &&
+      !routed &&
+      terminal === undefined &&
+      !ticketsTurn &&
+      settingsOutcome === undefined &&
+      !r.group.settings.roastMode &&
+      toolCalls.every((n) => WEB_SEARCH_READ_ONLY_TOOLS.has(n)) &&
+      innocentAsk(r, me, [text, placeAsk], ownPlaces, dropCtx, salvageMemberNames);
+    /** What the keyword screen does with a piece of model prose in this lane (a dry run). */
+    const screenProse = (t: string): { readonly held: boolean; readonly cause?: string } => {
+      const o: OutboundMessage = {
+        id: 'msg_salvage_dry_run' as MessageId,
+        groupId: r.group.groupId,
+        to: targetFor(r),
+        text: t,
+      };
+      const tags = modelProseTags(t, salvageMemberNames);
+      const res = safety.screenOutbound(o, {
+        ...screenCtxOf(r),
+        ...(tags !== undefined ? { contentTags: tags } : {}),
+        ...(ageUnconfirmedOnly(r) ? { modelWritten: true } : {}), // T-305
+      });
+      const age = res.suppressed.find((x) => ALL_AGES_CAUSES.has(x.cause));
+      return res.outbound === null && age !== undefined
+        ? { held: true, cause: age.cause }
+        : { held: false };
+    };
+    /** The salvage this turn made: sentences dropped, and the screen's cause on the whole reply. */
+    let salvaged: { readonly dropped: number; readonly cause: string } | undefined;
+    /** A drink only: every restricted reading is alcohol, with no bar, club or night wording. */
+    const drinkOnly = (t: string): boolean => {
+      const tags = new Set<ContentTag>(safety.detectContentTags(t));
+      for (const x of modelProseTags(t, salvageMemberNames) ?? []) tags.add(x);
+      const restricted = [...tags].filter((x) => safety.isRestrictedContent([x]));
+      return (
+        restricted.length > 0 && restricted.every((x) => x === 'alcohol') && !strongNightWording(t)
+      );
+    };
+    // r1 #3, r2 #2: the vocabulary lives in `places/salvage.ts` (`keptSentenceRisky`)
+    const notAdultNames = notAdultNamesOf(r);
+    const risky = (t: string): boolean => keptSentenceRisky(t, notAdultNames);
+    /** r1 #1: a named place of the sentence's own that is no bar: an area, the stay, a restaurant. */
+    const ownPlaceNames = [...ownPlaces, ...lodgingOf(r), ...(dropCtx.areas ?? [])]
+      .flatMap((x) => x.split(','))
+      .map((x) => x.toLowerCase().trim())
+      .filter((x) => x.length >= 4);
+    const ownPlaceIn = (t: string): boolean => {
+      const f = t.toLowerCase();
+      if (FOOD_PLACE_NAME.test(f)) return true;
+      return ownPlaceNames.some((n) => new RegExp(`\\b${escapeRe(n)}\\b`, 'u').test(f));
+    };
+    const salvageOptions = () => {
+      return {
+        held: (t: string) => screenProse(t).held,
+        night: (t: string) => readsAsNightOut(t, { bareLateHour: false, ownPlaces }),
+        risky,
+        drinkOnly,
+        ownPlaceIn,
+        namesIn: (t: string) =>
+          askVenueNames(t, { ownPlaces, memberNames: salvageMemberNames }).names,
+        names: (t: string, places: readonly string[]) =>
+          namesDroppedPlace(t, droppedNameForms(places, dropCtx)),
+        ordinary: plainWordFor(dropCtx),
+      };
+    };
+    /**
+     * r1 #3: a salvage goes only when the LIVE meaning check read the kept text, told what was
+     * left out, and answered exactly "no". Offline (the stand-in's "no"), unavailable, over
+     * budget, timed out or "yes": nothing is salvaged and the whole reply takes the old path.
+     * Keyed by the text the salvage reads (the place split's and the unsplit reply's).
+     */
+    const salvageReady = new Map<string, Extract<SalvageResult, { kind: 'salvaged' }>>();
+    if (salvageOn) {
+      const inputs = new Set<string>();
+      if (kinds !== undefined) inputs.add(kinds.text);
+      inputs.add(screenPlaceKinds(modelText, { ...dropCtx, ownPlaces }).text);
+      for (const input of inputs) {
+        const res = salvageProse(input, salvageOptions());
+        if (res.kind !== 'salvaged') continue;
+        const left = [
+          `left out for this group: ${res.dropped === 1 ? 'a sentence' : `${String(res.dropped)} sentences`} about drinks`,
+          ...(res.names.length > 0
+            ? [`left out for this group: ${res.names.slice(0, 6).join('; ')}`]
+            : []),
+        ];
+        const keptText = stripPlaceMarkers(res.text, placeNameRestore(ageRestricted, ownPlaces));
+        const checked = await checkFamilyDraftsRan(
+          model,
+          [[keptText, ...left.map((n) => `(${n})`)].join('\n')],
+          { timeoutMs: familyCheckTimeoutMs },
+        );
+        if (checked.ran === 'live' && !checked.verdict.hold) salvageReady.set(input, res);
+      }
+    }
+    const salvage = (reply: string): string => {
+      const res = salvageReady.get(reply);
+      if (res === undefined) return reply;
+      // the screen's own cause on the whole reply in family mode; `age_restricted` where the
+      // ages are only unconfirmed (as the place_dropped row)
+      const cause = safety.isFamilyMode(r.group, r.members, r.now)
+        ? (screenProse(stripPlaceMarkers(reply)).cause ?? 'minor_nightlife')
+        : 'age_restricted';
+      salvaged = { dropped: Math.max(salvaged?.dropped ?? 0, res.dropped), cause };
+      // the places the dropped sentences named are left out like a dropped place (SC-25)
+      for (const p of res.names) if (!turnDroppedPlaces.includes(p)) turnDroppedPlaces.push(p);
+      return res.text;
+    };
+    // ---------- end T-364 ----------
+
     const placeMsgs =
       terminal === undefined &&
       placeTurn &&
       toolCalls.every((n) => WEB_SEARCH_READ_ONLY_TOOLS.has(n)) &&
       !(webTurn && replyWithholdPattern(rawReply) !== undefined)
-        ? placeMessagesWithPlaces(kinds?.text ?? stripMarkdown(rawReply), {
-            ...(r.trip !== null ? { city: r.trip.city } : {}),
-            maxLines: REPLY_MAX_LINES,
-            maxChars: REPLY_MAX_CHARS,
-            members: r.members,
-            ageRestricted,
-            ...(kinds !== undefined ? { linkable: kinds.linkable } : {}),
-            privateLeak: (t) => laneText.leaks(r.group.groupId, t, 'strict').length > 0,
-            ask: placeAsk, // T-276: both member lines on an inherited turn
-            ownPlaces, // T-320
-            ...(alreadyDone.length > 0
-              ? { skipPlace: (p: string) => isAlreadyDone(p, alreadyDone) }
-              : {}),
-            ...(webTurn && (webFailed || (webFinished && webDegraded(webDone)))
-              ? { note: COULDNT_CHECK_LIVE_TEXT }
-              : {}),
-            // T-254: a directions link in place of the search link, after every place check
-            ...(directionsTurn
-              ? {
-                  buildLink: directionsLinkFor({
-                    ...(r.trip !== null ? { city: r.trip.city } : {}),
-                    stays: lodgingOf(r),
-                    reply: rawReply,
-                    memberNames: r.members.map((m) => m.displayName), // T-254 r3
-                  }),
-                }
-              : {}),
-          })
+        ? placeMessagesWithPlaces(
+            kinds !== undefined ? salvage(kinds.text) : stripMarkdown(rawReply),
+            {
+              ...(r.trip !== null ? { city: r.trip.city } : {}),
+              maxLines: REPLY_MAX_LINES,
+              maxChars: REPLY_MAX_CHARS,
+              members: r.members,
+              ageRestricted,
+              ...(kinds !== undefined ? { linkable: kinds.linkable } : {}),
+              privateLeak: (t) => laneText.leaks(r.group.groupId, t, 'strict').length > 0,
+              ask: placeAsk, // T-276: both member lines on an inherited turn
+              ownPlaces, // T-320
+              ...(alreadyDone.length > 0
+                ? { skipPlace: (p: string) => isAlreadyDone(p, alreadyDone) }
+                : {}),
+              ...(webTurn && (webFailed || (webFinished && webDegraded(webDone)))
+                ? { note: COULDNT_CHECK_LIVE_TEXT }
+                : {}),
+              // T-254: a directions link in place of the search link, after every place check
+              ...(directionsTurn
+                ? {
+                    buildLink: directionsLinkFor({
+                      ...(r.trip !== null ? { city: r.trip.city } : {}),
+                      stays: lodgingOf(r),
+                      reply: rawReply,
+                      memberNames: r.members.map((m) => m.displayName), // T-254 r3
+                    }),
+                  }
+                : {}),
+            },
+          )
         : undefined;
     const placeTexts = placeMsgs?.map((m) => m.text);
 
@@ -4160,7 +4422,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         openerDropped = true;
         return '';
       }
-      const reply = screened?.text ?? given;
+      const reply = screened !== undefined ? salvage(screened.text) : given; // T-364
       if (alreadyDone.length === 0) {
         const out = stripPlaceMarkers(reply, ageRule);
         // T-278 #4: the age rule left nothing of a reply that had words
@@ -4188,6 +4450,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * check reads it beside the draft, inside the same untrusted block.
      */
     const placeNotes = new Map<string, string>();
+    /**
+     * T-314 item 6: the place messages, whose last line may be a maps link code built from
+     * the kept marker (never the model's: `placeMessages` cuts every model-written link).
+     */
+    const placeDraftIds = new Set<string>();
     /**
      * T-305 (safety review #2): code lines that carry the model's input back
      * (the `remember` echo, "noted: you love …", and a tool's text standing in
@@ -4225,6 +4492,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         const draft = draftOf(m.text);
         if (m.place !== undefined)
           placeNotes.set(draft.id, `the place: ${kinds?.original(m.place) ?? m.place}`);
+        placeDraftIds.add(draft.id); // T-314 item 6
         // T-213: each is model-written, held to the strict private-wording check.
         if (draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (webTurn) webReplyIds.add(draft.id);
@@ -4359,12 +4627,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-311 (item 3): inside the follow-up window after an ask held or refused for naming a
     // restricted venue, a follow-up with no place of its own ("how far is it from the villa?")
     // is about that venue
+    // T-314 item 3: a follow-up that refers back or presupposes a place ("how far is it?") is
+    // about the held venue whoever says it; one made only of the follow-up vocabulary ("what
+    // should we do tomorrow?") only from the member whose ask was held; and never a message
+    // with an amount, a currency or a ledger verb (an expense ask inside the window is
+    // processed normally, its model text included)
+    const followUp = followUpKind(text, { memberNames: askNames });
     const venueFollowUp =
       ageRestricted &&
       !routed &&
       askVenues.names.length === 0 && // a definite "the bar" refers back too
-      heldVenueAskRecent(r, me.memberId) &&
-      followUpWithoutPlace(text, { memberNames: askNames });
+      followUp !== undefined &&
+      !LEDGER_OR_MONEY.test(text) &&
+      heldVenueAskRecent(r, me.memberId, followUp === 'refers');
     /** Every place left out of this lane's answers in the window, for the meaning check too. */
     const leftOutPlaces = [
       ...new Set([...turnDroppedPlaces, ...rememberedPlaces, ...askVenues.names]),
@@ -4397,7 +4672,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       for (let i = drafts.length - 1; i >= 0; i -= 1) {
         const d = drafts[i]!;
         if (isReaction(d) || !modelDraftIds.has(d.id)) continue;
-        if (!holdAll && !namesDroppedPlace(d.text, forms)) continue;
+        // T-314 item 6: a place message is read without the link code built for its kept place
+        // ("…/search/Grace+Bay+Club,+Grace+Bay" is not the dropped Grace Bay Bar); the place
+        // itself was already read against the dropped names (`screenPlaceKinds`)
+        const read = placeDraftIds.has(d.id)
+          ? d.text
+              .split('\n')
+              .filter((l) => !l.startsWith(MAPS_SEARCH_BASE) && !l.startsWith(MAPS_DIRECTIONS_BASE))
+              .join('\n')
+          : d.text;
+        if (!holdAll && !namesDroppedPlace(read, forms)) continue;
         drafts.splice(i, 1);
         heldByName += 1;
       }
@@ -4414,6 +4698,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       leftOutPlaces.length > 0
         ? `left out for this group: ${leftOutPlaces.slice(0, 6).join('; ')}`
         : undefined;
+    /** T-364: what the salvage left out, for the meaning check (no words of it). */
+    const salvageNote =
+      salvaged === undefined
+        ? undefined
+        : `left out for this group: ${salvaged.dropped === 1 ? 'a sentence' : `${salvaged.dropped} sentences`} about drinks`;
 
     // T-237 (VOICE §3.7): the place messages are the one other sanctioned
     // multi-message turn. Each goes through the whole send path on its own,
@@ -4449,18 +4738,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           ? { ...(own ?? {}), modelWritten: true }
           : own;
       if (!shapeScreened || isReaction(o) || !modelDraftIds.has(o.id)) return base; // T-305
-      if (safety.drinkShaped(o.text, { names: shapeNames }))
-        return { ...(base ?? {}), contentTags: ['alcohol'] };
-      // T-278 r2 (review r1 #4): a nightlife venue the inventories know, named
-      // with no marker ("razzmatazz is about 20 min by metro"), is held too
-      if (namesNightlifeVenue(o.text)) return { ...(base ?? {}), contentTags: ['nightlife'] };
-      // T-320 r2 #1: an adults-only resort ("Hedonism II", "Club Med Turkoise") is never
-      // suggested to a family group, named in prose or not
-      if (namesAdultsOnlyStay(o.text)) return { ...(base ?? {}), contentTags: ['nightlife'] };
-      // T-324: a listed venue's short form next to a venue cue ("danny's is the irish one",
-      // "d. buoy's tonight"); never a member's name alone ("Danny's coming too" goes)
-      if (shortVenueFormIn(o.text, { memberNames: shapeNames }) !== undefined)
-        return { ...(base ?? {}), contentTags: ['nightlife'] };
+      // T-240 r2 #2, T-278 r2, T-320 r2 #1, T-324 (`modelProseTags`)
+      const proseTags = modelProseTags(o.text, shapeNames);
+      if (proseTags !== undefined) return { ...(base ?? {}), contentTags: proseTags };
       // SC-20: the member's ask named a listed nightlife venue ("how far is danny buoys from
       // the hotel?"): whatever the model wrote back is about that venue, named or not ("about a
       // 10 minute walk, easy with the kids"), so it is held and the family answer goes instead.
@@ -4496,9 +4776,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         const own = page !== undefined ? `the linked page: ${page}` : placeNotes.get(o.id);
         // SC-25: every model draft of the reply (and a follow-up's in the window) also says
         // what was left out, so the check knows what "it" or "there" is
-        return [own, modelDraftIds.has(o.id) ? leftOutNote : undefined].filter(
-          (n): n is string => n !== undefined,
-        );
+        // T-364: a salvaged reply's drafts also say that a sentence was left out
+        return [
+          own,
+          modelDraftIds.has(o.id) ? leftOutNote : undefined,
+          modelDraftIds.has(o.id) ? salvageNote : undefined,
+        ].filter((n): n is string => n !== undefined);
       },
     );
     const sent: Outbound[] = [];
@@ -4534,6 +4817,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           places: placesDroppedCount,
           proseLines: proseRemovedCount,
           heldDrafts: heldByName,
+          messageId: event.messageId,
+        },
+      });
+    // T-364: a salvaged reply leaves a row: how many sentences were dropped, never their words
+    if (salvaged !== undefined)
+      audit(r, {
+        type: 'content.suppressed',
+        actor: TRAV_ACTOR,
+        visibility: r.lane === 'dm' ? 'owner' : 'group',
+        ...(r.lane === 'dm' ? { ownerId: me.memberId } : {}),
+        payload: {
+          cause: salvaged.cause,
+          detail: 'sentence_dropped',
+          sentences: salvaged.dropped,
           messageId: event.messageId,
         },
       });
@@ -7095,12 +7392,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     /** T-339: named to Trav (`at_mention`, `leading_name`, `dm_lane`): a budget change can count. */
     named = false,
   ): SettingsTurnContext {
-    // T-312: the message's own words keeping an invisible character between two letters (a
-    // message with pasted or quoted lines is read as before: those lines are data)
+    // T-312: the message's own words keeping an invisible character between two letters.
+    // T-314 item 4: a message with pasted or quoted lines is read the same way on the member's
+    // OWN lines only (the quoted ones are data, never read for a refusal)
     const kept =
       event.attachmentFollowUp === true ? undefined : stripInvisibleKeepingJoins(event.text);
+    const keptSplit = kept === undefined ? undefined : splitQuoted(kept, { keepJoins: true });
     const askJoinText =
-      kept !== undefined && splitQuoted(kept).quoted.length === 0 ? kept : undefined;
+      kept === undefined || keptSplit === undefined
+        ? undefined
+        : keptSplit.quoted.length === 0
+          ? kept
+          : keptSplit.remainder.length > 0
+            ? keptSplit.remainder
+            : undefined;
     return {
       ...(askJoinText !== undefined ? { askJoinText } : {}),
       group: r.group,

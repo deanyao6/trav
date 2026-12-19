@@ -52,6 +52,7 @@
  */
 import { safety } from '@trav/core';
 import { isCommonWord } from '../onboarding/commonWords.js';
+import { nightClockIn } from './nightHours.js';
 
 /** What a listed venue primarily is. */
 export type RestrictedVenueKind =
@@ -326,7 +327,9 @@ const CLUB_RESTRICTED_NEIGHBOURS: ReadonlySet<string> = new Set(
  * "s" is read too ("vapes").
  */
 const STAY_ADULT_WORDS: ReadonlySet<string> = new Set(
-  'sex ecstasy molly cocaine 420 vape spirits burlesque nudist lust xxx erotic fetish cannabis weed hash'.split(
+  // T-314 item 5: karaoke, tantra, libertine, ibiza; "after hours" is read as a phrase in
+  // `ownStayNames`
+  'sex ecstasy molly cocaine 420 vape spirits burlesque nudist lust xxx erotic fetish cannabis weed hash karaoke tantra libertine ibiza'.split(
     ' ',
   ),
 );
@@ -385,7 +388,8 @@ export function phraseFold(text: string): string {
  *  - T-312: the name with every "club" taken out is not restricted to the
  *    core tagger and has no word on `STAY_ADULT_WORDS` (sex, ecstasy, molly,
  *    cocaine, 420, vape, spirits, burlesque, nudist, lust, xxx, erotic,
- *    fetish, cannabis, weed, hash);
+ *    fetish, cannabis, weed, hash; T-314: karaoke, tantra, libertine, ibiza)
+ *    or "after hours";
  *  - the full name with only those forgiven club words taken out reads as
  *    nothing bar-like or restricted (`restricted`: the caller's reading, the
  *    core tagger, the name shape, the ask reads and the venue lists);
@@ -431,6 +435,8 @@ export function ownStayNames(
     if (safety.isRestrictedContent(safety.detectContentTags(noClub.join(' ')))) continue;
     if (noClub.some((w) => STAY_ADULT_WORDS.has(w) || STAY_ADULT_WORDS.has(w.replace(/s$/, ''))))
       continue;
+    // T-314 item 5: "after hours" (also "after-hours", "afterhours")
+    if (/\bafter ?-?hours?\b/u.test(noClub.join(' '))) continue;
     // r2 #1: any other restricted word in the name rejects it: the core tagger reads the full
     // name with each "club" read as "inn" ("Vape Club Inn", "Club Sex Resort")
     const asInn = words.map((w) => (STAY_CLUB_WORDS.has(w) ? 'inn' : w)).join(' ');
@@ -786,6 +792,25 @@ function ordinaryWord(w: string): boolean {
   );
 }
 
+/**
+ * T-364: a word that says nothing of one place on its own, for the sentence
+ * salvage's shared-word check: an ordinary word (`ordinaryWord`), a word of a
+ * member's name or alias, or a word of an area (`ctx.areas`, `KNOWN_AREAS`).
+ * A lodging's words are NOT plain: a bar dropped "at the palms" and a kept
+ * "the palms has a pool" share a place.
+ */
+export function plainWordFor(ctx: DroppedNameContext = {}): (word: string) => boolean {
+  const own = new Set(
+    [...(ctx.exclude ?? []), ...(ctx.areas ?? []), ...Object.values(KNOWN_AREAS).flat()]
+      .flatMap((n) => venueFold(n).split(' '))
+      .filter((w) => w.length > 0),
+  );
+  return (word) => {
+    const w = venueFold(word);
+    return w.length === 0 || own.has(w) || ordinaryWord(w);
+  };
+}
+
 /** What the forms of a dropped name are read against (SC-25 r2). */
 export interface DroppedNameContext {
   /** The group's member names and aliases: never a dropped place's name alone. */
@@ -794,6 +819,19 @@ export interface DroppedNameContext {
   readonly areas?: readonly string[];
   /** Names whose first word is never a dropped name alone: the group's lodging, the reply's kept places. */
   readonly kept?: readonly string[];
+  /**
+   * T-314 item 1: the group's own lodging names (with `KNOWN_LODGINGS`): a dropped name's
+   * form that IS one is excused only by "the pool / the beach / our room at …".
+   */
+  readonly lodgings?: readonly string[];
+  /**
+   * T-364 r1 #5: the group's own stay names and the trip country's bundled benign resorts
+   * (`ownStaysOf`, plus the lodging activity names). A dropped name that is one of these and
+   * then only a bar word ("Seven Stars Bar", "Grace Bay Club Lounge") is that stay's bar: the
+   * stay name alone in prose is the stay ("breakfast at seven stars is great"), held only with
+   * a nightlife or drink word in the sentence ("seven stars tonight for drinks").
+   */
+  readonly stays?: readonly string[];
 }
 
 /** SC-25: the ways text can name a dropped place (see `droppedPlaceForms`). */
@@ -814,6 +852,10 @@ export interface DroppedForms {
   readonly places: readonly string[];
   /** Folded words of the reply's place markers (a capitalised one may take the one-edit match). */
   readonly markerWords?: readonly string[];
+  /** T-314 item 1: lodging names, folded ("seven stars"): see `DroppedNameContext.lodgings`. */
+  readonly lodgings?: readonly string[];
+  /** T-364 r1 #5: the stay a dropped bar is inside, folded: see `DroppedNameContext.stays`. */
+  readonly stays?: readonly string[];
 }
 
 /**
@@ -862,7 +904,29 @@ export function mergeDroppedForms(forms: readonly DroppedForms[]): DroppedForms 
     venue: [...venue.values()],
     places: join('places'),
     markerWords: [...new Set(forms.flatMap((f) => f.markerWords ?? []))],
+    lodgings: [...new Set(forms.flatMap((f) => f.lodgings ?? []))],
+    stays: [...new Set(forms.flatMap((f) => f.stays ?? []))],
   };
+}
+
+/** Words a stay's name may end in that the bar inside it does not repeat ("Seven Stars Resort"). */
+const STAY_TAIL =
+  /\s+(?:resorts?|hotels?|inn|villas?|suites|lodge|house|apartments|residences|condos|spa|and spa)$/u;
+
+/**
+ * T-364 r1 #5: the stay `base` (a folded dropped name) is the bar of: one of `stays` (with or
+ * without its stay word) followed only by bar words ("seven stars bar", "grace bay club lounge").
+ */
+function stayOfBar(base: string, stays: readonly string[] | undefined): string | undefined {
+  for (const raw of stays ?? []) {
+    const full = venueFold(raw).replace(/^the /, '');
+    for (const s of new Set([full, full.replace(STAY_TAIL, '')])) {
+      if (s.length < 3 || !base.startsWith(`${s} `)) continue;
+      const rest = base.slice(s.length + 1).split(' ');
+      if (rest.length > 0 && rest.every((w) => KIND_LAST.has(w))) return s;
+    }
+  }
+  return undefined;
 }
 
 const firstWordOf = (s: string): string => venueFold(s).replace(/^the /, '').split(' ')[0] ?? '';
@@ -917,6 +981,15 @@ export function droppedPlaceForms(name: string, ctx: DroppedNameContext = {}): D
     ),
   ];
   const placeSet = new Set(places);
+  // T-314 item 1: the lodgings a form may be (the bundled ones and the group's own)
+  const lodgings = [
+    ...new Set(
+      [...Object.values(KNOWN_LODGINGS).flat(), ...(ctx.lodgings ?? [])]
+        .map((a) => venueFold(a).replace(/^the /, ''))
+        .filter((a) => a.length >= 3),
+    ),
+  ];
+  const stay = stayOfBar(base, ctx.stays); // T-364 r1 #5
   if (words.length === 1 && ordinaryWord(base))
     return {
       ...NO_DROPPED_FORMS,
@@ -924,6 +997,7 @@ export function droppedPlaceForms(name: string, ctx: DroppedNameContext = {}): D
       guarded: ex.has(base) ? [] : trailingSForms(base),
       venue: [{ form: base, kind: ex.has(base) ? 'member' : 'name' }],
       places,
+      lodgings,
     };
   const plain = new Set<string>(trailingSForms(base));
   const venue: VenueForm[] = [];
@@ -971,6 +1045,8 @@ export function droppedPlaceForms(name: string, ctx: DroppedNameContext = {}): D
     fuzzy: fuzzyOk ? [base] : [],
     venue,
     places,
+    lodgings,
+    ...(stay !== undefined ? { stays: [stay] } : {}),
   };
 }
 
@@ -1119,6 +1195,8 @@ const VENUE_BEFORE: ReadonlySet<string> = new Set([
   'book',
   'love',
   'near',
+  // T-314 item 2: "everyone likes coco"
+  'likes',
 ]);
 /** After a word before: the form must end there ("at coco, then…"), not run on ("at Coco Bistro"). */
 const FORM_ENDS: ReadonlySet<string> = new Set(
@@ -1146,6 +1224,15 @@ const TIE_NIGHT_WORDS: ReadonlySet<string> = new Set(
   [...NIGHT_WORDS].filter((w) => w !== 'tonight' && w !== 'late'),
 );
 const TIE_NIGHT_PHRASES = [...NIGHT_PHRASES, 'late night', 'till late', 'until late'];
+/**
+ * T-314 item 1: words that read the form as a venue in a tie ("blue is her
+ * favourite spot", "grace bay is the spot tonight", "head to seven stars
+ * tonight"): spot, place, vibe, "the move", "head to".
+ */
+const TIE_VENUE_WORDS: ReadonlySet<string> = new Set(
+  'spot spots place places vibe vibes'.split(' '),
+);
+const TIE_VENUE_PHRASES = ['the move', 'head to', 'heading to', 'head over to'];
 
 /**
  * The sentence around the words `t` to `last` (from the last end mark before
@@ -1168,6 +1255,41 @@ function sentenceOf(norm: string, t: Tok, last: Tok = t, blank = false): string 
  * "happy hour", or a restricted word to the core tagger).
  */
 function nightTieBreak(norm: string, t: Tok, last: Tok = t): boolean {
+  const s = sentenceOf(norm, t, last, true);
+  const f = ` ${venueFold(s)} `;
+  return (
+    nightWordIn(norm, t, last) ||
+    // T-314 item 1: spot, place, vibe, "the move", "head to" read it as a venue
+    [...TIE_VENUE_WORDS].some((w) => f.includes(` ${w} `)) ||
+    TIE_VENUE_PHRASES.some((p) => f.includes(` ${p} `))
+  );
+}
+
+/**
+ * T-364 r2 #3: the night readings of the family's own stay beside its dropped bar, besides the
+ * drink and nightlife words: tonight, "the spot", "the move", "gets going", "after dark", or a
+ * 9pm-to-4am clock time ("seven stars is the spot tonight", "seven stars gets going after 10").
+ */
+const STAY_NIGHT_PHRASES = [
+  'tonight',
+  'the spot',
+  'the move',
+  'gets going',
+  'get going',
+  'after dark',
+];
+function stayNightIn(norm: string, t: Tok, last: Tok = t): boolean {
+  const s = sentenceOf(norm, t, last, true);
+  const f = ` ${venueFold(s)} `;
+  return STAY_NIGHT_PHRASES.some((p) => f.includes(` ${p} `)) || nightClockIn(s);
+}
+
+/**
+ * T-364 r1 #5: only the nightlife or drink words of `nightTieBreak` (no venue words): what the
+ * family's own stay needs beside its name to be read as its bar ("seven stars tonight for
+ * drinks"); "head to seven stars tonight" is the stay.
+ */
+function nightWordIn(norm: string, t: Tok, last: Tok = t): boolean {
   const s = sentenceOf(norm, t, last, true);
   const f = ` ${venueFold(s)} `;
   return (
@@ -1340,6 +1462,8 @@ function everydayReading(norm: string, toks: readonly Tok[], i: number, n: numbe
     return false;
   }
   if (bare === 'somewhere' || bare === 'anywhere') {
+    // T-314 item 2: "then somewhere for lunch", "somewhere else": the indefinite place
+    if (next === 'for' || next === 'else') return true;
     const f = ` ${venueFold(sentenceOf(norm, t))} `;
     return [...INDEFINITE_CONTEXT].some((c) => c !== bare && f.includes(` ${c} `));
   }
@@ -1382,6 +1506,21 @@ function spellsOrPlural(
 }
 
 /**
+ * T-314 item 1: the form at `i` reads as the lodging itself: "the pool at",
+ * "the beach at", "our room at" (plurals too) right before it ("the pool at
+ * seven stars opens at 8").
+ */
+function stayReading(toks: readonly Tok[], i: number): boolean {
+  const at = foldAt(toks, i - 1);
+  const thing = foldAt(toks, i - 2);
+  const det = foldAt(toks, i - 3);
+  if (at !== 'at') return false;
+  if (/^(?:pool|pools|beach|beaches)$/u.test(thing)) return det === 'the';
+  if (/^(?:room|rooms)$/u.test(thing)) return det === 'our';
+  return false;
+}
+
+/**
  * r3 + T-311 (SAFETY §2.7.1 E): a form that is not distinctive alone
  * (`VenueForm`) used as a venue. The frames:
  *  - directly followed by "'s", is, has, does, opens, closes, gets, stays,
@@ -1413,6 +1552,8 @@ function venueUsed(
   toks: readonly Tok[],
   forms: readonly VenueForm[],
   places: readonly string[],
+  lodgings?: readonly string[],
+  stays?: readonly string[],
 ): boolean {
   for (const v of forms) {
     const fw = v.form.split(' ');
@@ -1427,10 +1568,18 @@ function venueUsed(
       const gap = next === undefined ? '' : norm.slice(last.end, next.at);
       const adjacent = next !== undefined && /^[ \t]+$/u.test(gap);
       const nextFold = adjacent ? next.fold : '';
+      const markAfter = next === undefined ? norm.slice(last.end) : gap;
       const after =
         last.poss ||
         VENUE_AFTER.has(nextFold) ||
-        (nextFold === 'at' && /^(?:\d|noon$|midnight$)/.test(toks[i + n + 1]?.fold ?? ''));
+        // T-314 item 1: "at" a time, a number word too ("seven at seven")
+        (nextFold === 'at' &&
+          (/^(?:\d|noon$|midnight$)/.test(toks[i + n + 1]?.fold ?? '') ||
+            NUMBER_WORDS.has(toks[i + n + 1]?.fold ?? ''))) ||
+        // T-314 item 2: "coco or bust", "coco > the others", "coco: 5 min", "coco - 5 min",
+        // "coco (5 min)"
+        (nextFold === 'or' && foldAt(toks, i + n + 1) === 'bust') ||
+        /^[ \t]*(?:[:>(]|[-–—][ \t])/u.test(markAfter);
       const endsHere = !adjacent || VENUE_AFTER.has(nextFold) || FORM_ENDS.has(nextFold);
       let j = i - 1;
       if (toks[j]?.fold === 'the') j -= 1;
@@ -1444,10 +1593,10 @@ function venueUsed(
         continue;
       }
       const pickIs = prev === 'is' && prev2 === 'pick';
-      const before = endsHere && (VENUE_BEFORE.has(prev) || checkOut || pickIs);
+      const howAbout = prev === 'about' && prev2 === 'how'; // T-314 item 2
+      const before = endsHere && (VENUE_BEFORE.has(prev) || checkOut || pickIs || howAbout);
       const atStart = SENTENCE_START.test(norm.slice(0, first.at).replace(/[ \t]+$/u, ''));
       const afterSeparator = listSeparated(norm, toks[i - 1], first);
-      const markAfter = next === undefined ? norm.slice(last.end) : gap;
       const punctAfter = /^[ \t]*[,?]/u.test(markAfter);
       const listed =
         (atStart && punctAfter) ||
@@ -1464,6 +1613,18 @@ function venueUsed(
         .every((t) => /\p{Lu}/u.test(t.raw) && !/\p{Ll}/u.test(t.raw));
       if (spelt === 'plural' && !plural && !caps) continue;
       if (!(after || before || listed || besidePlace || plural || caps)) continue;
+      // T-364 r1 #5: the family's own stay (or a bundled resort) whose bar was dropped: the stay
+      // name alone is the stay, held only beside a nightlife or drink word
+      if ((stays ?? []).includes(v.form)) {
+        if (!nightWordIn(norm, first, last) && !stayNightIn(norm, first, last)) continue;
+        return true;
+      }
+      // T-314 item 1: a form that IS a lodging (the bar shared its name) is excused only by
+      // "the pool / the beach / our room at …"
+      if ((lodgings ?? []).includes(v.form)) {
+        if (stayReading(toks, i)) continue;
+        return true;
+      }
       if (v.kind === 'place') {
         // T-311: an area or lodging needs a nightlife word other than "tonight" alone
         if (!nightTieBreak(norm, first, last)) continue;
@@ -1570,7 +1731,11 @@ export function namesDroppedPlace(text: string, forms: DroppedForms): boolean {
   const { norm, toks } = tokensOf(text);
   if (forms.guarded.length > 0 && guardedNamed(norm, toks, forms.guarded, forms.places))
     return true;
-  if (forms.venue.length > 0 && venueUsed(norm, toks, forms.venue, forms.places)) return true;
+  if (
+    forms.venue.length > 0 &&
+    venueUsed(norm, toks, forms.venue, forms.places, forms.lodgings, forms.stays)
+  )
+    return true;
   if (forms.squeezed.length > 0 && squeezedNamed(toks, forms.squeezed)) return true;
   if (forms.handles.length > 0 && handleNamed(text, forms.handles)) return true;
   if (forms.fuzzy.length === 0) return false;
@@ -2035,7 +2200,8 @@ const FOLLOW_UP_VOCAB: ReadonlySet<string> = new Set(
     'near close away minutes mins min distance far by foot from in on at with ' +
     'good ok worth safe busy crowded nice fun expensive cheap cost costs price prices fee entry ' +
     'kids kid family book booking reservation reserve table need needed any still come coming ' +
-    'join bring allowed let'
+    // T-314 item 3: "open late?", "what about tomorrow?", "cool, what time?"
+    'join bring allowed let late about cool'
   ).split(' '),
 );
 
@@ -2063,16 +2229,48 @@ export function followUpWithoutPlace(
   text: string,
   opts: { readonly memberNames?: readonly string[] } = {},
 ): boolean {
+  return followUpKind(text, opts) !== undefined;
+}
+
+/**
+ * T-314 item 3: words of a follow-up that presuppose the place just asked about (how far, how
+ * to get there, when it opens, what it costs, who may come): "how far from the villa?",
+ * "open late?", "cool, what time?", "can lily come?".
+ */
+const PRESUPPOSES_PLACE: ReadonlySet<string> = new Set(
+  (
+    'far walk walking walkable drive driving taxi cab cabs uber ride bus ferry boat take takes ' +
+    'open opens opening close closes closing time times hours hour late near away minutes mins min ' +
+    'distance foot cost costs price prices fee entry book booking reservation reserve table ' +
+    'come coming join bring allowed safe busy crowded worth'
+  ).split(' '),
+);
+
+/**
+ * T-311 / T-314 item 3: how a follow-up with no place of its own reads (`followUpWithoutPlace`):
+ *  - `refers`: it refers back (it, there, that place, the spot…) or presupposes a place (how
+ *    far, getting there, opening times, cost, who may come): about the held venue whoever says
+ *    it inside the window;
+ *  - `vocab`: only on the closed follow-up vocabulary, presupposing nothing ("what should we do
+ *    tomorrow?", "what about tomorrow?"): a follow-up only from the member whose ask was held;
+ *  - undefined: not a follow-up (a place of its own, or only thanks and greetings).
+ */
+export function followUpKind(
+  text: string,
+  opts: { readonly memberNames?: readonly string[] } = {},
+): 'refers' | 'vocab' | undefined {
   let f = ` ${venueFold(text).replace(/^@?trav\b/, '')} `;
   // a non-referring "it" or "there" is a word of its own ("is it going to rain" is about rain)
   for (const re of NOT_REFERRING) f = f.replace(re, ' notref ');
-  if (REFERRING.test(f)) return true;
+  if (REFERRING.test(f)) return 'refers';
   f = f.replace(FROM_HOME, ' ');
   const names = new Set(
     (opts.memberNames ?? []).flatMap((n) => venueFold(n).split(' ')).filter((w) => w.length > 0),
   );
   const words = f.split(' ').filter((w) => w.length > 0);
   // nothing to follow up: empty, or only thanks and greetings ("thanks!", "ok cool")
-  if (words.every((w) => FOLLOW_UP_NOTHING.has(w))) return false;
-  return words.every((w) => FOLLOW_UP_VOCAB.has(w) || names.has(w) || /^\d/.test(w));
+  if (words.every((w) => FOLLOW_UP_NOTHING.has(w))) return undefined;
+  if (!words.every((w) => FOLLOW_UP_VOCAB.has(w) || names.has(w) || /^\d/.test(w)))
+    return undefined;
+  return words.some((w) => PRESUPPOSES_PLACE.has(w)) ? 'refers' : 'vocab';
 }
