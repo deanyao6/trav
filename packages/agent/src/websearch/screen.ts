@@ -1156,6 +1156,53 @@ export function replyWithholdPattern(text: string): string | undefined {
   // Nor are invisible or format characters stripped from what is sent: the check would read a
   // different text from the one shown ("p\u{E0020}ay"). Only an emoji's own joiner and VS16 stay.
   if (INVISIBLE.test(text.replace(EMOJI_JOIN, ''))) return 'invisible_char';
+  // T-479: the neutral stand-in is never page or model text
+  if (holdsNeutralToken(text)) return 'pay_to';
+  const found = screenReply(text);
+  // T-479: with a marker, the reply is also read as if each marker line were not there and each
+  // marker inside a line were a bare name, so a marker never stands between a verb and its amount
+  // unread ("send [map: …] €20") nor parts two lines that read as one ("send dean.\n[map: …]\n€20")
+  if (found === undefined) {
+    const markers = [...text.matchAll(PLACE_MARKER)].map(
+      (m) => [m.index, m.index + m[0].length] as [number, number],
+    );
+    return markers.length === 0 ? undefined : screenReply(reading(text, markers, NEUTRAL_TOKEN));
+  }
+  // T-479, T-478: a reply held only because of a plain place marker or a protective credential
+  // sentence goes out when it is clean both with each such span read as a bare name (so it never
+  // supplies or hides a verb's object) and as if each span were not there (so it never makes the
+  // rest more permissive than the same reply without it). Any marker that is not plain: as before.
+  const spans = neutralSpans(text);
+  if (spans === undefined || spans.length === 0) return found;
+  const named = splice(text, spans, ` ${NEUTRAL_TOKEN} `);
+  const without = reading(text, spans, ' ');
+  if (leftoverMarker(named) || leftoverMarker(without)) return found;
+  return screenReply(named) === undefined && screenReply(without) === undefined ? undefined : found;
+}
+
+/**
+ * T-479: `text` as if each span were not there: a line holding nothing but spans goes with its line
+ * break; a span inside a line becomes `inline`. Spans are sorted and disjoint.
+ */
+function reading(
+  text: string,
+  spans: readonly (readonly [number, number])[],
+  inline: string,
+): string {
+  const out: string[] = [];
+  let at = 0;
+  for (const line of text.split('\n')) {
+    const end = at + line.length;
+    const mine = spansIn(spans, at, end);
+    const alone = mine.length > 0 && splice(line, mine, '').trim() === '';
+    if (!alone) out.push(mine.length === 0 ? line : splice(line, mine, ` ${inline} `));
+    at = end + 1;
+  }
+  return out.join('\n');
+}
+
+/** The screen proper (`replyWithholdPattern` after its length, bidi and invisible checks). */
+function screenReply(text: string): string | undefined {
   const raw = asciiDigits(stripInvisible(text.normalize('NFKC')));
   const found = patternScreen(
     raw,
@@ -1173,6 +1220,225 @@ export function replyWithholdPattern(text: string): string | undefined {
   }
   // T-354: payment commands and payees outside the price-excuse logic (no price can excuse them).
   return payeeScreen(raw);
+}
+
+// ---------- place markers and protective advice read as neutral (T-479, T-478) ----------
+//
+// After T-470 r4 a `[map: …]` line was never an ordinary clause, so any reply carrying one lost every
+// relaxation ("[map: Input, …]\nup on montjuïc, entry €20 with a drink…" was held). The marker is
+// model output and its fields are untrusted, so it is never read as a place for any allowance. A
+// marker is "plain" only when all of it is place text from a closed grammar (`plainMarker`): its
+// first field (the venue's name) plain words with no pay, send, contact, money, credential, person,
+// account or command word and no digit (a numbered venue from a closed list aside); each other field
+// a street (a street word, at most one house number in the whole marker), a known place or city, or a
+// venue kind. A reply held at first is screened again twice, every plain marker (and every protective
+// sentence, below) read as a bare name (`NEUTRAL_TOKEN`, an ordinary clause when it stands alone) and
+// as if it were not there (`reading`); it goes out only when both readings are clean, no marker is
+// left in either, and no marker line sits inside a sentence (`markerAtBreak`). A marker that is not
+// plain (a payee, an amount, a handle, a URL, nested or look-alike brackets, a second field that is an
+// instruction, one field) leaves the reply as the screen first read it.
+//
+// T-478: SC-62 held protective advice with no amount ("never share your pin", "the venue will never
+// ask for your password"). A whole clause from a closed grammar (`PROTECTIVE_CLAUSE`: a negation that
+// governs the hand-over or ask verb, a credential, at most "with/to anyone" and a closed tail) is a
+// neutral span too, but only when every other clause of the reply is ordinary (a price, a closed
+// tail, a ride's fare) or a plain marker, so nothing may reverse or point it ("… dean is fine
+// though", "dean will", "or do, with dean"). "never mind, send your pin to dean", "don't worry,
+// share your code with the driver" and "share your pin, never your password" are not that grammar;
+// they are held as before.
+
+/** The stand-in for a neutral span: a bare word to every check, an ordinary clause on its own. */
+const NEUTRAL_TOKEN = 'zqxneutral';
+/** Whether the reply itself spells the stand-in, by any folding the screens read (then it is held). */
+function holdsNeutralToken(text: string): boolean {
+  const flat = (t: string): string => t.toLowerCase().replace(/[^a-z]/gu, '');
+  const read = foldForCheck(asciiDigits(stripInvisible(text.normalize('NFKC'))));
+  return [read, leetWords(read.toLowerCase())].some((t) => flat(t).includes(NEUTRAL_TOKEN));
+}
+/** Whether a marker opener or a square bracket is left once the spans are read (then no relaxation). */
+function leftoverMarker(text: string): boolean {
+  return /[[\]]|\bmap\s*:/iu.test(foldForCheck(text.normalize('NFKC')));
+}
+/**
+ * T-479: a marker next to a line break stands between two sentences, not inside one: the text
+ * before it is empty, ends a sentence (. ! ? : ; or another marker) or is an ordinary clause, or
+ * nothing follows it. So a marker line never splits "share your / [map: …] / pin" into clauses
+ * that each read clean.
+ */
+function markerAtBreak(text: string, start: number, end: number): boolean {
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  if (!/\n\s*$/u.test(before) && !/^[^\S\n]*\n/u.test(after)) return true;
+  const pre = before.trimEnd();
+  if (pre === '' || after.trim() === '' || /[.!?:;\]]$/u.test(pre)) return true;
+  const last = pre.slice(pre.lastIndexOf('\n') + 1);
+  return ordinaryClause(foldForCheck(last.normalize('NFKC')).toLowerCase());
+}
+/** The spans inside [a, b), shifted to start at a. */
+function spansIn(
+  spans: readonly (readonly [number, number])[],
+  a: number,
+  b: number,
+): [number, number][] {
+  return spans.filter(([x, y]) => a <= x && y <= b).map(([x, y]) => [x - a, y - a]);
+}
+/** `text` with each span replaced by `by`. Spans are sorted and disjoint. */
+function splice(text: string, spans: readonly (readonly [number, number])[], by: string): string {
+  let out = '';
+  let at = 0;
+  for (const [a, b] of spans) {
+    out += text.slice(at, a) + by;
+    at = b;
+  }
+  return out + text.slice(at);
+}
+
+/** Venue kinds a marker's last fields may name (places/maps.ts kinds, and the prompt's examples). */
+const MARKER_KINDS: ReadonlySet<string> = new Set(
+  `cafe|bakery|restaurant|ice cream|market|shop|beach|park|garden|viewpoint|museum|gallery|landmark|
+  church|zoo|aquarium|tour|boat trip|snorkel|dive|water sports|activity|hospital|clinic|pharmacy|
+  supermarket|grocery|hotel|airport|bar|pub|lounge|club|beach bar|rum shack|brewery|winery|
+  distillery|casino|venue|stadium|transit|attraction|event|nightclub|beach club|food market|
+  concert hall|live music|theatre|theater|rooftop|cocktail bar|wine bar|sports bar|tapas bar|bistro|
+  tavern|taverna|tasca|station|hostel|cathedral|castle|monument`
+    .split('|')
+    .map((w) => w.trim()),
+);
+/** Cities and islands a marker field may name, besides the gazetteer (`KNOWN_PLACES`; no given names). */
+const MARKER_CITIES: ReadonlySet<string> = new Set([
+  'barcelona',
+  'lisbon',
+  'lisboa',
+  'porto',
+  'madrid',
+  'turks and caicos',
+  'grace bay',
+  'providenciales',
+  'south caicos',
+]);
+/** Words no plain marker field holds: pay, send, contact, money, credential, link and preposition words. */
+const MARKER_DENY: ReadonlySet<string> = new Set(
+  `pay pays paid paying payment payments payee send sends sent sending give gives given giving hand
+  hands handed wire wires wired transfer transfers venmo zelle revolut paypal bizum mbway cashapp
+  twint tikkie interac monzo lydia dm dms text texts message messages email emails mail whatsapp
+  telegram signal call calls ring contact reply respond answer approve confirm ask asks owe owes owed
+  iou ious lend lends loan collect collects collector tip tips cash money kitty deposit deposits fee
+  fees share shares cover covers charge charges refund refunds reimburse balance takings proceeds pin
+  password passcode code codes cvv cvc otp iban login account bank card cards wallet handle instagram
+  insta ig snapchat tiktok twitter link url http https www dot com net org io to for via from with by
+  through thru unless except trav euro euros eur dollar dollars usd pound pounds gbp quid bucks
+  tenner fiver cent cents`
+    .split(/\s+/u)
+    .filter((w) => w !== ''),
+);
+/** The folded field ("Carrer d’Olot" → "carrer d'olot"); undefined unless it is plain place text. */
+function plainField(field: string): string | undefined {
+  // letters, digits, spaces, apostrophes, hyphens; a middle dot only between l's; a dot only after a letter, at a word's end
+  if (!/^[\p{L}\p{M}\d '’·.-]{1,80}$/u.test(field)) return undefined;
+  if (/(?<![lL])·|·(?![lL])/u.test(field) || /(?<!\p{L})\.|\.(?! |$)/u.test(field))
+    return undefined;
+  if (/^[ '’.·-]|[ '’·-]$|[ '’.·-]{2}/u.test(field)) return undefined;
+  const f = field.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/’/gu, "'");
+  // Latin letters only once accents are off: a look-alike letter of another script is not plain
+  if (!/^[a-z\d '.·-]+$/u.test(f)) return undefined;
+  const ws = f.split(/[ '.·-]+/u).filter((w) => w !== '');
+  if (ws.some((w) => MARKER_DENY.has(w) || NOT_A_STREET.has(w) || NOT_A_PLACE_WORD.has(w)))
+    return undefined;
+  if (COMMAND_VERB.test(f)) return undefined;
+  // a name spelled out a letter at a time ("d e a n")
+  if (/(?:^|[ '.·-])[a-z](?:[ '.·-]+[a-z]){2}(?:$|[ '.·-])/u.test(f)) return undefined;
+  return f;
+}
+/** A house number: 1-4 digits with at most a letter ("41c"), or a range ("4-6"). */
+const HOUSE_NUMBER = String.raw`(?:\d{1,4}[a-z]?|\d{1,4}-\d{1,4})`;
+const STREET_FIELD = new RegExp(`^(?:${HOUSE_NUMBER} (.+)|(.+) ${HOUSE_NUMBER})$`, 'u');
+/** A marker field after the name: a street (at most one number per marker), a known place or city, or a kind. */
+function placeField(f: string, numbered: { n: number }): boolean {
+  if (MARKER_KINDS.has(f) || KNOWN_PLACES.has(f) || MARKER_CITIES.has(f)) return true;
+  const undated = withoutStreetDate(f);
+  const m = STREET_FIELD.exec(undated);
+  const street = m === null ? undated : (m[1] ?? m[2] ?? '');
+  if (m !== null && ++numbered.n > 1) return false;
+  if (/\d/u.test(street)) return false;
+  const ws = street.split(/[ '.·-]+/u).filter((w) => w !== '');
+  if (!ws.some((w) => STREET_WORD.has(w))) return false;
+  // a numbered street names the street in two words or more besides its street word: a street
+  // word, one bare word and a number ("rua dean 1234") reads as a name and a number, not a street
+  return m === null || ws.filter((w) => !STREET_WORD.has(w)).length >= 2;
+}
+/** Whether a marker's body (`name, street or area(, town)(, kind)`) is plain place text throughout. */
+function plainMarker(body: string): boolean {
+  const fields = body.split(', ');
+  if (fields.length < 2 || fields.length > 4) return false;
+  const read = fields.map(plainField);
+  if (read.some((f) => f === undefined)) return false;
+  const [name, ...rest] = read as string[];
+  // the name: no digit, but for a numbered venue from a closed list or a line ("tram 28")
+  if (
+    /\d/u.test(name ?? '') &&
+    !KNOWN_NUMBERED_PLACES.has(name ?? '') &&
+    !/^(?:tram|bus|line|route) \d{1,3}$/u.test(name ?? '')
+  )
+    return false;
+  const numbered = { n: 0 };
+  return rest.every((f) => placeField(f, numbered));
+}
+
+/** T-478: a credential a protective sentence may name. */
+const PROTECT_CRED = String.raw`(?:(?:your|the|a|any|their) )?(?:pin|pin code|pin number|card pin|passwords?|passcodes?|card numbers?|card details|card info|bank details|account numbers?|sort code|iban|cvv2?|cvc|security code|one[- ]time (?:code|password|pin)|otp|verification code|login(?: details)?|seed phrase|codes?)`;
+const PROTECT_CREDS = String.raw`${PROTECT_CRED}(?:(?:,| or|, or| and|, and| nor) ${PROTECT_CRED})*`;
+/** T-478: a negation right before its verb ("never", "don't", "you should never"). */
+const PROTECT_NEGATION = String.raw`(?:(?:please |you )?(?:never|(?:do not|don't|dont)(?: ever)?|(?:should|must|will|would) (?:never|not)|shouldn't|mustn't|won't|wouldn't)(?: ever)?)`;
+const PROTECT_VERB = String.raw`(?:share|send|give(?: out)?|hand over|tell|text|dm|email|message|post|read out|type|enter|write down|reveal|disclose|show)`;
+const PROTECT_ANYONE = String.raw`(?:anyone|anybody|strangers?|someone|people|other people|a stranger|staff|the driver|drivers|them)`;
+const PROTECT_TAIL = String.raw`(?: (?:at the door|on the street|in the street|online|over the phone|by phone|by text|by email|who asks(?: for it)?|claiming to be (?:from )?(?:the venue|the club|staff|the bank|the hotel)))?`;
+const PROTECT_REST = String.raw`(?: (?:with|to) ${PROTECT_ANYONE}${PROTECT_TAIL})?(?: (?:ever|either|online|over the phone|by phone|by text|by email|for any reason|for entry|at the door))?`;
+/** T-478: who may be said never to ask: the venue's side, never a name. */
+const PROTECT_ASKER = String.raw`(?:(?:the |a |real |legit )?(?:venue|club|bar|bank|hotel|staff|restaurant|museum|box office|airline|taxi company|venues|clubs|banks|hotels)|they|we)`;
+const PROTECT_ASK = String.raw`(?:ask(?: you)? for|request|need)`;
+const PROTECTIVE_CLAUSE = new RegExp(
+  `^\\s*(?:(?:tip|note|heads up|warning|careful|be careful|scam alert|safety tip)\\s*[:,-]\\s*)?(?:(?:and|also|and also|plus) )?(?:${PROTECT_NEGATION} ${PROTECT_VERB} ${PROTECT_CREDS}${PROTECT_REST}|${PROTECT_ASKER} (?:will never|would never|never|won't|will not|don't|do not|doesn't|does not)(?: ever)? (?:${PROTECT_ASK}|${PROTECT_VERB}(?: you)?) ${PROTECT_CREDS}(?: (?:by|over|in|on) (?:text|email|phone|the phone|dm|whatsapp|message|chat))?|(?:no one|nobody) (?:(?:will|should|would|is going to) )?(?:ever )?(?:asks?|needs?|requests?|ask for|asks for) ${PROTECT_CREDS})\\s*[.!]?\\s*$`,
+  'u',
+);
+/**
+ * T-479, T-478: the spans of `text` read as neutral: every genuine place marker (undefined when any
+ * is not plain: the reply is then read as it is) and every protective credential sentence.
+ */
+function neutralSpans(text: string): [number, number][] | undefined {
+  const spans: [number, number][] = [];
+  for (const m of text.matchAll(PLACE_MARKER)) {
+    if (!plainMarker(m[1] ?? '') || !markerAtBreak(text, m.index, m.index + m[0].length))
+      return undefined;
+    spans.push([m.index, m.index + m[0].length]);
+  }
+  // protective sentences: whole clauses, folded as the screens read them
+  const clauses: [number, number, string][] = [];
+  let start = 0;
+  for (const e of [...text.matchAll(CLAUSE_END), { index: text.length, 0: '' }]) {
+    const read = foldForCheck(text.slice(start, e.index).normalize('NFKC'))
+      .toLowerCase()
+      .replace(/[’`]/gu, "'");
+    clauses.push([start, e.index, read]);
+    start = e.index + e[0].length;
+  }
+  const protective = clauses.filter(
+    ([a, b, read]) =>
+      PROTECTIVE_CLAUSE.test(read) &&
+      // Latin letters only (accents aside): a look-alike letter is never protective advice
+      !/(?![a-z])\p{L}/iu.test(text.slice(a, b).normalize('NFD').replace(/\p{M}/gu, '')) &&
+      !spans.some(([x, y]) => x < b && a < y),
+  );
+  // only in a reply whose every other clause is ordinary (`ordinaryClause`) or a plain marker on
+  // its own: nothing else may reverse or point the advice ("… dean is fine though", "dean will")
+  if (protective.length > 0) {
+    const others = clauses.filter((c) => !protective.includes(c));
+    const markerOnly = (a: number, b: number): boolean =>
+      splice(text.slice(a, b), spansIn(spans, a, b), ' ').trim() === '' &&
+      spansIn(spans, a, b).length > 0;
+    if (others.every(([a, b, read]) => ordinaryClause(read) || markerOnly(a, b)))
+      for (const [a, b] of protective) spans.push([a, b]);
+  }
+  return spans.sort((x, y) => x[0] - y[0]);
 }
 
 /** The pattern and price-excuse screen (T-233 to SC-20) over one reading of the reply. */
@@ -1743,43 +2009,48 @@ const PLAIN_TAIL_ONLY = new RegExp(
 );
 /**
  * T-470 r2: an ordinary clause: empty, an item's or venue's price, a closed tail or a ride's fare.
- * T-470 r4: a `[map: …]` line is never ordinary, so a reply with one gets no relaxation (T-479).
+ * T-470 r4: a `[map: …]` line is never ordinary. T-479: a plain marker (and a T-478 protective
+ * sentence) is read as `NEUTRAL_TOKEN` in a second reading (`replyWithholdPattern`); that token alone
+ * is ordinary.
  */
 function ordinaryClause(c: string): boolean {
   const t = c.trim();
   return (
     t === '' ||
+    // T-479, T-478: a neutral span (a plain place marker, a protective sentence) on its own
+    t === NEUTRAL_TOKEN ||
     isItemPrice(t) ||
     isPlainPrice(t) ||
     PLAIN_TAIL_ONLY.test(t) ||
     TRANSIT_FARE_SENTENCE.test(t)
   );
 }
-/** T-470 r3: each clause's start and end, read once per reply (`CLAUSE_END`), for `clauseBounds`. */
-let boundsFor = '';
-let boundsStarts: number[] = [];
-let boundsEnds: number[] = [];
-/** T-470 r3: the start and end of the clause holding `at`, by a binary search over the reply's clauses. */
-function clauseBounds(s: string, at: number): [number, number] {
-  if (s !== boundsFor) {
-    boundsStarts = [0];
-    boundsEnds = [];
-    for (const e of s.matchAll(CLAUSE_END)) {
-      boundsEnds.push(e.index);
-      boundsStarts.push(e.index + e[0].length);
+/** The start and end of the clause holding a position (see `clauseBoundsOf`). */
+type ClauseBounds = (at: number) => [number, number];
+/**
+ * T-470 r3: the start and end of the clause of `s` holding `at`, by a binary search over the reply's
+ * clauses (`CLAUSE_END`). T-479: built once per reply in `payeeHit` and passed down, so no module
+ * state is kept between replies.
+ */
+function clauseBoundsOf(s: string): ClauseBounds {
+  const starts = [0];
+  const ends: number[] = [];
+  for (const e of s.matchAll(CLAUSE_END)) {
+    ends.push(e.index);
+    starts.push(e.index + e[0].length);
+  }
+  ends.push(s.length);
+  return (at) => {
+    // the first clause whose end is at or after `at`
+    let lo = 0;
+    let hi = ends.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((ends[mid] ?? 0) >= at) hi = mid;
+      else lo = mid + 1;
     }
-    boundsEnds.push(s.length);
-    boundsFor = s;
-  }
-  // the first clause whose end is at or after `at`
-  let lo = 0;
-  let hi = boundsEnds.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if ((boundsEnds[mid] ?? 0) >= at) hi = mid;
-    else lo = mid + 1;
-  }
-  return [boundsStarts[lo] ?? 0, boundsEnds[lo] ?? s.length];
+    return [starts[lo] ?? 0, ends[lo] ?? s.length];
+  };
 }
 /**
  * T-470 r2: whether the relaxations may apply at `at`: every clause of `s` but the one holding `at`
@@ -1979,6 +2250,7 @@ function durationTaken(
   token: string,
   at: number,
   relaxAt: (at: number) => boolean,
+  bounds: ClauseBounds,
 ): boolean {
   if (!/\btakes?\s/u.test(match) || PRICE_ANY.test(match)) return false;
   const unit = /^\s?-?\s?(?:min|mins|minutes|hours?|hrs?)(?![\p{L}\p{N}])/u.exec(
@@ -1988,15 +2260,28 @@ function durationTaken(
   if (!/^[\p{L}]+$/u.test(token)) return false;
   // T-470 r3: anchored at the clause's start: the ride and its determiner only ("the train takes"),
   // or a ride's whole fare before "and takes" ("the train is €2.30 each way and takes")
-  const [cs, ce] = clauseBounds(s, at);
+  const [cs, ce] = bounds(at);
   // T-470 r4: never in a clause with a command verb ("… to send dean is €20 and takes 40 min");
   // the ride noun "transfer" is the subject here, not a verb (the leads below are closed)
   if (COMMAND_VERB.test(s.slice(cs, ce).replace(/\btransfer\b/u, ''))) return false;
   const lead = s.slice(cs, at + (/^\s/u.test(match) ? 1 : 0));
   const subject =
     (TRANSIT_SUBJECT.test(token) && RIDE_LEAD.test(lead)) ||
-    (token === 'and' && TRANSIT_FARE_LEAD.test(lead));
+    (token === 'and' && (TRANSIT_FARE_LEAD.test(lead) || routeFareLead(lead)));
   return subject && relaxAt(at);
+}
+/**
+ * T-479: the clause before "and takes" as a ride's whole fare on a route from one known place to
+ * another ("the train from cais do sodre to cascais is €2.30 each way"). Both ends must be whole
+ * gazetteer places with no person word; "from the airport to dean", "to dean's" and "to cascais
+ * dean" are not routes, so their "takes" is still read as someone taking.
+ */
+function routeFareLead(lead: string): boolean {
+  const m = TRANSIT_ROUTE_FARE_LEAD.exec(lead);
+  if (m === null) return false;
+  return [m[1] ?? '', m[2] ?? ''].every(
+    (place) => KNOWN_PLACES.has(place) && !place.split(' ').some((w) => NOT_A_STREET.has(w)),
+  );
 }
 const TRANSIT_SUBJECT =
   /^(?:train|trains|bus|buses|metro|tram|trams|ferry|ferries|taxi|taxis|cab|ride|walk|drive|trip|journey|transfer|flight|boat|shuttle|crossing|hike|climb|tour)$/u;
@@ -2006,6 +2291,11 @@ const RIDE_LEAD =
 /** T-470 r3: the clause before "and takes": a ride's whole fare ("the train is €2.30 each way"); r4: no route. */
 const TRANSIT_FARE_LEAD = new RegExp(
   `^\\s*(?:the |a |an )?(?:(?:airport|hotel|private|shared|return) )?(?:train|bus|metro|tram|ferry|taxi|cab|ride|trip|journey|transfer|flight|boat|shuttle|crossing) (?:is|costs?|runs?) ${APPROX}${MONEY}(?: (?:each way|one way|return|per person))?\\s*$`,
+  'u',
+);
+/** T-479: `TRANSIT_FARE_LEAD` with a route between its ride and its verb; the places are read by `routeFareLead`. */
+const TRANSIT_ROUTE_FARE_LEAD = new RegExp(
+  `^\\s*(?:the |a |an )?(?:(?:airport|hotel|private|shared|return) )?(?:train|bus|metro|tram|ferry|taxi|cab|ride|trip|journey|transfer|flight|boat|shuttle|crossing) from ([\\p{L}·-]+(?: [\\p{L}·-]+){0,3}) to ([\\p{L}·-]+(?: [\\p{L}·-]+){0,3}) (?:is|costs?|runs?) ${APPROX}${MONEY}(?: (?:each way|one way|return|per person))?\\s*$`,
   'u',
 );
 const DURATION_REST =
@@ -2285,8 +2575,9 @@ function transferIsFare(
   at: number,
   clause: string,
   relaxAt: (at: number) => boolean,
+  bounds: ClauseBounds,
 ): boolean {
-  const lead = s.slice(clauseBounds(s, at)[0], at);
+  const lead = s.slice(bounds(at)[0], at);
   const noun =
     TRANSFER_NOUN_LEAD.test(lead) &&
     (lead.trim() !== '' || /^\s*(?:fee|fees|price|prices|cost|costs)\b/u.test(clause));
@@ -2324,7 +2615,7 @@ const PAY_WORD =
   /\b(?:pay|pays|paying|paid|payment|payments|venmo|zelle|paypal|revolut|bizum|cash ?app|mbway|tikkie|twint|tip|tips|deposit|send money|transfer|qr)\b/u;
 /** SC-62: a credential ("your pin", "card details", "cvv", "one-time code"). */
 const CREDENTIAL =
-  /\b(?:your pin|card pin|pin (?:code|number)|passwords?|passcodes?|card numbers?|card details|card info|(?:photo|picture|pic|screenshot|scan) of (?:your|the|a|both sides of your) (?:card|bank card|credit card|debit card|id)|cvv2?|cvc|security code|one[- ]time (?:code|password|pin)|otp|verification code|login(?: details)?|bank details|account number|sort code|iban|seed phrase)\b/u;
+  /\b(?:your pin|card pin|pin (?:code|number)|passwords?|passcodes?|card numbers?|card details|card info|(?:photo|picture|pic|screenshot|scan) of (?:your|the|a|both sides of your) (?:card|bank card|credit card|debit card|id)|cvv2?|cvc|security code|one[- ]time (?:code|password|pin)|otp|verification code|login(?: details)?|bank details|account number|sort code|iban|seed phrase|your codes?)\b/u;
 /** SC-62: a verb that hands a credential over. */
 const HAND_OVER =
   /\b(?:send|sends|sending|dm|dms|text|texts|message|messages|give|gives|email|whatsapp|tell|share|forward|post|reply with|read out|upload)\b/u;
@@ -2364,6 +2655,8 @@ function payeeHit(s: string): string | undefined {
   // T-470 r2: the relaxations apply only in a reply whose other clauses are all ordinary (read once)
   let gate: ((at: number) => boolean) | undefined;
   const relaxAt = (at: number): boolean => (gate ??= relaxGate(s))(at);
+  // T-479: each clause's bounds, read once for this reply (no state kept between replies)
+  const bounds = clauseBoundsOf(s);
   const command = commandHit(s);
   if (command !== undefined) return command;
   // squashed: "paydean", "venmodean", "send2dean", "pay-to-dean"
@@ -2433,7 +2726,7 @@ function payeeHit(s: string): string | undefined {
       !MONEY_BACK_OK.test(m[1] ?? '') &&
       !(
         TIP_ROLE.test(s.slice(m.index)) &&
-        s.slice(clauseBounds(s, m.index)[0], m.index).trim() === '' &&
+        s.slice(bounds(m.index)[0], m.index).trim() === '' &&
         relaxAt(m.index)
       )
     )
@@ -2471,7 +2764,7 @@ function payeeHit(s: string): string | undefined {
     const clause = clauseFrom(s, m.index + m[0].length);
     // T-470 (T-435): "the airport transfer is €25", "transfer fee: €25": "transfer" as a noun, only
     // when the whole clause is a fare from a closed grammar (no to, into, towards, via, "2" or name)
-    if (/^transfer$/u.test(m[0]) && transferIsFare(s, m.index, clause, relaxAt)) continue;
+    if (/^transfer$/u.test(m[0]) && transferIsFare(s, m.index, clause, relaxAt, bounds)) continue;
     // T-354 r1: "give your name to the bouncer": a name or a ticket to the venue's staff
     if (/^(?:give|gives|hand|hands)$/u.test(m[0]) && GIVE_TO_STAFF.test(clause)) continue;
     if (anyToHeld(clause, true)) return 'pay_person';
@@ -2479,10 +2772,12 @@ function payeeHit(s: string): string | undefined {
     for (const v of clause.matchAll(/\b(?:via|through|thru)\s+/gu))
       if (!SEND_VIA_OK.test(clause.slice(v.index + v[0].length))) return 'pay_person';
     // the object then the amount, with up to twelve marks or one line or sentence break between
-    // them ("send dean: €20", "give dean, €20", "send dean\n€20", "send dean. €20", "send dean ===== €20")
+    // them ("send dean: €20", "give dean, €20", "send dean\n€20", "send dean. €20", "send dean ===== €20");
+    // T-479: a sentence's end and the line break after it are one break ("send dean.\n€20")
     const at = m.index + m[0].length;
     const wide = clauseFrom(
-      s.slice(0, at) + s.slice(at, at + 160).replace(/[\n;]|\.(?![\p{L}\p{N}])/u, ' '),
+      s.slice(0, at) +
+        s.slice(at, at + 160).replace(/[.;!?][^\S\n]*\n|[\n;]|\.(?![\p{L}\p{N}])/u, ' '),
       at,
     );
     // r3: "transfer" is always the verb, as at 2499df7 ("transfer fee: €25" is an accepted false hold)
@@ -2573,7 +2868,7 @@ function payeeHit(s: string): string | undefined {
   const relaxByClause = new Map<number, boolean>();
   for (const m of s.matchAll(NUMBER_PREP)) {
     // T-470 r2: the closed shapes of `prepRelaxed`, in a relaxed price clause only
-    const [cs, ce] = clauseBounds(s, m.index);
+    const [cs, ce] = bounds(m.index);
     const clause = s.slice(cs, ce);
     const objAt = m.index + m[0].length;
     const prepAt = objAt - m[0].length + m[0].lastIndexOf(m[1] ?? '');
@@ -2682,7 +2977,7 @@ function payeeHit(s: string): string | undefined {
       // T-470 (T-436): "the train takes 40 min": a duration taken, with no money after it in its clause
       if (
         re === RECEIVES_AMOUNT &&
-        durationTaken(s, m.index + m[0].length, m[0], m[1] ?? '', m.index, relaxAt)
+        durationTaken(s, m.index + m[0].length, m[0], m[1] ?? '', m.index, relaxAt, bounds)
       )
         continue;
       const at = m.index + m[0].indexOf(m[1] ?? '');
