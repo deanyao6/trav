@@ -50,6 +50,7 @@ import { repoRoot } from '../model/paths.js';
 import { cardInvariantViolations } from '../render/invariants.js';
 import { voiceViolations } from '../render/lint.js';
 import { harness, tempStateDir, type Harness } from '../runtime.testkit.js';
+import { loadGroupProfile, saveGroupProfile } from '../profile/store.js';
 import { parseDropPhoto } from './dropPhoto.js';
 import type { MorningAfterDeps } from './morningAfter.js';
 import {
@@ -754,6 +755,27 @@ describe('the scheduled Morning After on the simulated clock', () => {
     await w.h.runtime.agent.runScheduled(morningAfterJobFor(trip, '2026-03-15'));
     expect(s.list().filter((j) => j.kind === 'morning_after')).toHaveLength(1);
     expect(nextMorningAfterJob(trip, '2026-03-17')).toBeUndefined();
+  });
+
+  it('T-423: a caution flag whose settings mirror a stale write dropped still gates the job: no roast lines', async () => {
+    const w = barcelonaAt('2026-03-15T10:00:00+01:00', { roast: true });
+    const gid = BARCELONA.groupId as Group['groupId'];
+    // the profile holds the flag (someone said a person here is under 18), the mirror is gone
+    saveGroupProfile(w.stores.group, gid, {
+      ...loadGroupProfile(w.stores.group, gid),
+      minorHint: true,
+    });
+    const g = w.stores.group.groups.get(gid)!;
+    const { profileAgeCaution: _p, ...settings } = g.settings;
+    w.stores.group.groups.update({ ...g, settings });
+    const job = morningAfterJobFor(w.stores.group.trips.get(BARCELONA.tripId)!, '2026-03-15');
+    const turn = await w.h.runtime.agent.runScheduled(job);
+    expect(w.stores.group.groups.get(gid)?.settings.profileAgeCaution).toBe(true);
+    for (const o of turn.outbound) {
+      const m = o as { roast?: boolean; roastLines?: readonly string[] };
+      expect(m.roast ?? false).toBe(false);
+      expect(m.roastLines ?? []).toEqual([]);
+    }
   });
 
   it('roast mode on: the job hands its roast lines to the send path, which keeps them', async () => {

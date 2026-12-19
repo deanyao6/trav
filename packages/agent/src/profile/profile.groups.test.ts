@@ -457,6 +457,70 @@ describe('lane round 2: under-18 age shapes set the flag and block the occasion'
   });
 });
 
+describe('T-426 / T-425: plural kin with ages, and "my 2nd birthday here"', () => {
+  const dean = member('dean', 'Dean');
+  const chase = member('chase', 'Chase');
+  const roster = [dean, chase];
+  const read = (text: string) => readProfileMessage({ text, sender: dean, members: roster });
+
+  it.each([
+    'the kids are 8 and 11',
+    '@trav the kids are 8, 11 and 14',
+    'my daughters are 9, 12, and 15',
+    'the twins are both 12',
+    'the kids are all under 10',
+    'the boys are under 18',
+    'our kids are 6 & 9',
+    'the girls are 16 and 19',
+    'the kids are minors',
+    'the boys are underage',
+    'the kids are in middle school',
+    'my sister is a teenager',
+    "they're teens",
+    'the kids are toddlers',
+    "the kids are 8 and 11, we'll need a family room",
+    'the grandkids will be 7 and 10 next year',
+  ])('sets the flag: %s', (text) => {
+    expect(read(text).minorHint).toBe(true);
+  });
+
+  it.each([
+    'the kids are 25 and 27',
+    'the boys are 2 hours away',
+    'the girls are 10 minutes out',
+    'tickets are 8 and 11 euros',
+    'the boys are 30 and 32',
+    'my sons are 21 and 24',
+    'the girls are both 19',
+    'the boys are 5 and 6 minutes away',
+    'the kids are 3 beers in',
+    "we're all teenagers at heart",
+    'the boys are under 21 euros a head',
+    '@trav my 2nd birthday here',
+    '@trav my 3rd birthday in barcelona',
+    'our 4th birthday abroad together',
+    'my 2nd birthday on the road',
+  ])('no flag: %s', (text) => {
+    expect(read(text).minorHint).toBe(false);
+  });
+
+  it.each(['@trav my 2nd birthday here', '@trav my 3rd birthday in barcelona'])(
+    'T-425: the birthday is still learned: %s',
+    (text) => {
+      expect(read(text).occasions.map((o) => o.value)).toEqual(['birthday']);
+    },
+  );
+
+  it.each([
+    "@trav my kid's 8th birthday in barcelona",
+    'her 15th birthday here',
+    'my 8th birthday',
+  ])('T-425 keeps the age where it is one: %s', (text) => {
+    expect(read(text).minorHint).toBe(true);
+    expect(read(text).occasions).toEqual([]);
+  });
+});
+
 describe('T-304 r2: the caution flag', () => {
   const dean = member('dean', 'Dean');
   const chris = member('chris', 'Chris');

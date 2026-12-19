@@ -229,6 +229,29 @@ export function withAgeCautionMirror(
   return { ...group, settings: { ...group.settings, profileAgeCaution: true } };
 }
 
+/**
+ * T-423: the same repair for a scheduled job (Morning After, recaps, Wrapped,
+ * notices), which reads the group from the store rather than from a turn. The
+ * loop runs this once before every job, so a mirror a stale write dropped is
+ * back in the store before the job's roast gate reads it. Only ever turns the
+ * mirror on. An unreadable profile stores nothing here (a transient failure
+ * must not stick); the next turn's `withAgeCautionMirror` reads it as set.
+ */
+export function repairAgeCautionMirror(
+  store: Pick<GroupStore, 'runtime' | 'groups'>,
+  groupId: Group['groupId'],
+): void {
+  const g = store.groups.get(groupId);
+  if (g === undefined || g.settings.profileAgeCaution === true) return;
+  let hint: boolean;
+  try {
+    hint = loadGroupProfile(store, groupId).minorHint;
+  } catch {
+    return;
+  }
+  if (hint) mirrorAgeCaution(store, groupId, true);
+}
+
 function emptyObs(): ProfileObservation {
   return {
     kinds: [],
