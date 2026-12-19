@@ -1264,6 +1264,37 @@ describe('review r1 (2): "did that work?" never answers from an older change', (
   });
 });
 
+describe('review r2: "did that work?" in a DM is never answered from the ledger', () => {
+  async function withLunch(): Promise<World> {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', '@trav i paid €20 for lunch, split with chase'))).toMatch(
+      /^logged: €20 lunch/u,
+    );
+    return w;
+  }
+  it('group lunch → DM "delete the boat" → DM "did that work?"', async () => {
+    const w = await withLunch();
+    await w.dm('h_dean', 'delete the boat', 'hmm, no boat on the tab');
+    const d = await w.dm('h_dean', 'did that work?', 'nope, nothing changed');
+    expect(text(d)).not.toMatch(/lunch/u);
+    expect(d.note).not.toBe('ledger:status:check');
+  });
+  it('group lunch → DM "delete the taxi" → "no" → DM "did that work?"', async () => {
+    const w = await withLunch();
+    await w.dm('h_dean', 'delete the taxi');
+    await w.dm('h_dean', 'no');
+    const d = await w.dm('h_dean', 'did that work?', 'nope, nothing changed');
+    expect(text(d)).not.toMatch(/lunch/u);
+    expect(d.note).not.toBe('ledger:status:check');
+  });
+  it('a group change then a DM "did that work?": the model\'s reply, as on main', async () => {
+    const w = await withLunch();
+    const d = await w.dm('h_dean', 'did that work?', 'did what work?');
+    expect(text(d)).toBe('did what work?');
+    expect(d.note).not.toBe('ledger:status:check');
+  });
+});
+
 describe('T-586: "did that work?" right after a change, and "is the taxi still on there?"', () => {
   it('TCI: delete → yes → undo → "did that work?": back on the tab', async () => {
     const w = tci();

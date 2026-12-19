@@ -5220,7 +5220,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
       // T-586: "did that work?" right after a change (the turn before wrote it): that change, read
       // from the ledger, never the model's word and never "i didn't change the tab"
+      // review r2: never in a DM (DM inbounds are not in `recent`, so the turn-before gate can't
+      // be read there); the model reply goes through the claim check as on main
       const check =
+        r.lane === 'dm' ||
         wrote ||
         statusAsk !== undefined ||
         event.replyToMessageId !== undefined ||
@@ -5231,11 +5234,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               // lane's previous inbound message), never an older one ("delete the taxi" → "no" →
               // "did that work?" is not about the dinner logged before)
               if (c === undefined) return undefined;
-              const prev = (
-                recent.get(
-                  laneKey(r.group.groupId, r.lane, r.lane === 'dm' ? me.memberId : null),
-                ) ?? []
-              )
+              const prev = (recent.get(laneKey(r.group.groupId, r.lane, null)) ?? [])
                 .filter((m) => !m.fromTrav && m.messageId !== event.messageId)
                 .at(-1);
               return prev === undefined || parseIso(c.at ?? r.now) >= parseIso(prev.at)
