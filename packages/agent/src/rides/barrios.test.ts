@@ -132,9 +132,11 @@ describe('T-330: the main barrios', () => {
   });
 
   it('a stay is placed by its area, never by a street named after one', () => {
+    // T-404 r1: Passeig de Gràcia is on the closed list (the Eixample); an address that also
+    // names Gràcia (the street's top end, above the Diagonal, is in Gràcia) names two areas
     expect(
-      stayRidePlace(['Casa Gràcia', 'Passeig de Gràcia 116, Gràcia'], BARCELONA_RIDES)?.name,
-    ).toBe('Gràcia');
+      stayRidePlace(['Casa Gràcia', 'Passeig de Gràcia 116, Gràcia'], BARCELONA_RIDES),
+    ).toBeUndefined();
     expect(
       stayRidePlace(['Eixample 3br apartment', "Carrer d'Aragó 255, Eixample"], BARCELONA_RIDES)
         ?.name,
@@ -143,8 +145,8 @@ describe('T-330: the main barrios', () => {
     expect(
       stayRidePlace(['Hotel Majestic', 'Passeig de Gràcia 68, Eixample'], BARCELONA_RIDES)?.name,
     ).toBe('Eixample');
-    expect(stayRidePlace(['Hotel Majestic', 'Passeig de Gràcia 68'], BARCELONA_RIDES)).toBe(
-      undefined,
+    expect(stayRidePlace(['Hotel Majestic', 'Passeig de Gràcia 68'], BARCELONA_RIDES)?.name).toBe(
+      'Eixample',
     );
     expect(
       stayRidePlace(['Hostal', 'Carrer de Sant Antoni Maria Claret 100'], BARCELONA_RIDES),
@@ -187,11 +189,21 @@ describe('T-400: a fare verb after the place', () => {
   });
 });
 
-describe('T-404: an area word in the lodging name, beside a street named after that area', () => {
-  it('"Hotel Gràcia" on Passeig de Gràcia (the Eixample): not placed in Gràcia, the question instead', () => {
-    expect(stayRidePlace(['Hotel Gràcia', 'Passeig de Gràcia 68'], BARCELONA_RIDES)).toBe(
-      undefined,
+describe('T-404 (r1): a closed list of streets outside the area they are named after', () => {
+  it('Passeig de Gràcia is the Eixample; a hotel named after it names two areas: the question', () => {
+    expect(stayRidePlace(['Hotel Majestic, Passeig de Gràcia 68'], BARCELONA_RIDES)?.name).toBe(
+      'Eixample',
     );
+    expect(stayRidePlace(['Passeig de Gràcia 68, Eixample'], BARCELONA_RIDES)?.name).toBe(
+      'Eixample',
+    );
+    expect(stayRidePlace(['Hotel Gràcia, Passeig de Gràcia 68'], BARCELONA_RIDES)).toBeUndefined();
+    expect(
+      stayRidePlace(['Hotel Gràcia', 'Passeig de Gràcia 68'], BARCELONA_RIDES),
+    ).toBeUndefined();
+    expect(
+      stayRidePlace(['Hotel Gràcia', 'Passeig de Gràcia 132, Gràcia'], BARCELONA_RIDES),
+    ).toBeUndefined();
     expect(
       cityRideFor(
         '@trav how much is a taxi from the airport to the hotel',
@@ -203,19 +215,34 @@ describe('T-404: an area word in the lodging name, beside a street named after t
     ]);
   });
 
-  it('the address that names the area besides its street still places it; another area in the address wins', () => {
-    expect(
-      stayRidePlace(['Hotel Gràcia', 'Passeig de Gràcia 132, Gràcia'], BARCELONA_RIDES)?.name,
-    ).toBe('Gràcia');
-    expect(
-      stayRidePlace(['Hotel Gràcia', 'Passeig de Gràcia 68, Eixample'], BARCELONA_RIDES)?.name,
-    ).toBe('Eixample');
-    // no street named after the area: the name alone still places it, as before
+  it.each([
+    ['Hotel Born, Passeig del Born 19', BARCELONA_RIDES, 'El Born'],
+    ['Hotel Raval, Rambla del Raval 17', BARCELONA_RIDES, 'El Raval'],
+    ['Poblenou loft, Rambla del Poblenou 40', BARCELONA_RIDES, 'Poblenou'],
+    ['Graça house, Rua da Graça 12', LISBON_RIDES, 'Graça'],
+  ] as const)('a street not on the list leaves the name to speak: "%s"', (stay, city, name) => {
+    expect(stayRidePlace([stay], city)?.name).toBe(name);
+  });
+
+  it('a street alone, not on the list, still places nothing; a name without a street, as before', () => {
+    expect(stayRidePlace(['Pensão, Rua da Graça 12'], LISBON_RIDES)).toBeUndefined();
+    expect(stayRidePlace(['Hostal, Passeig del Born 19'], BARCELONA_RIDES)).toBeUndefined();
     expect(stayRidePlace(['Hotel Gràcia', 'Carrer de Verdi 10'], BARCELONA_RIDES)?.name).toBe(
       'Gràcia',
     );
     expect(stayRidePlace(['Casa Born', 'Carrer del Rec 20'], BARCELONA_RIDES)?.name).toBe(
       'El Born',
+    );
+  });
+
+  it('end to end: Hotel Born on Passeig del Born gets the El Born fare, not the question', () => {
+    const r = cityRideFor(
+      '@trav how much is a taxi from the airport to the hotel',
+      [],
+      input({ stays: () => ['Hotel Born, Passeig del Born 19'] }),
+    )!;
+    expect(r.messages[0]).toMatch(
+      /^taxi from the airport to your hotel near El Born: about €\d+ to €\d+/u,
     );
   });
 });

@@ -204,34 +204,37 @@ function restrictedPlace(
 const STREET_BEFORE =
   /(?:^|\s)(?:carrer|calle|passeig|paseo|rua|avinguda|avenida|av|ronda|travessera|travessa|rambla|via|gran via|estrada|calcada|calcadinha|beco|escadinhas)(?:\s(?:de|del|dels|de la|de les|da|do|dos|das|d'))?\s$/u;
 
-/**
- * Whether `needle` (space-padded) is in `text` (the stay strings joined by
- * `|`) other than as part of a street name. T-404: once the area word is part
- * of a street in one of the strings ("Passeig de Gràcia 68"), the same word
- * elsewhere (the hotel's own name, "Hotel Gràcia") no longer places the stay;
- * only the address that names the street naming the area too ("Passeig de
- * Gràcia 68, Gràcia") does. Fails closed: the stay question instead.
- */
+/** Whether `needle` (space-padded) is in `text` other than as part of a street name. */
 function namesArea(text: string, needle: string): boolean {
-  const segments = text.split('|');
-  const plain = segments.map(() => false);
-  const street = segments.map(() => false);
-  segments.forEach((seg, k) => {
-    for (let i = seg.indexOf(needle); i >= 0; i = seg.indexOf(needle, i + 1)) {
-      if (STREET_BEFORE.test(seg.slice(0, i + 1))) street[k] = true;
-      else plain[k] = true;
-    }
-  });
-  if (!street.some(Boolean)) return plain.some(Boolean);
-  return segments.some((_s, k) => street[k] && plain[k]);
+  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
+    const before = text.slice(0, i + 1);
+    const segment = before.slice(before.lastIndexOf('|') + 1);
+    if (!STREET_BEFORE.test(segment)) return true;
+  }
+  return false;
 }
+
+/**
+ * T-404 (r1): a closed list of streets that run outside the area they are
+ * named after, with the area they do sit in (folded, whole words). Only ones
+ * we are sure of: Passeig de Gràcia is in the Eixample. An address on one
+ * adds that area, so "Hotel Majestic, Passeig de Gràcia 68" is the Eixample,
+ * and a hotel named after the street ("Hotel Gràcia, Passeig de Gràcia 68")
+ * names two areas and gets the which-part question. Every other street named
+ * after an area places nothing by itself and leaves the rest of the stay
+ * string to speak ("Hotel Born, Passeig del Born 19" is El Born).
+ */
+const STREETS_OUTSIDE_THEIR_AREA: readonly { street: string; placeId: string }[] = [
+  { street: ' passeig de gracia ', placeId: 'bcn_eixample' },
+];
 
 /**
  * T-321: the one bundled place the trip's lodging names as whole words
  * ("Hotel Avenida Palace, Baixa" is Baixa), or undefined: none, or more than
  * one. Never the airport (an "Hotel BCN …" is not at the airport) and never a
  * nightlife place. Aliases under 4 letters are skipped, and (T-330) so is an
- * area named inside a street name (`STREET_BEFORE`).
+ * area named inside a street name (`STREET_BEFORE`); a listed street adds the
+ * area it sits in (`STREETS_OUTSIDE_THEIR_AREA`).
  */
 export function stayRidePlace(stays: readonly string[], city: CityRides): RidePlace | undefined {
   const words = (s: string) =>
@@ -239,14 +242,18 @@ export function stayRidePlace(stays: readonly string[], city: CityRides): RidePl
       .replace(/[^\p{L}\p{N}']+/gu, ' ')
       .trim()} `;
   const text = stays.map(words).join('|');
+  const onStreet = new Set(
+    STREETS_OUTSIDE_THEIR_AREA.filter((s) => text.includes(s.street)).map((s) => s.placeId),
+  );
   const hits = city.places.filter(
     (pl) =>
       pl.kind !== 'airport' &&
       pl.kind !== 'nightlife' &&
-      [...pl.aliases, foldPlace(pl.name)].some((a) => {
-        const bare = a.replace(/^the\s+/u, '');
-        return bare.length >= 4 && namesArea(text, words(bare));
-      }),
+      (onStreet.has(pl.id) ||
+        [...pl.aliases, foldPlace(pl.name)].some((a) => {
+          const bare = a.replace(/^the\s+/u, '');
+          return bare.length >= 4 && namesArea(text, words(bare));
+        })),
   );
   return hits.length === 1 ? hits[0] : undefined;
 }

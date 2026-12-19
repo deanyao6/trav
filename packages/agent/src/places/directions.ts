@@ -132,30 +132,47 @@ const MODE_AS_NOUN =
  * the thing you do (after a line or sentence start, a comma or colon, or words like
  * "and", "then", "just", "can", "you"), never a park's name ("Park Güell",
  * "walk through the park and …", "the car park at …"), and only with a walk
- * later in the same sentence. The match becomes "drive" plus the words in
+ * later in the same sentence, and (T-402 r1) never parked at the stay ("park at
+ * the hotel and walk" is a walk answer) or "here". The match becomes "drive" plus the words in
  * between (a "not" or "too far" there still counts as caution).
  */
 const PARK_THEN_WALK =
-  /(^|[:,;.!?]\s*|\b(?:and|then|just|can|could|you|we|i|i'd|you'll|we'll|to|so|or|best|easiest|should|must|will)\s+)park(?:ing)?\s+(?=(?:at|near|by|in|on|outside|up|there|here|beside|behind|across|along|and|right|free|for)\b)([^.\n;!?]*?)\b(?:walk|walks|walking|stroll|on foot|hike)\b/gm;
+  /(^|[:,;.!?]\s*|\b(?:and|then|just|can|could|you|we|i|i'd|you'll|we'll|to|so|or|best|easiest|should|must|will)\s+)park(?:ing)?\s+(?!(?:at|by|near|in|outside) (?:the |your |our )?(?:hotel|villa|home|airbnb|apartment|house|resort|condo|flat|place)\b)(?=(?:at|near|by|in|on|outside|up|there|beside|behind|across|along|and|right|free|for)\b)([^.\n;!?]*?)\b(?:walk|walks|walking|stroll|on foot|hike)\b/gm;
 
 /**
  * T-402: "leave the car at the lot and walk down", "leave your rental by the
- * gate, then walk": the same as a park-and-walk (a drive). The words in
- * between are kept, so a caution there still counts.
+ * gate, then walk": a drive, but only when the car is left at the destination
+ * end: at, in, by or near a lot, car park, parking, the gate, the trailhead,
+ * the entrance or the end of the road (r1: a closed list). Left at the stay
+ * ("leave the car at the hotel and walk"), "behind", "here" or with nothing
+ * after it is a walk answer, never a drive. The words between are kept, so a
+ * caution there still counts.
  */
 const LEAVE_CAR_THEN_WALK =
-  /\bleave (?:the|your|our) (?:car|rental|rental car|jeep|scooter)\b([^.\n;!?]*?)\b(?:walk|walks|walking|stroll|on foot|hike)\b/g;
+  /\bleave (?:the|your|our) (?:car|rental|rental car|jeep|scooter) (?:at|in|by|near) (?:the )?(?:lot|car park|parking(?: lot| area)?|gate|trailhead|entrance|end of the road)\b([^.\n;!?]*?)\b(?:walk|walks|walking|stroll|on foot|hike)\b/g;
+
+/**
+ * T-402 r1: a car left (or parked) at the start, at the stay, "behind", "here"
+ * or with nothing after it ("leave the car at the hotel and walk", "leave the
+ * car, walk", "park here and walk") is a "don't drive" answer. Read after the
+ * far-end forms above have become "drive", it counts as caution: no mode.
+ */
+const CAR_LEFT_AT_START =
+  /\bleave (?:the|your|our) (?:car|rental|rental car|jeep|scooter)\b|\bpark(?:ing)?\s+(?:here\b|(?:at|by|near|in|outside) (?:the |your |our )?(?:hotel|villa|home|airbnb|apartment|house|resort|condo|flat|place)\b)/;
 
 /**
  * T-402, T-403: a walk that is only the last few minutes of the trip: "then a
  * 5 min walk", "and walk the rest", "a short walk from the lot", "walk in from
- * the car park". Set aside when another mode is named (`modeReading`'s
+ * the car park", 15 minutes or less (r1). Set aside when another mode is named (`modeReading`'s
  * `strict`); alone it is still a walk.
  */
+/** r1: a last leg is 15 minutes or less ("5 min", "10-minute", "15 mins"); a longer walk is a walk. */
+const SHORT_MINUTES = String.raw`\b(?:[1-9]|1[0-5])[- ]?(?:min|mins|minute|minutes)`;
+
 const LAST_LEG_WALK = new RegExp(
   [
-    String.raw`\b(?:then|and) (?:it'?s )?(?:a |an )?(?:(?:short|quick|easy|little|flat|\d+[- ]?(?:min|mins|minute|minutes))[- ])*(?:walk|stroll)(?: (?:the rest|in|down|up|over|across|along))?\b`,
-    String.raw`\b(?:a |an )?(?:(?:short|quick|easy|little|flat|\d+[- ]?(?:min|mins|minute|minutes))[- ])*(?:walk|walks|walking|stroll)(?: (?:in|down|up|over|across))? from (?:the )?(?:lot|car park|parking(?: lot)?|car|drop-?off|stop|station|pier|dock)\b`,
+    String.raw`\b(?:then|and) (?:it'?s )?(?:a |an )?(?:(?:short|quick|easy|little|flat|${SHORT_MINUTES})[- ])*(?:walk|stroll)(?: (?:the rest|in|down|up|over|across|along))?\b`,
+    String.raw`\b(?:a |an )?(?:(?:short|quick|easy|little|flat|${SHORT_MINUTES})[- ])*(?:walk|walks|walking|stroll)(?: (?:in|down|up|over|across))? from (?:the )?(?:lot|car park|parking(?: lot)?|car|drop-?off|stop|station|pier|dock)\b`,
   ].join('|'),
   'g',
 );
@@ -210,6 +227,7 @@ function modeReading(answer: string, place?: string): ModeReading | 'caution' {
     // T-325: before the place's own name is set aside (its kind may be "park")
     .replace(PARK_THEN_WALK, (_m, lead: string, between: string) => `${lead}drive ${between} `)
     .replace(LEAVE_CAR_THEN_WALK, (_m, between: string) => ` drive ${between} `);
+  if (CAR_LEFT_AT_START.test(t)) return 'caution';
   if (place !== undefined) {
     const parts = place
       .normalize('NFKC')

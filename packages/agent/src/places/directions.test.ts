@@ -630,3 +630,47 @@ describe('T-402, T-403: a walk that is only the last leg', () => {
     expect(caution[0]!.split('\n').at(-1)).toBe(`${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales`);
   });
 });
+
+describe('T-402, T-403 (r1): only a car left at the far end, only a short last leg', () => {
+  it.each([
+    'leave the car at the hotel and walk, it is 10 min',
+    'leave the car at the villa and walk over',
+    'leave your rental at the hotel and walk to the market',
+    'leave the car at home and walk',
+    'leave the car behind and walk',
+    'leave the car, walk',
+    'leave the car here and walk',
+    'park at the hotel and walk over',
+  ])('the car left at the stay, behind, here or nowhere: never a drive: %s', (line) => {
+    expect(travelModeOf(line)).not.toBe('driving');
+    expect(travelModeOf(line)).toBeUndefined();
+  });
+
+  it.each([
+    'leave the car at the trailhead and walk up',
+    'leave the car in the car park and walk in',
+    'leave the car at the end of the road and walk',
+    'leave the jeep near the entrance, then walk',
+    'leave our rental in the parking lot and walk down',
+  ])('the car left at the far end: a drive: %s', (line) => {
+    expect(travelModeOf(line)).toBe('driving');
+  });
+
+  it.each([
+    'drive to the trailhead then a 40 minute walk',
+    'ferry over, then a 30 min walk',
+    'take the ferry, then a 20 min walk across the island',
+    'metro to diagonal, then a 16 min walk',
+  ])('a walk over 15 minutes is a walk, not a last leg: no mode: %s', (line) => {
+    expect(travelModeOf(line)).toBeUndefined();
+  });
+
+  it.each([
+    ['drive to the trailhead then a 15 minute walk', 'driving'],
+    ['ferry over, then a 10 min walk', 'transit'],
+    ['take the ferry, then a 5-minute walk across the island', 'transit'],
+    ['drive over, then a quick walk', 'driving'],
+  ] as const)('15 minutes or less (or short/quick) is the last leg: %s: %s', (line, mode) => {
+    expect(travelModeOf(line)).toBe(mode);
+  });
+});
