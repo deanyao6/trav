@@ -653,7 +653,8 @@ describe('round 1: must-go-out rows (model text unchanged)', () => {
     ["@trav don't count on the taxi being on time", 'true, give it 15 min'],
   ])('%s → "%s"', async (ask, reply) => {
     const w = await barcelona();
-    await w.ask('h_dean', '@trav i paid €60 for dinner, split with everyone');
+    // stack merge: not the eval paraphrase para_settle_18's wording (paraphrase.test.ts)
+    await w.ask('h_dean', '@trav i covered dinner, €60, split with everyone');
     const before = w.logged();
     expect(before.map((e) => e[0])).toContain('dinner');
     const r = await w.ask('h_dean', ask, reply);
