@@ -105,6 +105,7 @@ import {
   type RosterRead,
   WHICH_LINE_NEUTRAL_TEXT,
   type ClaimRefusal,
+  captionForThing,
   drinkForPeople,
 } from './receiptClaims.js';
 import {
@@ -217,6 +218,13 @@ const REQUEST_WORDS = /\b(?:get|book|buy|find|reserve|order us|grab us)\b/iu;
 /** "the 4 of us", "all 4 of us", "just the 3 of us", "us three": a count and nothing else. */
 const COUNT_ONLY =
   /^(?:just |only |for |split )?(?:(?:the |all )?\w+ of us|us (?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten))$/iu;
+/**
+ * Round 2 review (fail closed): the only "<thing>" in "<thing> for me and
+ * <minor>" that may say who's in on a receipt. Anything else ("rounds",
+ * "g&ts", "night out") is read as a claim, refused when it's a drink (T-629).
+ */
+const SAFE_OCCASION =
+  /^(?:kebabs?|dinner|lunch|breakfast|brunch|food|groceries|snacks|pizzas?|ice ?cream|taxis?|cabs?|uber|tickets?|museum|gelato|coffees?|takeaway)$/;
 /** A claim verb, for an addressed question that names a receipt line ("@trav who had the vermut?"). */
 const CLAIM_VERB = /\b(?:had|got|ordered|ate|drank|split|shared|share|mine|was for|were for)\b/iu;
 
@@ -577,10 +585,6 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         const one = single[i]!;
         // a request ("get the 5 of us tickets") is not about this receipt
         if (REQUEST_WORDS.test(c)) return false;
-        // round 1 review: "pints for me and crowley" with a minor named is a drink
-        // claim (refused, T-629), never who's in
-        if (drinkForPeople(c) && one.spec?.kind === 'list' && one.spec.ids.some(noDrinks))
-          return false;
         const placed =
           one.spec !== undefined &&
           !(one.spec.kind === 'vague' && one.spec.phrase === 'names') &&
@@ -603,6 +607,23 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
           : { kind: 'question', question: receiptWhoIsInText(read.unknown, example), consumed };
       const spec = read.spec;
       if (spec === undefined) return { kind: 'none' };
+      // Round 1 and 2 reviews (T-629, fail closed): "<thing> for …" whose table
+      // would hold a minor says who's in only for a known non-drink occasion
+      // ("kebab", "dinner", "taxi"). "pints", "rounds", "g&ts", "bevvies",
+      // "night out", "nightcaps for me, dean and crowley" are not read as who's
+      // in at all: they go down the claim path (a drink there is refused)
+      const tableOf = (): readonly MemberId[] =>
+        spec.kind === 'list'
+          ? spec.ids
+          : spec.kind === 'except'
+            ? o.planRoster.filter((id) => !spec.ids.includes(id))
+            : o.planRoster;
+      const unsafeFor = clauses.some((c, i) => {
+        if (shaped[i] !== true) return false;
+        const thing = captionForThing(c);
+        return thing !== undefined && (drinkForPeople(c) || !SAFE_OCCASION.test(thing));
+      });
+      if (unsafeFor && tableOf().some(noDrinks)) return { kind: 'none' };
       /** "everyone", "all of us", "the 6 of us": the table the receipt came with. */
       const everyone: RosterRead = {
         kind: 'ops',

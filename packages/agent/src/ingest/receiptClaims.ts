@@ -472,11 +472,16 @@ const CATEGORY_THING = new RegExp(
  * flow never reads such a clause as who's in when it names a minor.
  */
 export function drinkForPeople(clause: string): boolean {
-  const m = CAPTION_FOR.exec(clause.trim().toLowerCase());
-  if (m === null) return false;
-  const thing = m[1]!.trim();
-  return DRINK_CATEGORY.test(thing) || isDrinkLine(thing);
+  const thing = captionForThing(clause);
+  return thing !== undefined && (DRINK_CATEGORY.test(thing) || isDrinkLine(thing));
 }
+
+/** The "<thing>" of a "<thing> for <people>" clause, else `undefined`. */
+export function captionForThing(clause: string): string | undefined {
+  // any thing at all ("g&ts", "night out"): this reader fails closed
+  return /^(.+?)\s+for\s+(.+)$/.exec(clause.trim().toLowerCase())?.[1]?.trim();
+}
+
 /** A clause about the rest of the bill ("the rest for everyone", "rest split evenly"). */
 const REST_CLAUSE = /^(?:the |all the )?rest\b|^everything(?: else)?\b|\beverything else\b/;
 
@@ -545,7 +550,9 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
         clauses.filter((_, j) => j !== i),
       )
     ) {
-      leftover.push({ c, r: { kind: 'unknown' } });
+      // the claim reading stays, for when the roster reader won't take it (a drink
+      // or a non-occasion for a minor: round 2 review), so it asks the same way
+      leftover.push({ c, r: parseOne(c, ctx, last) });
       continue;
     }
     const r = parseOne(c, ctx, last);

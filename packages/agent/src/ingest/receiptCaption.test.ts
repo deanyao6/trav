@@ -1845,3 +1845,52 @@ describe('T-701 (round 1 review): a name as written wins; a folded name two memb
     }
   });
 });
+
+describe('T-702 round 2 (fail closed): with a minor named, "<thing> for …" is who is in only for a known non-drink occasion', () => {
+  const SIX = [
+    '@trav rounds for me and crowley',
+    '@trav g&ts for me and crowley',
+    '@trav spritzes for me and crowley',
+    '@trav bevvies for me and crowley',
+    '@trav night out for me and crowley',
+    '@trav nightcaps for me, dean and crowley',
+  ] as const;
+
+  it('Barcelona bar, Crowley 14: each sets nothing and ends with the neutral line', async () => {
+    for (const caption of SIX) {
+      const plain = only(
+        await bcnMinor(true).say('h_arjun', '@trav drinks', {
+          attachments: photo('rcpt_bcn_bar_injection'),
+        }),
+      );
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', caption, {
+        attachments: photo('rcpt_bcn_bar_injection'),
+      });
+      const card = only(r);
+      // before: "Dean €31 (Crowley's share) · Arjun €31" (nightcaps: "Dean €41.33 (with
+      // Crowley's share) · Arjun €20.67")
+      expect(card.text.split('\n')[1]).toBe(plain.text.split('\n')[1]);
+      expect(card.text.split('\n').at(-1)).toBe(WHICH_LINE_NEUTRAL_TEXT);
+      expect(card.text).not.toMatch(MINOR_BESIDE_MONEY);
+      await h.tap('h_arjun', card.id, 'confirm');
+      expect(claimedBy(expenses(h)[0]!)).toEqual([]);
+    }
+  });
+
+  it('a known occasion with a minor still says who is in; adults-only lists and all-adult groups keep the reading', async () => {
+    for (const [minor, caption, line] of [
+      [true, '@trav kebab for me and crowley', "Dean €31 (Crowley's share) · Arjun €31"],
+      [true, '@trav taxi for me and crowley', "Dean €31 (Crowley's share) · Arjun €31"],
+      [true, '@trav rounds for me and henry', '2 ways (Henry, Arjun) → €31 each'],
+      [true, '@trav night out for me and henry', '2 ways (Henry, Arjun) → €31 each'],
+      [false, '@trav rounds for me and crowley', '2 ways (Arjun, Crowley) → €31 each'],
+      [false, '@trav g&ts for me and crowley', '2 ways (Arjun, Crowley) → €31 each'],
+      [false, '@trav night out for me and crowley', '2 ways (Arjun, Crowley) → €31 each'],
+    ] as const) {
+      const h = minor ? bcnMinor(true) : harness();
+      const r = await h.say('h_arjun', caption, { attachments: photo('rcpt_bcn_kebab') });
+      expect(only(r).text.split('\n')[1]).toBe(line);
+    }
+  });
+});
