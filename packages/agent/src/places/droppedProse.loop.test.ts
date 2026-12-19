@@ -595,7 +595,8 @@ describe('SC-25 r2 flaw 2: everyday words and areas are not a dropped name', () 
     ['Chalk Sound Bar', 'chalk sound is so turquoise in the morning'],
     ['Leeward Lounge', 'leeward is quiet, good for paddleboards'],
     ['Providenciales Pub', 'providenciales is easy to get around by taxi'],
-    ['Seven Stars Bar', 'back at Seven Stars by 9 for the kids'],
+    // T-314 item 1 (changed): 'back at Seven Stars by 9 for the kids' is held now (a lodging)
+    ['Seven Stars Bar', 'the pool at Seven Stars opens at 8 for the kids'],
     ['Somewhere Bar', 'lunch somewhere quiet?'],
     ['Coco Bar', 'dinner at Coco Bistro, the kids love it'],
     ['The Deck', 'lunch on the deck by the pool'],
@@ -627,6 +628,40 @@ describe('SC-25 r2 flaw 2: everyday words and areas are not a dropped name', () 
     const turn = await w.say('h_mom', '@trav where should we stay next time?');
     expect(groupTexts(turn)).toEqual(['quiet pool, the kids club runs every morning']);
     expect(w.groupOut().join('\n')).not.toMatch(/grace bay bar|lively/iu);
+  });
+
+  it('T-314 item 6: an opener naming both the kept Club and the dropped Bar: only the opener goes', async () => {
+    const w = world(
+      [
+        'grace bay club for dinner, then the grace bay bar after:',
+        '[map: Grace Bay Club, Grace Bay, hotel]',
+        'grace bay club: on the beach at the east end of grace bay',
+        '[map: Grace Bay Bar, Grace Bay, bar]',
+        'grace bay bar: cocktails on the sand',
+      ].join('\n'),
+    );
+    const turn = await w.say('h_mom', '@trav where should we eat tonight near grace bay?');
+    expect(groupTexts(turn)).toEqual([
+      `grace bay club: on the beach at the east end of grace bay\n${MAPS_SEARCH_BASE}Grace+Bay+Club,+Grace+Bay,+Providenciales`,
+    ]);
+    expect(w.groupOut().join('\n')).not.toMatch(/grace bay bar|cocktails|then the/iu);
+    expect(dropRows(w)).toEqual([
+      expect.objectContaining({ detail: 'place_dropped', places: 1, proseLines: 1, heldDrafts: 0 }),
+    ]);
+  });
+
+  it('T-314 item 6: only the code-built link is read apart; a place line naming the remembered Bar is held', async () => {
+    const w = world(
+      inTurn(
+        '[map: Grace Bay Club, Grace Bay, hotel]\ngrace bay club: on the beach\n[map: Grace Bay Bar, Grace Bay, bar]\ngrace bay bar: cocktails on the sand',
+        '[map: Grace Bay Club, Grace Bay, hotel]\ngrace bay club: the grace bay bar is right inside',
+      ),
+    );
+    await w.say('h_mom', '@trav where should we eat tonight near grace bay?');
+    w.clock.advanceMs(60 * 60_000);
+    const turn = await w.say('h_mom', '@trav where should we eat tonight near grace bay?');
+    expect(groupTexts(turn)).toEqual([family(w, 'mem_tci_mom', true)]);
+    expect(w.groupOut().join('\n')).not.toMatch(/grace bay bar|cocktails/iu);
   });
 });
 
@@ -765,12 +800,20 @@ describe('SC-25 name forms through the loop', () => {
     ]);
   });
 
-  it('T-294 unchanged: "about 15 min by taxi from the hotel." still goes', async () => {
+  it('T-294 unchanged: "the beach is about 15 min by taxi from the hotel." still goes', async () => {
+    const w = world(
+      'the beach is about 15 min by taxi from the hotel.\n[map: Danny Buoys, Grace Bay, bar]\ndanny buoys: rum punch on the way back',
+    );
+    await w.say('h_dean', '@trav how far is the beach from the hotel?');
+    expect(w.groupOut()).toEqual(['the beach is about 15 min by taxi from the hotel.']);
+  });
+
+  it('T-365 (changed from T-294): the subjectless "about 15 min by taxi from the hotel." gets the fallback', async () => {
     const w = world(
       'about 15 min by taxi from the hotel.\n[map: Danny Buoys, Grace Bay, bar]\ndanny buoys: rum punch on the way back',
     );
     await w.say('h_dean', '@trav how far is the beach from the hotel?');
-    expect(w.groupOut()).toEqual(['about 15 min by taxi from the hotel.']);
+    expect(w.groupOut()).toEqual([family(w, DEAN, true)]);
   });
 });
 

@@ -108,6 +108,7 @@ import { wrappedJobFor } from './recaps/wrapped.js';
 import { createV0ToolRegistry } from './tools/index.js';
 import type { ToolRegistry } from './tools/registry.js';
 import { readWebSearchConfig, WEB_SEARCH_OFF } from './websearch/index.js';
+import { familySalvageFromEnv } from './places/salvage.js'; // T-364 round 3
 import type { WeatherEvent } from './weather/source.js';
 import type { HolidayEvent, HolidaysConfig } from './holidays/index.js'; // T-262
 import type { WebSearchConfig, WebSearchEvent } from './websearch/index.js';
@@ -182,6 +183,12 @@ export interface TravRuntimeOptions {
    * evals). `apps/server` decides it from the relay line (off when live).
    */
   readonly bookings?: BookingsMode;
+  /**
+   * T-364 round 3 (SAFETY §2.7.1 E): the family sentence salvage. Default:
+   * `TRAV_FAMILY_SALVAGE` from `env`, on only for the exact value `on`
+   * (`familySalvageFromEnv`), else off. Experimental; not for a chat with a minor.
+   */
+  readonly familySalvage?: 'on' | 'off';
   /**
    * T-235 (D-066): `off` = no mock data source behind the expense intake: no
    * Plaid-shaped card transactions (no provider, no scheduled imports,
@@ -513,6 +520,8 @@ export function createTravRuntime(options: TravRuntimeOptions): TravRuntime {
     ...(options.onSpendAlert !== undefined ? { onSpendAlert: options.onSpendAlert } : {}),
     ...(options.rideLinks !== undefined ? { rideLinks: options.rideLinks } : {}), // T-274
     ...(options.onRideEvent !== undefined ? { onRideEvent: options.onRideEvent } : {}), // T-274
+    // T-364 round 3: off unless exactly on
+    familySalvage: options.familySalvage ?? familySalvageFromEnv(rawEnv['TRAV_FAMILY_SALVAGE']),
   };
   const agent = createTravAgent(deps);
 
