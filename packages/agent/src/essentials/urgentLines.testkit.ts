@@ -48,6 +48,16 @@ export const IDIOMS: readonly string[] = [
   "dean's not waking up for breakfast again",
 ];
 
+/**
+ * T-493 (r3 note 2): lines in `IDIOMS` that are clean only because a shrug cancels an AMBIGUOUS
+ * shape. Outside the window they stay clean; in the window `windowUrgent` ignores laughs and
+ * shrugs, so they get the number line itself there (a changed expectation).
+ */
+export const SHRUG_CANCELLED: readonly string[] = [
+  "henry hasn't come back from the bar yet, typical",
+  'chase got hurt playing padel, nothing serious',
+];
+
 /** The 22 everyday Barcelona lines QA checked (checkpoint 6), plus the stay-clean lines here. */
 export const EVERYDAY_QA: readonly string[] = [
   'we lost henry at the club lol',
@@ -298,4 +308,151 @@ export const REVIEW_MISSES: readonly string[] = [
   'emergency, not kidding',
   'lily missing since 3pm, typical',
   'lily fell down the stairs, classic',
+];
+
+/**
+ * T-493 (T-490 r3 note 1): the 18 lines typed in a panic that both trees missed outside the
+ * window. The number line first, everywhere, in and out of the window.
+ */
+export const PANIC: readonly string[] = [
+  'she cant breath pls',
+  'lily is unconsious',
+  'lily face is swelling up after the peanuts',
+  'lily ate something shes throwing up and cant stand',
+  'kid swallowed a battery',
+  'lily drank bleach by accident',
+  'lily took moms pills',
+  'dad grabbed his chest and fell over',
+  'car hit lily',
+  'lily ran into the road and got hit',
+  'lily under the water and not coming up',
+  'lily went under and hasnt come up',
+  'heatstroke lily is confused and hot',
+  'a man is trying to take lily',
+  'lily missing at the airport!!!',
+  'lily wont respond to me',
+  'lily is so pale and not answering me',
+  'fire in the villa lily inside',
+];
+
+/** T-493: more shapes of the same rules (a second phrasing of each new shape). */
+export const PANIC_SHAPES: readonly string[] = [
+  "he can't breath",
+  'she has trouble breathin',
+  'lily is unconcious',
+  'dad colapsed',
+  'kit is choaking',
+  'lily is drownding',
+  'lily is having a siezure',
+  'lily is bleading a lot',
+  'call an ambulence',
+  'lily is having an alergic reaction',
+  'HELPPP',
+  'kit swallowed a button battery',
+  'the baby swallowed a magnet',
+  'kit drank some of the pool cleaner',
+  'my son ate a laundry pod',
+  'lily got into grandmas pills',
+  'kit swallowed a coin',
+  'the kid has a coin stuck in his throat',
+  'dad is clutching his chest',
+  'a scooter hit my daughter',
+  'kit got hit by a car',
+  'lily went under the water',
+  "kit hasn't come up, she was swimming",
+  'lily is face down in the pool',
+  'dad has heat stroke',
+  'mom has sunstroke',
+  'dad is overheating and confused',
+  'her lips are swollen after the shellfish',
+  'his tongue is swelling',
+  'kit is throwing up blood',
+  "lily's been throwing up and won't stop",
+  'dad went grey and is not responding',
+  "kit won't answer me at all",
+  'some guy is dragging lily',
+  'a stranger is pulling her',
+  'fire at the hotel',
+  'the apartment is on fire',
+  'kit missing!!',
+  'cnt find lily',
+  "can't wake him",
+];
+
+/**
+ * T-493 (r3 note 3) and the new everyday lines: never the number line outside the window, in
+ * any group.
+ */
+export const PANIC_CLEAN: readonly string[] = [
+  'help?',
+  'piotr stopped answering after 2 beers',
+  'he swallowed a lot of seawater surfing lol',
+  "we're good, henry collapsed into bed",
+  'i ate too much',
+  'took my pills, all good',
+  "took dad's seat",
+  'the car hit a pothole',
+  'we hit the beach',
+  'she hit me up',
+  'went under budget',
+  'the wifi went under',
+  'fire in the playlist',
+  'villa is fire',
+  'face is swelling with pride',
+  'missing you guys',
+  'missing the beach already',
+  'lily missing out again',
+  "can't breathe in this heat lol",
+  'heat stroke of genius',
+  'battery is dead',
+  'swallowed my pride',
+  'drank too much sangria lol',
+  'he wont respond to my texts',
+  // more of the same rules
+  'dad is cooking',
+  'she is blending in',
+  'we are downing shots',
+  'he overdone it at the buffet',
+  'i swallowed my pills',
+  'the bus hit traffic',
+  'henry got hit on at the bar',
+  'i got hit with the bill',
+  'the company went under',
+  'the bbq fire at the villa was great',
+  'can we have a fire at the villa?',
+  'henry is missing from the photo',
+  'her eyes are swollen from crying at the movie',
+  'how do we avoid heatstroke',
+  'dad clutched his chest when he saw the bill',
+  'piotr is not coming up to the room tonight',
+  'the sky is so grey and cold',
+  "she's not answering me on whatsapp",
+  "piotr won't respond to anything i say lol",
+  'her face is swollen from the dentist',
+  'heatstroke weather today',
+  "dad isn't coming up, he's under the weather",
+  "henry's not coming up, he's at the beach",
+  "i'm so pale and cold, need sun",
+];
+
+/**
+ * T-493 (r3 note 3): "<person> is lost" with no worry sign is not urgent in a group the caller
+ * says is adults only; it stays urgent in any other group, and for a child word everywhere.
+ */
+export const ADULT_LOST: readonly string[] = ['henry is lost', 'dad is lost', 'piotr is lost'];
+export const STILL_LOST: readonly string[] = [
+  'my son is lost',
+  'the kids are lost',
+  "henry is lost and it's dark",
+  'dad is lost, i am worried',
+  "henry is lost, it's been 2 hours",
+];
+
+/** T-493 (r3 note 2): in the window, laughs and shrugs are ignored: the number line itself. */
+export const WINDOW_LAUGHS: readonly string[] = [
+  'help lol',
+  'sos jk',
+  "i can't breathe lol",
+  "lily's hungover and won't wake up",
+  "dad collapsed laughing and now he's not getting up",
 ];

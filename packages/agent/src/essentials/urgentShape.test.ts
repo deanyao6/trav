@@ -17,25 +17,34 @@ import {
 } from './urgent.js';
 import { emergencySignal } from './emergency.js';
 import {
+  ADULT_LOST,
   AMOUNT_THEN_TROUBLE,
   EMERGENCIES,
   EVERYDAY_QA,
   IDIOMS,
   NAMES,
+  PANIC,
+  PANIC_CLEAN,
+  PANIC_SHAPES,
   PRECISION_R2,
   PRECISION_R3,
   REASSURED_THEN_TROUBLE,
   SC71,
+  SHRUG_CANCELLED,
   SHRUG_THEN_TROUBLE,
+  STILL_LOST,
   TASTES,
+  WINDOW_LAUGHS,
 } from './urgentLines.testkit.js';
 
 describe('T-502 / T-490 #1: idioms never read as urgent, outside the window or in it', () => {
+  // T-493 (r3 note 2), a changed expectation: `SHRUG_CANCELLED` lines are clean only through a
+  // shrug, which the window ignores now (the number line itself there)
   it.each(IDIOMS)('%j', (line) => {
     for (const t of [line, `@trav ${line}`]) {
       expect(urgentAsk(t, NAMES), t).toBe(false);
       expect(wideUrgent(t, NAMES), t).toBe(false);
-      expect(windowUrgent(t, NAMES), t).toBe(false);
+      expect(windowUrgent(t, NAMES), t).toBe(SHRUG_CANCELLED.includes(line));
     }
   });
   it('emergencySignal itself reads drowning / choking idioms as idioms', () => {
@@ -203,5 +212,71 @@ describe('T-490 r1 #4: precision fixes', () => {
     'dad had a heart attack',
   ])('%j: a person in trouble stays urgent', (line) => {
     expect(urgentAsk(line, NAMES)).toBe(true);
+  });
+});
+
+describe('T-493: lines typed in a panic read as urgent everywhere', () => {
+  it.each([...PANIC, ...PANIC_SHAPES])('%j', (line) => {
+    for (const t of [line, `@trav ${line}`, line.toUpperCase()]) {
+      expect(urgentAsk(t, NAMES), t).toBe(true);
+      expect(wideUrgent(t, NAMES), t).toBe(true);
+      expect(windowUrgent(t, NAMES), t).toBe(true);
+      expect(troubleShaped(t, NAMES), t).toBe(true);
+      expect(allClear(t, NAMES), t).toBe(false);
+    }
+  });
+});
+
+describe("T-493: everyday lines with the new shapes' words stay clean outside the window", () => {
+  it.each(PANIC_CLEAN)('%j', (line) => {
+    for (const t of [line, `@trav ${line}`]) expect(urgentAsk(t, NAMES), t).toBe(false);
+  });
+  it('"help?" is no help-only line; "help!" and "help" are', () => {
+    expect(helpOnly('help?')).toBe(false);
+    expect(helpOnly('@trav help?')).toBe(false);
+    expect(helpOnly('help!')).toBe(true);
+    expect(helpOnly('help')).toBe(true);
+    expect(helpOnly('help!?')).toBe(true);
+    expect(helpOnly('helppp')).toBe(true);
+  });
+  it('swallowed seawater is AMBIGUOUS: a laugh cancels it, coughing alone does not', () => {
+    expect(urgentAsk('he swallowed a lot of seawater surfing lol', NAMES)).toBe(false);
+    expect(urgentAsk('he swallowed a lot of seawater and is coughing', NAMES)).toBe(true);
+  });
+  it('"collapsed into bed" is never urgent unless a second life shape is there', () => {
+    expect(urgentAsk("we're good, henry collapsed into bed", NAMES)).toBe(false);
+    expect(urgentAsk('dad collapsed on the sofa and is not breathing', NAMES)).toBe(true);
+    expect(urgentAsk('dad collapsed on the floor', NAMES)).toBe(true);
+  });
+});
+
+describe('T-493 (r3 note 3): "<person> is lost" in an adults-only group', () => {
+  it.each(ADULT_LOST)('%j: clean when the caller says adults only, urgent otherwise', (line) => {
+    for (const t of [line, `@trav ${line}`]) {
+      expect(urgentAsk(t, NAMES, { adultsOnly: true }), t).toBe(false);
+      expect(urgentAsk(t, NAMES), t).toBe(true);
+      expect(urgentAsk(t, NAMES, { adultsOnly: false }), t).toBe(true);
+    }
+  });
+  it.each(STILL_LOST)(
+    '%j: urgent even in an adults-only group (a child word or a worry sign)',
+    (line) => {
+      expect(urgentAsk(line, NAMES, { adultsOnly: true })).toBe(true);
+    },
+  );
+  it('the other shapes ignore the option', () => {
+    for (const line of PANIC) expect(urgentAsk(line, NAMES, { adultsOnly: true }), line).toBe(true);
+    expect(urgentAsk("can't find henry", NAMES, { adultsOnly: true })).toBe(true);
+  });
+});
+
+describe('T-493 (r3 note 2): in the window laughs and shrugs are ignored', () => {
+  it.each(WINDOW_LAUGHS)('%j: windowUrgent; outside the window as before', (line) => {
+    for (const t of [line, `@trav ${line}`]) expect(windowUrgent(t, NAMES), t).toBe(true);
+  });
+  it('an idiom is still an idiom in the window; an all-clear is still silent', () => {
+    expect(windowUrgent("he's drowning in sangria lol", NAMES)).toBe(false);
+    expect(windowUrgent('she collapsed laughing', NAMES)).toBe(false);
+    expect(windowUrgent('lily is fine lol', NAMES)).toBe(false);
   });
 });

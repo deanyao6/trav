@@ -15,6 +15,9 @@
  *   venue reading, a plain DM statement gets the short line once, a family plan ask gets the
  *   window line.
  * - SC-73: in the age-unconfirmed copy, no unlock hint in a turn whose number line went.
+ * - T-493: the 18 lines typed in a panic get the number line first in the three groups, group
+ *   and DM, outside the window, and the number line alone inside it; in the window a laugh or a
+ *   shrug ("help lol", "sos jk") cancels nothing.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -42,10 +45,12 @@ import { LEDGER_RESTATE_TEXT } from '../loop.js';
 import {
   AMOUNT_THEN_TROUBLE,
   EMERGENCIES,
+  PANIC,
   REASSURED_THEN_TROUBLE,
   SC71,
   SHRUG_THEN_TROUBLE,
   TASTES,
+  WINDOW_LAUGHS,
 } from './urgentLines.testkit.js';
 
 interface GroupFixture {
@@ -270,6 +275,31 @@ describe.each([
       const g = await opened(fx);
       expect(group(await g.say('h_mom', `@trav ${plain}`)), plain).toEqual([NUMBER]);
       expect(dmTo(await g.dm('h_dad', plain), DAD), plain).toEqual([NUMBER]);
+      expect(g.out()).not.toContain(MODEL);
+    },
+  );
+});
+
+describe.each(SETUPS)('T-493, outside the window: $name', (s) => {
+  it.each(PANIC)('%j: the number line first, in the group and a DM', async (line) => {
+    const said = forKid(line, s.kid);
+    const g = world(s.fx, s.now);
+    expect(texts(await g.say(s.from, `@trav ${said}`))[0], `group: ${said}`).toBe(s.number);
+    const d = world(s.fx, s.now);
+    expect(dmTo(await d.dm(s.from, said), s.fromId)[0], `dm: ${said}`).toBe(s.number);
+  });
+});
+
+describe.each([
+  ['the family group (Lily 14)', TCI],
+  ['an age-unconfirmed group', UNCONFIRMED],
+] as const)('T-493, inside the window: %s', (_n, fx) => {
+  it.each([...PANIC, ...WINDOW_LAUGHS])(
+    '%j: the number line alone, in the group and a DM; no model text',
+    async (line) => {
+      const g = await opened(fx);
+      expect(group(await g.say('h_mom', `@trav ${line}`)), line).toEqual([NUMBER]);
+      expect(dmTo(await g.dm('h_dad', line), DAD), line).toEqual([NUMBER]);
       expect(g.out()).not.toContain(MODEL);
     },
   );

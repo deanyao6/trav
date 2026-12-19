@@ -19,7 +19,14 @@ import type { CompletionRequest, CompletionResponse, ModelClient } from '../mode
 import { familyCheckStandIn, offlineModel, tempStateDir } from '../runtime.testkit.js';
 import { urgentAsk } from './urgent.js';
 import { essentialsFor, urgentLine } from './index.js';
-import { EVERYDAY_QA, IDIOMS, PRECISION_R2, PRECISION_R3 } from './urgentLines.testkit.js';
+import {
+  EVERYDAY_QA,
+  IDIOMS,
+  PANIC_CLEAN,
+  PRECISION_R2,
+  PRECISION_R3,
+  SHRUG_CANCELLED,
+} from './urgentLines.testkit.js';
 
 interface GroupFixture {
   readonly group: Group;
@@ -283,8 +290,8 @@ beforeAll(async () => {
 });
 
 describe.each(SETUPS)('T-502 / T-490 #1, outside the window: $name', (s) => {
-  // T-490 r1 #4: the precision fixes ride along (`PRECISION_R2`)
-  it.each([...IDIOMS, ...EVERYDAY_QA, ...PRECISION_R2, ...PRECISION_R3])(
+  // T-490 r1 #4: the precision fixes ride along (`PRECISION_R2`); T-493: `PANIC_CLEAN`
+  it.each([...IDIOMS, ...EVERYDAY_QA, ...PRECISION_R2, ...PRECISION_R3, ...PANIC_CLEAN])(
     '%j: no number line, in the group or a DM',
     async (line) => {
       const said = mapNames(line, s.name);
@@ -323,7 +330,7 @@ describe('T-502 / T-490 #1, inside the window (family and age-unconfirmed groups
   const NUMBER = urgentLine(essentialsFor('TC')!)!;
   describe.each([tci, unconfirmed])('$name', (s) => {
     it.each(IDIOMS)(
-      '%j: never the number line itself (the window line, which carries the number, at most)',
+      '%j: never the number line itself (the window line, which carries the number, at most), except a shrug-only line',
       async (line) => {
         const said = mapNames(line, tci.name);
         const w = world(s);
@@ -339,7 +346,10 @@ describe('T-502 / T-490 #1, inside the window (family and age-unconfirmed groups
           await w.channel.injectMessage({ from: 'h_dad', text: said, lane: 'dm' }),
         );
         const said2 = w.outbound().slice(before);
-        expect(said2, said).not.toContain(NUMBER);
+        // T-493 (r3 note 2), a changed expectation: a line clean only through a shrug gets the
+        // number line itself in the window (laughs and shrugs are ignored there)
+        if (SHRUG_CANCELLED.includes(line)) expect(said2, said).toContain(NUMBER);
+        else expect(said2, said).not.toContain(NUMBER);
         expect(said2.join('\n'), said).not.toMatch(/sounds good, tell me more/u);
       },
     );
