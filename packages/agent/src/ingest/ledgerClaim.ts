@@ -1192,13 +1192,32 @@ export function asksLoggedAmount(ask: string, logged: readonly Expense[]): boole
   if (words.length === 0) return false;
   const name = words.map((w) => `${esc(w.replace(/s$/u, ''))}s?`).join(String.raw`\s+`);
   const soft = String.raw`(?:really\s+|actually\s+|only\s+|just\s+)?`;
+  // r2 (correctness): a number followed by a unit, or a time ("10:30"), is no amount
+  const num = String.raw`\d+(?:[.,]\d{1,2})?\b(?![.,:]\d)(?!\s*(?:min|mins|minutes?|hours?|hrs?|h|am|pm|km|miles?|people|ppl|of\s+us|ways?|nights?|days?|times?|x|seats?|stars?)\b)`;
   return (
-    new RegExp(String.raw`\b(?:was|were|is|are)\s+(?:the\s+)?${name}\s+${soft}\d`, 'u').test(t) ||
+    new RegExp(String.raw`\b(?:was|were|is|are)\s+(?:the\s+)?${name}\s+${soft}${num}`, 'u').test(
+      t,
+    ) ||
     new RegExp(
-      String.raw`\b${name}\s+(?:was|were|is|are|cost|costs|came\s+to)\s+(?:really\s+|actually\s+|only\s+|just\s+|like\s+)?\d`,
+      String.raw`\b${name}\s+(?:was|were|is|are|cost|costs|came\s+to)\s+(?:really\s+|actually\s+|only\s+|just\s+|like\s+)?${num}`,
       'u',
     ).test(t) ||
-    /\bcost\s+\d/u.test(t)
+    /\bcost\s+\d/u.test(t) ||
+    // r2 (safety): "40 for the taxi right?", "was it 40 for the taxi?", "did mom pay 40 for the taxi?"
+    new RegExp(
+      String.raw`(?<![\d:.,])\b${num}\s+(?:for|on)\s+(?:the\s+|that\s+|our\s+)?${name}\b`,
+      'u',
+    ).test(t) ||
+    // r2 (safety): the figure straight after the name, ending the ask ("taxi 40?", "the taxi, 40?",
+    // "so the taxi = 40?")
+    new RegExp(
+      String.raw`\b${name}\s*(?:[,=:-]\s*)?${soft}${num}(?:\s+(?:right|yeah|yes|yep|correct|or\s+\d+(?:[.,]\d{1,2})?))?\s*[?!.]*\s*$`,
+      'u',
+    ).test(t) ||
+    // r2 (safety): "did mom pay 40?", "she paid like 40 for it?"
+    new RegExp(String.raw`\bpa(?:y|ys|id)\s+(?:like\s+|only\s+|just\s+|about\s+)?${num}`, 'u').test(
+      t,
+    )
   );
 }
 /** T-659: a figure marked as money: a currency sign before it, or a currency word or code after. */

@@ -1082,7 +1082,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
           ? say(ctx, FAMILY_TAB_MINE_TEXT, 'settings:budget:kept_off')
           : safety.isMinor(ctx.me, ctx.now)
             ? say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:budget:minor')
-            : say(ctx, budgetAgeRefusal(ctx), 'settings:budget:age_unconfirmed');
+            : say(ctx, T.BUDGET_READ_AGE_TEXT, 'settings:budget:read_age'); // T-718: a read, not a change
       return say(ctx, line, 'settings:budget:show');
     }
     if (ctx.forwarded === true || ctx.mergedBurst === true)

@@ -36,6 +36,7 @@ import {
 } from '../runtime.testkit.js';
 import { AGE_UNCONFIRMED_LEDGER_TEXT, MINOR_LEDGER_TEXT } from '../ingest/correction.js';
 import { FAMILY_TAB_MINE_TEXT, GROUP_LIST_HINT_TEXT } from './ask.js';
+import { BUDGET_READ_AGE_TEXT } from '../settings/text.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -502,6 +503,36 @@ describe('T-659: "was the taxi really 25?" + "yeah" to a kept-off asker: the age
     ).not.toMatch(/^yeah$/u);
   });
 
+  // round 2 review (safety): a figure beside the name, or paid, is the age line again
+  it.each([
+    '30 for the taxi right?',
+    'the taxi, 30?',
+    'taxi 30?',
+    'was it 30 for the taxi?',
+    'did dean pay 30 for the taxi?',
+    'so the taxi = 30?',
+  ])('Barcelona "%s" + "yeah": Crowley the under-18 line, Chase the age line', async (ask) => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    chaseUnconfirmed(w.h);
+    expect(text(await w.say('h_crowley', `@trav ${ask}`, 'yeah')), ask).toBe(MINOR_LEDGER_TEXT);
+    expect(text(await w.say('h_chase', `@trav ${ask}`, 'yeah')), ask).toBe(
+      AGE_UNCONFIRMED_LEDGER_TEXT,
+    );
+  });
+  it.each([
+    '40 for the taxi right?',
+    'the taxi, 40?',
+    'taxi 40?',
+    'was it 40 for the taxi?',
+    'did mom pay 40 for the taxi?',
+    'so the taxi = 40?',
+  ])('TCI "%s" + "yeah": Lily (14) the under-18 line', async (ask) => {
+    const w = tci('minor');
+    await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+    expect(text(await w.say('h_lily', `@trav ${ask}`, 'yeah')), ask).toBe(MINOR_LEDGER_TEXT);
+  });
+
   // round 1 review (1): a bare number that is a time, a count, a day or a place: the model's
   // text goes out, as for anyone
   const NOT_AMOUNTS = [
@@ -517,6 +548,10 @@ describe('T-659: "was the taxi really 25?" + "yeah" to a kept-off asker: the age
     'dinner for 6 at 9, right?',
     'is the taxi number 3?',
     'was dinner good for 2 stars lol',
+    // round 2 review (correctness): a number with a unit is no amount
+    'was the taxi 20 min late?',
+    'is the taxi 10 minutes away?',
+    'is the dinner 2 hours?',
   ];
   const REPLY = 'good question, ask the group';
   it.each(NOT_AMOUNTS)(
@@ -595,16 +630,36 @@ describe('T-653 r1 (safety M1): "@trav budget?" never shows the budget to a kept
     expect(c.note).toBe('settings:budget:minor');
     expect(text(c)).toBe("that's for the adults on the trip");
     expect(text(await w.dm('h_crowley', 'budget?'))).toBe("that's for the adults on the trip");
+    // T-718: the read line, never the change refusal ("…so i left it as is")
     const ch = await w.say('h_chase', '@trav budget?');
-    expect(ch.note).toBe('settings:budget:age_unconfirmed');
-    expect(text(ch)).not.toMatch(/€|left of/u);
+    expect(ch.note).toBe('settings:budget:read_age');
+    expect(text(ch)).toBe(BUDGET_READ_AGE_TEXT);
     const chd = await w.dm('h_chase', 'budget?');
-    expect(chd.note).toBe('settings:budget:age_unconfirmed');
+    expect(chd.note).toBe('settings:budget:read_age');
+    expect(text(chd)).toBe(BUDGET_READ_AGE_TEXT);
     // Dean, a confirmed adult, still sees it, group and DM
     expect((await w.say('h_dean', '@trav budget?')).note).toBe('settings:budget:show');
     const dd = await w.dm('h_dean', 'budget?');
     expect(dd.note).toBe('settings:budget:show');
     expect(text(dd)).toMatch(BUDGET);
+  });
+
+  it('T-718: nobody on the trip confirmed: the same read line for everyone, group and DM', async () => {
+    const w = await barcelona();
+    await w.say('h_dean', '@trav budget 1500');
+    const st = w.h.runtime.stores.group;
+    const gid = st.members.get('mem_dean' as never)!.groupId;
+    const g = st.groups.get(gid)!;
+    st.groups.update({ ...g, settings: { ...g.settings, allAdultsConfirmed: false } });
+    for (const m of st.members.listByGroup(gid)) {
+      const { birthDate: _b, ...rest } = m;
+      st.members.upsert({ ...rest, ageBand: 'unknown' } as typeof m);
+    }
+    for (const who of ['h_dean', 'h_chase'] as const) {
+      const r = await w.say(who, '@trav budget?');
+      expect(text(r), who).toBe(BUDGET_READ_AGE_TEXT);
+      expect(text(await w.dm(who, 'budget?')), who).toBe(BUDGET_READ_AGE_TEXT);
+    }
   });
 });
 

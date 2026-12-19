@@ -616,6 +616,15 @@ describe("T-659: a kept-off asker's question putting an amount on a logged expen
     // round 1 review: still firing
     '@trav was the taxi €30?',
     '@trav is the taxi 30 or 25?',
+    // round 2 review (safety): a figure beside the name, or paid, fires again
+    '@trav 40 for the taxi right?',
+    '@trav the taxi, 40?',
+    '@trav taxi 40?',
+    '@trav was it 40 for the taxi?',
+    '@trav did mom pay 40 for the taxi?',
+    '@trav so the taxi = 40?',
+    '@trav 30 for the taxi right?',
+    '@trav did dean pay 30 for the taxi?',
   ];
   const REPLIES = ['yeah', 'yep 👍', 'yes, it was 25', 'no, 40', 'not sure tbh'];
   for (const reply of REPLIES)
@@ -681,6 +690,12 @@ describe("T-659: a kept-off asker's question putting an amount on a logged expen
     '@trav dinner for 6 at 9, right?',
     '@trav is the taxi number 3?',
     '@trav was dinner good for 2 stars lol',
+    // round 2 review (correctness): a number with a unit, or a time, is no amount
+    '@trav was the taxi 20 min late?',
+    '@trav is the taxi 10 minutes away?',
+    '@trav is the dinner 2 hours?',
+    '@trav is the dinner 2.5 hours?',
+    '@trav is the taxi 10:30?',
   ])('"%s": no amount, so the reply is read as for anyone', (ask) => {
     expect(asksLoggedAmount(ask, WITH_DINNER)).toBe(false);
     expect(
