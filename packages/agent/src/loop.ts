@@ -199,6 +199,7 @@ import {
   type CorrectionContext,
   type CorrectionOutcome,
 } from './ingest/correction.js';
+import { parseExpenseText } from './ingest/expenseText.js'; // SC-51
 import { foreignOriginal } from './render/expenseConfirm.js';
 import {
   createReceiptFlow,
@@ -298,7 +299,6 @@ import {
   stripPlaceMarkers,
 } from './places/maps.js';
 import {
-  followUpKind, // T-311, T-314
   namesDroppedPlace, // SC-25
   namesAdultsOnlyStay,
   plainWordFor, // T-364
@@ -501,7 +501,7 @@ import type {
   WebSearchReport,
 } from './model/client.js';
 // T-271: local essentials (emergency number, tipping, plugs, nearest pharmacy or hospital).
-import { essentialsReply } from './essentials/index.js';
+import { essentialsFor, essentialsLine, essentialsReply, urgentLine } from './essentials/index.js';
 // T-244: what Trav costs to run, for the operator (spend guard numbers, code-written lines).
 import * as spendMod from './spend/index.js';
 import { webSearchesToday } from './websearch/index.js';
@@ -631,6 +631,9 @@ export interface AgentDeps {
    * T-364 round 3 (SAFETY §2.7.1 E): the sentence salvage for an innocent ask in an
    * age-restricted lane. Experimental and OFF unless exactly `on` (`TRAV_FAMILY_SALVAGE`, read by
    * `createTravRuntime`). Off: nothing is salvaged and no extra meaning-check call is made.
+   * SC-52: even `on`, never in a group with a known minor (`groupHasMinor`): there nothing is
+   * salvaged and no extra call is made; `on` reaches only age-unconfirmed or forced-family
+   * groups with no known minor. The server doctor FAILs `on` for any configured family group.
    */
   readonly familySalvage?: 'on' | 'off';
   /**
@@ -860,18 +863,63 @@ const TRAV_ACTOR = { kind: 'trav', id: 'trav' } as const;
 
 // T-294: `openerOnly` (an opener left alone) lives in `places/leftovers.ts` (T-365)
 /**
- * T-314 item 3: a message with an amount (a currency mark or word, or cents), a currency or
- * a ledger verb (paid, owe, split, log, undo, settle, fix) is never read as a follow-up to a
- * held venue ask ("i paid $40 for it, split it with everyone"). A bare number is not an
- * amount ("is it open till 2?" is still a follow-up).
+ * SC-51 r2: a question ("…?", or one that starts with a question word or an auxiliary): never a
+ * ledger turn by a price mark or an expense statement alone ("is it $10 to get in?").
  */
+const QUESTION_SHAPE =
+  /\?|^\s*(?:@?trav\b[\s,:]*)?(?:do|does|did|is|are|was|were|can|could|how|what|whats|what's|where|when|which|who|whos|who's|will|would|should|any|anything)\b/iu;
+/** SC-51 r2: a price mark: a currency sign, a currency word or a two-decimal amount. */
+const PRICE_MARK =
+  /[$€£¥]|\b(?:usd|eur|gbp|dollars?|bucks|euros?|pounds?|cents?|quid)\b|\b\d+[.,]\d{2}\b/iu;
+/** SC-51 r2: a first-person paid / spent / covered statement, or a "log …" command. */
+const EXPENSE_STATEMENT =
+  /\b(?:i|we|ive|i've|weve|we've)\s+(?:just\s+|already\s+)?(?:paid|spent|covered)\b|^\s*(?:@?trav\b[\s,:]*)?(?:just\s+)?(?:paid|spent|covered|log)\b/iu;
+/**
+ * SC-51 r2: an amount after the verb ("paid 40", "log 25"), not a count of something else
+ * ("covered 3 miles", "paid parking 2 hours"); a price mark anywhere is an amount too.
+ */
+const BARE_AMOUNT =
+  /\b(?:paid|spent|covered|log)\s+(?:about\s+|around\s+|like\s+)?\d+(?:[.,]\d{1,2})?(?![\d.,]|\s*(?:hours?|hrs?|h|mins?|minutes?|miles?|mi|km|kids?|people|persons?|times?|days?|nights?|weeks?|of|x|am|pm)\b)/iu;
+/**
+ * SC-51 r2: a message with no ask in it: under 4 words, no question mark and no verb of asking
+ * ("thanks!", "ok cool", "got it", "lol", emoji only). In a held venue ask's window it gets no
+ * reply at all (instead of the fallback).
+ */
+const ASKING_WORDS = new Set(
+  (
+    'can could would will should tell show find recommend suggest book get give need want what ' +
+    'whats where when how which who why is are do does any anything help log add split undo plan ' +
+    'check list send pay paid spent make know'
+  ).split(' '),
+);
+/**
+ * SC-51 final: an urgent word. In the window such a message is never silent and never gets the
+ * venue fallback: no code path answered it, so it gets the code-written emergency line.
+ */
+const URGENT_WORD =
+  /\b(?:sos|emergency|urgent|help|hurt|injured|bleeding|lost|stolen|police|ambulance|hospital|doctor|missing|unsafe|scared|sick|allergic|accident)\b/iu;
+function noAskIn(text: string): boolean {
+  if (text.includes('?') || URGENT_WORD.test(text)) return false;
+  const words = text
+    .replace(/^\s*@?trav\b[\s,:]*/iu, '')
+    .toLowerCase()
+    .replace(/[’']/gu, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 0);
+  return words.length < 4 && !words.some((w) => ASKING_WORDS.has(w));
+}
+/**
+ * SC-51 r1: in a held venue ask's window, a ledger turn whose model text was held and that
+ * logged nothing, when the expense reader can't take it either (VOICE §4.11). The member's
+ * restated line is read fresh and logged once.
+ */
+export const LEDGER_RESTATE_TEXT =
+  "didn't log that one. tell me in one line what it was, how much, and who was in";
 /** T-364 r1 #1: a restaurant-shaped name ("coco bistro", "the deck cafe"): a place of its own. */
 const FOOD_PLACE_NAME =
   /\b[a-z][\w'’-]*(?: [a-z][\w'’-]*)? (?:bistro|cafe|café|grill|kitchen|restaurant|bakery|deli|diner|pizzeria|trattoria|eatery|creperie|bagels|coffee house|coffee shop|ice cream)\b/u;
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const LEDGER_OR_MONEY =
-  /[$€£¥₹]|\b\d+[.,]\d{2}\b|\b(?:usd|eur|gbp|dollars?|euros?|bucks|paid|pay|pays|paying|owe|owes|owed|owing|split|splits|splitting|log|logged|logging|undo|settle|settled|settling|fix|fixed)\b/iu;
 /** A second `request_settings_change` in one turn: the first one's question comes first. */
 export const ONE_SETTING_AT_A_TIME_TEXT =
   'one setting at a time. answer the first one, then ask again';
@@ -982,8 +1030,10 @@ const UNDO_ACTION: readonly Action[] = [
     textAliases: ['undo'],
   },
 ];
+// SC-51 r1: "undo that" / "undo it" / "undo the last one" is the same undo (it reached the model
+// before, which a held venue ask's window then held)
 const UNDO_TEXT =
-  /^[\s(]*(?:@trav\s*[,:]?\s*|(?:hey |ok |okay |yeah )?trav\s*[,:]?\s*)?undo[\s!.]*$/i;
+  /^[\s(]*(?:@trav\s*[,:]?\s*|(?:hey |ok |okay |yeah )?trav\s*[,:]?\s*)?undo(?: (?:that|it|this|the last one))?[\s!.]*$/i;
 /** The addressed form only ("@trav undo", "trav, undo"): a bare "undo" past the window is chat. */
 const EXPLICIT_UNDO = /^[\s(]*(?:@trav|(?:hey |ok |okay |yeah )?trav\s*[,:])/i;
 export const UNDO_WHICH_TEXT = 'which one? reply undo on the logged line you want gone';
@@ -1579,14 +1629,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * is read as naming that venue. A time only, no words, no ids.
      */
     readonly heldAskAtMs?: number;
-    /**
-     * T-314 item 3: whose ask (or follow-up) was held in this window (member ids, no words).
-     * A follow-up that only uses the follow-up vocabulary ("what should we do tomorrow?") is
-     * held only from them; one that refers back or presupposes a place ("how far is it?") is
-     * held from anyone. An entry without it (written before T-314) holds everyone's.
-     */
-    readonly heldAskBy?: readonly MemberId[];
+    // T-314's `heldAskBy` (whose ask was held) is gone with SC-51 r1: the window holds for every
+    // member. An entry stored with it still reads (the extra field is ignored).
   }
+  /** SC-51 final: messages whose essentials number-first line already went (this turn only). */
+  const urgentFirstSent = new WeakSet<InboundMessage>();
   const droppedPlacesSeen = new PersistedMap<DroppedPlacesSeen>(
     stateDeps,
     'dropped_places',
@@ -1628,7 +1675,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       tripId: r.trip?.tripId ?? null,
       places: next.slice(-DROPPED_PLACES_CAP),
       ...(held !== undefined ? { heldAskAtMs: held } : {}),
-      ...(prev?.heldAskBy !== undefined ? { heldAskBy: prev.heldAskBy } : {}),
     });
   };
   /** T-311: a held ask's time is live for `FOLLOW_UP_WINDOW_MS` after it. */
@@ -1651,42 +1697,66 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       tripId: seen?.tripId ?? r.trip?.tripId ?? null,
       places: seen?.places ?? [],
       heldAskAtMs: parseIso(r.now),
-      // T-314 item 3: a held follow-up adds its member; a new held ask starts the list
-      heldAskBy: [
-        ...new Set([
-          ...(heldAskLive(seen, parseIso(r.now)) ? (seen?.heldAskBy ?? []) : []),
-          memberId,
-        ]),
-      ],
     });
   };
   /**
    * T-311: a held venue ask is inside the follow-up window: this lane's, or in a DM the group's.
-   * T-314 item 3: only for the member who asked it.
+   * SC-51 r1: for every member (whoever asked it).
    */
-  const heldVenueAskRecent = (
-    r: Resolved,
-    memberId: MemberId,
-    /** T-314 item 3: whoever asked (a follow-up that refers back), not only the asker. */
-    anyAsker = false,
-  ): boolean => {
+  const heldVenueAskRecent = (r: Resolved, memberId: MemberId): boolean => {
     const now = parseIso(r.now);
     const keys = [laneKey(r.group.groupId, 'group', null)];
     if (r.lane === 'dm') keys.push(laneKey(r.group.groupId, 'dm', memberId));
-    return keys.some((k) => {
-      const seen = droppedPlacesSeen.get(k);
-      if (!heldAskLive(seen, now)) return false;
-      return anyAsker || seen?.heldAskBy === undefined || seen.heldAskBy.includes(memberId);
-    });
+    return keys.some((k) => heldAskLive(droppedPlacesSeen.get(k), now));
   };
-  /** T-311: a follow-up that named a place of its own ends this lane's window. */
-  const endHeldVenueAsk = (r: Resolved, memberId: MemberId): void => {
-    const key = laneKey(r.group.groupId, r.lane, memberId);
-    const seen = droppedPlacesSeen.get(key);
-    if (seen?.heldAskAtMs === undefined) return;
-    const { heldAskAtMs: _h, heldAskBy: _b, ...rest } = seen;
-    if (rest.places.length === 0) droppedPlacesSeen.delete(key);
-    else droppedPlacesSeen.set(key, rest);
+  /** SC-51 r1: the expense reader claims the message (drafts, a question about one, "don't log"). */
+  const expenseClaimed = (
+    r: Resolved,
+    me: Member,
+    event: InboundMessage,
+    text: string,
+  ): boolean => {
+    if (r.trip === null) return false;
+    const ctx = chatExpenses.context({
+      group: r.group,
+      members: r.members,
+      trip: r.trip,
+      me,
+      messageId: event.messageId,
+      text,
+      at: event.receivedAt,
+    });
+    return parseExpenseText(text, ctx).kind !== 'none';
+  };
+  /**
+   * SC-51 r2: a ledger turn:
+   *  - the deterministic readers claim the message: an expense (`parseExpenseText`), a fix
+   *    (`parseCorrection`), an undo (`UNDO_TEXT`) or a settle ask (`parseBalanceAsk`);
+   *  - or it has a price mark (`PRICE_MARK`) and is no question (`QUESTION_SHAPE`);
+   *  - or it is a first-person paid / spent / covered or "log" statement (`EXPENSE_STATEMENT`)
+   *    with an amount (a price mark or `BARE_AMOUNT`) and is no question;
+   *  - or the turn called a ledger tool (`log_expense`) or produced the settle card or tab.
+   * Inside a held venue ask's window the model's own text of such a turn is never sent; only
+   * code-written ledger lines go (else, in the group, the expense reader's line or question;
+   * else `LEDGER_RESTATE_TEXT`).
+   */
+  const isLedgerTurn = (
+    r: Resolved,
+    me: Member,
+    event: InboundMessage,
+    text: string,
+    toolCalls: readonly string[],
+    note: string,
+  ): boolean => {
+    if (UNDO_TEXT.test(text) || parseCorrection(text) !== undefined) return true;
+    if (parseBalanceAsk(text) === 'settle') return true;
+    if (expenseClaimed(r, me, event, text)) return true;
+    const question = QUESTION_SHAPE.test(text);
+    if (!question && PRICE_MARK.test(text)) return true;
+    // SC-51 final: "split dinner 4 ways" (a ledger verb first, no amount, no question)
+    if (!question && /^\s*(?:@?trav\b[\s,:]*)?split\b/iu.test(text)) return true;
+    if (!question && EXPENSE_STATEMENT.test(text) && BARE_AMOUNT.test(text)) return true;
+    return toolCalls.includes('log_expense') || note.startsWith('tool:get_balances');
   };
   /** The places still held for this turn: the group lane's, and in a DM the DM's own. */
   const rememberedDroppedPlaces = (r: Resolved, memberId: MemberId | null): string[] => {
@@ -2532,7 +2602,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     dropCtx: DroppedNameContext,
     memberNames: readonly string[],
   ): boolean {
-    if (heldVenueAskRecent(r, me.memberId, true)) return false; // any held ask's window
+    if (heldVenueAskRecent(r, me.memberId)) return false; // any held ask's window
     const remembered = rememberedDroppedPlaces(r, me.memberId);
     const rememberedForms = droppedNameForms(remembered, dropCtx);
     return asks.every(
@@ -4315,6 +4385,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     ]);
     const salvageOn =
       salvageEnabled && // round 3: off by default (TRAV_FAMILY_SALVAGE=on)
+      // SC-52: never where a minor is KNOWN (a birth date under 18, or an under-18 age band),
+      // whatever the switch says; on, it reaches only a group whose ages are unconfirmed or a
+      // forced family group with no known minor
+      !safety.groupHasMinor(r.members, r.now) &&
       ageRestricted &&
       !routed &&
       terminal === undefined &&
@@ -4717,22 +4791,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       ageRestricted && !routed
         ? askVenueNames(placeAsk, { ownPlaces, memberNames: askNames })
         : { named: false, names: [] as readonly string[] };
-    // T-311 (item 3): inside the follow-up window after an ask held or refused for naming a
-    // restricted venue, a follow-up with no place of its own ("how far is it from the villa?")
-    // is about that venue
-    // T-314 item 3: a follow-up that refers back or presupposes a place ("how far is it?") is
-    // about the held venue whoever says it; one made only of the follow-up vocabulary ("what
-    // should we do tomorrow?") only from the member whose ask was held; and never a message
-    // with an amount, a currency or a ledger verb (an expense ask inside the window is
-    // processed normally, its model text included)
-    const followUp = followUpKind(text, { memberNames: askNames });
-    const venueFollowUp =
-      ageRestricted &&
-      !routed &&
-      askVenues.names.length === 0 && // a definite "the bar" refers back too
-      followUp !== undefined &&
-      !LEDGER_OR_MONEY.test(text) &&
-      heldVenueAskRecent(r, me.memberId, followUp === 'refers');
+    // SC-51 r2 (replaces T-311 item 3, T-314 item 3 and SC-51 r1's topic exception): for
+    // `FOLLOW_UP_WINDOW_MS` after an ask held or refused for naming a restricted venue (this
+    // lane's, or in a DM the group's), no model-written text goes out, from any member, about
+    // anything. Only what code writes goes: turns code answers whole (ledger lines and cards,
+    // essentials, ride and fare lines, holidays, settings, approvals, spend lines, the fixed
+    // refusals) never reach here or are not model text; tool-written lines of this turn go.
+    const windowOpen = ageRestricted && !routed && heldVenueAskRecent(r, me.memberId);
+    // a ledger turn in the window: never the model's text and never the venue fallback (below:
+    // the ledger's own line or question, else the restate line), in the group and in a DM
+    const ledgerInWindow =
+      windowOpen && canRequest(r.identity) && isLedgerTurn(r, me, event, text, toolCalls, note);
+    // a venue named by its name is held below anyway (and starts a new window)
+    const venueFollowUp = windowOpen && askVenues.names.length === 0;
     /** Every place left out of this lane's answers in the window, for the meaning check too. */
     const leftOutPlaces = [
       ...new Set([...turnDroppedPlaces, ...rememberedPlaces, ...askVenues.names]),
@@ -4780,13 +4851,40 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
       if (heldByName > 0) placesDropped = true;
     }
-    // T-311 (item 3): a venue ask held or refused starts (or restarts) the lane's window and
-    // remembers the names like a dropped place; a follow-up naming a place of its own ends it
-    if (ageRestricted && !routed) {
-      if (askVenues.names.length > 0 || screenHolds || askNamesOne || venueFollowUp)
-        noteHeldVenueAsk(r, me.memberId, askVenues.names);
-      else if (heldVenueAskRecent(r, me.memberId)) endHeldVenueAsk(r, me.memberId);
+    // SC-51 r1/r2: a ledger turn in the window whose model text was held and that left no
+    // code-written line (nothing logged by a tool): in the group the expense reader takes the
+    // message (it logs, or asks its own one question and keeps it open for the answer); else one
+    // fixed line to restate it. In a DM the reader never runs (as outside the window: who may
+    // log what from a DM is the tool's call), so the restate line. Never the venue fallback.
+    if (ledgerInWindow && r.trip !== null && !drafts.some((d) => !isReaction(d))) {
+      const res =
+        r.lane !== 'group'
+          ? undefined
+          : await chatExpenses.handle(
+              {
+                group: r.group,
+                members: r.members,
+                trip: r.trip,
+                me,
+                messageId: event.messageId,
+                text,
+                at: event.receivedAt,
+              },
+              { answerOnly: false, reader: 'parser' },
+            );
+      if (res !== undefined && res.drafts.length > 0) {
+        drafts.push(...res.drafts);
+        note = res.note;
+      } else {
+        drafts.push(message(r, LEDGER_RESTATE_TEXT));
+        note = 'ledger:restate';
+      }
     }
+    // T-311 (item 3): a venue ask held or refused starts (or restarts) the lane's window and
+    // remembers the names like a dropped place. SC-51 r2: only a new venue ask does; a follow-up
+    // held in the window neither restarts nor extends it, and nothing ends it early.
+    if (ageRestricted && !routed && (askVenues.names.length > 0 || screenHolds || askNamesOne))
+      noteHeldVenueAsk(r, me.memberId, askVenues.names);
     const leftOutNote =
       leftOutPlaces.length > 0
         ? `left out for this group: ${leftOutPlaces.slice(0, 6).join('; ')}`
@@ -4929,7 +5027,29 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
     // SC-25: this turn's dropped places are remembered for the lane's follow-up window
     if (ageRestricted) rememberDroppedPlaces(r, me.memberId, turnDroppedPlaces);
-    if (!routed && sent.length === 0 && (drafts.length > 0 || droppedWhole))
+    // SC-51 r2: in the window, a message with no ask in it ("thanks!", "ok cool") gets no reply;
+    // SC-51 final: nor does one the essentials number-first line already answered (code wrote it)
+    const quietInWindow =
+      venueFollowUp && !ledgerInWindow && (noAskIn(text) || urgentFirstSent.has(event));
+    // SC-51 final: in the window, a message with an urgent word that no code path answered gets
+    // the emergency line "@trav call 911" gets (`urgentLine`, the trip country's number), never
+    // silence, the venue fallback or model text
+    const emergency =
+      venueFollowUp &&
+      !ledgerInWindow &&
+      !routed &&
+      sent.length === 0 &&
+      !urgentFirstSent.has(event) &&
+      URGENT_WORD.test(text) &&
+      r.trip !== null
+        ? essentialsFor(r.trip.countryCode)
+        : undefined;
+    if (emergency !== undefined) {
+      const line = urgentLine(emergency) ?? essentialsLine({ topic: 'emergency' }, emergency);
+      sent.push(...(await send(r, [message(r, line)])));
+      note = 'essentials:urgent_window';
+    }
+    if (!routed && !quietInWindow && sent.length === 0 && (drafts.length > 0 || droppedWhole))
       sent.push(
         // T-276: on an inherited turn the line fits the joined ask (the member's two lines)
         ...(await heldFallback(
@@ -6927,7 +7047,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         searchOffered: () => essentialsSearchRuns(r, me, text, memberNames),
       });
       if (ess?.kind === 'answer') return bookingsOffTurn(r, ess.text, ess.note);
-      if (ess?.kind === 'first') essentialsSent = await send(r, [message(r, ess.text)]);
+      if (ess?.kind === 'first') {
+        essentialsSent = await send(r, [message(r, ess.text)]);
+        // SC-51 final: the emergency number already went for this message
+        if (essentialsSent.length > 0) urgentFirstSent.add(event);
+      }
     }
     const withEssentials = (t: TurnResult): TurnResult =>
       essentialsSent.length === 0

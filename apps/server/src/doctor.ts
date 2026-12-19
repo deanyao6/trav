@@ -50,6 +50,7 @@ import {
 import type { BookingsMode, WebSearchConfig } from '@trav/agent';
 import {
   DEFAULT_MODELS,
+  familySalvageFromEnv,
   parseSpendAlertClaims,
   parseWebSearchSwitch,
   SPEND_ALERTS_FILE,
@@ -583,6 +584,39 @@ export function familyModeCheck(
   liveLine: boolean,
   now: IsoDateTime = createSystemClock().now(),
 ): DoctorCheck | undefined {
+  const read = familyStatesOf(config, now);
+  if (read === undefined) return undefined;
+  const { states, report, source } = read;
+  const mismatch = report.ageMismatches.map(
+    (x) =>
+      `${x.groupId} ${x.memberId}: stored as under 18, the groups file's birthDate says 18 or over; kept under 18`,
+  );
+  const note = `${source}: ${states.map((x) => x.note).join('; ')}${
+    mismatch.length > 0 ? `. ${mismatch.join('; ')}` : ''
+  }`;
+  if (!states.some((x) => x.unprotected))
+    return mismatch.length > 0 ? warn('family mode', note) : pass('family mode', note);
+  const fix =
+    'give every member a birthDate, or set "familyMode": true for a family chat, or "allAdults": true when everyone is 18+ (docs/MACMINI.md §18)';
+  return liveLine ? fail('family mode', `${note}. ${fix}`) : warn('family mode', `${note}. ${fix}`);
+}
+
+/**
+ * Each configured group's family mode as the next start runs it (`familyModeCheck`, SC-52's
+ * salvage check): the stored roster (a copy) with the groups file applied, or the file alone
+ * when the database can't be read (and `source` says so). Undefined when there is no groups
+ * file or it can't be read or applied (the groups check FAILS with the reason).
+ */
+function familyStatesOf(
+  config: ServerConfig,
+  now: IsoDateTime,
+):
+  | {
+      readonly states: readonly FamilyModeStatus[];
+      readonly report: ProvisionReport;
+      readonly source: string;
+    }
+  | undefined {
   if (config.groupsFile === undefined) return undefined;
   let groups: readonly ProvisionedGroup[];
   try {
@@ -619,19 +653,47 @@ export function familyModeCheck(
       return undefined; // the groups check reports a file that can't be applied
     }
   }
-  const mismatch = report.ageMismatches.map(
-    (x) =>
-      `${x.groupId} ${x.memberId}: stored as under 18, the groups file's birthDate says 18 or over; kept under 18`,
-  );
-  const note = `${source}: ${states.map((x) => x.note).join('; ')}${
-    mismatch.length > 0 ? `. ${mismatch.join('; ')}` : ''
-  }`;
-  if (!states.some((x) => x.unprotected))
-    return mismatch.length > 0 ? warn('family mode', note) : pass('family mode', note);
-  const fix =
-    'give every member a birthDate, or set "familyMode": true for a family chat, or "allAdults": true when everyone is 18+ (docs/MACMINI.md §18)';
-  return liveLine ? fail('family mode', `${note}. ${fix}`) : warn('family mode', `${note}. ${fix}`);
+  return { states, report, source };
 }
+
+// ---------- SC-52: the experimental family sentence salvage ----------
+
+/**
+ * SC-52: `TRAV_FAMILY_SALVAGE` (T-364's sentence salvage), read the way the server reads it
+ * (`familySalvageFromEnv`: on only for exactly `on`). Names and ids only, never a value.
+ *  - off: PASS;
+ *  - on: FAIL when any configured group is in family mode, has a known minor or has ages
+ *    nobody confirmed (`familyStatesOf`), or when the groups file is set but can't be read;
+ *    a WARN otherwise. Either way the text says it is experimental and not for a chat with a
+ *    minor. (The loop never salvages where a minor is known, whatever the switch says.)
+ */
+export function familySalvageCheck(
+  env: RelayEnv,
+  config: ServerConfig | undefined,
+  now: IsoDateTime = createSystemClock().now(),
+): DoctorCheck {
+  if (familySalvageFromEnv(env['TRAV_FAMILY_SALVAGE']) === 'off')
+    return pass('family salvage', 'off: the experimental sentence salvage is not used');
+  const what =
+    'TRAV_FAMILY_SALVAGE is ON: the experimental sentence salvage, not for a chat with a minor';
+  const fix = 'remove TRAV_FAMILY_SALVAGE (or set it to off)';
+  if (config === undefined || config.groupsFile === undefined)
+    return warn('family salvage', `${what}. ${fix} unless you are testing it`);
+  const read = familyStatesOf(config, now);
+  if (read === undefined)
+    return fail('family salvage', `${what}; the groups file could not be read. ${fix}`);
+  const ids = read.states
+    .filter((x) => x.on || x.minors > 0 || x.unprotected)
+    .map((x) => x.note.split(' ')[0] ?? '');
+  if (ids.length > 0)
+    return fail(
+      'family salvage',
+      `${what}; ${ids.join(', ')} ${ids.length === 1 ? 'is a family group or has' : 'are family groups or have'} ages nobody confirmed (Trav never salvages where a minor is known, but an unconfirmed age may be one). ${fix}`,
+    );
+  return warn('family salvage', `${what}. ${fix} unless you are testing it`);
+}
+
+// ---------- end SC-52 ----------
 
 // ---------- end T-277 r2/r3 ----------
 
@@ -992,6 +1054,8 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
   checks.push(...gateChecks(env, mode.vendor ?? 'unknown'));
   checks.push(mode.check);
   checks.push(bookingsCheck(env));
+  // SC-52: with no server config, the salvage line still says whether it is on
+  if (config === undefined) checks.push(familySalvageCheck(env, undefined));
   if (config !== undefined) {
     checks.push(databaseCheck(config));
     const now = (options.clock ?? createSystemClock()).now();
@@ -1003,6 +1067,7 @@ export async function runDoctor(options: DoctorOptions): Promise<readonly Doctor
     if (operator !== undefined) checks.push(operator);
     const family = familyModeCheck(config, mode.check.status === 'pass', now); // T-277 r2
     if (family !== undefined) checks.push(family);
+    checks.push(familySalvageCheck(env, config, now)); // SC-52
     const stored = storedHandlesCheck(config, now);
     if (stored !== undefined) checks.push(stored);
   }

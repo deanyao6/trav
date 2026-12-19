@@ -6,9 +6,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { askVenueNames, droppedNameForms, screenPlaceKinds } from './maps.js';
+import { refersToDroppedPlaces } from './leftovers.js';
 import {
   droppedPlaceForms,
-  followUpWithoutPlace,
   namesDroppedPlace,
   NO_DROPPED_FORMS,
   venueVariants,
@@ -506,31 +506,89 @@ describe('T-311 item 3: the venues an ask names (askVenueNames)', () => {
   });
 });
 
-describe('T-311 item 3: a follow-up with no place of its own (followUpWithoutPlace)', () => {
-  const opts = { memberNames: ['Mom', 'Dad', 'Dean', 'Lily'] };
+describe('T-381: a leftover line about the dropped places, together or by pronoun', () => {
   it.each([
-    '@trav how far is it from the villa?',
-    'how far is it',
-    'is it far?',
-    'and how do we get there?',
-    'what time does it open?',
-    'how far from the villa?',
-    'opening hours?',
-    'can lily come?',
-    'is that place good for kids?',
-  ])('%j has no place of its own', (text) => {
-    expect(followUpWithoutPlace(text, opts)).toBe(true);
+    'both are lively tonight',
+    'both are lively tonight:',
+    'either is a good pick for tonight.',
+    'all three do live music',
+    'they fill up after 9',
+    'these get busy late',
+    'those two are the liveliest',
+    'each has a dance floor',
+    'the first one is quieter',
+    'the second one does a happy hour',
+    'neither takes reservations',
+    'go early, both fill up fast',
+    '- both are walkable from the villa',
+    'Both are lively tonight',
+    // SC-51 r1
+    'the two of them are lively:',
+    'the three of them stay open',
+    'the pair are lively:',
+    'one of them is lively:',
+    "love 'em both",
+    'em both have a dance floor',
+    'any of those works',
+    'any of them is fine',
+  ])('%j refers to them with no place of its own', (line) => {
+    expect(refersToDroppedPlaces(line)).toBe(true);
   });
 
   it.each([
-    '@trav how far is aziza from the villa?',
-    'how far is the beach from the villa?',
-    'is there a pharmacy near the villa?',
-    'is it going to rain tomorrow?',
-    'what about the snorkel tour?',
-    'thanks!',
-  ])('%j names something of its own (or nothing to follow)', (text) => {
-    expect(followUpWithoutPlace(text, opts)).toBe(false);
+    'the airport is 15 min away',
+    'the beach is about 15 min by taxi from the hotel.',
+    'aziza and da conch shack are both great with kids',
+    'both of you will love the sunset at the beach',
+    'either way, book ahead',
+    'the first night is the fish fry',
+    'the beach is calm, they have umbrellas',
+    'they say the water is warm',
+  ])('%j still goes (its own subject, or not about places)', (line) => {
+    expect(refersToDroppedPlaces(line)).toBe(false);
+  });
+
+  it('a line naming a kept place goes', () => {
+    expect(refersToDroppedPlaces('both are great, aziza more so', (l) => /aziza/u.test(l))).toBe(
+      false,
+    );
+    expect(refersToDroppedPlaces('one of them is aziza', (l) => /aziza/u.test(l))).toBe(false);
+  });
+
+  const BARS =
+    "[map: Danny Buoy's, Grace Bay Road, bar]\ndanny buoy's: irish pub with live music\n[map: Infiniti Bar, Grace Bay Club, bar]\ninfiniti bar: cocktails at sunset";
+  it.each([
+    'both are lively tonight:',
+    'both are lively tonight',
+    'either is a fun one tonight',
+    'they both have live music',
+    'all three get going after 9',
+  ])('screenPlaceKinds: %j over two dropped bars is removed (nothing left)', (lead) => {
+    const out = screenPlaceKinds(`${lead}\n${BARS}`);
+    expect(out.dropped).toBe(2);
+    expect(out.text.trim()).toBe('');
+  });
+
+  it('screenPlaceKinds: with a kept place, the line naming it and its own lines stay', () => {
+    const out = screenPlaceKinds(
+      `both are lively tonight\n[map: Aziza, Grace Bay, restaurant]\naziza: on the water, they do a kids menu\nthe airport is 15 min away\nboth the fish and the conch are great\n${BARS}`,
+    );
+    // the kept marker keeps its place, not the kind (as before T-381); SC-51 r1: the rule never
+    // applies inside the kept place's own block
+    expect(out.text.split('\n')).toEqual([
+      '[map: Aziza, Grace Bay]',
+      'aziza: on the water, they do a kids menu',
+      'the airport is 15 min away',
+      'both the fish and the conch are great',
+    ]);
+  });
+
+  it('screenPlaceKinds: nothing dropped, nothing removed', () => {
+    const text =
+      'both are great with kids\n[map: Aziza, Grace Bay, restaurant]\naziza: on the water';
+    expect(screenPlaceKinds(text).text).toBe(
+      'both are great with kids\n[map: Aziza, Grace Bay]\naziza: on the water',
+    );
   });
 });
 
