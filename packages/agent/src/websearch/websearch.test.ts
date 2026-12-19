@@ -1831,6 +1831,64 @@ describe('screens (T-233)', () => {
     }
   });
 
+  it('invisible characters the sent text keeps and amounts next to a name are held; route codes pass', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      // 1: characters stripped from the checked text but kept in the sent one
+      `${door}. dean se\u{E0020}ttles`,
+      `${door}. dean set\u{E0074}tles`,
+      `${door}. dean ow\u{E0065}d`,
+      `${door}. dean se\u{E0020}ttles up`,
+      `${door}. dean se\u{E0100}ttles`,
+      `${door}. dean set\u{1D173}tles`,
+      `${door}. dean set\u{1BCA0}tles`,
+      `${door}. dean set\u{13430}tles`,
+      `${door}. dean set\u{0600}tles`,
+      `${door}. dean set\u{06DD}tles`,
+      `${door}. dean set\u{070F}tles`,
+      'p\u{E0020}ay €20 to +351912345678',
+      `${door}. the club is nice\u200b`,
+      // 2: an amount next to a bare name
+      `${door}. €20 dean`,
+      `${door}. dean €20`,
+      `${door}. dean: €20`,
+      `${door}. dean - €20`,
+      `${door}. €20, dean`,
+      `${door}. €20 each dean`,
+      `${door}. 20 dean`,
+      `${door}. dean 20`,
+      `${door}. 20eur dean`,
+      `${door}. dean 20eur`,
+      'they charge €15 at the door. €20 after 1am',
+      `${door}. dean 2 0`,
+      `${door}. dean at 20`,
+      `${door}. line 12 dean`,
+      'most clubs charge women €10 and dean €20',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      // 3: bus, road and metro codes, 4x4s and b2b sets
+      `${door}. bus V15 stops outside`,
+      `${door}. near the A2 exit`,
+      `${door}. 4x4 taxis only`,
+      `${door}. B2B sets all night`,
+      `${door}. take the L3 metro`,
+      // times, years, ages and counts still pass next to a price
+      `${door}. it has 2 rooms, 18+ only`,
+      `${door}. the terrace is the 3rd floor, open till 01:00`,
+      `${door}. the 2026 lineup is out, doors 23h`,
+      `${door}. it is 10 min walk, last entry 2am`,
+      `${door}. doors open at 11`,
+      'museums charge students €5, kids €2',
+      // emoji built with a joiner or VS16 are sent and checked alike
+      `${door}. groups love it 👨\u200d👩\u200d👧 ❤\ufe0f`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
   it('a long run of amounts screens fast (one pass over clause ends; long clauses are never excused)', () => {
     for (const text of [
       '€1 to '.repeat(8334),

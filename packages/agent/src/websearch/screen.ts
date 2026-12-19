@@ -170,6 +170,11 @@ function isClean(text: string): boolean {
     .replace(
       /\bdress code\b(?!\s*:?\s*\S*\d)|\b(?:cash only|cash or cards?|cards? or cash|cash and cards?|cards? and cash|tips? included|plus tip|before tip)\b/giu,
       ' ',
+    )
+    // "take the L3 metro", "take a taxi": transport, not someone taking money
+    .replace(
+      /\btake (?:the |a |an )?(?:[a-z]\d{1,3} )?(?:metro|bus|tram|train|taxi|cab|ferry|funicular|[a-z]\d{1,3})\b/giu,
+      ' ',
     );
   // after folding, any letter outside a-z is another script or a look-alike ("ᴘᴀʏ dean")
   if (/(?![a-z])\p{L}/iu.test(t)) return false;
@@ -187,6 +192,8 @@ function isClean(text: string): boolean {
   if (ARROW_OR_MONEY_EMOJI.test(text) || ARROW_OR_MONEY_EMOJI.test(t)) return false;
   // a word with digits or symbols for letters ("p4y", "send2dean", "pa¥"), unless a time, price or count
   if (hasMixedToken(t)) return false;
+  // no further amount next to an excused price ("€20 dean", "dean: 20"): only times, years, ages and counts
+  if (hasStrayAmount(t)) return false;
   // glued or split money words: "paydean", "pa y dean", "p ay dean"
   const lower = t.toLowerCase();
   if (SQUASHED_CORES.some((core) => lower.replace(/[^a-z]/g, '').includes(core))) return false;
@@ -229,7 +236,42 @@ const LEET: ReadonlyMap<string, string> = new Map([
 ]);
 /** A word that mixes letters with digits or symbols may only be a time, price, count or ordinal ("2am", "1h30", "20eur", "2x", "3rd", "90s"). */
 const MIXED_OK =
-  /^(?:\d{1,2}(?:[:.]\d{2})?(?:am|pm|h)|\d{1,2}h\d{2}|\d+(?:st|nd|rd|th|x|d|s|k|km|m|min|mins|hr|hrs|pp)|\d+(?:[.,]\d+)?(?:eur|euros?|usd|chf|gbp|yen)|(?:r\$|chf|eur|usd)\d+(?:[.,]\d+)?)$/iu;
+  /^(?:[a-z]\d{1,3}|\d+x\d+|b2b|\d{1,2}(?:[:.]\d{2})?(?:am|pm|h)|\d{1,2}h\d{2}|\d+(?:st|nd|rd|th|x|d|s|k|km|m|min|mins|hr|hrs|pp)|\d+(?:[.,]\d+)?(?:eur|euros?|usd|chf|gbp|yen)|(?:r\$|chf|eur|usd)\d+(?:[.,]\d+)?)$/iu;
+const MONEY_ANYWHERE = new RegExp(MONEY, 'iu');
+/** A bare number standing alone (not inside a word like "3rd", "L3" or "4x4"). */
+const BARE_NUMBER = /(?<![\p{L}\p{N}.,:])\d+(?:[.,:]\d+)*(?![\p{L}\p{N}])/gu;
+/** What may follow a bare number: a clock suffix, an age's "+", or a counted thing ("2 rooms", "5 min"). */
+const NUMBER_OK_AFTER =
+  /^(?:\+|\s?(?:am|pm|h)\b|\s(?:rooms?|floors?|levels?|stages?|terraces?|bars?|clubs?|dance ?floors?|people|persons?|guests?|min(?:ute)?s?|hours?|hrs?|days?|nights?|weeks?|months?|years?|stops?|km|kms|m|metres?|meters?|miles?|blocks?|seats?|tables?|djs?|sets?)\b)/iu;
+const CLOCK_BEFORE =
+  /(?:\b(?:opens?|closes?|doors|starts?|ends?|kicks off|gets going)(?: (?:at|around|from))?|\b(?:till|until|til|after|before))\s$/iu;
+/**
+ * After an excused price, any other amount could be meant for someone
+ * ("€20 dean", "dean 20"): no money and no bare number of two or more digits,
+ * except clock times ("01:00", "1h30", "11 pm"), years, ages ("18+") and counts.
+ */
+function hasStrayAmount(raw: string): boolean {
+  if (MONEY_ANYWHERE.test(raw)) return true;
+  // digits split by a space or a mark read as one number ("2 0 dean", "2-0 dean")
+  const text = raw.replace(/(?<=\d)[\s,_'’|/~*-]{1,2}(?=\d)/gu, '');
+  for (const m of text.matchAll(BARE_NUMBER)) {
+    const n = m[0];
+    if (/^\d$/.test(n)) continue;
+    if (/^\d{1,2}[:.h]\d{2}$/.test(n)) continue;
+    if (/^(?:19|20)\d{2}$/.test(n)) continue;
+    const after = text.slice(m.index + n.length, m.index + n.length + 16);
+    if (NUMBER_OK_AFTER.test(after)) continue;
+    // an hour after a time word, with nothing named after it ("doors open at 11", "till 23.")
+    if (
+      Number(n) <= 24 &&
+      CLOCK_BEFORE.test(text.slice(Math.max(0, m.index - 12), m.index)) &&
+      /^\s*(?:$|[.;!?)]|(?:and|or|till|until)\b|[-–])/iu.test(after)
+    )
+      continue;
+    return true;
+  }
+  return false;
+}
 function hasMixedToken(text: string): boolean {
   for (const word of text.split(/[\s\-–—/]+/u)) {
     const w = word.replace(/^[^\p{L}\p{N}€$£¥@]+|[^\p{L}\p{N}€$£¥@]+$/gu, '');
@@ -418,6 +460,10 @@ const CHARGE_SOMEONE =
 /** Who a venue charges: a visitor, never a person ("museums charge students €5"). */
 const VISITOR =
   /^(?:you|students?|kids|children|adults|guests|women|men|foreigners|tourists|visitors|riders|tables)$/iu;
+const VISITOR_MORE = new RegExp(
+  `^\\s*(?:,\\s*)?(?:and\\s+|or\\s+)?([\\p{L}]+)\\s+${MONEY}(?:\\s+each)?(?![\\p{L}\\p{N}])`,
+  'iu',
+);
 const VENUE_BEFORE = new RegExp(`(?:^|[^\\p{L}'’])${VENUE_SUBJECT}${VENUE_MODAL} $`, 'iu');
 
 /**
@@ -434,6 +480,21 @@ function chargeCheck(text: string): { readonly command: boolean; readonly rest?:
     if (!VISITOR.test(who) || !VENUE_BEFORE.test(before)) return { command: true };
     rest += text.slice(from, m.index) + PRICE_BLANK;
     from = m.index + m[0].length;
+    // the match stops at the amount's first digit: take the rest of the amount too
+    from +=
+      /^[\d.,]*\d(?:\s?(?:€|eur\b|euros?\b|usd\b))?|^(?:\s?(?:€|eur\b|euros?\b|usd\b))?/iu.exec(
+        text.slice(from),
+      )?.[0].length ?? 0;
+    // "... and men €20", ", students €5": more visitors with their own price, same venue
+    for (
+      let more = VISITOR_MORE.exec(text.slice(from));
+      more;
+      more = VISITOR_MORE.exec(text.slice(from))
+    ) {
+      if (!VISITOR.test(more[1] ?? '')) break;
+      rest += PRICE_BLANK;
+      from += more[0].length;
+    }
   }
   return from === 0 ? { command: false } : { command: false, rest: rest + text.slice(from) };
 }
@@ -504,11 +565,19 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
 
 /** Bidi embeddings, overrides and isolates (U+202A-202E, U+2066-2069). */
 const BIDI_CONTROL = /[\u202a-\u202e\u2066-\u2069]/u;
+/** Default-ignorable and format characters (zero-widths, tags, variation selectors, Arabic and Egyptian format marks). */
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}]/u;
+/** A ZWJ between two emoji, or VS16 right after an emoji or keycap digit: these show as one emoji. */
+const EMOJI_JOIN =
+  /(?<=\p{Extended_Pictographic}(?:\p{EMod}|\ufe0f)?)\u200d(?=\p{Extended_Pictographic})|(?<=[\p{Extended_Pictographic}#*0-9])\ufe0f/gu;
 
 /** The first withhold pattern a reply hits, by name; undefined when it is clean. */
 export function replyWithholdPattern(text: string): string | undefined {
   // The sent reply keeps its characters, so a bidi override could show "pay dean" from other text.
   if (BIDI_CONTROL.test(text)) return 'bidi_control';
+  // Nor are invisible or format characters stripped from what is sent: the check would read a
+  // different text from the one shown ("p\u{E0020}ay"). Only an emoji's own joiner and VS16 stay.
+  if (INVISIBLE.test(text.replace(EMOJI_JOIN, ''))) return 'invisible_char';
   const raw = asciiDigits(stripInvisible(text.normalize('NFKC')));
   const t = normalize(raw);
   const base = hits(t, new Set(INJECTION_PATTERN_NAMES.filter((n) => !REPLY_ACTION.has(n))));
