@@ -19,16 +19,12 @@ import type { TurnResult } from '../loop.js';
 import { harness, offlineModel, RAZZMATAZZ_ASK, type Harness } from '../runtime.testkit.js';
 import { MINOR_LEDGER_TEXT } from './correction.js';
 import {
+  TAB_UNCHANGED_TEXT,
   TAB_UNCHANGED_PAID_TEXT,
   TAB_UNCHANGED_PLAIN_TEXT,
   tabUnchangedFixText,
 } from './ledgerClaim.js';
-import {
-  notFoundOnTabText,
-  notOnTabText,
-  stillOnTabText,
-  TAB_STATUS_WHICH_TEXT,
-} from './ledgerStatus.js';
+import { notFoundOnTabText, notOnTabText, stillOnTabText } from './ledgerStatus.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -466,15 +462,21 @@ function scripted(next: { text?: string | undefined }): ModelClient {
   };
 }
 
-describe('review r3 (safety): quote-reply status questions never get the model\'s "yes"', () => {
+describe('review r3 (safety, B, C): quote-reply status questions never get the model\'s "yes"', () => {
   const ASKS = [
     '@trav did you take it off?',
     'did you take it off?',
     '@trav is the taxi still on the tab?',
+    '@trav is it gone?',
+    '@trav has it been removed?',
+    '@trav did you delete it?',
+    '@trav are they off?',
+    '@trav that one off yet?',
   ];
-  for (const minor of [false, true])
+  const TAXI20 = stillOnTabText('off', [{ what: 'taxi', amount: '€20', payer: 'Chase' }]);
+  for (const who of ['h_dean', 'h_crowley', 'h_guardian'] as const)
     it.each(["yes, it's off", 'yes, i took it off', 'yep, removed'])(
-      `${minor ? 'minor Crowley' : 'Dean'}: on the logged line and on the card, "%s" never goes out`,
+      `${who}: on the logged line and on the card, "%s" never goes out`,
       async (reply) => {
         const next: { text?: string | undefined } = {};
         const h = harness({ model: scripted(next) });
@@ -483,25 +485,35 @@ describe('review r3 (safety): quote-reply status questions never get the model\'
         h.clock.advanceMs(MIN);
         const card = lines(await h.say('h_chase', RAZZMATAZZ_ASK))[0]!;
         expect(h.pending().length).toBe(1);
+        const minor = who === 'h_crowley';
         if (minor) makeMinor(h);
-        const who = minor ? 'h_crowley' : 'h_dean';
+        // the guardian: Arjun, once Crowley is a minor with Arjun as guardian
+        const asker = who === 'h_guardian' ? 'h_arjun' : who;
+        if (who === 'h_guardian') {
+          makeMinor(h);
+          const st = h.runtime.stores.group.members;
+          const c = st.get('mem_crowley' as never)!;
+          st.upsert({ ...c, guardianMemberId: 'mem_arjun' } as typeof c);
+          const a = st.get('mem_arjun' as never)!;
+          st.upsert({ ...a, role: 'guardian' });
+        }
         const rows = ledgerRows(h);
-        for (const target of [L.id, card.id])
+        for (const [target, onLine] of [
+          [L.id, true],
+          [card.id, false],
+        ] as const)
           for (const ask of ASKS) {
             next.text = reply;
             h.clock.advanceMs(MIN);
-            const r = await h.say(who, ask, { replyToMessageId: target });
+            const r = await h.say(asker, ask, { replyToMessageId: target });
             const out = text(r);
-            expect(out, ask).not.toContain(reply);
+            expect(out, `${ask} ${String(onLine)}`).not.toContain(reply);
             if (minor) {
-              expect(r.note, ask).toBe('balances:mine');
-              expect(out).not.toMatch(/taxi|€/u);
-            } else if (ask.includes('taxi')) {
-              expect(out, ask).toBe(
-                stillOnTabText('off', [{ what: 'taxi', amount: '€20', payer: 'Chase' }]),
-              );
+              expect(out, ask).not.toMatch(/taxi|€/u);
+            } else if (ask.includes('taxi') || onLine) {
+              expect(out, ask).toBe(TAXI20);
             } else {
-              expect(out, ask).toBe(TAB_STATUS_WHICH_TEXT);
+              expect(out, ask).toBe(TAB_UNCHANGED_TEXT);
             }
           }
         expect(ledgerRows(h)).toBe(rows);
@@ -509,6 +521,44 @@ describe('review r3 (safety): quote-reply status questions never get the model\'
         expect(h.auditTypes()).not.toContain('approval.granted');
       },
     );
+
+  it('on the card or a delete question, an honest answer goes out as the model wrote it', async () => {
+    const next: { text?: string | undefined } = {};
+    const h = harness({ model: scripted(next) });
+    h.clock.advanceMs(MIN);
+    await h.say('h_dean', TAXI);
+    h.clock.advanceMs(MIN);
+    const card = lines(await h.say('h_dean', RAZZMATAZZ_ASK))[0]!;
+    for (const [ask, reply] of [
+      ['did you take it off?', 'no, razzmatazz is still waiting on your 👍'],
+      [
+        '@trav is it off the tab?',
+        "the razzmatazz isn't booked yet, so nothing's on the tab for it",
+      ],
+    ] as const) {
+      next.text = reply;
+      h.clock.advanceMs(MIN);
+      const r = await h.say('h_chase', ask, { replyToMessageId: card.id });
+      expect(text(r), ask).toBe(reply);
+    }
+    const q = lines(await say(h, 'h_dean', '@trav delete the taxi'))[0]!;
+    next.text = 'not yet, say yes and i will';
+    h.clock.advanceMs(MIN);
+    const r = await h.say('h_dean', 'did you take it off?', { replyToMessageId: q.id });
+    expect(text(r)).toBe('not yet, say yes and i will');
+    expect(h.pending().length).toBe(1);
+  });
+
+  it('Dean on the taxi\'s logged line "@trav did you take it off?": the true line', async () => {
+    const next: { text?: string | undefined } = {};
+    const h = harness({ model: scripted(next) });
+    h.clock.advanceMs(MIN);
+    const L = lines(await h.say('h_dean', TAXI))[0]!;
+    next.text = "yes, it's off";
+    h.clock.advanceMs(MIN);
+    const r = await h.say('h_dean', '@trav did you take it off?', { replyToMessageId: L.id });
+    expect(text(r)).toBe(TAXI_ON);
+  });
 
   it('a quote-reply "yes" on the card still books through approval.granted; the taxi is untouched', async () => {
     const next: { text?: string | undefined } = {};
@@ -556,10 +606,38 @@ describe('review r3 (correctness): ordinary replies with clear / settled / squar
     ['@trav whats up', "dean's paid, you two are even"],
     ['@trav chase paid me back', 'chase is all square now'],
     ['@trav thanks', 'all set, the tab is clear'],
+    ['@trav thanks', 'you two are even in the app now, all paid'],
+    ['@trav thanks', 'dean is settled at last, he paid chase'],
+    ['@trav thanks', 'chase is all settled in, paid dean back'],
+    ['@trav thanks', 'chase and dean are square in my books, paid in full'],
+    ['@trav thanks', 'all even at this point, chase paid'],
+    ['@trav thanks', 'now square in the tab'],
+    ['@trav whats up', "dean's paid, you're clear"],
+    ['@trav whats up', 'all clear, dean paid you'],
+    ['@trav whats up', "dean's square at last, paid in full"],
+    ['@trav whats up', 'all even in the end, dean paid'],
+    ['@trav whats up', 'you are all settled at zero, dean paid'],
   ])('%s → "%s" is still withheld', async (ask, reply) => {
     const { h } = await barcelona(reply);
     const r = await say(h, 'h_chase', ask);
     expect(text(r)).not.toBe(reply);
     expect(r.note).toMatch(/^(?:ledger:claim_withheld|correction:)/u);
+  });
+});
+
+describe('review r3 (D): the payment-state rows, group and DM, adult and minor', () => {
+  it.each([
+    "dean's paid, you're clear",
+    'all clear, dean paid you',
+    "dean's square at last, paid in full",
+    'all even in the end, dean paid',
+    'you are all settled at zero, dean paid',
+  ])('"whats up" → "%s": the plain line', async (reply) => {
+    const { h } = await barcelona(reply);
+    makeMinor(h);
+    for (const who of ['h_chase', 'h_crowley']) {
+      expect(text(await say(h, who, '@trav whats up')), who).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+      expect(text(await dm(h, who, 'whats up')), who).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+    }
   });
 });

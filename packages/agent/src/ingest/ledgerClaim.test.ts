@@ -388,3 +388,43 @@ describe('review r3 (M1, M2): emoji clauses and payment states', () => {
     ).toBeUndefined();
   });
 });
+
+describe('review r3 (correctness): payment-state idioms', () => {
+  it.each([
+    'you two are even in the app now, all paid',
+    'dean is settled at last, he paid chase',
+    'chase is all settled in, paid dean back',
+    'chase and dean are square in my books, paid in full',
+    'all even at this point, chase paid',
+    'now square in the tab',
+  ])('"@trav thanks" → "%s": withheld', (reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav thanks' })).toBe('other');
+  });
+  it.each([
+    ['@trav can we cook tonight?', 'paid up front, the kitchen is clear'],
+    [
+      '@trav are we checked in?',
+      "you're all settled in at the hotel, the deposit was paid at booking",
+    ],
+    [
+      '@trav how did the football go?',
+      "it's all square at half time, tickets were worth what we paid",
+    ],
+    ['@trav is the road to the beach open?', 'the road is clear now, parking is paid after 9'],
+    ['@trav thoughts on the hotel?', "it's clear the price we paid was fair"],
+  ])('%s → "%s": goes out', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask })).toBeUndefined();
+  });
+});
+
+describe('review r3 (D): "clear" of a person, "all clear", and the other idioms', () => {
+  it.each([
+    "dean's paid, you're clear",
+    'all clear, dean paid you',
+    "dean's square at last, paid in full",
+    'all even in the end, dean paid',
+    'you are all settled at zero, dean paid',
+  ])('"@trav whats up" → "%s": withheld', (reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav whats up' })).toBe('other');
+  });
+});

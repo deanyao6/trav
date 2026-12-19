@@ -60,6 +60,7 @@ import {
   expenseStatusLine,
   notFoundOnTabText,
   notOnTabText,
+  quotedExpenseStatusLine,
   stillOnTabText,
   TAB_STATUS_NEUTRAL_TEXT,
   TAB_STATUS_WHICH_TEXT,
@@ -104,6 +105,7 @@ const LEDGER_BUILDERS = [
   'confirmOneText',
   'expenseCorrectionText',
   'expenseStatusLine',
+  'quotedExpenseStatusLine',
   'expenseNoticeText',
   'noRateQuestion',
   'refundTooBigText',
@@ -318,6 +320,10 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
       expect(gone.text).toBe(notOnTabText(label));
       lines.push(['expenseStatusLine(undone)', gone.text, gone.echoes ?? []]);
       lines.push(['notFoundOnTabText', notFoundOnTabText(label), [label]]);
+      for (const q of [e, { ...e, status: 'undone' as const }]) {
+        const ql = quotedExpenseStatusLine('off', [q], TCI.members);
+        lines.push([`quotedExpenseStatusLine(${q.status})`, ql.text, ql.echoes ?? []]);
+      }
       for (const [name, text, echoes] of lines) {
         expect(await delivered(textMessage(text, echoes)), name).toBe(text);
         // without the mark the drink word is held: the mark is what carries it

@@ -176,3 +176,26 @@ describe('parseBalanceQuestion (SC-61 r3 rule 1): a payment statement with "?"',
     "@trav i'm all good?",
   ])('%s → none', (ask) => expect(parseBalanceQuestion(ask)).toBeUndefined());
 });
+
+describe('parseExpenseStatusAsk with replyBound (review r3, C)', () => {
+  it.each([
+    '@trav is it gone?',
+    '@trav has it been removed?',
+    '@trav did you delete it?',
+    '@trav are they off?',
+    '@trav that one off yet?',
+    '@trav did you take it off?',
+  ])(
+    '%s quoting a line: unnamed status ask; without the quote only the tab shapes count',
+    (ask) => {
+      expect(parseExpenseStatusAsk(ask, ALL, NAMES, true)).toEqual({
+        mode: 'off',
+        subject: undefined,
+      });
+    },
+  );
+  it('without a quote, "did you delete it?" / "that one off yet?" are not status asks', () => {
+    expect(parseExpenseStatusAsk('@trav did you delete it?', ALL, NAMES)).toBeUndefined();
+    expect(parseExpenseStatusAsk('@trav that one off yet?', ALL, NAMES)).toBeUndefined();
+  });
+});

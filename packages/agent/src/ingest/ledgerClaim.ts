@@ -88,9 +88,14 @@ const PAY_STATE_PARTS = [
   String.raw`\bowes?\s+(?:[\w']+\s+){0,2}?nothing\b`,
   String.raw`\bnothing\s+(?:owed|owing|to\s+pay)\b`,
   // review r3: "clear" only of the tab itself ("the kitchen is clear", "the road is clear")
-  String.raw`\b(?:are|is|'re|'s)\s+(?:now\s+)?(?:all\s+)?(?:even|square|squared(?:\s+up)?|settled(?:\s+up)?|paid\s+up)\b(?!\s+(?:close|better|worse|more|less|if|though|so|of|on|about|in|at))`,
-  String.raw`\b(?:all|now)\s+(?:even|square|settled)\b(?!\s+(?:in|at)\b)`,
+  String.raw`\b(?:are|is|'re|'s)\s+(?:now\s+)?(?:all\s+)?(?:even|square|squared(?:\s+up)?|settled(?:\s+up)?|paid\s+up)\b(?!\s+(?:close|better|worse|more|less|if|though|so|of|on|about|in\s+at\b|in\s+(?:to|the\s+(?:hotel|room|apartment|flat|airbnb|villa))\b|at\s+(?:half|full)[- ]?time))`,
+  // the same idioms only ("all settled in at the hotel", "all square at half time")
+  String.raw`\b(?:all|now)\s+(?:even|square|settled)\b(?!\s+(?:in\s+at\b|in\s+(?:to|the\s+(?:hotel|room|apartment|flat|airbnb|villa))\b|at\s+(?:half|full)[- ]?time))`,
   String.raw`\b(?:balance|tab|total)(?:'s|\s+is)\s+(?:now\s+)?(?:at\s+)?(?:zero|nil|empty|clear|[€$£]\s?0(?:[.,]00)?)\b`,
+  // review r3 (D): "clear" of a person ("you're clear", "dean's clear"), never "the kitchen is
+  // clear" or "it's clear the price…"; and "all clear"
+  String.raw`(?<!\b(?:the|a|an|this|that|our|your|my|their|his|her)\s)\b(?:you\s+two|you\s+guys|(?!it\b|that\b|this\b|there\b|what\b|which\b|everything\b|nothing\b|sky\b|weather\b|road\b|coast\b)[a-z]+)(?:'s|'re|\s+is|\s+are)\s+(?:now\s+)?(?:all\s+)?clear\b`,
+  String.raw`\ball\s+clear\b`,
 ];
 /**
  * Review r3 (M2): the payment states ("owes … nothing", "even", "square", "settled up",

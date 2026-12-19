@@ -85,7 +85,11 @@ const SHAPES: readonly {
 ];
 
 const ARTICLE = /^(?:the|our|my|that|this|those|these|your)\s+/u;
-const PRONOUN = /^(?:it|that|this|them|those|these|one|that one|this one|the one)$/u;
+const PRONOUN = /^(?:it|that|this|them|they|those|these|one|that one|this one|the one)$/u;
+/** Review r3 (C): "that one off yet?" quoting a line (only with `replyBound`). */
+const BOUND_SHAPE = new RegExp(
+  String.raw`^(?<s>it|that|that one|this one|they|those) (?:off|gone|removed|deleted)(?<tab> ${TAB})?(?: yet| already| now)?$`,
+);
 /** Never an expense's name here: people, the trip, the plan, a card or a booking. */
 const NOT_AN_EXPENSE =
   /^(?:me|myself|us|you|him|her|everyone|everybody|anyone|anything|everything|all|it all|the trip|trip|plan|the plan|card|booking|proposal|the card|budget|cap)$/u;
@@ -100,6 +104,11 @@ export function parseExpenseStatusAsk(
   ask: string,
   all: readonly Expense[],
   memberNames: readonly string[] = [],
+  /**
+   * Review r3 (C): the ask quotes a line (the post-model hook only; step 5c never routes a
+   * quote-reply): "it" / "they" then mean what is quoted, so a pronoun shape counts.
+   */
+  replyBound = false,
 ): ExpenseStatusAsk | undefined {
   const t = commandText(ask)
     .replace(/[‘’]/gu, "'")
@@ -107,6 +116,7 @@ export function parseExpenseStatusAsk(
     .replace(/\s+/gu, ' ')
     .trim();
   if (t.length === 0 || t.length > 100) return undefined;
+  if (replyBound && BOUND_SHAPE.test(t)) return { mode: 'off', subject: undefined };
   for (const shape of SHAPES) {
     const m = shape.re.exec(t);
     if (m?.groups === undefined) continue;
@@ -116,7 +126,9 @@ export function parseExpenseStatusAsk(
     const bare = raw.replace(ARTICLE, '').trim();
     if (PRONOUN.test(raw) || PRONOUN.test(bare)) {
       // "did you take it off" is about the tab; "did you delete it" may be anything
-      return tab || shape.off === true ? { mode: shape.mode, subject: undefined } : undefined;
+      return tab || shape.off === true || replyBound
+        ? { mode: shape.mode, subject: undefined }
+        : undefined;
     }
     if (NOT_AN_EXPENSE.test(bare) || NOT_AN_EXPENSE.test(raw)) return undefined;
     if (memberNames.some((n) => n.length > 0 && (bare === n || bare.split(' ')[0] === n)))
@@ -161,6 +173,37 @@ export interface ExpenseStatusLine {
   readonly echoes?: readonly string[];
   /** The line without them, if a screen holds the name. */
   readonly neutral?: string;
+}
+
+/**
+ * Review r3 (B): the status line for the expenses a quoted logged line carries ("it" on the
+ * taxi's line): still on the tab, or no longer on it.
+ */
+export function quotedExpenseStatusLine(
+  mode: 'off' | 'fix',
+  quoted: readonly Expense[],
+  members: readonly Member[],
+): ExpenseStatusLine {
+  const live = quoted.filter((e) => e.status === 'logged');
+  if (live.length === 0) {
+    const what = echoLabel(quoted[0]?.description ?? 'that one');
+    return { text: notOnTabText(what), echoes: [what], neutral: TAB_STATUS_NEUTRAL_TEXT };
+  }
+  return {
+    text: stillOnTabText(
+      mode,
+      live.map((e) => ({
+        what: echoLabel(e.description),
+        amount: formatMoney(e.amount),
+        payer: sanitizeInline(
+          members.find((m) => m.memberId === e.paidBy[0]?.memberId)?.displayName ?? 'someone',
+          40,
+        ),
+      })),
+    ),
+    echoes: [...new Set(live.flatMap((e) => [echoLabel(e.description), e.description]))],
+    neutral: TAB_STATUS_NEUTRAL_TEXT,
+  };
 }
 
 /** The code answer to an `ExpenseStatusAsk`, from the trip's expenses. */

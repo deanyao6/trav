@@ -129,6 +129,7 @@ const NOT_CALLED = [
   // SC-61 r3: need expenses; swept in ledgerLines.minors.test.ts
   'expenseStatusLine',
   'stillOnTabText',
+  'quotedExpenseStatusLine', // review r3 (B)
   'classifyApprovalText',
   'closestSlotText',
   'correctionByLine',

@@ -202,8 +202,20 @@ import {
   type CorrectionContext,
   type CorrectionOutcome,
 } from './ingest/correction.js';
-import { claimsLedgerChange, tabUnchangedLine } from './ingest/ledgerClaim.js'; // SC-61
-import { expenseStatusLine, parseExpenseStatusAsk } from './ingest/ledgerStatus.js'; // SC-61 r3
+import {
+  claimsLedgerChange,
+  claimsOwnDoing,
+  claimsPaymentState,
+  claimsState,
+  TAB_UNCHANGED_TEXT,
+  tabUnchangedLine,
+} from './ingest/ledgerClaim.js'; // SC-61
+import {
+  type ExpenseStatusLine,
+  expenseStatusLine,
+  parseExpenseStatusAsk,
+  quotedExpenseStatusLine,
+} from './ingest/ledgerStatus.js'; // SC-61 r3
 import { parseExpenseText } from './ingest/expenseText.js'; // SC-51
 import { foreignOriginal } from './render/expenseConfirm.js';
 import {
@@ -4977,24 +4989,64 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             text,
             allExp,
             r.members.map((m) => m.displayName.toLowerCase()),
+            event.replyToMessageId !== undefined,
           );
       if (statusAsk !== undefined) {
-        const keptOff =
-          safety.isMinor(me, r.now) ||
-          ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined;
-        const line = keptOff
-          ? { text: mineBalanceText(r, me, event) }
-          : expenseStatusLine(statusAsk, allExp, r.members);
-        const swap: OutboundMessage = {
-          ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
-          to: claimed.to,
-        };
-        drafts.splice(claimAt, 1, swap);
-        modelReplyIds.delete(claimed.id);
-        modelDraftIds.delete(claimed.id);
-        placeNotes.delete(claimed.id);
-        webReplyIds.delete(claimed.id);
-        note = keptOff ? 'balances:mine' : `ledger:status:${statusAsk.mode}`;
+        const ageNo = ledgerAgeRefusal(r.group, r.members, me, r.now);
+        const keptOff = safety.isMinor(me, r.now) || ageNo !== undefined;
+        // review r3 (B, C): "it" in a quote-reply is what the quote is. A logged line: that
+        // expense's status. Anything else (a card, a question): the model's text, unless it
+        // says yes or claims a change, which gets the unchanged-tab line.
+        const quotedId = statusAsk.subject === undefined ? event.replyToMessageId : undefined;
+        const quotedRef = quotedId === undefined ? undefined : cards.get(quotedId);
+        const quotedLine =
+          quotedRef?.card.type === 'expense_confirm' &&
+          (quotedRef.card.status === 'logged' || quotedRef.card.status === 'undone')
+            ? quotedRef.card
+            : undefined;
+        const quotedExpenses =
+          quotedLine === undefined
+            ? []
+            : ((quotedLine.digestItems ?? []).length > 0
+                ? (quotedLine.digestItems ?? []).map((d) => d.expenseId)
+                : [quotedLine.expenseId]
+              )
+                .map((id) => stores.group.expenses.get(id))
+                .filter((e): e is Expense => e !== undefined);
+        const falseYes =
+          /^\s*(?:(?:yes|yep|yeah|yup|done|sure|ok|okay)\b|👍)/iu.test(claimed.text) ||
+          claimsOwnDoing(claimed.text, logged, true) ||
+          claimsState(claimed.text, logged) ||
+          claimsPaymentState(claimed.text, logged);
+        const line: ExpenseStatusLine | undefined =
+          quotedId === undefined
+            ? keptOff
+              ? { text: mineBalanceText(r, me, event) }
+              : expenseStatusLine(statusAsk, allExp, r.members)
+            : quotedExpenses.length > 0
+              ? keptOff
+                ? { text: mineBalanceText(r, me, event) }
+                : quotedExpenseStatusLine(statusAsk.mode, quotedExpenses, r.members)
+              : falseYes
+                ? { text: ageNo?.text ?? TAB_UNCHANGED_TEXT }
+                : undefined;
+        if (line !== undefined) {
+          const swap: OutboundMessage = {
+            ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
+            to: claimed.to,
+          };
+          drafts.splice(claimAt, 1, swap);
+          modelReplyIds.delete(claimed.id);
+          modelDraftIds.delete(claimed.id);
+          placeNotes.delete(claimed.id);
+          webReplyIds.delete(claimed.id);
+          note =
+            quotedId !== undefined && quotedExpenses.length === 0
+              ? 'ledger:claim_withheld:status'
+              : keptOff
+                ? 'balances:mine'
+                : `ledger:status:${statusAsk.mode}`;
+        }
       }
       const kind =
         wrote || statusAsk !== undefined
