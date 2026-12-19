@@ -105,6 +105,7 @@ import {
   type RosterRead,
   WHICH_LINE_NEUTRAL_TEXT,
   type ClaimRefusal,
+  drinkForPeople,
 } from './receiptClaims.js';
 import {
   normalizeDecimal,
@@ -533,7 +534,9 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     members: readonly Member[],
     sender: MemberId,
     neutral: boolean,
+    group: Group,
   ): (clauses: readonly string[], payer: MemberId) => RosterRead {
+    const noDrinks = noDrinksFor(group, members);
     const people = activeMembers(members).map((m) => ({
       memberId: m.memberId,
       displayName: m.displayName,
@@ -574,6 +577,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         const one = single[i]!;
         // a request ("get the 5 of us tickets") is not about this receipt
         if (REQUEST_WORDS.test(c)) return false;
+        // round 1 review: "pints for me and crowley" with a minor named is a drink
+        // claim (refused, T-629), never who's in
+        if (drinkForPeople(c) && one.spec?.kind === 'list' && one.spec.ids.some(noDrinks))
+          return false;
         const placed =
           one.spec !== undefined &&
           !(one.spec.kind === 'vague' && one.spec.phrase === 'names') &&
@@ -674,6 +681,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
               sender,
               safety.isFamilyMode(group, members, clock.now()) ||
                 safety.groupAgeUnconfirmed(group, members, clock.now()),
+              group,
             ),
           }),
       ...(example !== undefined ? { exampleName: example } : {}),
@@ -801,7 +809,18 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
    */
   function drinkRefusal(o: OpenReceipt, group: Group, members: readonly Member[]): ClaimRefusal {
     const no = noDrinksFor(group, members);
-    return (who, lineIds) => who.some(no) && hasDrinkLine(o, lineIds);
+    return (who, target) =>
+      who.some(no) &&
+      ('lineIds' in target
+        ? hasDrinkLine(o, target.lineIds)
+        : unclaimedDrink(o, target.restExcept));
+  }
+
+  /** T-720: a drink line not in `claimed` (what a rest claim would take). */
+  function unclaimedDrink(o: OpenReceipt, claimed: readonly string[]): boolean {
+    return o.checked.lines.some(
+      (l) => l.kind === 'item' && !claimed.includes(l.lineId) && isDrinkLine(l.label),
+    );
   }
 
   /** Posts (or re-posts) the card for the receipt's current state. */
@@ -1015,6 +1034,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       return { kind: 'members', ids: [...new Set(ids)] };
     };
     const out: ClaimOp[] = [];
+    /** Lines claimed so far (the receipt's, then this message's), for a rest claim. */
+    const claimed = Object.entries(o.state.claims)
+      .filter(([, v]) => v.length > 0)
+      .map(([k]) => k);
     for (const op of payerOpsFrom(ops, sender, o, members)) {
       if (isRosterOp(op) && !confirmer) {
         refusedRoster = true;
@@ -1035,6 +1058,19 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         minorDrink = true;
         continue;
       }
+      // T-720: "crowley had the rest", "the rest was me and crowley": the rest
+      // takes every line nobody claimed, drinks included (a table or count is
+      // checked in `applyClaims` through `drinkRefusal`, once it is resolved)
+      if (
+        op.op === 'rest' &&
+        op.people.kind === 'members' &&
+        op.people.ids.some(noDrinks) &&
+        unclaimedDrink(o, claimed)
+      ) {
+        minorDrink = true;
+        continue;
+      }
+      if (op.op === 'claim') claimed.push(...op.lineIds);
       if (op.op === 'claim' || op.op === 'rest') {
         const people = mapRef(op.people);
         if (people === undefined) {

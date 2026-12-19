@@ -390,27 +390,42 @@ function namePattern(name: string): RegExp {
  * Every member name in `low`, in order. A name that is also a verb in its
  * frame ("don't chase me for it", T-173) is not the member (`isVerbUse`);
  * `typed` (same offsets) keeps a capitalized "Chase" mid-sentence the name.
- * T-701: the name and the text are compared accent-folded ("jose" is José);
- * the name as written is matched too, so a fold that changes the length
- * ("Ægir") still finds it. Offsets are always the text's own.
+ * T-701: the name and the text are also compared accent-folded ("jose" is
+ * José). The name as written wins at an offset; a folded-only match counts
+ * only when one member has it (round 1 review). A fold that changes the
+ * length ("Ægir") is matched as written only. Offsets are the text's own.
  */
 function findNames(low: string, members: readonly ParseMember[], typed?: string): NameHit[] {
-  const hits: NameHit[] = [];
   const folded = foldAccents(low);
   const sameLength = folded.length === low.length;
+  /** Per offset: who matches there as written, and who only with accents folded. */
+  const at = new Map<number, { raw: NameHit[]; folded: NameHit[] }>();
+  const add = (kind: 'raw' | 'folded', hit: NameHit): void => {
+    const slot = at.get(hit.start) ?? { raw: [], folded: [] };
+    slot[kind].push(hit);
+    at.set(hit.start, slot);
+  };
   for (const m of members) {
     const raw = m.displayName.trim().toLowerCase();
     if (raw.length === 0) continue;
-    const passes: [RegExp, string][] = [[namePattern(raw), low]];
-    if (sameLength) passes.push([namePattern(foldedName(raw)), folded]);
-    const seen = new Set<number>();
-    for (const [re, hay] of passes) {
-      for (const x of hay.matchAll(re)) {
-        if (seen.has(x.index)) continue;
-        seen.add(x.index);
-        if (isVerbUse(low, x.index, x.index + x[0].length, typed)) continue;
-        hits.push({ memberId: m.memberId, start: x.index, end: x.index + x[0].length });
-      }
+    for (const x of low.matchAll(namePattern(raw))) {
+      if (isVerbUse(low, x.index, x.index + x[0].length, typed)) continue;
+      add('raw', { memberId: m.memberId, start: x.index, end: x.index + x[0].length });
+    }
+    if (!sameLength) continue;
+    for (const x of folded.matchAll(namePattern(foldedName(raw)))) {
+      if (isVerbUse(low, x.index, x.index + x[0].length, typed)) continue;
+      add('folded', { memberId: m.memberId, start: x.index, end: x.index + x[0].length });
+    }
+  }
+  const hits: NameHit[] = [];
+  for (const slot of at.values()) {
+    // round 1 review: the name as written wins; a folded-only match counts only
+    // when it is one member ("rene" with René and Rène here is nobody: asked about)
+    if (slot.raw.length > 0) hits.push(...slot.raw);
+    else {
+      const ids = new Set(slot.folded.map((h) => h.memberId));
+      if (ids.size === 1) hits.push(slot.folded[0]!);
     }
   }
   return hits.sort((a, b) => a.start - b.start);
@@ -421,6 +436,9 @@ function memberByWord(word: string, members: readonly ParseMember[]): MemberId |
     .trim()
     .toLowerCase()
     .replace(/'s$|s'$/, '');
+  // round 1 review (T-701): the name as written first; folded only when that's one member
+  const exact = members.filter((m) => m.displayName.trim().toLowerCase() === w);
+  if (exact.length > 0) return exact.length === 1 ? exact[0]!.memberId : undefined;
   const hits = members.filter((m) => foldedName(m.displayName) === foldAccents(w));
   return hits.length === 1 ? hits[0]!.memberId : undefined;
 }

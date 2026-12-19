@@ -189,9 +189,20 @@ function resolvePeople(
       continue;
     }
     const norm = normalizeWords(p);
-    const hit = ctx.members.filter(
-      (m) => normalizeWords(m.displayName) === norm || firstName(m.displayName) === norm,
+    // round 1 review (T-701): a name as written wins over one that only matches
+    // with accents folded ("jose" is Jose, not José, when both are here)
+    const raw = p.trim().toLowerCase();
+    const exact = ctx.members.filter(
+      (m) =>
+        m.displayName.trim().toLowerCase() === raw ||
+        (m.displayName.trim().toLowerCase().split(/\s+/)[0] ?? '') === raw,
     );
+    const hit =
+      exact.length > 0
+        ? exact
+        : ctx.members.filter(
+            (m) => normalizeWords(m.displayName) === norm || firstName(m.displayName) === norm,
+          );
     if (hit.length !== 1) return { ok: false, what: p0 };
     ids.push(hit[0]!.memberId);
   }
@@ -447,18 +458,60 @@ function parseOne(c: string, ctx: ClaimContext, last: readonly MemberId[] | unde
 const CAPTION_FOR = /^([a-z][a-z' -]*?) for (.+)$/;
 const NOT_A_CAPTION_THING =
   /^(?:the|my|our|his|her|their|your|that|this|those|these)\b|\b(?:was|were|is|are|paid|split|shared|had|got|ordered)$/;
+/** Words the claim grammar reads as a group of drink lines ("drinks", "the wine"). */
+const DRINK_CATEGORY =
+  /\b(?:drinks?|alcohol|booze|bar|wines?|vino|beers?|pints?|cocktails?|shots?)\b/;
+/** Words the claim grammar reads as a group of lines ("drinks", "dessert"): always a claim. */
+const CATEGORY_THING = new RegExp(
+  `${DRINK_CATEGORY.source}|\\b(?:desserts?|food|meal|mains|tapas|plates|dishes)\\b`,
+);
+
+/**
+ * Round 1 review (T-702 with T-629): "pints for me and crowley", "drinks for
+ * …": a drink, or a group of drink lines, then "for" and people. The receipt
+ * flow never reads such a clause as who's in when it names a minor.
+ */
+export function drinkForPeople(clause: string): boolean {
+  const m = CAPTION_FOR.exec(clause.trim().toLowerCase());
+  if (m === null) return false;
+  const thing = m[1]!.trim();
+  return DRINK_CATEGORY.test(thing) || isDrinkLine(thing);
+}
+/** A clause about the rest of the bill ("the rest for everyone", "rest split evenly"). */
+const REST_CLAUSE = /^(?:the |all the )?rest\b|^everything(?: else)?\b|\beverything else\b/;
 
 /**
  * T-702: in a caption, "<thing> for <two or more people>" is who's in on the
- * receipt, read by the roster reader. One person ("kebab for crowley", T-628)
- * and "the fries were for me and dean" are left as they were.
+ * receipt, read by the roster reader, only when the thing is no line on the
+ * receipt, no drink and no group of lines, and no other clause claims a line
+ * or the rest (round 1 review). Anything else is a claim, as before: "vermut
+ * for chase and piotr", "drinks for me and henry", "lemonade for lily and
+ * dean". One person ("kebab for crowley", T-628) is left as it was.
  */
-function captionFor(c: string, ctx: ClaimContext, last: readonly MemberId[] | undefined): boolean {
+function captionFor(
+  c: string,
+  ctx: ClaimContext,
+  last: readonly MemberId[] | undefined,
+  others: readonly string[],
+): boolean {
   if (ctx.caption !== true || ctx.roster === undefined) return false;
   const m = CAPTION_FOR.exec(c);
-  if (m === null || NOT_A_CAPTION_THING.test(m[1]!.trim())) return false;
+  if (m === null) return false;
+  const thing = m[1]!.trim();
+  if (NOT_A_CAPTION_THING.test(thing) || CATEGORY_THING.test(thing) || isDrinkLine(thing))
+    return false;
+  if (matchLines(thing, ctx.lines).kind !== 'none') return false;
   const p = resolvePeople(m[2]!, ctx, last);
-  return p.ok && p.ref.kind === 'members' && p.ref.ids.length >= 2;
+  if (!p.ok || p.ref.kind !== 'members' || p.ref.ids.length < 2) return false;
+  // another clause that claims a line or the rest keeps this one a claim too
+  return !others.some((o) => {
+    if (REST_CLAUSE.test(o)) return true;
+    const r = parseOne(o, ctx, last);
+    return (
+      r.kind === 'ops' &&
+      r.ops.some((op) => op.op === 'claim' || op.op === 'rest' || op.op === 'only')
+    );
+  });
 }
 
 /**
@@ -483,8 +536,15 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
   let last: readonly MemberId[] | undefined;
   /** Clauses the claim grammar couldn't place, in order (T-585: maybe who's in). */
   const leftover: { readonly c: string; readonly r: Clause }[] = [];
-  for (const c of clauses) {
-    if (captionFor(c, ctx, last)) {
+  for (const [i, c] of clauses.entries()) {
+    if (
+      captionFor(
+        c,
+        ctx,
+        last,
+        clauses.filter((_, j) => j !== i),
+      )
+    ) {
       leftover.push({ c, r: { kind: 'unknown' } });
       continue;
     }
@@ -674,7 +734,13 @@ export type ApplyResult =
  * minor at the table): given who it resolved to and the lines, true ⇒ the op
  * is skipped and the result says so.
  */
-export type ClaimRefusal = (who: readonly MemberId[], lineIds: readonly string[]) => boolean;
+export type ClaimRefusal = (
+  who: readonly MemberId[],
+  target:
+    | { readonly lineIds: readonly string[] }
+    /** T-720: a rest claim: every line but these (the ones already claimed). */
+    | { readonly restExcept: readonly string[] },
+) => boolean;
 
 /** Applies one message's ops, in order, to the receipt's claim state. */
 export function applyClaims(
@@ -722,7 +788,7 @@ export function applyClaims(
         const who = resolve(o.people);
         if (who === undefined || who.length === 0)
           return { kind: 'question', question: countQuestion(o.people) };
-        if (refuse?.(who, o.lineIds) === true) {
+        if (refuse?.(who, { lineIds: o.lineIds }) === true) {
           refused = true;
           break;
         }
@@ -754,6 +820,13 @@ export function applyClaims(
         const who = resolve(o.people);
         if (who === undefined || who.length === 0)
           return { kind: 'question', question: countQuestion(o.people) };
+        const claimed = Object.entries(s.claims)
+          .filter(([, v]) => v.length > 0)
+          .map(([k]) => k);
+        if (refuse?.(who, { restExcept: claimed }) === true) {
+          refused = true;
+          break;
+        }
         s = { ...s, rest: inOrder(who, order), excluded: without(s.excluded, who), itemInfo: true };
         break;
       }
