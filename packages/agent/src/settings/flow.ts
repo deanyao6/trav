@@ -484,7 +484,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       return say(ctx, T.ROAST_OFF_TEXT, 'settings:roast_off');
     }
     if (familyOrMinor(ctx)) {
-      const msg = line(ctx, T.ROAST_MINOR_TEXT);
+      const msg = line(ctx, T.roastFamilyText(safety.groupHasMinor(ctx.members, ctx.now)));
       audit(ctx, {
         type: 'roast.suppressed',
         actor: { kind: 'trav', id: 'trav' },
@@ -617,6 +617,14 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       }
       return say(ctx, T.MINOR_SETTINGS_TEXT, 'consent:minor');
     }
+    // Fix pass (correctness review 3): in family mode an adult's "roast me" is refused with the
+    // family-mode reason; nothing is stored (roasts can't run here anyway).
+    if (cmd.flag === 'roast' && cmd.on && familyOrMinor(ctx))
+      return say(
+        ctx,
+        T.roastFamilyText(safety.groupHasMinor(ctx.members, ctx.now)),
+        'consent:roast:family',
+      );
 
     const r = changeConsent(
       { stores, clock },
@@ -672,32 +680,28 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     // included), before who may say it
     if (safety.groupHasMinor(ctx.members, ctx.now))
       return say(ctx, T.ADULTS_HAS_MINOR_TEXT, 'settings:adults:minor');
+    // SC-53 (fail closed, Orchestrator 2026-12-19, pending the founder): in family mode the
+    // line from anyone, typed or not, stores nothing and clears nothing (the caution flag
+    // stays: the loop clears it only on 'settings:adults' / ':already'). Like the other
+    // refusals here, no audit row. The line passes the family screen.
+    if (safety.isFamilyMode(groupNow(ctx), ctx.members, ctx.now))
+      return say(ctx, T.ADULTS_FAMILY_TEXT, 'settings:adults:family');
     // T-386 (T-128's wording): point at the leads by name, never "ask one of them"
     if (!isLead(ctx.me))
       return say(ctx, T.leadCallText(leadNames(ctx)), 'settings:adults:not_lead');
-    const family = safety.isFamilyMode(groupNow(ctx), ctx.members, ctx.now);
     // T-370 r1: the lead's own typed words only, as a budget change (T-339): a forwarded line
     // or one the relay joined to another is someone else's or not on its own; nothing changes.
-    // The line never carries "18+" where the family screen would hold it (SC-53: that was
-    // silence) and never the command while the caution flag is set (T-420):
-    //  - family mode: all-ages stays, that's set for the group;
-    //  - the caution flag: only whoever set Trav up, with birth dates;
-    //  - otherwise: type it yourself, on its own line (T-386).
+    // Never the command while the caution flag is set (T-420), else type it yourself (T-386).
     if (ctx.forwarded === true || ctx.mergedBurst === true) {
-      const text = family
-        ? T.ADULTS_FAMILY_TEXT
-        : cautionOn(ctx)
-          ? T.ADULTS_NOT_TYPED_CAUTION_TEXT
-          : T.ADULTS_NOT_TYPED_TEXT;
+      const text = cautionOn(ctx) ? T.ADULTS_NOT_TYPED_CAUTION_TEXT : T.ADULTS_NOT_TYPED_TEXT;
       return say(ctx, text, 'settings:adults:not_typed');
     }
     if (groupNow(ctx).settings.allAdultsConfirmed)
       return say(ctx, T.ALREADY_SET_TEXT, 'settings:adults:already');
-    // What the typed line may do is unchanged (D-088 open with Dean); it is audited by
-    // writeSetting as before. SC-53: in family mode the ack is one the family screen passes and
-    // says what still holds (it never turns a groups-file "familyMode": true off).
+    // Outside family mode what the typed line may do is unchanged (D-088 open with Dean);
+    // audited by writeSetting.
     writeSetting(ctx, 'allAdultsConfirmed', true);
-    return say(ctx, family ? T.ADULTS_FAMILY_TEXT : T.ADULTS_CONFIRMED_TEXT, 'settings:adults');
+    return say(ctx, T.ADULTS_CONFIRMED_TEXT, 'settings:adults');
   }
 
   /** T-386: the leads (and guardians) in the chat who may say it: active, not a minor. */
@@ -1395,7 +1399,12 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       return switchStyle(ctx, trip, 'family', true);
     }
     // "everyone's 18+?" → yes: confirm ages, then the roast mode the lead asked for.
-    if (familyOrMinor(ctx)) return say(ctx, T.ROAST_MINOR_TEXT, 'settings:roast_on:minor');
+    if (familyOrMinor(ctx))
+      return say(
+        ctx,
+        T.roastFamilyText(safety.groupHasMinor(ctx.members, ctx.now)),
+        'settings:roast_on:minor',
+      );
     if (cautionOn(ctx)) return say(ctx, T.ROAST_HINT_TEXT, 'settings:roast_on:hint'); // T-304
     if (!isLead(ctx.me)) return say(ctx, T.ROAST_LEAD_ONLY_TEXT, 'settings:roast_on:not_lead');
     // T-170: someone new arrived between the question and the "yes".

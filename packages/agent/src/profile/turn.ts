@@ -170,7 +170,9 @@ export function observeGroupMessage(
     text: input.text,
     sender: input.me,
     members: input.members,
-    allAdultsConfirmed: input.group.settings.allAdultsConfirmed === true,
+    // SC-53: the attestation counts only outside family mode
+    allAdultsConfirmed: safety.adultsAttested(input.group, input.members, input.now),
+    familyMode: safety.isFamilyMode(input.group, input.members, input.now),
     messageId: input.messageId,
     now: input.now,
   });
@@ -201,8 +203,9 @@ function mirrorAgeCaution(
  * group can drop the mirror, so the loop calls this once per turn: a flag the
  * profile holds and the mirror lost is put back (stored, and in the group
  * returned). It only ever turns the mirror on (fail closed); clearing stays
- * with a lead's "everyone's 18+" (`clearProfileMinorHint`). A store failure
- * returns the group as it was, with the mirror set in the copy.
+ * with a lead's "everyone's 18+" (`clearProfileMinorHint`). A failed write
+ * still returns the copy with the mirror set; a failed profile read returns
+ * the copy with the mirror set too (fail closed, safety review of fb91260).
  */
 export function withAgeCautionMirror(
   store: Pick<GroupStore, 'runtime' | 'groups'>,
@@ -213,7 +216,9 @@ export function withAgeCautionMirror(
   try {
     hint = loadGroupProfile(store, group.groupId).minorHint;
   } catch {
-    return group;
+    // fail closed: an unreadable profile may hold the flag, so this turn reads it as set
+    // (in the copy only; nothing is stored, and the next readable turn decides again)
+    return { ...group, settings: { ...group.settings, profileAgeCaution: true } };
   }
   if (!hint) return group;
   try {
@@ -247,7 +252,9 @@ export function groupProfileViewOf(
     members,
     now,
     ageRestricted: groupAgeRestricted(group, members, now),
-    allAdultsConfirmed: group.settings.allAdultsConfirmed === true,
+    // SC-53: the attestation counts only outside family mode
+    allAdultsConfirmed: safety.adultsAttested(group, members, now),
+    familyMode: safety.isFamilyMode(group, members, now),
   });
 }
 

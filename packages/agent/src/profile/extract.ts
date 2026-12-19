@@ -233,18 +233,35 @@ const OCCASION_KIND: Readonly<Partial<Record<GroupOccasion, StatedGroupKind>>> =
 };
 
 /**
- * T-338: a line about someone's birth date or age ("@trav we're all adults,
- * kit's birthday was wrong", "fix lily's birth date", "she turns 15 in june")
- * is never a trip purpose: no occasion is read from it.
+ * T-338: a line that corrects someone's birth date or birthday ("@trav we're
+ * all adults, kit's birthday was wrong", "fix lily's birth date", "dean's bday
+ * is in may actually") or states an age under 18 ("she turns 15 in june") is
+ * never a trip purpose: no occasion is read from it. Correctness review 2 of
+ * fb91260: only those. "we're here for chase's birthday, he turns 30", "my
+ * birthday is on friday", "here for a birthday, all adults" and "birthday trip
+ * for all ages" still teach the birthday.
  */
-const AGE_TALK = new RegExp(
-  String.raw`\b(?:birth\s*dates?|birthdates?|date\s+of\s+birth|dob|d\.o\.b|born|(?<!\b(?:for|in)\s)ages?|aged|adults?|grown[\s-]*ups?|minors?|under\s*-?\s*age|underage|how\s+old|years?\s+old|yrs?\s+old|y\/o)\b` +
-    String.raw`|\b(?:over|under)\s+(?:18|21|eighteen|twenty[\s-]one)\b|(?:18|21)\+` +
-    String.raw`|\b(?:turns?|turned|turning|is\s+turning)\s+\d{1,3}\b` +
-    String.raw`|\b(?:birthday|bday|b-day)\s+(?:is|was|'s|are|were)\s+(?:wrong|right|off|incorrect|correct|a\s+typo|mistyped|missing|on|in|the)\b` +
-    String.raw`|\b(?:wrong|right|correct|fix|fixed|update|updated|change|changed|check)\s+(?:\p{L}+'s\s+|my\s+|our\s+|his\s+|her\s+|their\s+|the\s+)?(?:birthday|bday|b-day)s?\b`,
+const BIRTH_WORD = String.raw`(?:birth\s*dates?|birthdates?|date\s+of\s+birth|dob|d\.o\.b|birthdays?|bdays?|b-days?)`;
+const FIX_WORD = String.raw`(?:wrong|incorrect|correct|corrected|correction|typo|mistyped|missing|fix|fixed|update|updated|change|changed|actually|meant)`;
+const AGE_FIX = new RegExp(
+  String.raw`\b${BIRTH_WORD}\b.*\b${FIX_WORD}\b|\b${FIX_WORD}\b.*\b${BIRTH_WORD}\b`,
   'u',
 );
+const NUMBERED_AGE = new RegExp(
+  String.raw`\b(?:turns?|turned|turning|is\s+turning|aged?)\s+(\d{1,3})\b|\b(\d{1,3})\s*(?:years?\s+old|yrs?\s+old|y\/o|yo)\b|\bage\s+(?:of\s+)?(\d{1,3})\b`,
+  'gu',
+);
+const UNDER_18_WORDS = /\b(?:under\s*-?\s*(?:18|eighteen)|underage|minors?|not\s+(?:yet\s+)?18)\b/u;
+
+/** T-338: a correction of a birth date or birthday, or an age under 18 stated as a number or word. */
+function ageFixOrMinorAge(t: string): boolean {
+  if (AGE_FIX.test(t) || UNDER_18_WORDS.test(t)) return true;
+  for (const m of t.matchAll(NUMBERED_AGE)) {
+    const n = Number(m[1] ?? m[2] ?? m[3]);
+    if (Number.isFinite(n) && n < 18) return true;
+  }
+  return false;
+}
 
 // ---------- interests ----------
 
@@ -283,6 +300,25 @@ const LIKE_CUE =
  */
 const WE_LIKE =
   /\bwe\s+(?:all\s+|really\s+|both\s+|just\s+)?(?:love|like|enjoy|adore)\b|\bwe(?:'re|\s+are)\s+(?:all\s+|really\s+|both\s+|big\s+)?(?:into|fans?\s+of)\b/u;
+/**
+ * Correctness review 1 of fb91260: an unaddressed "we love …" counts as said
+ * only when it is the member's own plain statement. Not a question ("do we
+ * like hiking?", "would we like the beach tho"), not someone else's words
+ * reported or quoted ("chase thinks we love museums", "\"we love hiking\" said
+ * no one ever"), and not denied ("we love museums, we dont", "not really").
+ * A line that reports, quotes or denies is not even evidence for it; a
+ * question or a hedge ("lol", "maybe", "tho") is still evidence, as before.
+ */
+const WE_QUESTION =
+  /^(?:(?:so|ok|okay|wait|hmm|lol|but|and)\s+)?(?:do|does|did|would|should|could|can|will|are|is|were|was)\s+we\b/u;
+const WE_REPORTED =
+  /\b(?:thinks?|thought|says?|said|saying|claims?|claimed|reckons?|reckoned|believes?|believed|told|tells|assumes?|assumed|apparently|supposedly|according to)\b/u;
+const WE_QUOTED = /["“”«»]|(?:^|\s)'\s*we\b/u;
+const WE_DENIED =
+  /\b(?:not|never|no|nope|nah|dont|don't|doesnt|doesn't|didnt|didn't|isnt|isn't|arent|aren't|wasnt|wasn't|werent|weren't|wont|won't|hardly|jk|kidding|sarcasm)\b|(?:^|\s)\/s\b/u;
+/** Hedged or joking: not said, but still evidence (as any like cue). */
+const WE_HEDGED = /\b(?:lol|lmao|haha\w*|ever|maybe|i guess|i think|probably|tho|though)\b/u;
+
 const DISLIKE_CUE =
   /\bnot\s+(?:really\s+|exactly\s+|big\s+|much\s+of\s+)?(?:a\s+|an\s+)?(?:[\w-]+\s+){1,2}(?:people|person|fans?|types?|crowd)\b|\b(?:not into|not big on|not a fan|don'?t (?:like|love|want|need)|no more|hate|hates|sick of|tired of|skip|not really into|not keen|never again|enough)\b/u;
 
@@ -725,8 +761,9 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
   }
 
   const occasions: Stated<GroupOccasion>[] = [];
-  // T-338: never a trip purpose from a line about a birth date or an age (nor while it hints a minor)
-  const ageTalk = hint || AGE_TALK.test(t);
+  // T-338: never a trip purpose from a line that corrects a birth date or birthday, states an age
+  // under 18, or hints a minor
+  const ageTalk = hint || ageFixOrMinorAge(t);
   for (const [re, occ] of ageTalk ? [] : OCCASIONS) {
     if (!re.test(t)) continue;
     occasions.push({ value: occ, stated: addressed });
@@ -736,21 +773,27 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
     break;
   }
 
-  const like = mention || LIKE_CUE.test(t);
+  const like = mention || LIKE_CUE.test(t) || WE_LIKE.test(t);
   const dislike = !mention && DISLIKE_CUE.test(t);
-  const weSaid = addressed || (!dislike && WE_LIKE.test(t));
+  const weCue = !addressed && WE_LIKE.test(t);
+  // reported, quoted or denied: someone else's words or a "no", never evidence for the cue
+  const weNot = weCue && (WE_QUOTED.test(t) || WE_REPORTED.test(t) || WE_DENIED.test(t));
+  const weAsked = weCue && (raw.includes('?') || WE_QUESTION.test(t) || WE_HEDGED.test(t));
+  const weSaid = addressed || (!dislike && weCue && !weNot && !weAsked);
   const interests: (Stated<ProfileInterest> & { negative: boolean })[] = [];
-  if (like || dislike) {
+  if ((like || dislike) && !weNot) {
     for (const [re, interest] of INTERESTS) {
       if (!re.test(t)) continue;
       interests.push({ value: interest, stated: dislike ? addressed : weSaid, negative: dislike });
     }
   }
 
-  const pace: Stated<ProfilePace>[] = PACE.filter(([re]) => re.test(t)).map(([, value]) => ({
-    value,
-    stated: weSaid,
-  }));
+  const pace: Stated<ProfilePace>[] = (weNot ? [] : PACE)
+    .filter(([re]) => re.test(t))
+    .map(([, value]) => ({
+      value,
+      stated: weSaid,
+    }));
 
   const budgetHit = MONEY_TROUBLE.test(t) ? undefined : BUDGET.find(([re]) => re.test(t));
 

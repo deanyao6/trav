@@ -5,7 +5,8 @@
  * times, patterns), never model prose. Order of checks:
  *
  *  0. A group with a minor or in family mode (T-097): the family-mode reason
- *     (`ROAST_MINOR_TEXT`) for every ask, in any lane and any mode, before the
+ *     (`ROAST_MINOR_TEXT` with a minor known, else `ROAST_FAMILY_TEXT`, which
+ *     claims no minor) for every ask, in any lane and any mode, before the
  *     topic, the target or "roast mode is off" (which would invite a change
  *     that is blocked here); a minor named as the target still gets "nope".
  *  1. DM lane: roasts never go to a DM.
@@ -62,7 +63,7 @@ import {
   ROAST_AGE_UNCONFIRMED_REQUEST_TEXT,
   ROAST_NEWCOMER_REQUEST_TEXT,
   ROAST_HINT_TEXT,
-  ROAST_MINOR_TEXT,
+  roastFamilyText,
   ROAST_TRIP_NOT_STARTED_TEXT,
   ROAST_TRIP_OVER_TEXT,
   ROAST_WHO_TEXT,
@@ -298,7 +299,7 @@ export function answerRoast(req: RoastRequest, ctx: RoastContext): RoastAnswer {
   ) {
     return target.kind === 'member' && safety.isMinor(target.member, ctx.now)
       ? refuse(NOPE_TEXT, 'minor_in_group', 'minor')
-      : refuse(ROAST_MINOR_TEXT, 'minor_in_group');
+      : refuse(roastFamilyText(safety.groupHasMinor(ctx.members, ctx.now)), 'minor_in_group');
   }
   // 1. never in a DM (VOICE §7.2).
   if (ctx.lane === 'dm') return refuse(REFUSE_DM_TEXT, 'wrong_place');
@@ -332,7 +333,7 @@ export function answerRoast(req: RoastRequest, ctx: RoastContext): RoastAnswer {
   // 4. group gate (SAFETY §2.8 gate 1, group half).
   const groupBlock = safety.groupRoastBlock(ctx.group, ctx.members, ctx.trip, ctx.now);
   if (groupBlock === 'minor_in_group' || groupBlock === 'family_mode') {
-    return refuse(ROAST_MINOR_TEXT, 'minor_in_group');
+    return refuse(roastFamilyText(safety.groupHasMinor(ctx.members, ctx.now)), 'minor_in_group');
   }
   if (groupBlock === 'mode_off') return refuse(REFUSE_MODE_OFF_TEXT, 'mode_off');
   // T-304: only the chat's caution flag (no provisioned minor): the hedged line

@@ -127,7 +127,10 @@ export function confirmedAdultForSpend(
   if (m.birthDate !== undefined) return false; // unreadable: unknown, never adult
   if (people?.allAdultsGroups !== undefined) return people.allAdultsGroups.includes(m.groupId);
   const group = dir.groups().find((g) => g.groupId === m.groupId);
-  return group?.settings?.allAdultsConfirmed === true;
+  // SC-53: the stored attestation never counts in family mode
+  return (
+    group?.settings !== undefined && safety.adultsAttested(group, dir.membersOf(group.groupId), now)
+  );
 }
 
 /** T-307: with nobody flagged, a lead who is a confirmed adult. */

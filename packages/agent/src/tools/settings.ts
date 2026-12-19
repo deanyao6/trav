@@ -27,7 +27,7 @@ import {
   ADULTS_HAS_MINOR_TEXT,
   ROAST_AGE_QUESTION_TEXT,
   ROAST_LEAD_ONLY_TEXT,
-  ROAST_MINOR_TEXT,
+  roastFamilyText,
   ROAST_OFF_TEXT,
   ROAST_ON_NEWCOMER_TEXT,
   ROAST_ON_TEXT,
@@ -60,7 +60,8 @@ export function settingsView(group: Group, familyMode: boolean): SettingsView {
     roastMode: group.settings.roastMode,
     familyMode,
     quietMode: group.settings.quietMode,
-    allAdultsConfirmed: group.settings.allAdultsConfirmed,
+    // SC-53: never shown as counting where it doesn't (family mode ignores it)
+    allAdultsConfirmed: group.settings.allAdultsConfirmed && !familyMode,
     retentionDays: group.settings.retentionDays,
     policy: {
       currency: p.currency,
@@ -343,7 +344,7 @@ function directBoolean(
   });
   if (input.setting === 'roastMode' && input.value) {
     if (safety.groupHasMinor(members, ctx.now) || safety.isFamilyMode(group, members, ctx.now)) {
-      return refuse(ROAST_MINOR_TEXT);
+      return refuse(roastFamilyText(safety.groupHasMinor(members, ctx.now)));
     }
     if (!lead) return refuse(ROAST_LEAD_ONLY_TEXT);
     // T-170 (D-055): a newcomer still in setup; no attestation covers them.

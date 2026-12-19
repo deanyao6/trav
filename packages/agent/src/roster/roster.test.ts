@@ -742,6 +742,11 @@ describe('a minor named onto an adult-only plan (T-153, single overrides)', () =
       stores.group.trips.listAttendance(ACT).find((a) => a.memberId === 'mem_chase')?.status,
     ).toBe('out');
     stores.group.groups.update({ ...g, settings: { ...g.settings, allAdultsConfirmed: true } });
+    // SC-53: with a minor in the group (family mode) a stored attestation never counts
+    expect(say(stores, "@trav chase's in", 'mem_dean')?.kind).toBe('kept_off');
+    // outside family mode it does (D-088 unchanged): crowley is an adult by birth date now
+    const c = stores.group.members.get('mem_crowley')!;
+    stores.group.members.upsert({ ...c, birthDate: '1990-01-01', ageBand: 'adult' });
     expect(say(stores, "@trav chase's in", 'mem_dean')?.kind).toBe('changed');
   });
 

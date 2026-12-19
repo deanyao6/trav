@@ -1173,7 +1173,7 @@ describe('T-097: family-mode roast refusals give the true, minor-safe reason', (
     });
   });
 
-  it('forced family mode with nobody known under 18: the same line', () => {
+  it('forced family mode with nobody known under 18: refused, and the line claims no minor', () => {
     const ctx = tci(DEAN);
     const forced: RoastContext = {
       ...ctx,
@@ -1184,7 +1184,11 @@ describe('T-097: family-mode roast refusals give the true, minor-safe reason', (
           : m,
       ),
     };
-    expect(ask('@trav roast us', forced)).toMatchObject({ text: T.ROAST_MINOR_TEXT });
+    for (const q of ['@trav roast us', '@trav roast dean', '@trav roast my dad for the ubers']) {
+      const r = ask(q, forced);
+      expect(r).toMatchObject({ kind: 'refuse', text: T.ROAST_FAMILY_TEXT });
+      expect(textOf(r)).not.toMatch(/under 18|18\+/u);
+    }
   });
 
   it('"my dad" / "my mom" resolve to the member in the chat (name, alias, guardian)', () => {

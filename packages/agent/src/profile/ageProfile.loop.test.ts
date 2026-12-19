@@ -32,6 +32,10 @@ import { BARCELONA, BARCELONA_NOW, createTravRuntime } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import { harness, offlineModel, tempStateDir } from '../runtime.testkit.js';
 import * as S from '../settings/text.js';
+import { canBeAsked } from '../prefs/flow.js';
+import { keptOffFor } from '../roster/index.js';
+import { relationshipAllowed } from './profile.js';
+import { withAgeCautionMirror } from './turn.js';
 import { loadGroupProfile } from './store.js';
 import {
   PROFILE_FIX_HINT_TEXT,
@@ -234,6 +238,26 @@ describe('T-420: the not-typed refusal never shows the command while the caution
 // ---------- T-421 ----------
 
 describe("T-421: the profile's own flag counts when its settings mirror is stale", () => {
+  it('an unreadable profile reads as the flag set for the turn (fail closed), nothing stored', () => {
+    const w = barcelona();
+    const g = w.group();
+    expect(g.settings.profileAgeCaution ?? false).toBe(false);
+    const broken = {
+      runtime: {
+        ...w.stores.group.runtime,
+        get: () => {
+          throw new Error('disk');
+        },
+      },
+      groups: w.stores.group.groups,
+    } as unknown as Parameters<typeof withAgeCautionMirror>[0];
+    const out = withAgeCautionMirror(broken, g);
+    expect(out.settings.profileAgeCaution).toBe(true);
+    expect(mirror(w)).toBe(false);
+    // a readable profile without the flag leaves the group as it is
+    expect(withAgeCautionMirror(w.stores.group, g)).toBe(g);
+  });
+
   it('any turn puts a dropped mirror back (a forwarded line, which teaches the profile nothing)', async () => {
     const w = barcelona();
     await w.say('h_chase', 'my little sister is coming with us btw');
@@ -315,12 +339,29 @@ describe('T-338: a line about a birth date or an age is never a trip purpose', (
     "dean's bday is in may actually",
     'she turns 15 in june, birthday cake!',
     '@trav his birth date is wrong, birthday is the 3rd',
-    "we're all over 18, birthday trip",
+    '@trav update my dob, the birthday dinner is still on',
+    "@trav it's my sister's birthday, she's 12",
+    '@trav birthday trip, the birthday girl is turning 16',
   ])('no occasion: %s', async (line) => {
     const w = barcelona();
     await w.say('h_dean', line);
     expect(loadGroupProfile(w.stores.group, w.groupId).occasion).toBeUndefined();
   });
+
+  it.each([
+    "@trav we're here for chase's birthday, he turns 30",
+    '@trav my birthday is on friday, we came to celebrate',
+    "@trav we're here for a birthday, all adults",
+    '@trav birthday trip for all ages',
+    "we're all over 18, birthday trip",
+  ])(
+    'correctness review 2: an adult age or a birthday date is still a birthday: %s',
+    async (line) => {
+      const w = barcelona();
+      await w.say('h_dean', line);
+      expect(loadGroupProfile(w.stores.group, w.groupId).occasion?.value).toBe('birthday');
+    },
+  );
 
   it('control: a trip purpose with no age or birth date is still learned', async () => {
     const w = barcelona();
@@ -370,6 +411,44 @@ describe('T-337: "what do you know about us?" in the family group', () => {
     expect(text).toMatch(/late starts/u);
     expect(text!.replace('a family of 4', '')).not.toMatch(AGE_WORDS);
   });
+
+  const REVIEW_LINES: readonly (readonly [string, string])[] = [
+    ['h_piotr', 'do we like hiking?'],
+    ['h_chase', 'lol "we love hiking" said no one ever'],
+    ['h_arjun', 'chase thinks we love museums, we dont'],
+    ['h_arjun', 'would we like the beach tho'],
+  ];
+
+  it.each(REVIEW_LINES)(
+    'correctness review 1: %s "%s" alone is never said, and teaches nothing shown',
+    async (from, line) => {
+      const w = barcelona();
+      await w.say(from, line);
+      const p = loadGroupProfile(w.stores.group, w.groupId);
+      expect(p.interests.filter((i) => i.source === 'stated')).toEqual([]);
+      const r = await w.say('h_dean', '@trav what do you know about us?');
+      expect(texts(r)).toEqual([PROFILE_NOTHING_YET_TEXT]);
+    },
+  );
+
+  it('correctness review 1: the four lines together teach nothing said or shown', async () => {
+    const w = barcelona();
+    for (const [from, line] of REVIEW_LINES) await w.say(from, line);
+    const p = loadGroupProfile(w.stores.group, w.groupId);
+    expect(p.interests.filter((i) => i.source === 'stated')).toEqual([]);
+    const r = await w.say('h_dean', '@trav what do you know about us?');
+    expect(texts(r)[0]).not.toMatch(/hik|museum|beach/u);
+  });
+
+  it.each(['we love museums', 'we really love hiking and the beach', "we're big fans of museums"])(
+    'a plain own "%s" is still said from one line',
+    async (line) => {
+      const w = barcelona();
+      await w.say('h_piotr', line);
+      const p = loadGroupProfile(w.stores.group, w.groupId);
+      expect(p.interests.some((i) => i.source === 'stated')).toBe(true);
+    },
+  );
 
   it('never from a DM (the member\'s private lane), even a "we love …"', async () => {
     const w = tci();
@@ -519,16 +598,50 @@ describe('T-097: family-mode roast asks through the loop (seeded TCI)', () => {
   });
 });
 
+describe('family mode with nobody known under 18 (Lisbon, forced): the line claims no minor', () => {
+  const lisbonForced = (): World =>
+    fixtureWorld(LISBON, LISBON_NOW, 'lisbon', undefined, { familyModeForced: true });
+
+  it.each([
+    ['h_dean', '@trav roast mode on', 'settings:roast_on:minor'],
+    ['h_dad', '@trav roast dean for the ubers', 'roast:refused:minor_in_group'],
+    ['h_dean', '@trav roast my dad', 'roast:refused:minor_in_group'],
+    ['h_dean', '@trav roast us', 'roast:refused:minor_in_group'],
+    ['h_dad', '@trav roast me', 'consent:roast:family'],
+  ])('%s: %s → the all-ages line, refused', async (from, text, note) => {
+    const w = lisbonForced();
+    const r = await w.say(from, text);
+    expect(r.note).toBe(note);
+    expect(texts(r)).toEqual([S.ROAST_FAMILY_TEXT]);
+    expect(texts(r).join(' ')).not.toMatch(/under 18|fair game/u);
+    expect(w.group().settings.roastMode).toBe(false);
+  });
+
+  it('"@trav roast me" stores no opt-in in family mode', async () => {
+    const w = lisbonForced();
+    const consentAudits = () =>
+      w.stores.group.audit.listByGroup(w.groupId).filter((e) => e.type.startsWith('consent'));
+    const before = consentAudits().length;
+    await w.say('h_dad', '@trav roast me');
+    expect(consentAudits().length).toBe(before);
+  });
+
+  it('a known minor still gets the minor line', async () => {
+    const w = tci();
+    expect(texts(await w.say('h_dad', '@trav roast me'))).toEqual([S.ROAST_MINOR_TEXT]);
+  });
+});
+
 // ---------- SC-53, T-386 ----------
 
 describe('SC-53 / T-386: "everyone\'s 18+" refusals reach the chat and point the right way', () => {
-  const forced = (): World =>
+  const forced = (settings: Partial<Group['settings']> = {}): World =>
     tci(
       (m) =>
         m.memberId === 'mem_tci_lily'
           ? ({ ...m, birthDate: undefined, ageBand: 'unknown' } as unknown as Member)
           : m,
-      { familyModeForced: true },
+      { familyModeForced: true, ...settings },
     );
   const attestAudits = (w: World) =>
     w.stores.group.audit
@@ -537,41 +650,126 @@ describe('SC-53 / T-386: "everyone\'s 18+" refusals reach the chat and point the
         (e) => e.type === 'settings.changed' && e.payload['setting'] === 'allAdultsConfirmed',
       );
 
-  for (const how of ['forwarded', 'merged'] as const)
-    it(`forced family mode, the lead's ${how} line: a line that reaches the chat, nothing stored`, async () => {
-      const w = forced();
-      const r = await w.say('h_mom', ATTEST, how);
-      expect(r.note).toBe('settings:adults:not_typed');
-      expect(r.silent ?? false).toBe(false);
-      expect(texts(r)).toEqual([S.ADULTS_FAMILY_TEXT]);
-      expect(texts(r).join(' ')).not.toMatch(/18/u);
-      expect(w.group().settings.allAdultsConfirmed).toBe(false);
-      expect(attestAudits(w)).toEqual([]);
-    });
-
-  it('forced family mode, typed by the lead: stored and audited as before, acknowledged, family mode stays', async () => {
-    const w = forced();
-    const r = await w.say('h_mom', ATTEST);
-    expect(r.note).toBe('settings:adults');
-    expect(texts(r)).toEqual([S.ADULTS_FAMILY_TEXT]);
-    expect(w.group().settings.allAdultsConfirmed).toBe(true);
-    expect(attestAudits(w)).toHaveLength(1);
-    expect(w.group().settings.familyModeForced).toBe(true);
+  const lilyOf = (w: World): Member =>
+    w.stores.group.members.get('mem_tci_lily' as Member['memberId'])!;
+  const nightcap = (w: World): Activity =>
+    w.stores.group.trips.getActivity('act_tci_nightcap' as Activity['activityId'])!;
+  const keptOff = (w: World): string[] => [
+    ...keptOffFor(
+      w.stores.group,
+      nightcap(w),
+      w.stores.group.members.listByGroup(w.groupId),
+      TCI_NOW,
+    ),
+  ];
+  /** Every age gate that reads the attestation, for Lily (age unknown) in this world. */
+  const gates = (w: World) => {
     const members = w.stores.group.members.listByGroup(w.groupId);
-    expect(safety.isFamilyMode(w.group(), members, TCI_NOW)).toBe(true);
-    // it confirms nobody there: roast and a bar ask stay refused, and Lily (age unknown) still
-    // can't change the budget (SC-53: the family budget check ignores it, as the ledger does)
-    expect((await w.say('h_dad', '@trav roast mode on')).note).toBe('settings:roast_on:minor');
+    const lily = lilyOf(w);
+    const mom = members.find((m) => m.memberId === 'mem_tci_mom')!;
+    const attested = safety.adultsAttested(w.group(), members, TCI_NOW);
+    const familyMode = safety.isFamilyMode(w.group(), members, TCI_NOW);
+    return {
+      keptOff: keptOff(w),
+      canBeAsked: canBeAsked(w.group(), members, lily, TCI_NOW),
+      relationship: relationshipAllowed('friend', mom, lily, {
+        now: TCI_NOW,
+        allAdultsConfirmed: w.group().settings.allAdultsConfirmed,
+        familyMode,
+      }),
+      attested,
+      ageUnconfirmed: safety.groupAgeUnconfirmed(w.group(), members, TCI_NOW),
+    };
+  };
+  const CLOSED = {
+    keptOff: ['mem_tci_lily'],
+    canBeAsked: false,
+    relationship: false,
+    attested: false,
+    ageUnconfirmed: true,
+  };
+
+  for (const how of [undefined, 'forwarded', 'merged'] as const)
+    for (const from of ['h_mom', 'h_dad', 'h_dean', 'h_lily'])
+      it(`forced family mode, ${from}'s ${how ?? 'typed'} line: the family line, nothing stored, cleared or audited`, async () => {
+        const w = forced();
+        const before = gates(w);
+        expect(before).toEqual(CLOSED);
+        const r = await w.say(from, ATTEST, how);
+        expect(r.note).toBe('settings:adults:family');
+        expect(r.silent ?? false).toBe(false);
+        expect(texts(r)).toEqual([S.ADULTS_FAMILY_TEXT]);
+        expect(texts(r).join(' ')).not.toMatch(/18|noted/u);
+        expect(w.group().settings.allAdultsConfirmed).toBe(false);
+        expect(w.group().settings.familyModeForced).toBe(true);
+        expect(attestAudits(w)).toEqual([]);
+        // safety review probe: Lily (age unknown) stays kept off the 18+ nightcap
+        expect(gates(w)).toEqual(CLOSED);
+      });
+
+  it("forced family mode: the lead's typed line never clears the caution flag", async () => {
+    const w = forced();
+    await w.say('h_dean', 'my little sister is coming with us btw');
+    expect(hint(w)).toBe(true);
+    expect(mirror(w)).toBe(true);
+    const r = await w.say('h_mom', ATTEST);
+    expect(r.note).toBe('settings:adults:family');
+    expect(hint(w)).toBe(true);
+    expect(mirror(w)).toBe(true);
+    expect(w.group().settings.allAdultsConfirmed).toBe(false);
+    // and the next turn still reads it
+    expect((await w.say('h_mom', ATTEST)).note).toBe('settings:adults:family');
+    expect(hint(w)).toBe(true);
+  });
+
+  it('an attestation stored before family mode was forced counts for nothing (defence in depth)', async () => {
+    const w = forced({ allAdultsConfirmed: true });
+    expect(w.group().settings.allAdultsConfirmed).toBe(true);
+    expect(gates(w)).toEqual(CLOSED);
+    // the same group outside family mode: the stored line counts (D-088 unchanged)
+    const open = tci(
+      (m) =>
+        m.memberId === 'mem_tci_lily'
+          ? ({ ...m, birthDate: undefined, ageBand: 'unknown' } as unknown as Member)
+          : m,
+      { allAdultsConfirmed: true },
+    );
+    expect(gates(open)).toEqual({
+      keptOff: [],
+      canBeAsked: true,
+      relationship: true,
+      attested: true,
+      ageUnconfirmed: false,
+    });
+    // through the loop: the roster turn keeps her off the nightcap, a roast stays refused,
+    // and the budget stays closed to her
+    const r = await w.say('h_mom', '@trav lily is in for the nightcap');
+    expect(texts(r).join(' ')).not.toMatch(/lily'?s in|added lily/iu);
     expect(
-      safety.mayChangeLedger(
-        w.group(),
-        members,
-        members.find((m) => m.memberId === 'mem_tci_lily')!,
-        TCI_NOW,
-      ),
-    ).toBe(false);
-    const budget = await w.say('h_lily', '@trav budget 900');
-    expect(budget.note).toBe('settings:budget:age_unconfirmed');
+      w.stores.group.trips
+        .listAttendance('act_tci_nightcap' as Activity['activityId'])
+        .find((a) => a.memberId === 'mem_tci_lily')?.status ?? 'none',
+    ).not.toBe('in');
+    expect((await w.say('h_dad', '@trav roast mode on')).note).toBe('settings:roast_on:minor');
+    expect((await w.say('h_lily', '@trav budget 900')).note).toBe(
+      'settings:budget:age_unconfirmed',
+    );
+    expect((await w.say('h_mom', ATTEST)).note).toBe('settings:adults:family');
+  });
+
+  it("outside family mode, the turn after a lead's typed line: the repair never turns the flag back on (D-088)", async () => {
+    const w = barcelona({ unconfirmed: true });
+    await w.say('h_chase', 'my little sister is coming with us btw');
+    expect(hint(w)).toBe(true);
+    const r = await w.say('h_dean', ATTEST);
+    expect(r.note).toBe('settings:adults');
+    expect(hint(w)).toBe(false);
+    expect(mirror(w)).toBe(false);
+    await w.say('h_chase', '@trav what do you know about us?');
+    await w.say('h_dean', 'sounds good');
+    expect(hint(w)).toBe(false);
+    expect(mirror(w)).toBe(false);
+    expect(w.group().settings.allAdultsConfirmed).toBe(true);
   });
 
   it.each(['h_lily', 'h_dean', 'h_mom'])(

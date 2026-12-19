@@ -18,6 +18,17 @@ export const ROAST_LEAD_ONLY_TEXT = 'roast mode is a lead call. ask one of them'
 export const ROAST_MINOR_TEXT =
   'roast mode stays off for this group, someone here is under 18. the tab stays honest either way';
 /**
+ * Fix pass (correctness review 3): family mode with nobody known under 18 (a
+ * groups-file "familyMode": true). Same refusal, without claiming a minor that
+ * nobody knows of. No age, names nobody, never points at a change.
+ */
+export const ROAST_FAMILY_TEXT =
+  "roast mode stays off for this group, it's set to all-ages. the tab stays honest either way";
+/** The family-mode roast refusal: the minor line only where a minor is known. */
+export function roastFamilyText(hasMinor: boolean): string {
+  return hasMinor ? ROAST_MINOR_TEXT : ROAST_FAMILY_TEXT;
+}
+/**
  * T-304 (D-088), VOICE §4.20: roast is blocked only by the chat's caution flag
  * (someone spoke of a person here as under 18; nothing provisioned says so).
  * Hedged: never states an age as fact. Used for roast-on and for a roast ask.
@@ -59,12 +70,14 @@ export const ADULTS_NOT_TYPED_TEXT =
   "nothing changed. type it yourself, on its own line: '@trav everyone's 18+'";
 /**
  * SC-53: "everyone's 18+" in family mode (a groups-file "familyMode": true
- * with nobody known under 18; a known minor gets `ADULTS_HAS_MINOR_TEXT`).
- * Typed: the reply to the stored, audited attestation; forwarded or merged:
- * the reply when nothing changed. Either way all-ages stays, and the line has
- * no "18+", so the family screen passes it (it held the old lines: silence).
+ * with nobody known under 18; a known minor gets `ADULTS_HAS_MINOR_TEXT`),
+ * typed, forwarded or merged, from anyone. Nothing is stored or cleared
+ * (fail closed, Orchestrator 2026-12-19, pending the founder), so the line
+ * never says "noted". It has no "18+", so the family screen passes it (it
+ * held the old lines: silence).
  */
-export const ADULTS_FAMILY_TEXT = "noted. all-ages plans stay on, that's set for the group";
+export const ADULTS_FAMILY_TEXT =
+  "all-ages plans stay on for this group. that's set by whoever set me up";
 /**
  * T-420: a forwarded or merged "everyone's 18+" while the chat's under-18
  * caution flag is set (T-304). Nothing changes, and the line does not show the
