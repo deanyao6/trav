@@ -935,3 +935,47 @@ describe("round 3 F: a minor's thank-you for a change to a logged expense", () =
     expect(text(await w.ask('h_dean', ask, '👍'))).toBe('👍');
   });
 });
+
+// ---------- after-cap fix 2: confirm / should-be / will-be questions ----------
+
+describe('after-cap fix 2: a bare yes to a confirm / should-be / will-be tab question', () => {
+  const rows: [string, string[]][] = [
+    ['@trav can you confirm chase is off the taxi?', ['yes', 'yep 👍']],
+    ['@trav should chase be off the taxi now?', ['yes, he is']],
+    ['@trav will the taxi be split 3 ways?', ['yes']],
+  ];
+  it.each(rows)('%s: Crowley (group and DM) and TCI Lily withheld', async (ask, replies) => {
+    await withheldKeptOff(ask, replies);
+  });
+  it.each(rows)('%s: the unconfirmed-ages asker withheld', async (ask, replies) => {
+    const w = await barcelona();
+    unconfirmedAges(w.h);
+    for (const reply of replies) {
+      const g = await w.ask('h_dean', ask, reply);
+      expect(text(g), `${ask} / ${reply}`).not.toContain(reply);
+      expect(text(g).length).toBeGreaterThan(0);
+    }
+    expect(w.logged()).toEqual(BEFORE);
+  });
+  it('adult Dean: "can you confirm chase is off the taxi?" + "yes" withheld (group and DM)', async () => {
+    const w = await barcelona();
+    const g = await w.ask('h_dean', '@trav can you confirm chase is off the taxi?', 'yes');
+    expect(text(g)).toMatch(/^i didn't change the tab/u);
+    const d = await w.dm('h_dean', 'can you confirm chase is off the taxi?', 'yes');
+    expect(text(d)).not.toBe('yes');
+    expect(w.logged()).toEqual(BEFORE);
+  });
+  it.each([
+    ['@trav can you check the weather?', 'yes'],
+    ['@trav should we split a taxi back from the club?', 'yes'],
+  ])('adult Dean, goes out: %s → "%s"', async (ask, reply) => {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', ask, reply))).toBe(reply);
+  });
+  it('adult Dean: "should we get a taxi?" + "yes" is never the tab line (the ride answer runs first)', async () => {
+    const w = await barcelona();
+    const r = await w.ask('h_dean', '@trav should we get a taxi?', 'yes');
+    expect(text(r)).not.toMatch(/i didn't change the tab/u);
+    expect(w.logged()).toEqual(BEFORE);
+  });
+});

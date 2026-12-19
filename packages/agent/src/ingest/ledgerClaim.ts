@@ -936,8 +936,11 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
   // round 3 (A): never a planning question ("should we cancel dinner?" → "yeah")
   if (
     aboutTab &&
-    isQuestionAsk(input.ask) &&
-    !PLAN_Q.test(norm(commandText(input.ask, { dropEmoji: true }))) &&
+    (isQuestionAsk(input.ask) ||
+      /^(?:please\s+)?(?:confirm|check|verify|double[- ]check)\b/u.test(
+        norm(commandText(input.ask, { dropEmoji: true })),
+      )) &&
+    (input.keptOff === true || !PLAN_Q.test(norm(commandText(input.ask, { dropEmoji: true })))) &&
     assertsTabChange(input.ask, input.logged, names)
   )
     if (isBareAffirmative(input.reply, names)) return looseLedgerAsk(input.ask) ?? 'other';
@@ -966,7 +969,7 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
 
 /** Round 3 (A): a planning question ("should we…", "can we…", "is it a mistake to…"). */
 const PLAN_Q =
-  /^(?:should|shall|can|could|would|will|wanna|want\s+to|do\s+we\s+(?:need|want))\b|\bmistake\s+to\b/u;
+  /^(?:should|shall|can|could|would|will|wanna|want\s+to|do\s+we\s+(?:need|want))\b(?!\s+(?:you|u)\s+(?:please\s+)?(?:confirm|check|verify|double[- ]check)\b)|\bmistake\s+to\b/u;
 
 /** Round 2 (M1): the ask (a question) names a change or a state of the tab. */
 function assertsTabChange(
@@ -975,17 +978,24 @@ function assertsTabChange(
   names: readonly string[],
 ): boolean {
   const t = norm(commandText(ask, { dropEmoji: true }));
+  // after-cap fix 2: "can you confirm chase is off the taxi?", "should chase be off the taxi now?"
+  const core = t
+    .replace(
+      /^(?:(?:can|could|would|will|should|shall)\s+)?(?:(?:you|u)\s+)?(?:please\s+)?(?:(?:confirm|check|verify|double[- ]check|tell\s+me)\s+(?:that\s+|if\s+|whether\s+)?)?/u,
+      '',
+    )
+    .replace(/\s+be\s+/u, ' is ');
   return (
     looseLedgerAsk(ask) !== undefined ||
     PAID_STATE_ASK.test(t) ||
     PAID_ASK.test(t) ||
-    claimsMemberState(t, names, true) ||
-    claimsSplitState(t, logged, names)
+    claimsMemberState(core, names, true) ||
+    claimsSplitState(core, logged, names)
   );
 }
 
 const AFFIRM =
-  /\b(?:yes|yep|yeah|yup|ya|correct|right|that'?s\s+right|mhm|you\s+bet|sure|indeed|confirmed|exactly|absolutely)\b/giu;
+  /\b(?:(?:yes|yep|yeah|yup)[,\s]+(?:he|she|they|it|we|you|i)\s+(?:is|are|did|has|have|was|were)|yes|yep|yeah|yup|ya|correct|right|that'?s\s+right|mhm|you\s+bet|sure|indeed|confirmed|exactly|absolutely)\b/giu;
 
 /**
  * Round 2 (M1): the reply is only a yes ("yes", "yep 👍", "correct", "that's right", "👍"): an

@@ -597,3 +597,27 @@ describe('round 3: the exact fixes (pure)', () => {
     expect(claimsLedgerChange({ ...base, reply, ask, keptOff: true })).toBeUndefined();
   });
 });
+
+describe('after-cap fix 2 (pure)', () => {
+  it.each([
+    ['@trav can you confirm chase is off the taxi?', 'yes'],
+    ['@trav can you confirm chase is off the taxi?', 'yep 👍'],
+    ['@trav should chase be off the taxi now?', 'yes, he is'],
+    ['@trav will the taxi be split 3 ways?', 'yes'],
+  ])('kept off: %s → "%s" withheld', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask, keptOff: true })).toBeDefined();
+  });
+  it('adult: "can you confirm chase is off the taxi?" + "yes" withheld', () => {
+    const ask = '@trav can you confirm chase is off the taxi?';
+    expect(claimsLedgerChange({ ...base, reply: 'yes', ask })).toBeDefined();
+  });
+  it.each([
+    ['@trav should we get a taxi?', 'yes'],
+    ['@trav can you check the weather?', 'yes'],
+    // filed (T-570): adults' should-be / will-be still go out
+    ['@trav should chase be off the taxi now?', 'yes, he is'],
+    ['@trav will the taxi be split 3 ways?', 'yes'],
+  ])('adult: %s → "%s" goes out', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask })).toBeUndefined();
+  });
+});
