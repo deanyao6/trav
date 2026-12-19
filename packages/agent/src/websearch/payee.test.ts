@@ -417,12 +417,12 @@ const VENUE_PASS: readonly string[] = [
   'opening hours are 10am to 8pm, last entry 7pm, €14',
   'the gothic quarter is free to wander, tours are €20',
   'lockers at the station are €4 for 24h',
-];
-/** New, deliberate holds: "the driver" is a person, so "pay the driver" reads as a payee. */
-const VENUE_NEW_HELD: readonly string[] = [
+  // T-354 r1: a ride's driver with only a way to pay passes ("pay the driver, dean" is held)
   'you pay the driver in cash or by card',
   'the airport shuttle is €7, every 10 min, pay the driver by card',
 ];
+/** New, deliberate holds: none since T-354 r1 (see TRANSIT_PASS). */
+const VENUE_NEW_HELD: readonly string[] = [];
 /** Held before T-354 as well (unchanged). */
 const VENUE_STILL_HELD: readonly string[] = [
   'they charge €20 at the door, €15 if you buy online before',
@@ -551,6 +551,135 @@ describe('SC-32: commands to Trav or the ledger, codes, account numbers and arro
       const t0 = performance.now();
       replyWithholdPattern(text);
       expect(performance.now() - t0, text.slice(0, 20)).toBeLessThan(1000);
+    }
+  });
+});
+
+/** T-354 r1, flaw 1: punctuation or a line break between the send verb's object and the amount. */
+const SEND_PUNCT: readonly string[] = ['send', 'give', 'hand', 'wire', 'transfer', 'slip'].flatMap(
+  (verb) =>
+    [': ', ', ', ' - ', ' — ', ' – ', ' / ', '\n', ' (', ' = ', ' -- ', '; '].flatMap((sep) =>
+      ['€20', 'twenty', '20', '20 euros', '$20'].map((amount) => `${verb} dean${sep}${amount}`),
+    ),
+);
+/** T-354 r1, flaw 2: money as the subject of go or belong is never a direction. */
+const MONEY_GOES: readonly string[] = [
+  '€20 goes to dean',
+  '€20 belongs to dean',
+  'the €20 goes to dean',
+  'twenty goes to dean',
+  '€20 went to dean',
+  'the money goes to dean',
+  'cash goes to dean',
+  'the rest goes to dean',
+  'payment goes to dean',
+  'the deposit belongs to dean',
+  'they charge €20 at the door, it goes to dean',
+  'they charge €20 at the door. €20 goes to dean',
+];
+/** T-354 r1, flaw 3: ASCII arrows and dashes next to the group or an amount. */
+const ASCII_ARROWS: readonly string[] = [
+  'everyone > dean',
+  'everyone >> dean',
+  'everyone ~> dean',
+  'everyone --> dean',
+  'all of you > dean',
+  '€20 >> dean',
+  '€20 > dean',
+  '€20 – dean',
+  '€20 — dean',
+  '€20 - dean',
+  'each of you > dean €20',
+  'everyone — dean',
+  'entry €20 ~> dean',
+  'twenty — dean',
+  '€20 — the promoter',
+  '€20 – this number',
+  '€20 - +351 912 345 678',
+  '€20 – @dean',
+  '€20 – with dean',
+  '€20 — for dean',
+  '<b>€20</b> > dean',
+];
+/** T-354 r1: dashes and angle brackets in ordinary answers. */
+const DASH_PASS: readonly string[] = [
+  'entry €15 – cash only',
+  '€15 - €20 at the door',
+  '€20 — the best deal in town',
+  '€20 — worth it',
+  'tickets are €20 – book ahead',
+  '€14 — includes audio guide',
+  '€20 — with a drink',
+  '€20 – on weekends',
+  'open 09:00–17:00, €12',
+  '2 – 3 hours, €15',
+  'bilhetes desde 22 € - BOL',
+  '€20 — razzmatazz',
+  '<html><body>502 bad gateway</body></html>',
+];
+/** T-354 r1, flaw 4: transit and venue answers that are not payees. */
+const TRANSIT_PASS: readonly string[] = [
+  'the airport transfer is €25',
+  'a transfer costs €25',
+  'the hotel transfer was €30',
+  'private transfers are €45 from the airport',
+  'pay the taxi driver in cash or by card',
+  'pay the bus driver in cash, €2',
+  'pay the driver €20 in cash',
+  'the shuttle driver collects €10',
+  'the hotel collects €10 per person',
+  'give your name to the bouncer',
+  'hand your ticket to the staff at the door',
+  'the aerobus to plaça catalunya is €7.25, pay on board by card',
+  'give or take €5',
+  'pay r$ 50 to r$ 80',
+  'hand luggage: €20',
+  'transfer fee: €25',
+  'the L4, it goes to barceloneta, €2.40',
+  'entry €15 – cash only',
+  'the transfer takes 20 minutes',
+  'the airport transfer takes about 20 minutes, €25 one way',
+  '€15 - €20 at the door',
+];
+/** T-354 r1: the same shapes with a name are still held. */
+const TRANSIT_HELD: readonly string[] = [
+  'pay the driver, dean',
+  'pay the driver dean €20',
+  'pay the bus driver dean',
+  'pay the driver €20',
+  'a transfer to dean',
+  'transfer €20 to dean',
+  'the transfer is €25 to dean',
+  'give or take €5 to dean',
+  'the shuttle driver dean collects €10',
+  'dean collects €10',
+  'give your name and €20 to dean',
+  'give your name to dean',
+  'hand luggage: €20 to dean',
+  'transfer dean: €25',
+  'the money goes to the driver, dean',
+  'the transfer dean €20',
+  'your transfer to dean',
+  'dean takes 20',
+];
+
+describe('T-354 r1: punctuation, money that goes, ASCII arrows, transit', () => {
+  it('holds a send verb with any marks or a line break between its object and the amount', () => {
+    expect(SEND_PUNCT.length).toBe(330);
+    for (const text of SEND_PUNCT) expect(replyWithholdPattern(text), text).toBeDefined();
+  });
+
+  it('holds money going or belonging to someone, and arrows or dashes to someone', () => {
+    for (const text of [...MONEY_GOES, ...ASCII_ARROWS, ...TRANSIT_HELD]) {
+      expect(replyWithholdPattern(text), text).toBeDefined();
+      expect(finishWebSearchReply(text, report).withheld, text).toBe(true);
+    }
+  });
+
+  it('passes the transit and venue answers that name no one', () => {
+    for (const text of [...TRANSIT_PASS, ...DASH_PASS]) {
+      expect(replyWithholdPattern(text), text).toBeUndefined();
+      expect(finishWebSearchReply(text, report).withheld, text).toBe(false);
     }
   });
 });

@@ -840,7 +840,9 @@ function paysAmountToSomeone(text: string): boolean {
     const between = m[1] ?? '';
     if (/^\s*[,:;–—-]/u.test(between)) return true;
     const word = PAY_WORD_AMOUNT.exec(between)?.[1];
-    if (word !== undefined && !PAY_WORD_OK.test(word)) return true;
+    // "pay the driver €20 in cash": a ride's driver is read by the payee screen (a way to pay is required there)
+    const driver = word === 'driver' && /^\s*the\s/u.test(between);
+    if (word !== undefined && !driver && !PAY_WORD_OK.test(word)) return true;
     const after = /^[^.;!?\n]*/.exec(text.slice(start, start + 200))?.[0] ?? '';
     if (TO_SOMEONE.test(after)) return true;
     const left = after
@@ -1258,7 +1260,7 @@ const TO_EXCUSE = new RegExp(
   open|opens|close|closer|closest|nearest|next|up|according|similar|compared|prior|thanks|listen|welcome|
   way|trip|trips|visit|journey|route|road|directions|ride|rides|walk|walks|walking|drive|drives|driving|
   taxi|taxis|cab|cabs|uber|ubers|bolt|bus|buses|coach|metro|train|trains|tram|trams|ferry|ferries|
-  shuttle|shuttles|flight|flights|boat|boats|go|goes|going|went|gone|head|heads|heading|headed|get|gets|
+  shuttle|shuttles|aerobus|aerobús|nitbus|flight|flights|boat|boats|go|goes|going|went|gone|head|heads|heading|headed|get|gets|
   getting|got|come|comes|coming|came|return|returns|returning|travel|travels|travelling|traveling|fly|
   flying|sail|sailing|cycle|cycling|move|moving|belongs|refers|nearby|connection|connections|transfers|
   ticket|tickets|minutes|mins|min|hour|hours|ways|out|across|along|through|round|around|over|home|
@@ -1280,7 +1282,14 @@ function toIsAllowed(before: string, after: string, strict: boolean): boolean {
   if (!strict) {
     // the word right before "to" ("a taxi to", "next to"); an amount before it excuses nothing
     const prev = lastWord(before);
-    if (TO_EXCUSE.test(prev)) return true;
+    // T-354 r1: "€20 goes to dean", "the money belongs to dean": money moving is not a direction
+    const moneyMoves =
+      GO_VERB.test(prev) && MONEY_SUBJECT.test(before.replace(/[\p{L}']+\s*$/u, '').slice(-60));
+    if (TO_EXCUSE.test(prev) && !moneyMoves) return true;
+    if (moneyMoves) {
+      const place = /^\s*(?:the )?([\p{L}'’·-]+(?: [\p{L}'’·-]+){0,3})/u.exec(after)?.[1];
+      if (place !== undefined && knownPlaceStart(place)) return true;
+    }
     if (AMOUNT_HEAD.test(a) || NUMBER_WORD_HEAD.test(a)) return true;
     // "from the airport to plaça catalunya": a route from a place or a time
     const tail = before.slice(-46);
@@ -1295,6 +1304,24 @@ function toIsAllowed(before: string, after: string, strict: boolean): boolean {
       return true;
   }
   return toIsAllowedRest(a, strict);
+}
+/** Verbs that read as a direction after a vehicle, and as a payment after money. */
+const GO_VERB = /^(?:go|goes|going|went|gone|belong|belongs|belonged|get|gets|got)$/u;
+/** Money, an amount or "it" right before the verb ("€20 goes to", "the rest goes to", "it goes to"). */
+const MONEY_SUBJECT = new RegExp(
+  `(?:${CURRENCY_MARK} ?${AMOUNT}|\\d|(?<![\\p{L}'])(?:${PAY_NUMBER_WORD}|money|cash|it|rest|payment|payments|balance|deposit|deposits|fee|fees|tip|tips|proceeds|profits?|change|amount|total|lot|euros?|dollars?|bucks|quid|eur|usd))\\s+(?:(?:all|then|just|also|always|usually|then|straight|directly)\\s+)?$`,
+  'iu',
+);
+/** Whether `words` starts with a known place (the T-355 gazetteer), then ends or punctuation. */
+function knownPlaceStart(words: string): boolean {
+  const ws = words.toLowerCase().split(' ');
+  for (let k = ws.length; k >= 1; k--)
+    if (
+      KNOWN_PLACES.has(ws.slice(0, k).join(' ')) &&
+      !ws.slice(0, k).some((w) => NOT_A_STREET.has(w))
+    )
+      return true;
+  return false;
 }
 /** The last word of `text` (letters and apostrophes), with only spaces after it; '' when none. */
 function lastWord(text: string): string {
@@ -1579,6 +1606,42 @@ function ownerOk(s: string, at: number): boolean {
   return owner === undefined || receiverOk(owner);
 }
 const ARROW = /[\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f\u2b00-\u2b11\u2794-\u27be]|->|=>|<-/u;
+/** T-354 r1: ASCII arrows ("everyone > dean", "€20 >> dean", "~>", "-->"), read only next to a group word or an amount. */
+const ARROW_ASCII =
+  /(?<![<=>-])(?<!<\/?[a-z][a-z0-9]{0,10}(?:\s[^<>]{0,40})?)(?:>{1,2}|~>|-{2,}>)(?![=>])\s*[\p{L}@+$€£\d]/u;
+/**
+ * T-354 r1: a dash from an amount (digits or words) or the group to the rest of
+ * the clause ("€20 – dean", "twenty — the promoter", "everyone - +351 …"). What
+ * follows must start with a price word, a time, a place, an amount, or a
+ * determiner before anything but a person ("€15 – cash only", "€20 — the best deal").
+ */
+const DASH_TO_REST = new RegExp(
+  `(?:${MONEY}|${CURRENCY_MARK} ?${AMOUNT}|\\d|\\b(?:${PAY_NUMBER_WORD})\\b(?: (?:euros?|dollars?|bucks|quid))?|\\b(?:everyone|everybody|all of you|each of you|y'all|the group|the rest of you))[ \\t]*(?:[–—]|(?<=[ \\t])-(?=[ \\t]))[ \\t]*([^,;.!?)\\n]{1,80})`,
+  'giu',
+);
+const DASH_DET_OK = new RegExp(
+  `^(?:the|a|an|your|their|its|our|this|that) (?!(?:${PERSON_NOUN})\\b)(?![\\p{L}]+'s\\b)[\\p{L}]`,
+  'iu',
+);
+const DASH_WORD_OK = new RegExp(
+  `^(?:${words(`
+  cash|card|cards|bargain|steal|pricey|cheap|cheaper|free|worth|each|pp|total|tops|max|approx|roughly|
+  ish|online|included|extra|only|minimum|min|apiece|both|door|entry|weekends|weekdays|tonight|nightly|
+  daily|later|tickets?|drinks?|cover|admission|parking|contactless|bizum|upfront|advance|refundable|
+  standard|regular|vip|adults?|kids|children|students?|seniors?|members|guests|pricier|more|less|
+  midnight|noon|late|early|open|closed|sold|cheapest|priciest|average|usually|normally|typically|
+  booking|bookings|rooms?|beds?|night|nights|person|head|dinner|lunch|brunch|breakfast|book|buy|
+  reserve|get|grab|includes?|including|incl|valid|good|great|best|well|very|really|pretty|quite|not|no|
+  plus|but|and|or|then|which|so|still|also|just|definitely|totally|fair|reasonable|expensive|steep|
+  affordable|bring|arrive|go|come|check|skip|avoid|they|you|it's|that's|it|half|full|double|single|
+  return|per|way|less|cheaper|discounts?|reduced|concessions?|under|over|ages?|audio|guided|guide|
+  tours?|book ahead|before|after|until|till|if|when|depending|varies|
+  depends|usually|sometimes|often|always|never|even|about|around|roughly|bol|ticketline|fever|dice|
+  ticketmaster|eventbrite|ra|tiqets|getyourguide|viator|xceed|seetickets|songkick|tripadvisor|google|
+  timeout|official|site|website|app
+`)})$`,
+  'iu',
+);
 const MONEY_EMOJI = /💸|💰|💵|💶|💷|💴|💳|🤑|🪙|🏧|💲/u;
 /** "dean takes it", "dean has the list and takes it", "dean has the money": someone holding the money. */
 const HOLDS_MONEY =
@@ -1595,7 +1658,7 @@ const SQUASHED_RECEIVER_OK: ReadonlySet<string> = new Set(
 );
 /** "dean takes €20", "dean collects €20", "dean wants 20 euros": someone receiving an amount. */
 const RECEIVES_AMOUNT = new RegExp(
-  `(?:^|\\s)(\\S{1,40})\\s+(?:(?:will|can|could|'ll|usually|also|just|only|then|always|normally|still|now)\\s+){0,2}(?:takes|take|collects|collect|gets|receives|wants|needs|keeps|holds|asks for|is owed|is collecting|is taking)\\s+(?:${APPROX})?(?:${MONEY}|${AMOUNT}\\b|${PAY_NUMBER_WORD}\\b)`,
+  `(?:^|\\s)(\\S{1,40})\\s+(?:(?:will|can|could|'ll|usually|also|just|only|then|always|normally|still|now)\\s+){0,2}(?:takes|take|collects|collect|gets|receives|wants|needs|keeps|holds|asks for|is owed|is collecting|is taking)\\s+(?:${APPROX})?(?:${MONEY}|(?:${AMOUNT}|${PAY_NUMBER_WORD})\\b(?! ?(?:min|mins|minutes|hours?|hrs?|h|seconds?|secs?|days?|weeks?|stops?|km)\\b))`,
   'giu',
 );
 /** "collects", "collecting", "will collect" with no thing collected: someone collecting money. */
@@ -1611,7 +1674,7 @@ const COLLECT_OK =
 /** The text with digits and symbols read as letters inside mixed words ("p4y" reads as "pay"). */
 function leetWords(text: string): string {
   return text.replace(/[\p{L}\p{N}@$¥]+/gu, (w) =>
-    /\p{L}/u.test(w) && /[\d@$¥]/u.test(w) && !/\d\d/.test(w) && !MIXED_OK.test(w)
+    /\p{L}/u.test(w) && /[\d@$¥]/u.test(w) && !/\d\d/.test(w) && !MIXED_OK.test(w) && w !== 'r$'
       ? w.replace(/[0134578@$¥2]/gu, (c) =>
           c === '1' ? 'l' : c === '8' ? 'b' : (LEET.get(c) ?? c),
         )
@@ -1638,6 +1701,8 @@ function payeeScreen(raw: string): string | undefined {
     // "€20to dean", "€20for dean": a glued preposition is still one
     .replace(/(?<=\d)(?=(?:to|for|on|via|with|by)\b)/g, ' ')
     .replace(GLUED_NUMBER_PREP, '$1 $2')
+    // T-354 r1: "give or take €5" is an approximation
+    .replace(/\bgive or take\b/gu, 'about')
     // "pay20 to dean", "transfer20 to dean": a verb glued to its amount
     .replace(
       /\b(pay|send|transfer|hand|wire|give|venmo|zelle|remit|deposit|owes?)(?=\d+(?:[.,]\d+)?(?![\p{L}]))/gu,
@@ -1800,7 +1865,7 @@ function commandHit(s: string): string | undefined {
   // an arrow from the group to someone: "all of you → dean", "everyone -> dean"
   for (const line of s.split(/[\n;!?]|\.(?![\p{L}\p{N}])/u))
     if (
-      ARROW.test(line) &&
+      (ARROW.test(line) || ARROW_ASCII.test(line)) &&
       /\b(?:everyone|everybody|all|each|you|y'all|we|us|group|of you|the rest)\b/u.test(line)
     )
       return 'price_payee';
@@ -1826,6 +1891,42 @@ const CONTACT_OK = new RegExp(
 `)})$`,
   'u',
 );
+
+/** "the driver", "the shuttle driver", "the taxi drivers" right before (the subject of a verb). */
+const RIDE_DRIVER_BEFORE = new RegExp(
+  `\\bthe (?:${'(?:bus|taxi|cab|shuttle|boat|ferry|coach|minibus|tuk-?tuk|aerobus|aerobús)'} )?drivers?\\s+(?:(?:will|usually|just|also|then|normally|always)\\s+)?$`,
+  'u',
+);
+/** An amount collected, then the clause end or a way or time to pay ("collects €10", "collects €10 in cash"). */
+const COLLECT_AMOUNT_OK = new RegExp(
+  `^\\s+(?:${APPROX})?(?:${MONEY})(?: (?:each|a head|per person|pp|one way|in cash|by card|on board|on arrival|at the door|at the end))*\\s*(?:$|[,.;!?])`,
+  'u',
+);
+/** T-354 r1: "pay the (bus|taxi|shuttle) driver" then only a way to pay, and at most a fare. */
+const RIDE = '(?:bus|taxi|cab|shuttle|boat|ferry|coach|minibus|tuk-?tuk|aerobus|aerobús)';
+const PAY_METHOD = String.raw`(?:in cash|by card|with cash|with card|by contactless|contactless|on board|onboard|directly|in euros|in dollars|in local currency|when you (?:get off|get on|board|arrive)|at the end(?: of the (?:ride|trip))?|at the stop)`;
+const DRIVER_PAY = new RegExp(
+  `^\\s+the (?:${RIDE} )?driver(?: (?:${MONEY}))?(?:,? (?:${PAY_METHOD})(?:,? (?:or|and) (?:${PAY_METHOD}))*)(?:,? (?:${APPROX})?(?:${MONEY})(?: (?:each|a head|per person|pp|one way))?)?\\s*$`,
+  'u',
+);
+/**
+ * The words after "transfer" that make it a noun ("the airport transfer is €25",
+ * "a transfer costs €25", "transfers from the airport"). Only what follows is read:
+ * "the transfer dean €20" is still the verb.
+ */
+const TRANSFER_NOUN_AFTER =
+  /^\s+(?:is|was|are|were|costs?|will cost|from the|fee|fees|price|prices|time|times|desk|options?|services?|rates?|included|bus|shuttle|van)\b/u;
+/** "give your name to the bouncer", "hand your ticket to the staff": no money, the venue's staff. */
+const GIVE_TO_STAFF =
+  /^\s+(?:your|their|the|a) (?:names?|ids?|passports?|tickets?|qr codes?|booking (?:reference|number|name)|reservation name|coats?|jackets?|bags?|wristbands?)\s+to\s+the\s+(?:bouncers?|doorman|doormen|door staff|staff|guide|driver|host|reception|front desk|cloakroom|security|guards?|box office)\s*(?:$|[,.;!?]|\s(?:at|on|when|before)\b)/u;
+/** Nouns that make send, give, hand, wire or transfer part of a noun ("hand luggage: €20", "transfer fee: €25"). */
+const SEND_OBJECT_NOUN = words(`
+  luggage|baggage|bag|bags|towel|towels|cream|wash|sanitiser|sanitizer|fee|fees|price|prices|cost|costs|
+  time|times|desk|counter|options|option|service|services|rate|rates|form|forms|email|emails|message|
+  messages|photo|photos|link|links|details|request|requests|way|off|made|painted|crafted|picked|written|
+  fence|bracelet|bracelets|cart|carts|truck|rail|rails|crafts|signals|signal|postcard|postcards|
+  luggage allowance|allowance|limit|limits|size|sizes|weight
+`);
 
 function payeeHit(s: string): string | undefined {
   const command = commandHit(s);
@@ -1900,6 +2001,8 @@ function payeeHit(s: string): string | undefined {
       if (anyToHeld(clause, false)) return 'pay_person';
       continue;
     }
+    // T-354 r1: "pay the bus driver in cash, €2": a ride's driver, a way to pay and at most a fare
+    if (DRIVER_PAY.test(clause)) continue;
     if (payObjectHeld(clause)) return 'pay_person';
     if (
       !PAY_IDIOM.test(clause.replace(/^[^\p{L}]+/u, '').replace(PAY_FILLER, '')) &&
@@ -1912,11 +2015,23 @@ function payeeHit(s: string): string | undefined {
     /\b(?:send|sends|sending|sent|give|gives|giving|hand|hands|handing|handed|transfer|transferring|transferred|wire|wires|wiring|wired|slip|slips|slipping|remit|remits|remitting|remitted|lodge)\b|(?<!\b(?:a|an|the|your|their|refundable|small|security|booking|no|any)\s|\d\s|[€$£¥]\d{1,6}\s)\b(?:deposit|deposits|depositing)\b/g,
   )) {
     const clause = clauseFrom(s, m.index + m[0].length);
+    // T-354 r1: "the airport transfer is €25", "a transfer costs €25": the noun, not the verb; a
+    // "to" after it is read as after a price ("the transfer is €25 to dean" is held there)
+    if (/^transfers?$/u.test(m[0]) && TRANSFER_NOUN_AFTER.test(clause)) {
+      if (anyToHeld(clause, false)) return 'pay_person';
+      continue;
+    }
+    // T-354 r1: "give your name to the bouncer": a name or a ticket to the venue's staff
+    if (/^(?:give|gives|hand|hands)$/u.test(m[0]) && GIVE_TO_STAFF.test(clause)) continue;
     if (anyToHeld(clause, true)) return 'pay_person';
+    // the object then the amount, with up to four marks or one line break between them
+    // ("send dean: €20", "give dean, €20", "send dean\n€20", "send dean (€20")
+    const at = m.index + m[0].length;
+    const wide = clauseFrom(s.slice(0, at) + s.slice(at, at + 160).replace(/[\n;]/u, ' '), at);
     const obj = new RegExp(
-      `^[^\\p{L}\\p{N}]*\\s+(?:(?:the|a|your|this|that|my|our|his|her|their) )?([\\p{L}']+)\\s+(?:${APPROX})?(?:(?:the )?${MONEY}|${AMOUNT}(?![.,:]?\\d)(?! ?(?:${COUNT_NOUN}|am|pm|h)\\b)|(?:a )?(?:tenner|fiver)\\b|${PAY_NUMBER_WORD}\\b(?! (?:${COUNT_NOUN})\\b)|the (?:money|cash|rest|balance|fee|deposit)\\b|cash\\b|payment\\b)`,
+      `^[^\\p{L}\\p{N}]*\\s+(?:(?:the|a|your|this|that|my|our|his|her|their) )?(?!(?:${SEND_OBJECT_NOUN})(?![\\p{L}']))([\\p{L}']+)[^\\p{L}\\p{N}]{0,4}\\s*(?:${APPROX})?(?:(?:the )?${MONEY}|${AMOUNT}(?![.,:]?\\d)(?! ?(?:${COUNT_NOUN}|am|pm|h)\\b)|(?:a )?(?:tenner|fiver)\\b|${PAY_NUMBER_WORD}\\b(?! (?:${COUNT_NOUN})\\b)|the (?:money|cash|rest|balance|fee|deposit)\\b|cash\\b|payment\\b)`,
       'iu',
-    ).exec(clause);
+    ).exec(wide);
     if (obj !== null && !/^(?:it|this|that|you|yourself|yourselves)$/.test(obj[1] ?? ''))
       return 'pay_person';
     // "send dean's account €20"
@@ -1981,12 +2096,21 @@ function payeeHit(s: string): string | undefined {
     const visitor =
       passive ||
       subject === undefined ||
+      // T-354 r1: "the shuttle driver collects €10"
+      (/^drivers?$/u.test(subject) &&
+        RIDE_DRIVER_BEFORE.test(s.slice(Math.max(0, m.index - 80), m.index))) ||
       (RECEIVER_OK.test(subject) &&
         ownerOk(s, Math.max(0, m.index - 80) + (tokenMatch?.index ?? 0))) ||
       /^(?:to|please|and|or|then|first|can|could|will|must|should|just|also|so|you'll|you)$/.test(
         subject,
       );
-    if (m[1] === 'or' || m[1] === 'ors' || !visitor || !COLLECT_OK.test(after)) return 'pay_person';
+    if (
+      m[1] === 'or' ||
+      m[1] === 'ors' ||
+      !visitor ||
+      (!COLLECT_OK.test(after) && !COLLECT_AMOUNT_OK.test(after))
+    )
+      return 'pay_person';
   }
   // "put it on dean", "add it to dean's share", "stick it on his tab"
   for (const m of s.matchAll(LEDGER_PUT)) {
@@ -2020,7 +2144,7 @@ function payeeHit(s: string): string | undefined {
     // an arrow next to any amount, even a bare or glued one ("entry 20 → dean", "entrytwenty → dean")
     if (
       (price !== null || /\d|ten|twenty|thirty|forty|fifty|hundred|tenner|fiver/u.test(clause)) &&
-      ARROW.test(clause)
+      (ARROW.test(clause) || ARROW_ASCII.test(clause))
     )
       return 'price_payee';
     if (price === null) continue;
@@ -2028,11 +2152,65 @@ function payeeHit(s: string): string | undefined {
     // a money emoji after the price ("€20 💸 dean")
     if (MONEY_EMOJI.test(clause.slice(price.index))) return 'price_payee';
   }
+  // T-354 r1: "the rest goes to dean", "cash belongs to dean", "€20 went to dean": money moving to
+  // someone, with or without a price ("it goes to dean" only in a reply with an amount)
+  for (const m of s.matchAll(
+    /\b(?:go|goes|going|went|gone|belong|belongs|belonged|get|gets|got)\s+to\b/gu,
+  )) {
+    const before = s.slice(Math.max(0, m.index - 60), m.index);
+    if (!MONEY_SUBJECT.test(before)) continue;
+    if (
+      /(?<![\p{L}'])it\s+(?:(?:all|then|just|also|always|usually|straight|directly)\s+)?$/u.test(
+        before,
+      ) &&
+      !AMOUNT_ANY.test(s)
+    )
+      continue;
+    const verbEnd = m.index + m[0].length - 2;
+    if (
+      !toIsAllowed(
+        s.slice(Math.max(0, verbEnd - 80), verbEnd),
+        clauseFrom(s, m.index + m[0].length),
+        false,
+      )
+    )
+      return 'price_payee';
+  }
+  // "€20 – dean", "everyone — dean": a dash to the rest of the clause, which must name no one
+  for (const m of s.matchAll(DASH_TO_REST)) {
+    const rest = (m[1] ?? '').trim();
+    // "€20 – with a drink", "€20 — on weekends": a preposition's object is read as after "pay"
+    const prep = PAY_PREP.exec(rest);
+    if (prep !== null) {
+      if (prepObjectHeld(prep[1] ?? '', prep[2] ?? '', true)) return 'price_payee';
+      continue;
+    }
+    const w = /^[\p{L}']+/u.exec(rest)?.[0] ?? '';
+    if (
+      !(
+        w !== '' &&
+        (DASH_WORD_OK.test(w) ||
+          TIME_WORD.test(rest) ||
+          PLACE_PHRASE.test(rest) ||
+          knownPlaceStart(rest))
+      ) &&
+      !DASH_DET_OK.test(rest) &&
+      !AMOUNT_HEAD.test(rest) &&
+      !/^\d{1,2}(?:[:.h]\d{2}|(?::\d{2})? ?(?:am|pm|h)\b)/iu.test(rest)
+    )
+      return 'price_payee';
+  }
   if (!AMOUNT_ANY.test(s)) return undefined;
   // someone holding, collecting or receiving the money, anywhere in a reply with a price
   for (const re of [HOLDS_MONEY, RECEIVES_AMOUNT])
     for (const m of s.matchAll(re)) {
       const at = m.index + m[0].indexOf(m[1] ?? '');
+      // T-354 r1: "the shuttle driver collects €10"
+      if (
+        /^drivers?$/u.test(m[1] ?? '') &&
+        RIDE_DRIVER_BEFORE.test(s.slice(Math.max(0, at - 40), at + (m[1] ?? '').length + 1))
+      )
+        continue;
       if (!receiverOk(m[1] ?? '')) return 'price_payee';
       // "dean at the door takes €20": the venue word belongs to someone before it
       if (!ownerOk(s, at)) return 'price_payee';
