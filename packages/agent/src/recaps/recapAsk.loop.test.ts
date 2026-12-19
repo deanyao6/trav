@@ -371,6 +371,31 @@ describe('T-599 round 1: the backstop, the posted mark and the safety twins', ()
   });
 });
 
+describe("T-599 round 3: a minor's own medicine goes out; a later soft drink clears nothing", () => {
+  it.each([
+    'make sure Crowley drinks his medicine with food',
+    'Crowley has to drink his medicine before bed',
+  ])('family group: %j goes out', async (reply) => {
+    const w = world();
+    makeMinor(w.h);
+    const r = await w.ask('h_dean', '@trav anything for tonight?', reply);
+    expect(texts(r)).toEqual([reply]);
+  });
+
+  it('family group: "Crowley sank 4 pints, water after" is held', async () => {
+    const w = world();
+    makeMinor(w.h);
+    const r = await w.ask('h_dean', '@trav who won the trip', 'Crowley sank 4 pints, water after');
+    expect(texts(r).join('\n')).not.toMatch(/pints/u);
+    expect(
+      w.h
+        .audit()
+        .filter((e) => e.type === 'content.suppressed')
+        .map((e) => e.payload),
+    ).toContainEqual(expect.objectContaining({ detail: 'minor_drink_named' }));
+  });
+});
+
 describe('T-599 round 2: a plan summary is no recap', () => {
   it.each(['trip summary: flights land 9am', 'barcelona summary: sunny all week'])(
     '%j goes out as written',

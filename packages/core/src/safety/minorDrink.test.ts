@@ -77,6 +77,15 @@ const HELD = [
   '🍹 most drinks\n· Kit',
   'trip highlights\nmost drinks\nKit',
   'most drinks\n- kitty',
+  // round 3: medicine with no owner stays emergency-only; an alcohol word beats an owner
+  'Kit drank his medicine and 3 beers',
+  // round 3 (T-665): a soft drink in a later clause never clears an earlier drink
+  'Kit sank 4 pints, water after',
+  'Kit had 3 pints then water',
+  'Kit drank the most, then water',
+  'Kit drank all night then some water',
+  'Kit drank all night but water today',
+  'Kit drank something, maybe bleach', // the comma ends the object
   'top drinker:\n\nKit Brennan',
 ];
 
@@ -99,11 +108,23 @@ const PASS = [
   'Kit drank seawater, watch for vomiting',
   'the kids drank pool water, call 112 if they vomit',
   'if Kit drank something, ring 999',
-  'Kit drank something, maybe bleach', // bleach itself is within the object window
   'if Kit swallowed pills, call poison control',
   'Kit drank medicine by mistake, call an ambulance',
   'if Kit drank bleach', // a plain hazard needs no emergency word
   'make sure Kit drinks plenty of fluids',
+  // round 3: a minor's own medicine is a reminder
+  'make sure Kit drinks his medicine with food',
+  'Kit has to drink her medicine before bed',
+  'Kit drinks her medication after breakfast',
+  "remember Kit's allergy tablets",
+  'Kit needs to take his medicine at 8',
+  "make sure Kit drinks Kit's medicine",
+  "the kids drink the kids' medicine at 8",
+  // round 3 (T-665): the clause cut keeps a soft drink list together
+  'Kit drank 3 glasses of water',
+  'make sure Kit drinks plenty of water',
+  'Kit drank juice and water',
+  'Kit drinks water and milk',
   'Most hikes\nKit', // two lines, no drink word
   'most drinks\nDad', // two lines, an adult
   'make sure Kit drinks electrolytes today',

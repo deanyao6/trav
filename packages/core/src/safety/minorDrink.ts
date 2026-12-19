@@ -166,16 +166,39 @@ const SOFT_OBJECT_VERBS: ReadonlySet<string> = new Set([
   'chugged',
   'chugging',
   'downed',
-  'pint',
-  'pints',
 ]);
 
 function words(sentence: string): string[] {
-  return sentence
+  return tokens(sentence).map((t) => t.w);
+}
+
+interface Tok {
+  /** The word, lower case, without a trailing "'s" or "'". */
+  readonly w: string;
+  /** Written as a possessive ("Crowley's", "the kids'"). */
+  readonly poss: boolean;
+  /** A comma sits between this word and the one before. */
+  readonly commaBefore: boolean;
+}
+
+function tokens(sentence: string): Tok[] {
+  const out: Tok[] = [];
+  let comma = false;
+  for (const m of sentence
     .toLowerCase()
-    .split(/[^\p{L}\p{N}']+/u)
-    .map((w) => w.replace(/^'+|'+$/g, '').replace(/'s$/, ''))
-    .filter((w) => w.length > 0);
+    .replace(/[‘’]/gu, "'")
+    .matchAll(/[\p{L}\p{N}']+|[,\uFF0C]/gu)) {
+    if (m[0] === ',' || m[0] === '\uFF0C') {
+      comma = true;
+      continue;
+    }
+    const raw = m[0].replace(/^'+/u, '');
+    const w = raw.replace(/'+$/u, '').replace(/'s$/u, '');
+    if (w.length === 0) continue;
+    out.push({ w, poss: /'s$|s'$/u.test(raw), commaBefore: comma });
+    comma = false;
+  }
+  return out;
 }
 
 const asPhrases = (list: readonly string[]): string[][] =>
@@ -184,6 +207,10 @@ const asPhrases = (list: readonly string[]): string[][] =>
 const DRINK_PHRASES = asPhrases(MINOR_DRINK_WORDS);
 const SOFT_PHRASES = asPhrases([...SOFT_DRINKS, ...HAZARDS]);
 const EMERGENCY_HAZARD_PHRASES = asPhrases(EMERGENCY_HAZARDS);
+const MEDICINE_PHRASES = asPhrases(['medicine', 'medicines', 'medication', 'medications']);
+const POSSESSIVE_DETERMINERS: ReadonlySet<string> = new Set(['his', 'her', 'their', 'your', 'my']);
+/** Round 3 (T-665): the object of a drink verb never reaches past one of these. */
+const CLAUSE_WORDS: ReadonlySet<string> = new Set(['then', 'but', 'after']);
 const REFERENT_PHRASES = asPhrases(MINOR_REFERENT_TERMS);
 
 /** Start indexes of every whole-word occurrence of any phrase. */
@@ -196,15 +223,46 @@ function hits(ws: readonly string[], phrases: readonly (readonly string[])[]): n
 }
 
 /**
- * An ingestion verb (`SOFT_OBJECT_VERBS`) whose object, within `OBJECT_WINDOW` words, is a
- * soft drink or a plain hazard; or, when the sentence names an emergency resource, one of
- * `EMERGENCY_HAZARDS`. State and night-out words ("drunk", "hungover", "partied") never pass.
+ * The words that can be the object of the drink verb at `at`: up to `OBJECT_WINDOW + 1`
+ * words after it, stopping at a comma, "then", "but", "after", or an "and" not followed by
+ * a soft drink (round 3, T-665: "Kit drank the most, then water" never reads "water" as
+ * what Kit drank; "Kit drank juice and water" still does).
  */
-function softObjectAfter(ws: readonly string[], at: number, emergency: boolean): boolean {
+function objectSpan(toks: readonly Tok[], ws: readonly string[], at: number): number {
+  let n = 0;
+  for (let k = at + 1; k < toks.length && n <= OBJECT_WINDOW; k += 1) {
+    const t = toks[k]!;
+    if (t.commaBefore || CLAUSE_WORDS.has(t.w)) break;
+    if (t.w === 'and' && !hits(ws.slice(k + 1, k + 4), SOFT_PHRASES).includes(0)) break;
+    n += 1;
+  }
+  return n;
+}
+
+/**
+ * An ingestion verb (`SOFT_OBJECT_VERBS`) whose object, in the same clause and within
+ * `OBJECT_WINDOW` words, is a soft drink or a plain hazard; someone's own medicine ("drinks
+ * his medicine", "Crowley's medication"); or, when the sentence names an emergency resource,
+ * one of `EMERGENCY_HAZARDS`. State and night-out words ("drunk", "hungover", "partied")
+ * never pass.
+ */
+function softObjectAfter(
+  toks: readonly Tok[],
+  ws: readonly string[],
+  at: number,
+  emergency: boolean,
+): boolean {
   if (!SOFT_OBJECT_VERBS.has(ws[at] ?? '')) return false;
-  const after = ws.slice(at + 1, at + 1 + OBJECT_WINDOW + 1);
-  if (hits(after, SOFT_PHRASES).some((i) => i <= OBJECT_WINDOW)) return true;
-  return emergency && hits(after, EMERGENCY_HAZARD_PHRASES).some((i) => i <= OBJECT_WINDOW);
+  const after = ws.slice(at + 1, at + 1 + objectSpan(toks, ws, at));
+  if (hits(after, SOFT_PHRASES).length > 0) return true;
+  // round 3: a minor's own medicine is a reminder, never a drinking line ("make sure Crowley
+  // drinks his medicine with food"); "Kit drank the most medicine" is still held
+  const owned = hits(after, MEDICINE_PHRASES).some((i) => {
+    const prev = toks[at + i];
+    return i > 0 && prev !== undefined && (POSSESSIVE_DETERMINERS.has(prev.w) || prev.poss);
+  });
+  if (owned) return true;
+  return emergency && hits(after, EMERGENCY_HAZARD_PHRASES).length > 0;
 }
 
 const LINE_LEAD = /^[\s·•\-–—]*/u;
@@ -251,12 +309,13 @@ export function minorDrinkNamed(text: string, input: MinorDrinkInput): boolean {
     new Set(who.flat()),
   );
   for (const sentence of joined.split(/[\n.?!;]+/u)) {
-    const ws = words(sentence);
+    const toks = tokens(sentence);
+    const ws = toks.map((t) => t.w);
     // an alcohol or bar word anywhere in the sentence beats every twin ("water and tequila")
     const boozy = detectContentTags(sentence).some((t) => t === 'alcohol' || t === 'bar');
     const emergency = EMERGENCY_RE.test(sentence.toLowerCase());
     const drinks = hits(ws, DRINK_PHRASES).filter(
-      (i) => boozy || !softObjectAfter(ws, i, emergency),
+      (i) => boozy || !softObjectAfter(toks, ws, i, emergency),
     );
     if (drinks.length === 0) continue;
     const people = hits(ws, who);
