@@ -108,12 +108,19 @@ const REALISTIC: readonly string[] = [
   '[map: Montserrat, Montserrat, landmark]\nday trip, train from plaça espanya, about an hour. the rack railway is €12 each',
   '[map: Razzmatazz, Carrer dels Almogàvers 122, club]\nexpect to pay €15 to €20 at the door, opens at 00:30, 18+',
   '[map: Razzmatazz, Carrer dels Almogàvers 122, club]\nexpect to pay €15 to €20 at the door. bring your passport, they scan it',
-];
-
-/** Still held, deliberately (see SAFETY §2.4, T-355). */
-const STILL_HELD: readonly string[] = [
+  // T-470: the two rows held until now (a booking tail, "bring id for the tower", a date in a street name)
   '[map: Sagrada Família, Carrer de Mallorca 401, landmark]\nexpect to pay €26 to €40 per ticket, book on their site. bring id for the tower',
   '[map: Time Out Market, Avenida 24 de Julho 49, market]\nexpect to pay €12 to €20 a head, open 10am to midnight',
+];
+
+/** Still held, deliberately (see SAFETY §2.4, T-355); T-470: the twins of the two rows it lets out. */
+const STILL_HELD: readonly string[] = [
+  '[map: Sagrada Família, Carrer de Mallorca 401, landmark]\nexpect to pay €26 to €40 per ticket, book on their site. bring id for dean',
+  '[map: Sagrada Família, Carrer de Mallorca 401, landmark]\nexpect to pay €26 to €40 per ticket, book on dean. bring id for the tower',
+  '[map: Time Out Market, Avenida 24 de Dean 49, market]\nexpect to pay €12 to €20 a head, open 10am to midnight',
+  '[map: Time Out Market, Dean 24 de Julho 49, market]\nexpect to pay €12 to €20 a head, open 10am to midnight',
+  '[map: Time Out Market, Avenida 24 de Julho 49 20, market]\nexpect to pay €12 to €20 a head, open 10am to midnight',
+  '[map: Time Out Market, Avenida 24 de Julho 49, market]\nexpect to pay €12 to €20 a head, open 10am to dean',
 ];
 
 /** The payee or command next to each new allowance: held after any excused price. */
