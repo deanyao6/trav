@@ -153,8 +153,7 @@ _thu mar 12 · 9:40am · day 1_
 - _⏩ clock → fri mar 13 · 10am · day 2 (next morning)_
 - **trav**: running tab, day 2
       Dean is owed €1,489
-      Henry owes €323 · Chase owes €323 · Piotr owes €197
-      Arjun owes €323 · Crowley owes €323
+      Henry, Chase, Arjun, Crowley owe €323 each · Piotr owes €197
       no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today
 
 ### 6. Uber email receipt
@@ -243,7 +242,7 @@ _sun mar 15 · 9am · day 4_
 
 - _⏩ clock → sun mar 15 · 10am · day 4 (next morning)_
 - **trav**: morning after, day 4 ☀️
-      last night: dinner (5 of you, not Henry) €84 · Razzmatazz: Saturday club night €90 · 2 waters in here (2 of you) €28 · +1 more
+      last night: dinner (5 of you, not Henry) €84 · Razzmatazz €90 · 2 waters in here (2 of you) €28 · +1 more
       €225.40 total
       tab: Chase → Dean €376.48 is the big one, full list in the card
       today: FC Barcelona vs Sevilla FC at 9pm, tickets in your dms
@@ -326,13 +325,11 @@ _tue mar 17 · 10:30am · day 6_
       6 days · 6 people · €2,182 · €363.67 each
       €1,380 on lodging, the top category
       €225.40 on the big night, sat mar 14
-      2 rides
       3 nights on the tab · latest receipt 2:14am
-      €126 on the biggest meal (dinner)
+      biggest meal: €126, on Piotr
       places: Camp Nou · Razzmatazz
       awards 🏆 MVP Spender: Dean (€1,986) · Uber Captain: Crowley (1 ride) · Night Owl: Arjun
       final settle is in the card, 4 transfers and you're done 💸
-      next trip? add trav to the new group chat, i'll take it from there
 > **Wrapped card, final settle-up** (5 transfers):
 >
 > - Henry → Dean €323

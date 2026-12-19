@@ -24,6 +24,7 @@ import type { AlbumAdapter, Photo } from '@trav/adapters';
 import type {
   Clock,
   ConsentLookup,
+  Expense,
   Group,
   IdGenerator,
   IsoDate,
@@ -65,8 +66,12 @@ import { wrappedPlacesLine } from '../journal/recap.js';
 /** Wrapped posts at 10:00 trip time the day after the last trip day. */
 export const WRAPPED_HOUR = 10;
 const MAX_PHOTOS = 6;
-/** The closing card (IDEAS idea 8): an invite to the next trip, never a data share. */
-export const WRAPPED_CLOSING = "next trip? add trav to the new group chat, i'll take it from there";
+/**
+ * The closing card (IDEAS idea 8): an invite to the next trip, never a data
+ * share. T-123: the card's footer only, never a line of the Wrapped text
+ * (VOICE §1 rules 2 and 7: no sign-off, never needy).
+ */
+export const WRAPPED_CLOSING = 'next trip: add Trav to the new chat';
 
 export function wrappedJobId(tripId: string): string {
   return `wrapped:${tripId}`;
@@ -175,14 +180,72 @@ export function neutralDescription(
   return clean;
 }
 
+/**
+ * T-122 r1: where a listing title splits into name and subtitle: ": " (a colon
+ * then a space, so never inside a clock time like "3:00pm" or "21:00"),
+ * " · " and " | ".
+ */
+const LISTING_SEPARATOR = /:\s+|\s+[·|]\s+/u;
+
+/**
+ * T-122 r1: a head that only says what kind of thing it is ("Tickets:
+ * Razzmatazz", "Club night | Razzmatazz") is not a name: the full title stays.
+ */
+const GENERIC_LISTING_HEAD =
+  /^(?:(?:general|vip|ga|day|weekend|festival|group|standard|timed)\s+)?(?:tickets?|entry|entries|admission|admissions|pass(?:es)?|club\s+nights?|nights?\s+out|night|event|show|concert|gig|match|game|tour|booking|reservation|party|session|experience)$/iu;
+
+/**
+ * T-122: the short name of a booking's listing ("Razzmatazz: Saturday club
+ * night" → "Razzmatazz"), the head before ": " / " · " / " | ", provider
+ * casing kept. Null when there is no head, or the head is only a generic word
+ * ("Tickets"), so the caller keeps the full title.
+ */
+export function bookingShortName(description: string): string | null {
+  const head = (description.split(LISTING_SEPARATOR)[0] ?? '').trim();
+  if (head.length === 0 || head === description.trim()) return head.length > 0 ? head : null;
+  return GENERIC_LISTING_HEAD.test(head) ? null : head;
+}
+
+/**
+ * A recap label for an expense: `neutralDescription` of its description, and
+ * for a booking (T-122) the short venue name. The full description is
+ * screened first and the short name again, so the short name is never shown
+ * where the full one would have been held.
+ */
+export function expenseLabel(
+  e: { readonly description: string; readonly sourceRef?: { readonly kind: string } },
+  members: readonly Member[],
+  familyMode: boolean,
+): string | null {
+  const full = neutralDescription(e.description, members, familyMode);
+  if (full === null || e.sourceRef?.kind !== 'booking') return full;
+  const head = bookingShortName(e.description);
+  return head === null ? full : (neutralDescription(head, members, familyMode) ?? full);
+}
+
+/** T-124: a meal description that only names the meal ("dinner") adds nothing next to "biggest meal". */
+const GENERIC_MEAL =
+  /^(?:the |a |our )?(?:dinner|lunch|breakfast|brunch|supper|food|meal|snacks?)$/iu;
+
+/** One Wrapped stat; `text` is its line in the message when it isn't `${value} ${label}`. */
+interface WrappedStat {
+  readonly label: string;
+  readonly value: string;
+  readonly text?: string;
+}
+
 function statsFor(
   totals: core.WrappedTotals,
   groupAwards: core.GroupAwards,
   members: readonly Member[],
   trip: Trip,
   familyMode: boolean,
-): { label: string; value: string }[] {
-  const out: { label: string; value: string }[] = [];
+  expenses: readonly Expense[],
+  now: IsoDateTime,
+  /** One family pot: nobody is named as a payer (as with the per-person awards, T-226). */
+  familyPot: boolean,
+): WrappedStat[] {
+  const out: WrappedStat[] = [];
   // In family mode drinks is never a highlight (SAFETY §2.7 rule 4, VOICE §8;
   // T-016 review #1): the top non-drinks category stands in.
   const top = familyMode
@@ -206,12 +269,12 @@ function statsFor(
       label: `on the biggest day, ${dayLabel(totals.biggestDay.date)}`,
     });
   }
-  if (totals.rides.count > 0) {
-    // A total of one or two rides would just be one person's receipt: count only.
-    const amount = totals.rides.count >= 3 ? `, ${formatMoney(totals.rides.amount)}` : '';
+  // T-124 (VOICE §4.8 A "23 ubers, €412"): one or two rides is one person's
+  // receipt, not a stat worth a line; from 3 rides, the count and the total.
+  if (totals.rides.count >= 3) {
     out.push({
       value: String(totals.rides.count),
-      label: `${totals.rides.count === 1 ? 'ride' : 'rides'}${amount}`,
+      label: `rides, ${formatMoney(totals.rides.amount)}`,
     });
   }
   if (!familyMode && totals.nightsOnTab > 0 && totals.latestNightExpense !== null) {
@@ -224,10 +287,38 @@ function statsFor(
     });
   }
   if (totals.biggestMeal !== null) {
-    const what = neutralDescription(totals.biggestMeal.description, members, familyMode);
+    // T-124 (VOICE §4.8 A "biggest dinner: €184 at Bar del Pla"): "biggest meal:
+    // €184 dinner at Bar del Pla on Piotr", or "biggest meal: €126, on Piotr"
+    // when the description only says "dinner". The payer is named only when
+    // they are the one payer and a confirmed adult (VOICE §8), and never on a
+    // family pot (one pot: who paid is not a stat, T-226).
+    const meal = totals.biggestMeal;
+    const expense = expenses.find((e) => e.expenseId === meal.expenseId);
+    const described = expenseLabel(
+      {
+        description: meal.description,
+        ...(expense !== undefined ? { sourceRef: expense.sourceRef } : {}),
+      },
+      members,
+      familyMode,
+    );
+    const what = described === null || GENERIC_MEAL.test(described) ? null : described;
+    const payers = expense === undefined ? [] : [...new Set(expense.paidBy.map((p) => p.memberId))];
+    const payer =
+      !familyPot && payers.length === 1 ? members.find((m) => m.memberId === payers[0]) : undefined;
+    const by =
+      payer !== undefined && safety.isConfirmedAdult(payer, now) ? payer.displayName : null;
+    const amount = formatMoney(meal.amount);
+    const text =
+      what !== null
+        ? `biggest meal: ${amount} ${what}${by !== null ? ` on ${by}` : ''}`
+        : `biggest meal: ${amount}${by !== null ? `, on ${by}` : ''}`;
     out.push({
-      value: formatMoney(totals.biggestMeal.amount),
-      label: what === null ? 'on the biggest meal' : `on the biggest meal (${what})`,
+      value: amount,
+      label: ['biggest meal', what, by !== null ? `on ${by}` : null]
+        .filter((x): x is string => x !== null)
+        .join(', '),
+      text,
     });
   }
   return out;
@@ -249,7 +340,7 @@ function roastCandidates(
     const who = name(mvp.memberId);
     if (who !== undefined) {
       out.push(
-        `${who} fronted ${formatMoney({ amountMinor: mvp.value, currency: totals.spent.currency })} of it up front. the transfers are how you say thanks`,
+        `${who} fronted ${formatMoney({ amountMinor: mvp.value, currency: totals.spent.currency })} of it. the transfers are how you say thanks`,
       );
     }
   }
@@ -445,9 +536,16 @@ export async function buildWrappedInput(
       byCategory: totals.byCategory.map((c) => ({ category: c.category, amount: c.amount })),
     },
     // A family pot's categories have their own line: no "top category" stat (T-226).
-    stats: statsFor(totals, groupAwards, members, trip, familyMode).filter(
-      (s) => !familyPot || !s.label.endsWith('the top category'),
-    ),
+    stats: statsFor(
+      totals,
+      groupAwards,
+      members,
+      trip,
+      familyMode,
+      expenses,
+      now,
+      familyPot,
+    ).filter((s) => !familyPot || !s.label.endsWith('the top category')),
     awards: textOrder(awards).map((a) => ({
       title: a.title,
       memberId: a.memberId,

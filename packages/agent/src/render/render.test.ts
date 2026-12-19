@@ -5,7 +5,7 @@ import { renderBookingProposal } from './bookingProposal.js';
 import { NO_LEDGER_EXPENSE_ID, renderReceipt } from './receipt.js';
 import { renderTicket } from './ticket.js';
 import { renderExpenseLogged, renderLooksShared } from './expenseConfirm.js';
-import { renderSettleUp } from './settleUp.js';
+import { RUNNING_TAB_FOOTER, renderSettleUp } from './settleUp.js';
 import { renderRecap } from './recap.js';
 import { renderWrapped, renderWrappedForSend } from './wrapped.js';
 import { renderOptions } from './options.js';
@@ -610,6 +610,111 @@ describe('settle_up (VOICE §4.6)', () => {
     );
     expect(m.card.balances.reduce((a, b) => a + b.net.amountMinor, 0)).toBe(0);
     expectClean(m);
+  });
+
+  it('running tab: a later one of the trip ends at the balances (T-126)', () => {
+    const m = renderSettleUp(
+      {
+        mode: 'running',
+        currency: 'EUR',
+        balances: BAL,
+        totalSpent: eur(84000),
+        dayNumber: 4,
+        footerSaid: true,
+      },
+      renderCtx(),
+    );
+    expect(m.text).toBe(
+      [
+        'running tab, day 4',
+        'Dean is owed €61.20 · Piotr is owed €12',
+        'Chase owes €31.60 · Arjun owes €22.80 · Crowley owes €18.80',
+      ].join('\n'),
+    );
+    expect(m.text).not.toContain(RUNNING_TAB_FOOTER);
+    expect(m.card.balances.reduce((a, b) => a + b.net.amountMinor, 0)).toBe(0);
+    expectClean(m);
+  });
+
+  it('running tab: equal nets are grouped in member order, the card keeps every row (T-126)', () => {
+    // Demo day 2: Dean fronted, four owe the same, Piotr less.
+    const bal = [
+      { memberId: 'mem_dean', net: eur(148900) },
+      { memberId: 'mem_henry', net: eur(-32300) },
+      { memberId: 'mem_chase', net: eur(-32300) },
+      { memberId: 'mem_piotr', net: eur(-19700) },
+      { memberId: 'mem_arjun', net: eur(-32300) },
+      { memberId: 'mem_crowley', net: eur(-32300) },
+    ];
+    const m = renderSettleUp(
+      { mode: 'running', currency: 'EUR', balances: bal, totalSpent: eur(200000), dayNumber: 2 },
+      renderCtx(),
+    );
+    expect(m.text).toBe(
+      [
+        'running tab, day 2',
+        'Dean is owed €1,489',
+        'Henry, Chase, Arjun, Crowley owe €323 each · Piotr owes €197',
+        RUNNING_TAB_FOOTER,
+      ].join('\n'),
+    );
+    // Who owes what is unchanged: one row per member, Σ = 0 to the cent.
+    expect(m.card.balances.map((b) => [b.memberId, b.net.amountMinor])).toEqual(
+      bal.map((b) => [b.memberId, b.net.amountMinor]),
+    );
+    expect(m.card.balances.reduce((a, b) => a + b.net.amountMinor, 0)).toBe(0);
+    expectClean(m);
+
+    // Two creditors with the same net, and grouped items still wrap at 3 per line.
+    const many = [
+      { memberId: 'mem_dean', net: eur(3000) },
+      { memberId: 'mem_henry', net: eur(-1000) },
+      { memberId: 'mem_chase', net: eur(-2000) },
+      { memberId: 'mem_piotr', net: eur(3000) },
+      { memberId: 'mem_arjun', net: eur(-3000) },
+      { memberId: 'mem_crowley', net: eur(0) },
+    ];
+    const t = renderSettleUp(
+      { mode: 'running', currency: 'EUR', balances: many, totalSpent: eur(9000), footerSaid: true },
+      renderCtx(),
+    );
+    expect(t.text).toBe(
+      [
+        'running tab',
+        'Dean, Piotr are owed €30 each',
+        'Henry owes €10 · Chase owes €20 · Arjun owes €30',
+      ].join('\n'),
+    );
+  });
+
+  it('running tab: only exactly equal nets are grouped, never amounts a cent apart (T-126 r1 #3)', () => {
+    const bal = [
+      { memberId: 'mem_dean', net: eur(9999 + 30000 + 30001) },
+      { memberId: 'mem_henry', net: eur(-9999) },
+      { memberId: 'mem_chase', net: eur(-10000) },
+      { memberId: 'mem_piotr', net: eur(-10000) },
+      { memberId: 'mem_arjun', net: eur(-10000) },
+      { memberId: 'mem_crowley', net: eur(-30001) },
+    ];
+    const m = renderSettleUp(
+      {
+        mode: 'running',
+        currency: 'EUR',
+        balances: bal,
+        totalSpent: eur(100000),
+        footerSaid: true,
+      },
+      renderCtx(),
+    );
+    expect(m.text.split('\n')).toEqual([
+      'running tab',
+      'Dean is owed €700',
+      'Henry owes €99.99 · Chase, Piotr, Arjun owe €100 each · Crowley owes €300.01',
+    ]);
+    expect(m.card.balances.map((b) => [b.memberId, b.net.amountMinor])).toEqual(
+      bal.map((b) => [b.memberId, b.net.amountMinor]),
+    );
+    expect(m.card.balances.reduce((a, b) => a + b.net.amountMinor, 0)).toBe(0);
   });
 
   it('final settle with the minimal transfers, and the all-square case', () => {

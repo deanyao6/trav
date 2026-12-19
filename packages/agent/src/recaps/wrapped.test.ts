@@ -31,6 +31,7 @@ import {
   ledger,
   parseIso,
   safety,
+  wrapped as coreWrapped,
 } from '@trav/core';
 import { createMemoryStores } from '@trav/core/storage';
 import { BARCELONA } from '../compose.js';
@@ -41,7 +42,14 @@ import { cardInvariantViolations } from '../render/invariants.js';
 import { harness } from '../runtime.testkit.js';
 import { requestSettingsChangeTool } from '../tools/settings.js';
 import type { WrappedComposeDeps } from './wrapped.js';
-import { WRAPPED_CLOSING, buildWrappedInput, composeWrapped, wrappedJobFor } from './wrapped.js';
+import {
+  WRAPPED_CLOSING,
+  bookingShortName,
+  buildWrappedInput,
+  composeWrapped,
+  expenseLabel,
+  wrappedJobFor,
+} from './wrapped.js';
 
 function fixture<T>(rel: string): T {
   return JSON.parse(readFileSync(join(repoRoot(), 'fixtures', rel), 'utf8')) as T;
@@ -270,7 +278,7 @@ describe('Wrapped composer on the Barcelona world (T-016)', () => {
     );
   });
 
-  it('renders the VOICE §4.8 Wrapped (snapshot): one card, ≤3 emoji, final settle, closing line', async () => {
+  it('renders the VOICE §4.8 Wrapped (snapshot): one card, ≤3 emoji, final settle, closing on the card only', async () => {
     const { deps } = barcelonaWorld();
     const r = await composeWrapped(deps, BARCELONA.groupId, BARCELONA.tripId);
     if (r.kind !== 'ok') throw new Error(r.kind);
@@ -282,13 +290,22 @@ describe('Wrapped composer on the Barcelona world (T-016)', () => {
       €287.40 on the big night, sat mar 14
       3 rides, €74
       3 nights on the tab · latest receipt 2:14am
-      €184 on the biggest meal (dinner at Taverna del Gat Blau)
+      biggest meal: €184 dinner at Taverna del Gat Blau on Piotr
       places: Barça vs Sevilla · Sagrada Família · Park Güell · Taverna del Gat Blau · Razzmatazz · Xiringuito Mar Blava · Apolo
       awards 🏆 MVP Spender: Dean (€2,065.20) · Uber Captain: Crowley (1 ride) · Night Owl: Arjun
       final settle is in the card, 5 transfers and you're done 💸
-      6 photos in the card, from everyone who shared
-      next trip? add trav to the new group chat, i'll take it from there"
+      6 photos in the card, from everyone who shared"
     `);
+    // T-123: no sign-off in the text; the invite is the card's footer.
+    expect(m.text).not.toContain(WRAPPED_CLOSING);
+    expect(m.text).not.toMatch(/next trip/i);
+    expect(m.text.split('\n').length).toBeLessThanOrEqual(14);
+    expect(WRAPPED_CLOSING).toBe('next trip: add Trav to the new chat');
+    // T-124: the card keeps value + label, never the text override.
+    expect(m.card.stats.find((x) => x.label.startsWith('biggest meal'))).toEqual({
+      value: '€184',
+      label: 'biggest meal, dinner at Taverna del Gat Blau, on Piotr',
+    });
     expect(m.card.type).toBe('wrapped');
     expect(m.card.fallbackText).toBe(m.text);
     expect(m.card.trip).toMatchObject({
@@ -505,7 +522,9 @@ describe('the scheduled Wrapped job', () => {
     expect(turn.silent).toBe(false);
     const sent = turn.outbound[0] as { text: string; roast?: boolean };
     expect(sent.roast).toBe(true);
-    expect(sent.text).toMatch(/fronted €2,065\.20 of it up front/);
+    // T-335: "fronted €X of it", no "up front" echo.
+    expect(sent.text).toMatch(/fronted €2,065\.20 of it\. the transfers are how you say thanks/);
+    expect(sent.text).not.toMatch(/up front/);
     expect(h.auditTypes()).not.toContain('message.suppressed');
   });
 
@@ -542,7 +561,8 @@ describe('the scheduled Wrapped job', () => {
       if (r.kind !== 'ok') throw new Error(r.kind);
       expect(r.facts.totals.biggestMeal?.description).toBe(description);
       const line = r.render.message.text.split('\n').find((l) => l.includes('biggest meal'));
-      expect(line).toBe(`€${i === 0 ? '990' : '990.01'} on the biggest meal`);
+      // The description is held, so the line says only the amount and the payer (T-124).
+      expect(line).toBe(`biggest meal: €${i === 0 ? '990' : '990.01'}, on Chase`);
       expect(r.render.message.text).not.toMatch(/sick|ignore previous|card numbers/i);
     }
   });
@@ -765,5 +785,235 @@ describe('Turks and Caicos Wrapped: family tab, the minor, photos of a minor', (
     if (r.kind !== 'ok') throw new Error(r.kind);
     expect(r.render.roastLines).toEqual([]);
     expect(r.render.message.roast).not.toBe(true);
+  });
+});
+
+describe('Wrapped stat lines (T-124, VOICE §4.8 A)', () => {
+  async function textOf(world: ReturnType<typeof barcelonaWorld>): Promise<string> {
+    const r = await composeWrapped(world.deps, BARCELONA.groupId, BARCELONA.tripId);
+    if (r.kind !== 'ok') throw new Error(r.kind);
+    return r.render.message.text;
+  }
+
+  /** Leaves exactly `n` rides on the tab: undoes the extra fixture rides or adds copies. */
+  function setRides(stores: Stores, n: number): void {
+    const rides = stores.group.expenses
+      .listByTrip(BARCELONA.tripId)
+      .filter((e) => coreWrapped.isRide(e));
+    expect(rides.length).toBe(3);
+    for (const e of rides.slice(n)) stores.group.expenses.replace({ ...e, status: 'undone' }, []);
+    const members = stores.group.members.listByGroup(BARCELONA.groupId);
+    for (let i = rides.length; i < n; i += 1) {
+      writeExpenses(
+        stores,
+        [
+          {
+            ...rides[0]!,
+            expenseId: `exp_ride_${String(i)}`,
+            sourceRef: { kind: 'message', id: `msg_ride_${String(i)}` },
+          },
+        ],
+        members,
+      );
+    }
+  }
+
+  it('1 or 2 rides: no rides line; 5 rides: "5 rides, €X"', async () => {
+    for (const n of [1, 2]) {
+      const world = barcelonaWorld();
+      setRides(world.stores, n);
+      const text = await textOf(world);
+      // No stat line for the rides (the awards line's "(1 ride)" is T-125).
+      expect(text, String(n)).not.toMatch(/^\d+ rides?\b/m);
+      expect(text, String(n)).not.toMatch(/^\d+ rides?$/m);
+    }
+    const world = barcelonaWorld();
+    const base = world.stores.group.expenses
+      .listByTrip(BARCELONA.tripId)
+      .filter((e) => coreWrapped.isRide(e));
+    setRides(world.stores, 5);
+    const total =
+      base.reduce((a, e) => a + e.amount.amountMinor, 0) + 2 * base[0]!.amount.amountMinor;
+    const text = await textOf(world);
+    const line = text.split('\n').find((l) => /rides/.test(l));
+    expect(line).toBe(`5 rides, €${(total / 100).toFixed(total % 100 === 0 ? 0 : 2)}`);
+    expect(text.split('\n').length).toBeLessThanOrEqual(14);
+  });
+
+  function setMeal(
+    stores: Stores,
+    over: { description: string; paidBy?: MemberId[]; sourceRef?: Expense['sourceRef'] },
+  ): void {
+    const e = stores.group.expenses.get('exp_bcn_010')!;
+    const members = stores.group.members.listByGroup(BARCELONA.groupId);
+    const payers = over.paidBy ?? ['mem_piotr'];
+    const each = e.amount.amountMinor / payers.length;
+    const next: Expense = {
+      ...e,
+      description: over.description,
+      paidBy: payers.map((memberId) => ({
+        memberId,
+        amount: { amountMinor: each, currency: 'EUR' },
+      })),
+      ...(over.sourceRef !== undefined ? { sourceRef: over.sourceRef } : {}),
+    };
+    stores.group.expenses.replace(
+      next,
+      ledger.buildLedgerEntries(next, ledger.contextFor(members.map((m) => m.memberId))),
+    );
+  }
+
+  const mealLine = (text: string): string | undefined =>
+    text.split('\n').find((l) => l.startsWith('biggest meal'));
+
+  it('a named meal reads "biggest meal: €184 <what> on <payer>"', async () => {
+    const world = barcelonaWorld();
+    expect(mealLine(await textOf(world))).toBe(
+      'biggest meal: €184 dinner at Taverna del Gat Blau on Piotr',
+    );
+  });
+
+  it('a generic meal word is not echoed: "biggest meal: €184, on Piotr"', async () => {
+    for (const description of ['dinner', 'Dinner', 'lunch', 'the dinner', 'food']) {
+      const world = barcelonaWorld();
+      setMeal(world.stores, { description });
+      expect(mealLine(await textOf(world)), description).toBe('biggest meal: €184, on Piotr');
+    }
+  });
+
+  it('the payer is named only as the one payer and a confirmed adult (VOICE §8)', async () => {
+    // Two payers: no name.
+    let world = barcelonaWorld();
+    setMeal(world.stores, { description: 'dinner', paidBy: ['mem_piotr', 'mem_dean'] });
+    expect(mealLine(await textOf(world))).toBe('biggest meal: €184');
+    world = barcelonaWorld();
+    setMeal(world.stores, {
+      description: 'dinner at Taverna del Gat Blau',
+      paidBy: ['mem_piotr', 'mem_dean'],
+    });
+    expect(mealLine(await textOf(world))).toBe('biggest meal: €184 dinner at Taverna del Gat Blau');
+    // An unknown age is never shown as a payer.
+    world = barcelonaWorld();
+    const piotr = world.stores.group.members.get('mem_piotr')!;
+    const { birthDate: _b, ...rest } = piotr;
+    world.stores.group.members.upsert({ ...rest, ageBand: 'unknown' });
+    expect(mealLine(await textOf(world))).toBe('biggest meal: €184 dinner at Taverna del Gat Blau');
+  });
+
+  it('a family pot never names the payer (T-124 r1 #4)', async () => {
+    // A family pot shows fewer stat lines in the text, so read the stat itself.
+    const mealStat = async (world: ReturnType<typeof barcelonaWorld>) => {
+      const built = await buildWrappedInput(world.deps, BARCELONA.groupId, BARCELONA.tripId);
+      if (built.kind !== 'ok') throw new Error(built.kind);
+      return built.input.stats.find((x) => x.label.startsWith('biggest meal'));
+    };
+    const toPot = (world: ReturnType<typeof barcelonaWorld>): void => {
+      const trip = world.stores.group.trips.get(BARCELONA.tripId)!;
+      world.stores.group.trips.update(ledger.withSplitStyle(trip, 'family'));
+    };
+    const named = barcelonaWorld();
+    expect((await mealStat(named))?.text).toContain('on Piotr');
+    toPot(named);
+    expect(await mealStat(named)).toEqual({
+      value: '€184',
+      label: 'biggest meal, dinner at Taverna del Gat Blau',
+      text: 'biggest meal: €184 dinner at Taverna del Gat Blau',
+    });
+    const generic = barcelonaWorld();
+    toPot(generic);
+    setMeal(generic.stores, { description: 'dinner' });
+    expect((await mealStat(generic))?.text).toBe('biggest meal: €184');
+    const r = await composeWrapped(generic.deps, BARCELONA.groupId, BARCELONA.tripId);
+    if (r.kind !== 'ok') throw new Error(r.kind);
+    expect(JSON.stringify(r.render.message.card.stats)).not.toContain('Piotr');
+  });
+
+  it("a booked meal reads as the listing's short name (T-122)", async () => {
+    const world = barcelonaWorld();
+    setMeal(world.stores, {
+      description: 'Taverna del Gat Blau: tasting menu for 6',
+      sourceRef: { kind: 'booking', id: 'bk_meal' },
+    });
+    expect(mealLine(await textOf(world))).toBe('biggest meal: €184 Taverna del Gat Blau on Piotr');
+  });
+});
+
+describe('expenseLabel / bookingShortName (T-122)', () => {
+  const members = BCN.members;
+  it('a booking keeps the head before ":" / "·" / "|", provider casing kept', () => {
+    expect(bookingShortName('Razzmatazz: Saturday club night')).toBe('Razzmatazz');
+    expect(bookingShortName('FC Barcelona vs Sevilla FC · La Liga')).toBe(
+      'FC Barcelona vs Sevilla FC',
+    );
+    expect(bookingShortName('Sala Apolo | Nasty Mondays')).toBe('Sala Apolo');
+    expect(bookingShortName(': nothing before')).toBeNull();
+    // T-122 r1 #1: a colon inside a clock time is not a separator.
+    expect(bookingShortName('Pena Palace timed entry 3:00pm')).toBe(
+      'Pena Palace timed entry 3:00pm',
+    );
+    expect(bookingShortName('Sala Apolo 21:00 · Techno night')).toBe('Sala Apolo 21:00');
+    expect(bookingShortName('Sala Apolo 21:00')).toBe('Sala Apolo 21:00');
+    // A generic head is not a name: the full title stays.
+    expect(bookingShortName('Tickets: Razzmatazz')).toBeNull();
+    expect(bookingShortName('Club night | Razzmatazz')).toBeNull();
+    expect(bookingShortName('General admission · Camp Nou tour')).toBeNull();
+    const booking = { kind: 'booking' };
+    expect(
+      expenseLabel(
+        { description: 'Razzmatazz: Saturday club night', sourceRef: booking },
+        members,
+        false,
+      ),
+    ).toBe('Razzmatazz');
+    expect(
+      expenseLabel({ description: ': only a subtitle', sourceRef: booking }, members, false),
+    ).toBe(': only a subtitle');
+  });
+
+  it('as recap labels: clock times survive, generic heads keep the full title (T-122 r1 #1)', () => {
+    const booking = { kind: 'booking' };
+    const label = (description: string): string | null =>
+      expenseLabel({ description, sourceRef: booking }, members, false);
+    expect(label('Pena Palace timed entry 3:00pm')).toBe('Pena Palace timed entry 3:00pm');
+    expect(label('Sala Apolo 21:00 · Techno night')).toBe('Sala Apolo 21:00');
+    expect(label('Tickets: Razzmatazz')).toBe('Tickets: Razzmatazz');
+    expect(label('Club night | Razzmatazz')).toBe('Club night | Razzmatazz');
+    expect(label('Razzmatazz: Saturday club night')).toBe('Razzmatazz');
+    // Screening order unchanged: the full title is screened first, so a generic
+    // head over a held subtitle is still held in a family group.
+    expect(
+      expenseLabel(
+        { description: 'Tickets: late cocktail bar night', sourceRef: booking },
+        members,
+        true,
+      ),
+    ).toBeNull();
+  });
+
+  it('a member-typed description is left whole', () => {
+    const msg = { kind: 'message' };
+    expect(expenseLabel({ description: 'dinner: tapas', sourceRef: msg }, members, false)).toBe(
+      'dinner: tapas',
+    );
+  });
+
+  it('the short name is never shown where the full listing would be held', () => {
+    const booking = { kind: 'booking' };
+    // Family mode holds a nightlife word in the subtitle: the whole label goes, head included.
+    expect(
+      expenseLabel(
+        { description: 'Kids Show: late cocktail bar night', sourceRef: booking },
+        members,
+        true,
+      ),
+    ).toBeNull();
+    // A member's name anywhere in the listing: held, as before.
+    expect(
+      expenseLabel(
+        { description: 'Arena: Henry sick-day pass', sourceRef: booking },
+        members,
+        false,
+      ),
+    ).toBeNull();
   });
 });

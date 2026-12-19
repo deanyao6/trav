@@ -40,13 +40,21 @@ export interface WrappedRenderInput {
     readonly perPerson: Money;
     readonly byCategory: readonly { readonly category: string; readonly amount: Money }[];
   };
-  /** One line each in the text, as `${value} ${label}` ("23 ubers, €412"). */
-  readonly stats: readonly { readonly label: string; readonly value: string }[];
+  /**
+   * One line each in the text, as `${value} ${label}` ("23 rides, €412"), or
+   * `text` when given ("biggest meal: €126, on Piotr", T-124). The card
+   * carries `label` and `value` only.
+   */
+  readonly stats: readonly {
+    readonly label: string;
+    readonly value: string;
+    readonly text?: string;
+  }[];
   readonly awards: WrappedCard['awards'];
   readonly roastLines?: readonly string[];
   readonly photos?: readonly RecapPhoto[];
   readonly finalSettle: Omit<SettleUpRenderInput, 'mode'>;
-  /** The closing "next trip?" line (IDEAS idea 8), last in the text and on the card. */
+  /** The closing "next trip" invite (IDEAS idea 8): the card's footer only, never in the text (T-123). */
   readonly closing?: string;
   /** T-234 (D-064): "places: ..." from the trip journal (left out on a roast-marked Wrapped). */
   readonly places?: string;
@@ -130,7 +138,7 @@ export function renderWrappedForSend(
   }
   // A family pot spends two lines on categories and the budget: fewer stat lines (VOICE §3.1, 14 max).
   const statLines = pot !== undefined ? MAX_STAT_LINES - 2 : MAX_STAT_LINES;
-  for (const s of input.stats.slice(0, statLines)) lines.push(`${s.value} ${s.label}`);
+  for (const s of input.stats.slice(0, statLines)) lines.push(s.text ?? `${s.value} ${s.label}`);
   // Gated once: the same lines go into the text, the `roast` flag and the return value.
   const roastLines = gatedRoastLines(input.roastLines ?? [], ctx, sc)
     .map((l) => l.trim())
@@ -188,8 +196,8 @@ export function renderWrappedForSend(
   if (photos.length > 0) {
     lines.push(`${plural(photos.length, 'photo')} in the card, from everyone who shared`);
   }
+  // T-123 (VOICE §1 rules 2, 7): no sign-off in the text; the invite rides on the card only.
   const closing = input.closing?.trim() ?? '';
-  if (closing.length > 0) lines.push(closing);
 
   const message = cardMessage<WrappedCard>(
     ctx,
@@ -212,7 +220,7 @@ export function renderWrappedForSend(
         ...(trip.familyTab === true || pot !== undefined ? {} : { perPerson: totals.perPerson }),
         byCategory: totals.byCategory.map((c) => ({ ...c })),
       },
-      stats: input.stats.map((s) => ({ ...s })),
+      stats: input.stats.map((s) => ({ label: s.label, value: s.value })),
       awards: cardAwards.map((a) => ({ ...a })),
       photos,
       finalSettle: settle.card,

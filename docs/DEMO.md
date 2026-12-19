@@ -24,7 +24,7 @@ Runs the flagship Barcelona trip end to end through the real Trav runtime, offli
 
 trip setup → multi-origin group flights → lodging → Barça tickets (two seat sections, so Trav posts the options and buys on Dean's pick) → dinner logged from chat → Arjun's Uber email receipt (DM-only "looks shared?" → share) → €84 dinner split "everyone but Henry" → **"@trav get the 5 of us Razzmatazz tickets, Henry's sick"** → bought on the ask (explicit ask, under the group's €500 auto-buy cap, through ApprovalPolicy) → one mock purchase → receipt in the group → 5 per-person ticket DMs → €90 split among only those 5 → Crowley's 2am Uber from the Plaid-shaped card feed (DM-only confirm) → Morning After recap → "@trav settle now" → end-of-trip Wrapped.
 
-It checks 55 things along the way (ledger sums in integer cents, the approval and audit trail, Henry never being charged or told why he's out, nothing private ever landing in the group) and exits 0 only if all of them pass. The transcript is written to [`docs/DEMO_TRANSCRIPT.md`](DEMO_TRANSCRIPT.md).
+It checks 58 things along the way (ledger sums in integer cents, the approval and audit trail, Henry never being charged or told why he's out, nothing private ever landing in the group) and exits 0 only if all of them pass. The transcript is written to [`docs/DEMO_TRANSCRIPT.md`](DEMO_TRANSCRIPT.md).
 
 - `pnpm demo:barcelona --no-write` prints without touching `docs/DEMO_TRANSCRIPT.md`.
 - `pnpm demo:barcelona --quiet` prints only the PASS/FAIL line (and any failed checks).

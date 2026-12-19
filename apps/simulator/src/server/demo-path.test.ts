@@ -278,7 +278,9 @@ describe.each<Kind>(['seeded', 'bare'])('demo clicked in order (real runtime, %s
     expect(wrapped!.text.split('\n')[0]).toBe('barcelona spring break wrapped 🎉');
     expect(wrapped!.text).toMatch(/^6 days · 6 people · €/m);
     expect(wcard?.shareable).toBe(true);
-    expect(wcard?.closing?.text).toMatch(/^next trip\?/);
+    expect(wcard?.closing?.text).toBe('next trip: add Trav to the new chat');
+    // T-123: the invite is the card's footer only, never a sign-off in the text.
+    expect(wrapped!.text).not.toContain('next trip');
     // Every award names a member and says where its number came from.
     for (const a of wcard?.awards ?? [])
       expect(['ledger', 'booking', 'attendance', 'album']).toContain(a.basis);

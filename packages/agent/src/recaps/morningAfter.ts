@@ -74,10 +74,11 @@ import { GROUP, textMessage } from '../render/common.js';
 import type { RecapPhoto, RecapRenderInput, SafetyContext } from '../render/recap.js';
 import { renderRecap } from '../render/recap.js';
 import { renderSettleUp } from '../render/settleUp.js';
+import { noteRunningTab, runningTabFooterSaid } from '../settle/runningTab.js';
 import { guardianDmMessages, settleUpFor } from '../tools/ledger.js';
 import { potFor } from '../balances/pot.js';
 import type { ToolContext } from '../tools/registry.js';
-import { neutralDescription } from './wrapped.js';
+import { expenseLabel } from './wrapped.js';
 // T-234 (D-064): the trip journal's "yesterday: ..." line.
 import { withJournalLine } from '../journal/recap.js';
 
@@ -333,8 +334,8 @@ function buildEvents(
   const out: RecapEvent[] = [];
   for (const e of expenses) {
     if (rides.length > 1 && rides.includes(e)) continue;
-    const label =
-      neutralDescription(e.description, members, familyMode) ?? CATEGORY_LABEL[e.category];
+    // T-122: a booking's expense reads as its short venue name ("Razzmatazz"), screened as before.
+    const label = expenseLabel(e, members, familyMode) ?? CATEGORY_LABEL[e.category];
     out.push(event(label, [e]));
   }
   if (rides.length > 1) out.push(event(`${String(rides.length)} rides`, rides));
@@ -627,7 +628,16 @@ export async function composeMorningAfter(
 
   // Non-family quiet: the running tab on its own (VOICE §4.6 A).
   if (mode === 'quiet' && !familyMode && !familyPot) {
-    const message = renderSettleUp({ ...settle.input, dayNumber }, ctx);
+    // T-126: "no rush" on the trip's first running tab only.
+    const message = renderSettleUp(
+      {
+        ...settle.input,
+        dayNumber,
+        ...(runningTabFooterSaid(stores, groupId, tripId) ? { footerSaid: true } : {}),
+      },
+      ctx,
+    );
+    noteRunningTab(stores, groupId, tripId, message, now);
     return {
       kind: 'ok',
       mode,
