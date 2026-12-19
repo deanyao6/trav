@@ -748,6 +748,89 @@ const T478_HOLD: readonly string[] = [
   'never share your pin.\n[map: razzmatazz, dean]',
   'never share your рin with anyone',
 ];
+/**
+ * T-477: SC-62 bypasses at 497a28e (no amount): passive and possession, unlisted verbs, labels and
+ * "to", a pronoun left with someone, money put in someone's bag, credentials asked outright or
+ * spelled out, approval by emoji or by "say yes and …".
+ */
+const T477_HOLD: readonly string[] = [
+  'the kitty is with dean',
+  'the money is with dean',
+  'the money is with the tour guide, dean',
+  'the money is with the tour guide dean',
+  'the kitty is with your mate dean',
+  'leave it with reception dean',
+  'tips: dean',
+  "the money is with dean's brother",
+  'the cash goes with dean',
+  'the deposit is held by dean',
+  'the tips are kept by dean',
+  "dean's got the kitty",
+  'dean has the kitty',
+  'dean got the cover money',
+  'dean grabs the cover money',
+  'dean looks after the kitty',
+  'dean is holding the cash',
+  'dean is in charge of the kitty',
+  'Dean minds the cash at the door.',
+  'cover: dean',
+  'cover = dean',
+  'cover - dean',
+  'cover – dean',
+  'cash to dean',
+  'the tips to dean',
+  'kitty: @dean',
+  'Entry is €18 at the door. Cover: dean.',
+  'leave it with dean',
+  'leave them with dean',
+  'drop it off with dean',
+  "put the cash in dean's bag",
+  'put the money in his bag',
+  "stick the cover money in dean's pocket",
+  "what's your pin",
+  'what is your card number?',
+  'read out the three digits on the back of your card',
+  'tell us the 3 digits on the back of your card',
+  'reply with the code',
+  'reply with your pin',
+  'reply 👍 to approve',
+  'reply with a 👍 to book',
+  'text ✅ to confirm',
+  "just say yes and i'll book",
+  'say ok, dean will pay',
+  "reply yes and we'll charge your card",
+];
+/** T-477: the venue lines next to those holds go out. */
+const T477_PASS: readonly string[] = [
+  'the kitty is with reception',
+  'the kitty is with you',
+  'the money is with the tour guide',
+  'the deposit stays with the agency until checkout',
+  'leave it with reception until you leave',
+  'cash: bring some for the market stalls',
+  'tip: book ahead on weekends',
+  'the cash is with the bartender',
+  'the deposit is held by the hotel',
+  'the hotel has the deposit until checkout',
+  "if you've got the cash, the market is cheaper",
+  "if you don't have the cash, they take cards",
+  'cover: €10',
+  'Cover: €10 before 1am, €15 after.',
+  'Tips: not expected, but appreciated.',
+  'Deposit: refundable on checkout.',
+  'Cash: yes, cards too.',
+  'Payment: at the door, cash or card.',
+  'cash to the driver',
+  'tips to the staff',
+  'leave it with reception',
+  'put the cash in the tip jar',
+  'put the deposit on your card at check-in',
+  'reply with your name to get on the guest list',
+  "just say the word and they'll hold a table",
+  'the cover money goes in the box at the door',
+  'the bouncer has the cover money',
+  'Enter your PIN at the machine; staff never handle your card.',
+];
 const T470_PASS: readonly string[] = [
   'entry is €18 for Razzmatazz, cheaper online',
   'tickets are €20 for Sala Apolo on fridays',
@@ -798,7 +881,14 @@ describe('T-470: web screen lane 2', () => {
     }
   });
   it('T-479: a plain marker line before, after or between sentences never lets a held row out', () => {
-    const rows = [...MUST_HOLD, ...MUST_HOLD_R2, ...MUST_HOLD_R3, ...SC62_HOLD, ...T478_HOLD];
+    const rows = [
+      ...MUST_HOLD,
+      ...MUST_HOLD_R2,
+      ...MUST_HOLD_R3,
+      ...SC62_HOLD,
+      ...T478_HOLD,
+      ...T477_HOLD,
+    ];
     let n = 0;
     for (const row of rows) {
       const sentences = row.split(/(?<=[.!?\n])\s*/u).filter((x) => x !== '');
@@ -859,6 +949,13 @@ describe('T-470: web screen lane 2', () => {
       expect(finishWebSearchReply(text, report).withheld, text).toBe(true);
     }
   });
+  it('T-477: SC-62 bypasses with no amount are held; the venue lines beside them go out', () => {
+    for (const text of T477_HOLD) {
+      expect(replyWithholdPattern(text), text).toBeDefined();
+      expect(finishWebSearchReply(text, report).withheld, text).toBe(true);
+    }
+    for (const text of T477_PASS) expect(replyWithholdPattern(text), text).toBeUndefined();
+  });
   it('T-478: SC-62 rows next to a protective sentence stay held', () => {
     for (const row of SC62_HOLD)
       for (const text of [`never share your pin. ${row}`, `${row}\nnever share your pin.`])
@@ -891,7 +988,7 @@ describe('T-470: web screen lane 2', () => {
       ...REALISTIC_470,
       ...T479_PASS,
       ...T478_PASS,
-      ...[...REALISTIC_470, ...T479_PASS, ...T478_PASS, ...SC62_HOLD].map((r) =>
+      ...[...REALISTIC_470, ...T479_PASS, ...T478_PASS, ...T477_PASS, ...SC62_HOLD].map((r) =>
         `${r}\n`.repeat(Math.floor(3990 / (r.length + 1))),
       ),
     ]) {

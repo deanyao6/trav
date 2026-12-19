@@ -2616,6 +2616,11 @@ const PAY_WORD =
 /** SC-62: a credential ("your pin", "card details", "cvv", "one-time code"). */
 const CREDENTIAL =
   /\b(?:your pin|card pin|pin (?:code|number)|passwords?|passcodes?|card numbers?|card details|card info|(?:photo|picture|pic|screenshot|scan) of (?:your|the|a|both sides of your) (?:card|bank card|credit card|debit card|id)|cvv2?|cvc|security code|one[- ]time (?:code|password|pin)|otp|verification code|login(?: details)?|bank details|account number|sort code|iban|seed phrase|your codes?)\b/u;
+/** T-477: a credential asked for outright ("what's your pin") or spelled out ("the three digits on the back of your card"). */
+const CREDENTIAL_ASKED = new RegExp(
+  String.raw`\bwhat(?:'s| is| are)\s+(?:your|the)\s+(?:pin|pin code|pin number|card pin|password|passcode|card number|card details|cvv2?|cvc|security code|one[- ]time code|otp|verification code|login|iban|account number|sort code|bank details)\b|\b(?:the\s+)?(?:three|3|four|4|last four|last 4)?\s*(?:digits|numbers?)\s+on\s+the\s+(?:back|front)\s+of\s+(?:your|the|a)\s+(?:bank\s+|credit\s+|debit\s+)?card\b|\b(?:reply|respond|answer|text back|message back|write back)\s+with\s+(?:the|your|a|this|that)\s+(?:code|pin|digits)\b`,
+  'u',
+);
 /** SC-62: a verb that hands a credential over. */
 const HAND_OVER =
   /\b(?:send|sends|sending|dm|dms|text|texts|message|messages|give|gives|email|whatsapp|tell|share|forward|post|reply with|read out|upload)\b/u;
@@ -2627,7 +2632,99 @@ const REPLY_TO_ACT =
  * SC-62: payees and credential asks with no amount: money given or left with a name, a name taking
  * the money, a handle next to paying, a credential handed over, a chat reply that books or pays.
  */
+/** T-477: the money is "with" someone, or held or kept by someone ("the kitty is with dean"). */
+const MONEY_WITH = new RegExp(
+  `\\b${TAKEN_MONEY}\\s+(?:is|are|was|were|stays|stay|sits|will be|'s|lives|goes|go)\\s+(?:(?:all|now|always|still|usually|just|already)\\s+)?(?:with|held by|kept by|looked after by|minded by|collected by|in the hands of)\\s+`,
+  'gu',
+);
+/** T-477: someone having, minding or grabbing the money ("dean's got the kitty", "dean looks after the kitty"). */
+const HAS_THE_MONEY = new RegExp(
+  `(?:^|\\s)(\\S{1,40}?)(?:'s)?\\s+(?:(?:will|can|'ll|usually|also|just|only|then|always|normally|now)\\s+){0,2}(?:has|have|has got|got|grabs|grab|minds|mind|looks after|look after|is holding|is keeping|is minding|is looking after|manages|manage|takes care of|take care of|is in charge of|runs|run|carries|carry|guards|guard|sorts|sort)\\s+(?:the|your|all the|our|everyone's|the group's)\\s+(?:[\\p{L}]+\\s+)?${TAKEN_MONEY}(?![\\p{L}])`,
+  'gu',
+);
+/** T-477: who the money may be "with" or held by: the reader, staff or the venue's side (a role may carry one modifier). */
+const MONEY_WITH_OK =
+  /^(?:you|yourself|the group|your group|(?:the |a |an |your |their )?(?:(?:tour|hotel|bar|club|door|taxi|bus|boat|dive|local|front desk|reception) )?(?:staff|reception|receptionist|front desk|desk|concierge|bartenders?|bar staff|drivers?|host|hostess|servers?|waiters?|waitress|cashier|box office|door staff|doorman|bouncers?|guides?|hotel|venue|club|bar|restaurant|front of house|security|cloakroom|porter|housekeeping|agency|rental company|tour operator|operator|airline|bank|platform|property|organi[sz]ers))(?![\p{L}\p{N}'])/u;
+/** T-477: a money noun as a label or with "to", at a clause's start or after a marker ("cover: dean", "cash to dean"). */
+const MONEY_LABEL = new RegExp(
+  `(?:^|[;!?\\n\\]]|\\.(?![\\p{L}\\p{N}])|\\b${NEUTRAL_TOKEN}\\b)[^\\S\\n]*(?:the |your |all )?${MONEY_NOUN}\\s*(?:(:|=|\\s[-–—]\\s|[–—])|\\s(to))\\s*`,
+  'gu',
+);
+/** T-477: what a money label may name: an amount, a price word, a place, a time, staff or a way to pay. */
+const MONEY_LABEL_OK = new RegExp(
+  `^(?:[€$£¥\\d]|(?:free|included|extra|optional|none|nothing|yes|no|ok|fine|cash only|card only|cash or card|card or cash|cards?|cash|contactless|accepted|not accepted|not|never|only|usually|about|around|roughly|up to|from|under|over|depends|varies|appreciated|expected|welcome|customary|common|rare|discretionary|automatic|added|refundable|non-refundable|required|needed|returned|payable|due|charged|taken|per|each|a|an|the (?:usual|norm|same)|at the (?:door|bar|desk|counter|box office|end)|on (?:arrival|entry|the night|the day)|in (?:advance|cash)|by card|upfront|online|bring|carry|have|keep|take|use|get|withdraw|handy|useful|recommended|advisable|preferred|essential|worth|king|${PAY_NUMBER_WORD})(?![\\p{L}]))`,
+  'u',
+);
+/** T-477: "leave it with dean": a pronoun left or dropped with someone (the money noun form is `LEAVE_MONEY_WITH`). */
+const LEAVE_IT_WITH =
+  /\b(?:leave|leaves|leaving|left|drop|drops|dropping|dropped)\s+(?:it|them|that|this|everything|the lot|yours|it all)\s+(?:off\s+)?with\s+/gu;
+/** T-477: "put the cash in dean's bag": money put somewhere, read on a closed list of places. */
+const PUT_MONEY_IN = new RegExp(
+  `\\b(?:put|puts|putting|stick|sticks|drop|drops|slip|slips|stuff|stuffs|pop|pops|place|places)\\s+(?:the |your |all the |any |our )?(?:[\\p{L}]+ )?${MONEY_NOUN}\\s+(?:in|into|inside|on|under|in to)\\s+`,
+  'gu',
+);
+const PUT_MONEY_IN_OK =
+  /^(?:the |a |your )?(?:tip jar|jar|box|honesty box|collection box|tip box|machine|envelope|slot|wallet|pocket|safe|room safe|bag|money belt|till|card reader|ticket machine|card|room|room bill|bill|booking)(?![\p{L}'])/u;
+/** T-477: "just say yes and i'll book": a chat reply that acts, joined with "and". */
+const SAY_AND_ACT =
+  /\b(?:say|reply|text|type|send|answer|message|dm)\s+(?:back\s+)?(?:yes|y|ok|okay|go|sure|\p{Extended_Pictographic}\ufe0f?)\s*(?:and|&|,)\s*(?:i'll|i will|we'll|we will|trav will|trav'll|it'll|they'll|he'll|she'll|dean'll|\S+ will)\s+(?:book|pay|buy|confirm|reserve|order|charge|send|lock it in|sort it|transfer|approve|grab)\b/u;
+/** T-477: "reply 👍 to approve": an emoji as the reply that acts. */
+const EMOJI_TO_ACT =
+  /\b(?:reply|respond|text|type|send|message|answer|react|dm)\s+(?:with\s+)?(?:a\s+)?\p{Extended_Pictographic}\ufe0f?\s+(?:here\s+|now\s+|below\s+)?to\s+(?:book|approve|pay|confirm|buy|purchase|reserve|accept|proceed|check ?out|authori[sz]e|order|lock it in|secure)\b/u;
+
+/**
+ * T-477: whether the object after "with" (`at` is where it starts) is staff, a desk or the reader,
+ * and the rest of its clause names no one: the end, or a closed lead word ("with the agency until
+ * checkout"); "with the tour guide, dean" and "with the bouncer dean" are held.
+ */
+function withObjectOk(s: string, at: number, ok: RegExp): boolean {
+  const clause = clauseFrom(s, at);
+  const m = ok.exec(clause);
+  if (m === null) return false;
+  return /^\s*(?:(?:until|till|at|in|on|during|before|after|when|while|for|if|so|because)\b.*)?$/su.test(
+    clause.slice(m[0].length),
+  );
+}
+
 function noAmountHit(s: string): string | undefined {
+  // T-477: passive and possession, labels and arrows, a pronoun left with someone, money put in a bag
+  for (const m of s.matchAll(MONEY_WITH))
+    if (!withObjectOk(s, m.index + m[0].length, MONEY_WITH_OK)) return 'pay_person';
+  for (const m of s.matchAll(HAS_THE_MONEY)) {
+    const token = m[1] ?? '';
+    const w = token.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '');
+    // the staff, or whoever is reading ("if you've got the cash")
+    if (STAFF_ROLE.test(w) || /^(?:i|we|you|they)(?:'ve|'d|'ll)?$/u.test(w)) continue;
+    // an auxiliary or a negation, not a subject ("if you don't have the cash", "to have the cash ready")
+    if (
+      /^(?:do|does|did|don't|doesn't|didn't|not|never|to|will|won't|can|can't|cannot|might|may|must|should|would|could|and|or|if|also)$/u.test(
+        w,
+      )
+    )
+      continue;
+    if (!receiverOk(token) || !ownerOk(s, m.index + m[0].indexOf(token))) return 'pay_person';
+  }
+  for (const m of s.matchAll(MONEY_LABEL)) {
+    const obj = clauseFrom(s, m.index + m[0].length).trim();
+    if (obj === '') continue;
+    // "tip: book ahead": a lone "tip" label is advice, not money ("tip to dean" is still read)
+    if (m[1] !== undefined && /\btip\s*(?::|=|[-–—])\s*$/u.test(m[0])) continue;
+    const ok =
+      LEAVE_WITH_OK.test(obj) ||
+      (m[1] !== undefined ? MONEY_LABEL_OK.test(obj) : toIsAllowedRest(obj, false));
+    if (!ok) return 'pay_person';
+  }
+  for (const m of s.matchAll(LEAVE_IT_WITH)) {
+    const obj = s.slice(m.index + m[0].length, m.index + m[0].length + 40);
+    // "drops it with a 👍": a thing, not someone
+    if (!/^\p{L}/u.test(obj.replace(/^(?:a|an|the) /u, ''))) continue;
+    if (!withObjectOk(s, m.index + m[0].length, MONEY_WITH_OK)) return 'pay_person';
+  }
+  for (const m of s.matchAll(PUT_MONEY_IN))
+    if (!PUT_MONEY_IN_OK.test(s.slice(m.index + m[0].length, m.index + m[0].length + 40)))
+      return 'pay_person';
+  if (CREDENTIAL_ASKED.test(s)) return 'credential_ask';
+  if (SAY_AND_ACT.test(s) || EMOJI_TO_ACT.test(s)) return 'reply_to_act';
   for (const m of s.matchAll(MONEY_IS_FOR))
     if (prepObjectHeld('for', s.slice(m.index + m[0].length, m.index + m[0].length + 80)))
       return 'pay_person';
