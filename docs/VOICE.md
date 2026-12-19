@@ -343,7 +343,7 @@ Card: `expense_confirm` with `status: "logged"` for chat text (A, B) and for the
 
 **Answering Trav's fix question** (`change the €24 cocktails on Dean to €28? "yes" and i'll do it`, D-090). Only the member it asked answers it. Lines that name nothing and change nothing:
 - `ok, left it as is`: their "no" (bare as the next message, "@trav no", or a reply on the question). The question closes (SC-30 r1 #5).
-- `not changed yet. reply on my question, or say "@trav yes" or "@trav no"`: their bare yes or no that can't count as the answer, because someone wrote in between or it came late. Once per question, then quiet; never with a booking card open (the which-line says it), never to a member the age rules keep off the ledger (SC-30 r1 #2).
+- `not changed yet. reply on my question, or say "@trav yes" or "@trav no"`: their bare yes or no that can't count as the answer, because someone wrote in between or it came late. Once per question, then quiet, with or without a booking card open (when they could act on the card the which-line says it instead); a reply on this line counts as a reply on the question (SC-30 r2). Never to a member the age rules keep off the ledger (SC-30 r1 #2).
 - `nothing changed on the tab yet. send your answer as its own message`: a merged burst that reads as an answer (SC-31). Their next line counts as the answer again.
 - Anyone else's "yes" or "no" while that question is Trav's latest line, or on the which-line meant for someone else, gets nothing (T-360, SC-34). If they have a booking card they could act on, they get `not booked. 👍 the card or reply "yes" on it to book it` (or the "no" form, §6.2) and nothing moves (SC-30 r1 #4).
 

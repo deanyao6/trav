@@ -1706,6 +1706,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const hintedQuestions = new Set<string>();
   /** SC-30 r1: Trav's lines that asked a member's open fix question again, by asker. In memory. */
   const questionEchoes = new Map<string, MemberId>();
+  /** SC-30 r2 #4: of those, the ones sent to the asker (the answer pointer, the merged-burst line). */
+  const askerEchoes = new Set<string>();
   const chatExpenses = createChatExpenseFlow({
     stores,
     model,
@@ -5071,7 +5073,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       )
         yesCollisions.delete(collisionKey);
     }
-    const answersCorrection = corrQ !== undefined && event.replyToMessageId === corrQ.questionId;
+    // SC-30 r2 #4: a quote-reply on Trav's own re-ask of this member's question
+    // (the answer pointer, the merged-burst line) is a quote-reply on the question.
+    const quotedQuestion =
+      corrQ !== undefined &&
+      event.replyToMessageId !== undefined &&
+      (event.replyToMessageId === corrQ.questionId || askerEchoes.has(event.replyToMessageId))
+        ? corrQ.questionId
+        : event.replyToMessageId;
+    const answersCorrection = corrQ !== undefined && quotedQuestion === corrQ.questionId;
     // SC-30: a quote-reply to a plain Trav line (the which-line itself, a
     // "fixed:" line, an idea) is read here as the bare answer it is. A reply
     // on a card, on the correction question, or on the member's settings or
@@ -5194,11 +5204,25 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // SC-30 r1 #6: a member with an open question of their own (an expense
     // question, a settings or who's-in question) answers that one; only a
     // member with none is "not theirs" here.
-    const ownQuestionOpen = (): boolean =>
-      me !== null &&
-      (chatExpenses.awaiting(r.group.groupId, me.memberId) ||
-        pendingSettings !== undefined ||
-        rosterChecks.latest(r.group.groupId)?.askedBy === me.memberId);
+    // SC-36 (r2): only a question of theirs that takes this very answer: their
+    // settings or who's-in question while it is Trav's latest question in the
+    // lane, in the reply window (as steps 0 and 0c read a bare yes/no). An
+    // expense question never takes a bare yes or no.
+    const ownQuestionOpen = (): boolean => {
+      if (me === null) return false;
+      const settingsTakes =
+        pendingSettings !== undefined &&
+        lastQuestionAt.get(myLaneKey) === pendingSettings.askedAt &&
+        parseIso(r.now) - parseIso(pendingSettings.askedAt) <= REPLY_WINDOW_MS &&
+        !pendingFor(r).some((p) => !pendingSettings.proposalsAtAsk.has(p.proposalId));
+      const roster = rosterChecks.latest(r.group.groupId);
+      const rosterTakes =
+        roster !== undefined &&
+        roster.askedBy === me.memberId &&
+        lastQuestionAt.get(groupKey) === roster.askedAt &&
+        parseIso(r.now) - parseIso(roster.askedAt) <= REPLY_WINDOW_MS;
+      return settingsTakes || rosterTakes;
+    };
     // SC-30 r1: whose open fix question Trav's line `id` stands for, when it is
     // another member's: the question itself, or a line that asked it again
     // (the merged-burst line, the answer pointer, the on-card line sent while
@@ -5449,6 +5473,25 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const before = snapshotAudit(r.group.groupId);
       const sent = await send(r, [message(r, onCardReply('generic'))]);
       return turnOf(r, sent, 'approval:off_card', before);
+    }
+    // SC-30 r2 #3: the same yes or no from someone the gate would refuse (a
+    // minor, a member not on the card) while a card is open: quiet, as the
+    // gate's own refusal was before SC-30; never the model.
+    if (
+      me !== null &&
+      r.lane === 'group' &&
+      corrQ === undefined &&
+      (intent === 'approve' || intent === 'decline') &&
+      event.forwarded !== true &&
+      event.replyToMessageId !== undefined &&
+      boundRef === undefined &&
+      isTravMessage(event.replyToMessageId) &&
+      othersQuestionOwner(event.replyToMessageId) === undefined &&
+      pendingFor(r).some((p) => delivered(p.proposalId)) &&
+      !(canRequest(r.identity) && gateWouldTake(intent))
+    ) {
+      recordInbound();
+      return silent('approval:off_card_not_theirs');
     }
 
     // 1·. a quote-reply on the final settle card (T-166): "sent", "got it", "undo".
@@ -6236,15 +6279,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         corrections.answer(ctx, answerCorrectionAsYes ? 'yes' : rawText, {
           addressed: named || answerCorrectionAsYes,
           ...(isMergedBurst(event) ? { merged: true } : {}),
-          ...(event.replyToMessageId !== undefined
-            ? { replyToMessageId: event.replyToMessageId }
-            : {}),
+          ...(quotedQuestion !== undefined ? { replyToMessageId: quotedQuestion } : {}),
         }),
       );
       if (answered !== undefined) {
         if (answered.note === 'correction:merged')
           for (const o of answered.outbound)
-            if (!isReaction(o)) questionEchoes.set(o.id, me.memberId);
+            if (!isReaction(o)) {
+              questionEchoes.set(o.id, me.memberId);
+              askerEchoes.add(o.id);
+            }
         return answered;
       }
       // SC-30 r1 #2: the asker's own yes/no that could not count as their
@@ -6258,13 +6302,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         corrQ !== undefined &&
         !hintedQuestions.has(corrQ.questionId) &&
         (event.replyToMessageId === undefined || isTravMessage(event.replyToMessageId)) &&
-        pendingFor(r).filter((p) => delivered(p.proposalId)).length === 0 &&
         ledgerAgeRefusal(r.group, r.members, me, r.now) === undefined
       ) {
         hintedQuestions.add(corrQ.questionId);
         const before = snapshotAudit(r.group.groupId);
         const sent = await send(r, [message(r, CORRECTION_ANSWER_HINT_TEXT)]);
-        for (const o of sent) if (!isReaction(o)) questionEchoes.set(o.id, me.memberId);
+        for (const o of sent)
+          if (!isReaction(o)) {
+            questionEchoes.set(o.id, me.memberId);
+            askerEchoes.add(o.id);
+          }
         return turnOf(r, sent, 'correction:answer_hint', before);
       }
     }
@@ -6276,7 +6323,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       r.lane === 'group' &&
       yesNoOnly &&
       !corrections.awaiting(r.group.groupId, me.memberId, r.now) &&
-      !ownQuestionOpen()
+      // SC-36: a quote-reply on another member's question never answers one of theirs
+      (event.replyToMessageId !== undefined || !ownQuestionOpen())
     ) {
       const target =
         event.replyToMessageId ??
