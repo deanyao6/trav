@@ -93,6 +93,15 @@ export const TCI_FARES: FareTable = {
         'grace bay resorts',
         'a grace bay resort',
         'our grace bay resort',
+        // T-320: two of "most Grace Bay resorts" a family stays at (the source's row covers
+        // them; the line still says "airport to Grace Bay")
+        'grace bay club',
+        'the grace bay club',
+        'ocean club',
+        'the ocean club',
+        'ocean club west',
+        'ocean club east',
+        'ocean club resorts',
       ],
       listedMinor: 2800,
       sourceNote: 'airport to most Grace Bay resorts, two people: $28',

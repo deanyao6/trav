@@ -174,9 +174,12 @@ export const RESTRICTED_VENUES: Readonly<Record<string, readonly RestrictedVenue
     {
       name: 'HangTime Beach Bar at H2O',
       aliases: ['HangTime at H2O', 'HangTime Beach Bar', 'Hang Time Beach Bar', 'Hang Time at H2O'],
+      // T-310: the one-word spelling is the bar's own ("try HangTime on Long Bay tonight");
+      // matched exactly as written, never "hang time" (two words, an everyday phrase)
+      exactAliases: ['HangTime'],
       kind: 'beach bar',
       area: 'Long Bay Beach',
-      source: `${RESEARCH}; a beach bar. never "hangtime" or "hang time" alone (everyday words)`,
+      source: `${RESEARCH}; a beach bar. "hangtime" (one word) exactly as written, never "hang time" alone (an everyday phrase)`,
     },
     {
       name: 'Ice Bar / Fire Lounge',
@@ -230,12 +233,8 @@ export const BENIGN_PLACE_NAMES: Readonly<Record<string, readonly BenignPlace[]>
       kind: 'resort',
       source: `${BENIGN_SOURCE}; a condo resort`,
     },
-    {
-      name: 'Club Med Turkoise',
-      aliases: ['Club Med'],
-      kind: 'resort',
-      source: `${BENIGN_SOURCE}; a resort (the builder believes it is adults-only; it is a place to stay, not a bar, so only its name stops counting)`,
-    },
+    // T-310 / SC-27: Club Med Turkoise is NOT here (an adults-only resort): see
+    // `ADULTS_ONLY_STAYS`. "club med" in a family group's ask is read like any club.
     {
       name: 'Mudjin Bar & Grill',
       aliases: ['Mudjin Bar and Grill', 'Mudjin'],
@@ -250,6 +249,297 @@ export const BENIGN_PLACE_NAMES: Readonly<Record<string, readonly BenignPlace[]>
     },
   ],
 };
+
+/** A place to stay that is adults-only (SC-27). */
+export interface AdultsOnlyStay {
+  readonly name: string;
+  readonly aliases: readonly string[];
+  readonly source: string;
+}
+
+/**
+ * T-310 / SC-27 (SAFETY §2.7.1 E): resorts that take adults only. In an
+ * age-restricted group such a place never gets a link, whatever its kind (the
+ * `STAY_DENY` rule in `maps.ts` reads this list beside its words), and it is
+ * never the group's own benign stay name (`ownStayNames`). Its name is not on
+ * `BENIGN_PLACE_NAMES`, so a name with "club" in it ("Club Med Turkoise") is
+ * also read by the name shape and dropped whole in a family group.
+ */
+export const ADULTS_ONLY_STAYS: Readonly<Record<string, readonly AdultsOnlyStay[]>> = {
+  TC: [
+    {
+      name: 'Club Med Turkoise',
+      aliases: ['Turkoise'],
+      source:
+        "from the builder's knowledge, dec 2026, unverified by a person; an adults-only resort on Grace Bay (SC-27: its old benign-list note said so)",
+    },
+  ],
+  JM: [
+    {
+      name: 'Hedonism II',
+      aliases: ['Hedonism', 'Hedonism II Resort'],
+      source:
+        "T-320 r2 #1 (review); from the builder's knowledge, dec 2026, unverified by a person; an adults-only resort in Negril",
+    },
+  ],
+};
+
+let adultsOnlyForms: readonly string[] | undefined;
+
+/** `text` names an adults-only stay (`ADULTS_ONLY_STAYS`, every country), whole folded words. */
+export function namesAdultsOnlyStay(text: string): boolean {
+  adultsOnlyForms ??= Object.values(ADULTS_ONLY_STAYS)
+    .flat()
+    .flatMap((s) => [s.name, ...s.aliases])
+    .map((a) => venueFold(a).replace(/^the /, ''))
+    .filter((a) => a.length > 0);
+  const f = ` ${venueFold(text)} `;
+  return adultsOnlyForms.some((a) => f.includes(` ${a} `));
+}
+
+// ---------- T-320: benign place names in an ask, a reply and the screen ----------
+
+/** Club words a stay's own name may carry ("Sunset Beach Club", "Palm Club Resort"). */
+const STAY_CLUB_WORDS: ReadonlySet<string> = new Set(['club', 'clubs']);
+/** Words that say "a place to stay", never the stay's own name on their own. */
+const STAY_NAME_WORDS: ReadonlySet<string> = new Set(
+  'resort resorts hotel hotels suites villa villas inn lodge residences condos condo apartments beach the at and of'.split(
+    ' ',
+  ),
+);
+
+/**
+ * T-320 r1 #2: words that make a restricted phrase with "club" right beside
+ * it ("strip club", "club 18", "midnight club", "players club"): a stay name
+ * with one of these next to its "club" is never benign.
+ */
+const CLUB_RESTRICTED_NEIGHBOURS: ReadonlySet<string> = new Set(
+  'strip stripper night nite gentlemen gentlemens gentleman gents cigar cigars smokers smoker smoking kush cannabis weed late midnight players player 18 21 adult adults swingers swinger hookah shisha cocktail cocktails wine beer beers rum party dance after vip'.split(
+    ' ',
+  ),
+);
+
+/** Words that may follow a stay's "club" ("X Club Resort", "X Club & Spa", "Ocean Club West"). */
+const CLUB_TAIL_WORDS: ReadonlySet<string> = new Set(
+  'resort resorts hotel hotels suites villa villas inn lodge residences condos condo apartments spa & and west east north south'.split(
+    ' ',
+  ),
+);
+
+/** r2 #1: words that say a name is a place to stay (one is needed for an own stay to count). */
+const STAY_REQUIRED_WORDS: ReadonlySet<string> = new Set(
+  'resort resorts hotel hotels inn inns villa villas suites lodge house apartments residences condos'.split(
+    ' ',
+  ),
+);
+/** r2 #1: the words before a last-word "club" that make it a stay's name ("Sunset Beach Club"). */
+const CLUB_STAY_BEFORE: ReadonlySet<string> = new Set(
+  'beach bay yacht golf country ocean island'.split(' '),
+);
+
+/** r2 #1: the folded name has a stay word, or ends in "club" after beach, bay, yacht, golf, country, ocean or island. */
+function hasStayWord(words: readonly string[]): boolean {
+  if (words.some((w) => STAY_REQUIRED_WORDS.has(w))) return true;
+  const last = words.at(-1) ?? '';
+  return STAY_CLUB_WORDS.has(last) && CLUB_STAY_BEFORE.has(words.at(-2) ?? '');
+}
+
+/** A name folded for an EXCUSING phrase match: like `venueFold`, but "&" kept as a word. */
+export function phraseFold(text: string): string {
+  return safety
+    .normalizeText(text)
+    .toLowerCase()
+    .replace(/['`´]/g, '')
+    .replace(/&/g, ' & ')
+    .replace(/[^a-z0-9&]+/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * T-320 (SAFETY §2.7.1 E): which of the group's own lodging names (the trip's
+ * stays, lodging bookings and activities marked as lodging, as the loop
+ * gathers them) count as a benign place name. When unsure, a name is not
+ * benign. A name counts when, folded and without a leading "the":
+ *  - it has two or more words and at most 60 characters;
+ *  - it is not a listed restricted venue (`restrictedVenueIn`) and not an
+ *    adults-only stay (`namesAdultsOnlyStay`);
+ *  - r1 #2: every "club" in it is forgiven: the last word, or followed only by
+ *    stay words ("X Beach Club", "X Club Resort", "X Club & Spa", "Ocean Club
+ *    West"), or the first word when the rest has a stay word ("Club Paradise
+ *    Resort"); and never next to a word that makes a restricted phrase with
+ *    it (`CLUB_RESTRICTED_NEIGHBOURS`: "Strip Club Villa", "Club 18+ Resort",
+ *    "Midnight Club Resort", "Players Club Resort");
+ *  - the full name with only those forgiven club words taken out reads as
+ *    nothing bar-like or restricted (`restricted`: the caller's reading, the
+ *    core tagger, the name shape, the ask reads and the venue lists);
+ *  - and something is left beyond the stay words and "beach" ("Beach Club",
+ *    "The Club Resort" are not names enough).
+ * Returned as `phraseFold` forms ("&" kept), for the strict excusing match.
+ */
+export function ownStayNames(
+  names: readonly string[],
+  restricted: (folded: string) => boolean,
+): string[] {
+  const out = new Set<string>();
+  for (const n of names) {
+    if (n.length === 0 || n.length > 60) continue;
+    const f = phraseFold(n).replace(/^the /, '');
+    const words = f.split(' ').filter((w) => w.length > 0);
+    if (words.filter((w) => w !== '&').length < 2) continue;
+    if (restrictedVenueIn(f) !== undefined || namesAdultsOnlyStay(f)) continue;
+    let ok = true;
+    const forgiven = new Set<number>();
+    words.forEach((w, k) => {
+      if (!STAY_CLUB_WORDS.has(w)) return;
+      const prev = words[k - 1];
+      const next = words[k + 1];
+      if (
+        (prev !== undefined && CLUB_RESTRICTED_NEIGHBOURS.has(prev)) ||
+        (next !== undefined && CLUB_RESTRICTED_NEIGHBOURS.has(next))
+      ) {
+        ok = false;
+        return;
+      }
+      const tail = words.slice(k + 1);
+      const last = tail.every((t) => CLUB_TAIL_WORDS.has(t));
+      const first =
+        k === 0 && tail.some((t) => STAY_NAME_WORDS.has(t) && t !== 'the' && t !== 'and');
+      if (last || first) forgiven.add(k);
+      else ok = false;
+    });
+    if (!ok) continue;
+    // r2 #1: any other restricted word in the name rejects it: the core tagger reads the full
+    // name with each "club" read as "inn" ("Vape Club Inn", "Club Sex Resort")
+    const asInn = words.map((w) => (STAY_CLUB_WORDS.has(w) ? 'inn' : w)).join(' ');
+    if (safety.isRestrictedContent(safety.detectContentTags(asInn))) continue;
+    // r2 #1: and it must say it is a place to stay
+    if (!hasStayWord(words)) continue;
+    const rest = words.filter((_w, k) => !forgiven.has(k));
+    if (rest.every((w) => STAY_NAME_WORDS.has(w) || CLUB_TAIL_WORDS.has(w))) continue;
+    if (restricted(rest.join(' ')) || restricted(rest.filter((w) => w !== '&').join(' '))) continue;
+    out.add(f);
+  }
+  return [...out];
+}
+
+/** A bundled benign name's excusing forms (`phraseFold`, no leading "the"), never a listed venue. */
+function benignFormsOf(p: BenignPlace): string[] {
+  return [p.name, ...p.aliases]
+    .map((a) => phraseFold(a).replace(/^the /, ''))
+    .filter((v) => v.length > 0 && restrictedVenueIn(v) === undefined);
+}
+
+let restaurantForms: ReadonlySet<string> | undefined;
+
+/** Every bundled restaurant-kind form (any country): a reply-side read keeps reading these. */
+function bundledRestaurantForms(): ReadonlySet<string> {
+  restaurantForms ??= new Set(
+    Object.values(BENIGN_PLACE_NAMES)
+      .flat()
+      .filter((p) => p.kind === 'restaurant')
+      .flatMap(benignFormsOf),
+  );
+  return restaurantForms;
+}
+
+/**
+ * T-320 r1 #3 (SAFETY §2.7.1 E): the benign place names for a trip, keyed by
+ * its country like `RESTRICTED_VENUES`: the bundled names for `country` (ISO
+ * code) plus the group's own vetted stays (`own`, from `ownStayNames`). A
+ * trip with no country reads none of the bundled names (fails closed); its
+ * own stays still count.
+ */
+export function benignNamesFor(country: string | undefined, own: readonly string[]): string[] {
+  const bundled =
+    country === undefined
+      ? []
+      : (BENIGN_PLACE_NAMES[country.toUpperCase()] ?? []).flatMap(benignFormsOf);
+  return [...new Set([...bundled, ...own])];
+}
+
+/**
+ * The benign names an outbound screen or a reply-side read leaves out:
+ * `names` without the bundled restaurants ("Mudjin Bar & Grill" in prose is
+ * read as written), so the resorts and the group's own stays.
+ */
+export function replyBenignNames(names: readonly string[]): string[] {
+  const restaurants = bundledRestaurantForms();
+  return names.filter((n) => !restaurants.has(phraseFold(n).replace(/^the /, '')));
+}
+
+/**
+ * A folded phrase as a pattern over normalised text: an apostrophe inside a
+ * word, and only the strict name separator between words
+ * (`safety.namePhrasePattern`, r1 #1: never a sentence, clause or line break).
+ */
+function phrasePattern(phrase: string): string {
+  return safety.namePhrasePattern(phrase);
+}
+
+const benignRegexCache = new Map<string, RegExp>();
+
+/** One regex for a list of folded phrases, longest first, whole words, any case. */
+function phrasesRegex(phrases: readonly string[]): RegExp | undefined {
+  if (phrases.length === 0) return undefined;
+  const sorted = [...new Set(phrases)].sort((a, b) => b.length - a.length);
+  const key = sorted.join('|');
+  const hit = benignRegexCache.get(key);
+  if (hit !== undefined) return hit;
+  const re = new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${sorted.map(phrasePattern).join('|')})(?![\\p{L}\\p{N}])`,
+    'giu',
+  );
+  if (benignRegexCache.size > 200) benignRegexCache.clear();
+  benignRegexCache.set(key, re);
+  return re;
+}
+
+export interface BenignBlankOptions {
+  /**
+   * `ask` (default): every name in `own`, resorts and restaurants (a
+   * member's ask about "Mudjin Bar & Grill" is not a bar ask). `reply`: the
+   * bundled restaurants left out (`replyBenignNames`), for text the model
+   * wrote: a restaurant with "bar" in its name keeps being read as written.
+   */
+  readonly scope?: 'ask' | 'reply';
+  /**
+   * The trip's benign place names (`benignNamesFor`: the bundled names for
+   * the trip's country and the group's own vetted stays). r1 #3: nothing is
+   * blanked without them.
+   */
+  readonly own?: readonly string[];
+  /**
+   * Names never blanked from: a benign form that sits inside one of these
+   * (folded) is left alone (SC-25: a remembered dropped "Grace Bay Club
+   * Lounge" keeps "grace bay club" readable in the ask).
+   */
+  readonly keep?: readonly string[];
+}
+
+/**
+ * T-320 (SAFETY §2.7.1 E): `text` with every benign place name blanked to a
+ * space, everything else as written (after `safety.normalizeText`): case,
+ * punctuation, digits, "18+", "2am", "?" all stay, so every ask-level and
+ * reply-level night-out read runs on it unchanged. Whole words only; a
+ * listed restricted venue is never blanked; a bar or drink word next to a
+ * name stays ("grace bay club bar" → "  bar", "the lounge at ocean club" →
+ * "the lounge at  ").
+ */
+export function withoutBenignPlaces(text: string, opts: BenignBlankOptions = {}): string {
+  const keep = (opts.keep ?? []).map((k) => ` ${venueFold(k)} `);
+  const own = opts.own ?? [];
+  const forms = (opts.scope === 'reply' ? replyBenignNames(own) : own)
+    .map((f) => phraseFold(f).replace(/^the /, ''))
+    .filter((f) => f.length > 0 && !keep.some((k) => k.includes(` ${venueFold(f)} `)));
+  const re = phrasesRegex(forms);
+  if (re === undefined) return text;
+  const norm = safety.normalizeText(text);
+  re.lastIndex = 0;
+  if (!re.test(norm)) return text;
+  re.lastIndex = 0;
+  return norm.replace(re, ' ');
+}
 
 /**
  * Single words that are never an alias on their own: they are common words
@@ -347,6 +637,10 @@ const PLACE_NAME_EVERYDAY_WORDS: ReadonlySet<string> = new Set(
     // moods
     'lucky happy wild cool hot sweet fresh local tropical paradise secret hidden lazy ' +
     'somewhere anywhere everywhere nowhere infinity ' +
+    // T-310: everyday words one or two edits from a listed name's word ("danny buys",
+    // "captain oats", "jacks snack", "bench buggy", "turks heat"), never that name
+    'buy buys bought oat oats snack snacks bench benches bamboo heat hear heal held hand ' +
+    'fire fires hang ' +
     // articles and titles
     'la le el los las les da de del di du dos das san santa saint st mr mrs ms dr'
   ).split(' '),
@@ -440,6 +734,23 @@ const GENERIC_FIRST: ReadonlySet<string> = new Set([
 const KIND_LAST: ReadonlySet<string> = new Set(
   'bar bars lounge pub club nightclub tavern saloon cantina brewery taproom casino'.split(' '),
 );
+
+/**
+ * The one ordinary-word guard of every misspelling match (SC-20's list match,
+ * `restrictedVenueIn`, and SC-25's dropped-name match, `oneEditNamed`; T-310):
+ * a word of `window` that differs from its word in `formWords` is an ordinary
+ * word as written (`ordinaryWord`): "danny buys", "jack's shark", "captain
+ * oats", "jacks snack", "bench buggy", "coco bay", "infinity pool" are those
+ * words, not a misspelt name. `exempt`: words a listed venue's own exact
+ * aliases use ("boys" in "Danny Boys"), which never count as ordinary here.
+ */
+export function editLandsOnOrdinaryWord(
+  window: readonly string[],
+  formWords: readonly string[],
+  exempt: ReadonlySet<string> = new Set(),
+): boolean {
+  return window.some((w, k) => w !== formWords[k] && !exempt.has(w) && ordinaryWord(w));
+}
 
 /** An ordinary word: frequent English, everyday place-name words, or a common word / first name on `NOT_ALONE`. */
 function ordinaryWord(w: string): boolean {
@@ -714,6 +1025,7 @@ function spells(toks: readonly Tok[], i: number, phrase: readonly string[]): boo
  * it is that place, not the dropped one.
  */
 function runsIntoPlace(
+  norm: string,
   toks: readonly Tok[],
   i: number,
   n: number,
@@ -722,7 +1034,16 @@ function runsIntoPlace(
   const form = toks.slice(i, i + n).map((t) => t.fold);
   return places.some((p) => {
     const pw = p.split(' ');
-    return pw.length > n && form.every((w, j) => pw[j] === w) && spells(toks, i, pw);
+    if (!(pw.length > n && form.every((w, j) => pw[j] === w) && spells(toks, i, pw))) return false;
+    // T-320 r1 #1: an excuse, so the place's words are one name ("Blue Hills"), never
+    // across a sentence or line break ("at Blue. Hills are…")
+    for (let k = i; k < i + pw.length - 1; k += 1) {
+      const a = toks[k]!;
+      const b = toks[k + 1]!;
+      if (a.raw === b.raw && a.at === b.at) continue; // parts of one written word
+      if (!safety.nameSeparatorOk(norm.slice(a.end, b.at), a.raw)) return false;
+    }
+    return true;
   });
 }
 
@@ -736,7 +1057,7 @@ function guardedNamed(
   for (let i = 0; i < toks.length; i += 1) {
     const t = toks[i]!;
     if (!guarded.includes(t.fold)) continue;
-    if (runsIntoPlace(toks, i, 1, places)) continue;
+    if (runsIntoPlace(norm, toks, i, 1, places)) continue;
     if (capitalisedMid(norm, t)) return true;
     let j = i - 1;
     if (toks[j]?.fold === 'the') j -= 1;
@@ -801,7 +1122,7 @@ function venueUsed(
     const n = fw.length;
     for (let i = 0; i + n <= toks.length; i += 1) {
       if (!spells(toks, i, fw)) continue;
-      if (runsIntoPlace(toks, i, n, places)) continue;
+      if (runsIntoPlace(norm, toks, i, n, places)) continue;
       const last = toks[i + n - 1]!;
       const next = toks[i + n];
       const adjacent = next !== undefined && /^[ \t]+$/u.test(norm.slice(last.end, next.at));
@@ -909,7 +1230,7 @@ function oneEditNamed(
     const n = formWords.length;
     for (let i = 0; i + n <= words.length; i += 1) {
       const window = words.slice(i, i + n);
-      if (window.some((w, k) => w !== formWords[k] && ordinaryWord(w))) continue;
+      if (editLandsOnOrdinaryWord(window, formWords)) continue;
       if (toks.slice(i, i + n).some((t) => capitalisedMid(norm, t) && !markerWords.has(t.fold)))
         continue;
       if (oneEditOf(window, form)) return true;
@@ -986,8 +1307,14 @@ interface Compiled {
   readonly venue: RestrictedVenue;
   readonly country: string;
   readonly variants: readonly string[];
-  /** Multi-word forms of 9 or more letters, for the one-edit match. */
+  /** Multi-word forms of 9 or more letters, for the one- and two-edit match. */
   readonly fuzzy: readonly string[];
+  /** T-324: words of the venue's exact aliases ("boys"), never "ordinary" in its edit guard. */
+  readonly exempt: ReadonlySet<string>;
+  /** T-324: short forms ("dannys", "danny b", "d buoys"), counted only with a cue (`shortVenueFormIn`). */
+  readonly short: readonly string[];
+  /** T-324: the first words of those short forms (a member's name there is not enough with "tonight"). */
+  readonly shortFirst: ReadonlySet<string>;
 }
 
 let compiled: readonly Compiled[] | undefined;
@@ -1011,21 +1338,71 @@ function fuzzyForm(v: string): boolean {
   );
 }
 
+/** T-324: first names on `NOT_ALONE` a listed venue may open with ("Danny Buoy's", "Jack's Shack"). */
+const VENUE_FIRST_NAMES: ReadonlySet<string> = new Set([
+  'danny',
+  'dannys',
+  'jack',
+  'jacks',
+  'noah',
+  'noahs',
+]);
+
+/**
+ * T-324: a listed venue's short forms, from each multi-word name or alias
+ * whose first word is a name (4+ letters, letters only, not an ordinary word
+ * unless it is a first name on `VENUE_FIRST_NAMES`, not the first word of a
+ * known area or lodging): the first word's possessive ("dannys"), the first
+ * word and the second word's initial ("danny b", "danny bs") unless that
+ * initial is "a" or "i" or the second word is a joiner, and the first initial
+ * and the second word ("d buoys", "d buoy") when the second word is not an
+ * ordinary word. Read only with a cue (`shortVenueFormIn`).
+ */
+function shortFormsOf(venue: RestrictedVenue): string[] {
+  const areaFirsts = new Set(
+    [...Object.values(KNOWN_AREAS).flat(), ...Object.values(KNOWN_LODGINGS).flat()].map(
+      firstWordOf,
+    ),
+  );
+  const out = new Set<string>();
+  for (const a of [venue.name, ...venue.aliases]) {
+    const words = venueFold(a).replace(/^the /, '').split(' ');
+    const first = words[0] ?? '';
+    const second = words[1];
+    if (second === undefined || first.length < 4 || !/^[a-z]+$/.test(first)) continue;
+    if (areaFirsts.has(first)) continue;
+    if (ordinaryWord(first) && !VENUE_FIRST_NAMES.has(first)) continue;
+    out.add(first.endsWith('s') ? first : `${first}s`);
+    if (FUZZY_STOP.has(second) || !/^[a-z]/.test(second)) continue;
+    if (!/^[ai]/.test(second)) {
+      out.add(`${first} ${second[0]!}`);
+      out.add(`${first} ${second[0]!}s`);
+    }
+    if (second.length >= 4 && !ordinaryWord(second))
+      for (const s of trailingSForms(second)) out.add(`${first[0]!} ${s}`);
+  }
+  return [...out];
+}
+
 function allCompiled(): readonly Compiled[] {
   if (compiled !== undefined) return compiled;
   const out: Compiled[] = [];
   for (const [country, venues] of Object.entries(RESTRICTED_VENUES))
     for (const venue of venues) {
       const loose = [...new Set([venue.name, ...venue.aliases].flatMap(venueVariants))];
-      const exact = (venue.exactAliases ?? [])
+      const exactFolded = (venue.exactAliases ?? [])
         .map((a) => venueFold(a).replace(/^the /, ''))
-        .filter((a) => a.length > 0)
-        .flatMap((a) => [a, `the ${a}`]);
+        .filter((a) => a.length > 0);
+      const exact = exactFolded.flatMap((a) => [a, `the ${a}`]);
+      const short = shortFormsOf(venue);
       out.push({
         venue,
         country,
         variants: [...new Set([...loose, ...exact])],
         fuzzy: loose.filter(fuzzyForm),
+        exempt: new Set(exactFolded.flatMap((a) => a.split(' '))),
+        short,
+        shortFirst: new Set(short.map((s) => s.split(' ')[0]!)),
       });
     }
   compiled = out;
@@ -1084,7 +1461,9 @@ function oneEditOf(window: readonly string[], form: string): boolean {
  * phrase only. Undefined when none.
  */
 export function restrictedVenueIn(text: string): RestrictedVenue | undefined {
-  const folded = venueFold(text);
+  // T-310: "turk's head cactus" is the plant, not the brewery or its beer
+  // (r1 #1: the excuse never reaches across a sentence or line break)
+  const folded = withoutFoldBreaks(venueFoldKeepingBreaks(text).replace(NOT_VENUE_PHRASES, ' '));
   if (folded.length === 0) return undefined;
   const f = ` ${folded} `;
   for (const c of allCompiled()) if (c.variants.some((v) => f.includes(` ${v} `))) return c.venue;
@@ -1093,10 +1472,117 @@ export function restrictedVenueIn(text: string): RestrictedVenue | undefined {
     for (const form of c.fuzzy) {
       const n = form.split(' ').length;
       for (let i = 0; i + n <= words.length; i += 1)
-        if (oneEditOf(words.slice(i, i + n), form)) return c.venue;
+        if (nearForm(words.slice(i, i + n), form, c.exempt)) return c.venue;
     }
   return undefined;
 }
+
+/** T-310: phrases that contain a listed alias and are never the venue (folded text). */
+const NOT_VENUE_PHRASES = /\bturks? heads? (?:cactus|cacti|cactuses)\b/g;
+
+/**
+ * SC-20 r2 + T-310 + T-324: `window` is a misspelling of the listed form
+ * `form` (same word count, every word with the same first letter, never
+ * `FUZZY_NEVER`), and no changed word is an ordinary word
+ * (`editLandsOnOrdinaryWord`, the one guard):
+ *  - one edit in all (`oneEditOf`: "dany buoys", "danny buyos"), or
+ *  - T-324: two edits, one in each of two words ("dany boys" for "danny
+ *    buoys"), where neither word's edit is only a trailing "s" ("dannys buoy"
+ *    is about Danny's buoy). Forms are 9+ letters and multi-word (`fuzzyForm`).
+ */
+function nearForm(window: readonly string[], form: string, exempt: ReadonlySet<string>): boolean {
+  const words = form.split(' ');
+  if (window.length !== words.length) return false;
+  if (window.some((w, k) => w[0] !== words[k]![0])) return false;
+  const joined = window.join(' ');
+  if (joined === form || FUZZY_NEVER.has(joined)) return false;
+  if (editLandsOnOrdinaryWord(window, words, exempt)) return false;
+  if (oneEditOf(window, form)) return true;
+  const changed = window.flatMap((w, k) => (w === words[k] ? [] : [k]));
+  if (changed.length !== 2) return false;
+  return changed.every((k) => {
+    const w = window[k]!;
+    const v = words[k]!;
+    return withinOneEdit(w, v) && w !== `${v}s` && v !== `${w}s`;
+  });
+}
+
+const SHORT_CUES: ReadonlySet<string> = new Set([
+  'pub',
+  'pubs',
+  'bar',
+  'bars',
+  'irish',
+  'pint',
+  'pints',
+  'tonight',
+]);
+
+/**
+ * T-324 (SAFETY §2.7.1 E): a listed venue named by a short form ("Danny's",
+ * "Danny B's", "D. Buoy's", "Dannys pub"; see `shortFormsOf`), which counts
+ * only:
+ *  - as a place marker's NAME field (`nameField`): the whole name is the short
+ *    form, or the rest of the name has a cue ("Danny's" and "Danny B's" are
+ *    held whatever kind the model gave; "Danny's Deli" is not), or
+ *  - next to a venue cue in the same sentence: pub, bar, irish, pint, tonight
+ *    ("danny's is the irish one", "dannys pub", "d. buoy's tonight").
+ * Never a member's name alone: "Danny's coming too" goes. Where the short
+ * form's first word is a member's name or alias (`memberNames`), "tonight"
+ * and "irish" are not cues ("Danny's coming tonight", "danny's irish cousin
+ * is visiting" go in a group with a Danny). r1 #4: a cue counts within 3
+ * words of the form.
+ */
+export function shortVenueFormIn(
+  text: string,
+  opts: { readonly nameField?: boolean; readonly memberNames?: readonly string[] } = {},
+): RestrictedVenue | undefined {
+  const members = new Set(
+    (opts.memberNames ?? []).flatMap((n) => venueFold(n).split(' ')).filter((w) => w.length > 0),
+  );
+  const isMember = (first: string): boolean =>
+    members.has(first) || members.has(first.replace(/s$/, ''));
+  // a sentence ends at . ! ? ; or a line break, never at an initial's dot ("D. Buoy's")
+  const sentences =
+    opts.nameField === true ? [text] : text.split(/(?<!(?:^|[^\p{L}])\p{L})[.!?;\n]+/u);
+  for (const s of sentences) {
+    // r2 #3: a snack bar, a root beer, a bar mitzvah or a pint of milk is no venue cue
+    const cleaned = safety.blankBenignPhrases(s).replace(NOT_SHORT_CUES, ' ');
+    const f = ` ${venueFold(s).replace(/^the /, '')} `;
+    const cf = ` ${venueFold(cleaned).replace(/^the /, '')} `;
+    if (f.trim().length === 0) continue;
+    const words = cf.trim().split(' ');
+    for (const c of allCompiled())
+      for (const form of c.short) {
+        if (!f.includes(` ${form} `)) continue;
+        if (opts.nameField === true && f.trim() === form) return c.venue;
+        const fw = form.split(' ');
+        const first = fw[0]!;
+        const cueOk = (w: string): boolean =>
+          SHORT_CUES.has(w) && !((w === 'tonight' || w === 'irish') && isMember(first));
+        for (let i = 0; i + fw.length <= words.length; i += 1) {
+          if (!fw.every((w, k) => words[i + k] === w)) continue;
+          const near = [
+            ...words.slice(Math.max(0, i - SHORT_CUE_REACH), i),
+            ...words.slice(i + fw.length, i + fw.length + SHORT_CUE_REACH),
+          ];
+          if (near.some(cueOk)) return c.venue;
+        }
+      }
+  }
+  return undefined;
+}
+
+/**
+ * r2 #3: cue words that are not a venue here, blanked before the cue search
+ * (with the core safe phrases): a bar or bat mitzvah, a pint of milk or ice
+ * cream, a pint glass of milk, pint-sized.
+ */
+const NOT_SHORT_CUES =
+  /\b(?:bar|bat)[ -]mitzvahs?\b|\bpints?(?: glass)? of (?:milk|ice cream)\b|\bpints?[ -]sized\b/giu;
+
+/** r1 #4: how many words from a short form its cue may be. */
+const SHORT_CUE_REACH = 3;
 
 let benignForms: readonly string[] | undefined;
 
@@ -1117,13 +1603,79 @@ function allBenignForms(): readonly string[] {
 }
 
 /**
- * SC-20 r2: `text` folded (`venueFold`) with every benign place name
- * (`BENIGN_PLACE_NAMES`, all countries) blanked to a space, whole words only.
- * A name that is also a listed restricted venue is never blanked.
+ * T-320 r1 #1: the word `venueFoldKeepingBreaks` puts wherever two words are
+ * not joined by the strict name separator (a sentence, clause or line break,
+ * an emoji, two separators): no excusing phrase can match across it.
  */
-export function blankBenignPlaceNames(text: string): string {
-  let f = ` ${venueFold(text)} `;
-  for (const v of allBenignForms()) {
+export const FOLD_BREAK = 'qqbrkqq';
+const FOLD_BREAK_RE = new RegExp(`(?: ${FOLD_BREAK})+(?= |$)|^${FOLD_BREAK} ?`, 'g');
+
+/** `text` folded with its breaks (`FOLD_BREAK`) taken out again, for a read that makes a hold. */
+export function withoutFoldBreaks(folded: string): string {
+  return folded.replace(FOLD_BREAK_RE, ' ').replace(/ {2,}/g, ' ').trim();
+}
+
+/**
+ * `text` folded with each break written as a full stop: for a read whose own
+ * excuses must not reach across a break (the core tagger's safe phrases:
+ * "golf. club" is no golf club). A hold reads both this and
+ * `withoutFoldBreaks` and holds on either.
+ */
+export function foldBreaksAsStops(folded: string): string {
+  return folded.replace(FOLD_BREAK_RE, ' . ').replace(/ {2,}/g, ' ').trim();
+}
+
+/**
+ * T-320 r1 #1: `venueFold(text)`, but with `FOLD_BREAK` between two words
+ * that are not one name's words (`safety.nameSeparatorOk`; " & " also joins
+ * a name's words: "Salt Bar & Grill"). For EXCUSING matches on folded text.
+ */
+export function venueFoldKeepingBreaks(text: string): string {
+  const norm = safety.normalizeText(text);
+  const out: string[] = [];
+  let prevEnd = -1;
+  let prevWord = '';
+  for (const m of norm.matchAll(/[\p{L}\p{N}'`´]+/gu)) {
+    const between = norm.slice(prevEnd, m.index);
+    if (
+      prevEnd >= 0 &&
+      !safety.nameSeparatorOk(between, prevWord) &&
+      !/^[ \t]*&[ \t]*$/u.test(between)
+    )
+      out.push(FOLD_BREAK);
+    out.push(m[0]);
+    prevWord = m[0];
+    prevEnd = m.index + m[0].length;
+  }
+  return out
+    .map((w) => (w === FOLD_BREAK ? w : venueFold(w)))
+    .filter((w) => w.length > 0)
+    .join(' ');
+}
+
+/**
+ * SC-20 r2: `text` folded (`venueFoldKeepingBreaks`: r1 #1, never across a
+ * sentence, clause or line break) with every benign place name blanked to a
+ * space, whole words only. A name that is also a listed restricted venue is
+ * never blanked. `names` (T-320 r1 #3): the trip's benign names
+ * (`benignNamesFor`); without them, every country's bundled names, as SC-20
+ * read a marker name with no trip at hand. The result keeps `FOLD_BREAK`
+ * (for the excusing reads after it); `withoutFoldBreaks` before a hold read.
+ */
+export function blankBenignPlaceNames(text: string, names?: readonly string[]): string {
+  let f = ` ${venueFoldKeepingBreaks(text)} `;
+  const forms =
+    names === undefined
+      ? allBenignForms()
+      : [
+          ...new Set(
+            names
+              .map((o) => venueFold(o).replace(/^the /, ''))
+              .filter((o) => o.length > 0)
+              .flatMap((o) => [o, `the ${o}`]),
+          ),
+        ].sort((a, b) => b.length - a.length);
+  for (const v of forms) {
     if (!f.includes(` ${v} `) || restrictedVenueIn(v) !== undefined) continue;
     f = f.split(` ${v} `).join('   ');
   }

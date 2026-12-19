@@ -43,13 +43,19 @@ import { stripInvisible } from '../untrusted.js';
 import { cleanLinks, screenQueries } from '../websearch/screen.js';
 import {
   blankBenignPlaceNames,
+  foldBreaksAsStops,
+  withoutFoldBreaks,
   droppedPlaceForms,
   mergeDroppedForms,
+  namesAdultsOnlyStay,
   namesDroppedPlace,
+  ownStayNames,
+  shortVenueFormIn,
   type DroppedForms,
   type DroppedNameContext,
   restrictedVenueIn,
   venueFold,
+  withoutBenignPlaces,
 } from './restrictedVenues.js';
 
 /** At most this many place messages per answer. */
@@ -301,8 +307,14 @@ export type RestoreName = (name: string, line: string) => boolean;
  * or sits in a line that does, is never put back (T-247: the outbound screen
  * does not know every venue name, so a bare "Razzmatazz" could pass it).
  */
-export function placeNameRestore(ageRestricted: boolean): RestoreName | undefined {
-  return ageRestricted ? (name, line) => !readsAsNightOut(`${name}\n${line}`) : undefined;
+export function placeNameRestore(
+  ageRestricted: boolean,
+  /** T-320: the group's own benign stay names (`ownBenignStays`). */
+  ownPlaces: readonly string[] = [],
+): RestoreName | undefined {
+  return ageRestricted
+    ? (name, line) => !readsAsNightOut(`${name}\n${line}`, { ownPlaces })
+    : undefined;
 }
 
 /** A marker opener anywhere in a line ("[map:", "[[map:"), for the bracket scan. */
@@ -477,9 +489,16 @@ export function readsAsNightOut(
   opts: {
     /** A bare "till 3" counts (default); false for a place of a family-safe kind. */
     readonly bareLateHour?: boolean;
+    /** T-320: the group's own benign stay names (`ownBenignStays`), blanked like the bundled resorts. */
+    readonly ownPlaces?: readonly string[];
   } = {},
 ): boolean {
-  const t = text.replace(DAYTIME_PHRASES, ' ');
+  // T-320: a resort on the benign list ("Grace Bay Club", "Ocean Club") or the group's own
+  // stay is not a club; a bar or drink word next to it still reads
+  const t = withoutBenignPlaces(text, {
+    scope: 'reply',
+    ...(opts.ownPlaces !== undefined ? { own: opts.ownPlaces } : {}),
+  }).replace(DAYTIME_PHRASES, ' ');
   if (safety.isRestrictedContent(safety.detectContentTags(t))) return true;
   if (STRONG_NIGHT_WORDING.test(t)) return true;
   if (opts.bareLateHour !== false && BARE_LATE_HOUR.test(t)) return true;
@@ -527,17 +546,47 @@ const NAME_SHAPE_EXTRA =
  * kids club"); "bar & grill" stays held. Fails closed: an over-hold only
  * ever costs a link in an age-restricted group.
  */
-export function nameShapeRestricted(name: string): boolean {
+export function nameShapeRestricted(
+  name: string,
+  /**
+   * T-320 r1 #3: the trip's benign names (`benignNamesFor`); without them,
+   * every country's bundled names (SC-20, a marker name with no trip at hand).
+   */
+  ownPlaces?: readonly string[],
+): boolean {
   // SC-20 r2: a benign resort or restaurant name ("Grace Bay Club") stops counting first
-  return shapeRestricted(blankBenignPlaceNames(name));
+  return shapeRestricted(blankBenignPlaceNames(name, ownPlaces));
+}
+
+/**
+ * T-320 (SAFETY §2.7.1 E): the group's own lodging names (the trip's stays,
+ * lodging bookings and activities marked as lodging) that count as benign
+ * place names (`restrictedVenues.ts` `ownStayNames`): two or more words, not
+ * a listed venue or an adults-only stay, every "club" forgiven only at the
+ * end or start of a stay name and never beside a word that makes a
+ * restricted phrase with it, nothing else bar-like ("Sunset Beach Club" yes;
+ * "Strip Club Villa", "Club 18+ Resort", "Rum Bar Hotel", "Beach Club" no).
+ * When unsure, not benign. `phraseFold` forms.
+ */
+export function ownBenignStays(names: readonly string[]): string[] {
+  return ownStayNames(
+    names,
+    // the ask reads too: "party", "drinks", "lounge", "tiki" beside the stay's name
+    (f) => f.length > 0 && (shapeRestricted(f) || askBlocksLinks(f) || namesNightlifeVenue(f)),
+  );
 }
 
 function shapeRestricted(folded: string): boolean {
-  const t = folded
+  // the excuses read the folded name with its breaks (T-320 r1 #1: "golf. club" is no golf
+  // club); the tagger reads it without them
+  const excused = folded
     .replace(BENIGN_ASK_PHRASES, ' ')
     .replace(BENIGN_BAR_CLUB, ' ')
     .replace(NAME_BENIGN, ' ');
+  const t = withoutFoldBreaks(excused);
   if (safety.isRestrictedContent(safety.detectContentTags(t))) return true;
+  // the core tagger's own safe phrases never across a break either
+  if (safety.isRestrictedContent(safety.detectContentTags(foldBreaksAsStops(excused)))) return true;
   return NAME_SHAPE_EXTRA.test(t);
 }
 
@@ -551,7 +600,14 @@ function shapeRestricted(folded: string): boolean {
 const FOOD_BAR =
   /\bbar (?:and )?(?:island )?(?:grill|restaurant|kitchen|bistro|eatery)\b|\b(?:restaurant|grill|kitchen|bistro|cafe|eatery) (?:and )?bar\b|\bconch bar\b/g;
 const DRINK_BAR =
-  /\b(?:sports|wine|rum|cocktail|tiki|beach|swim up|piano|karaoke|hookah|shisha|cigar|cave|lobby|pink|ice|beer|whisk(?:e)?y|gin|tequila|champagne|vodka|martini|cantina|pool) bar\b/;
+  /\b(?:sports|wine|rum|cocktail|tiki|beach|swim up|piano|karaoke|hookah|shisha|cigar|cave|lobby|pink|ice|beer|whisk(?:e)?y|gin|tequila|champagne|vodka|martini|cantina|pool|party|late night|after dark|reggae|dance|disco) bar\b/;
+/**
+ * T-310: a name opening with one of the research's table 1 bars that are
+ * held only in their longer forms ("Blu Bar & Grill", "Cielo Bar & Grill",
+ * "HangTime Bar & Grill"): never a food bar, whatever follows.
+ */
+const TABLE_1_FIRST =
+  /^(?:the )?(?:blu|cielo|casablanca|stingrays|sting rays|hangtime|hang time|infiniti|bamboos|bambooz)\b/;
 
 /**
  * SC-20 r2: a restaurant that has a bar ("Salt Bar & Grill", "Las Brisas
@@ -561,10 +617,16 @@ const DRINK_BAR =
  * no link, as before SC-20 (`placeKindOf` returns `unknown`). A bare "X
  * Bar", "X Pub", "X Lounge" or "X Sports Bar" is not one.
  */
-export function foodBarName(name: string): boolean {
-  const f = blankBenignPlaceNames(name);
+export function foodBarName(
+  name: string,
+  /** T-320 r1 #3: the trip's benign names (as `nameShapeRestricted`). */
+  ownPlaces?: readonly string[],
+): boolean {
+  const f = blankBenignPlaceNames(name, ownPlaces);
+  // the food-bar phrase is an excuse: read with the breaks (r1 #1); the drink words without
+  const whole = withoutFoldBreaks(f);
   FOOD_BAR.lastIndex = 0;
-  if (!FOOD_BAR.test(f) || DRINK_BAR.test(f)) return false;
+  if (!FOOD_BAR.test(f) || DRINK_BAR.test(whole) || TABLE_1_FIRST.test(whole)) return false;
   if (namesNightlifeVenue(name)) return false;
   return !shapeRestricted(f.replace(FOOD_BAR, ' '));
 }
@@ -577,8 +639,17 @@ const RESTAURANT_LIKE_KINDS: ReadonlySet<string> = new Set(['restaurant', 'cafe'
  * a nightlife venue from the bundled inventories or the per-country lists
  * (`namesNightlifeVenue`), or a bar-shaped name (`nameShapeRestricted`).
  */
-export function restrictedPlaceName(name: string): boolean {
-  return namesNightlifeVenue(name) || nameShapeRestricted(name);
+export function restrictedPlaceName(
+  name: string,
+  /** T-320: the trip's benign names (`benignNamesFor`; as `nameShapeRestricted`). */
+  ownPlaces?: readonly string[],
+): boolean {
+  return (
+    namesNightlifeVenue(name) ||
+    nameShapeRestricted(name, ownPlaces) ||
+    // T-324: a listed venue's short form as the whole name ("Danny's", "Danny B's", "D. Buoy's")
+    shortVenueFormIn(name.split(',')[0] ?? '', { nameField: true }) !== undefined
+  );
 }
 
 /**
@@ -590,9 +661,22 @@ export function restrictedPlaceName(name: string): boolean {
  * caller that gets true says nothing about the place: the turn goes on to
  * the model turn, whose drafts are held and answered with the family answer.
  */
-export function familyBlockedDestination(place: string): boolean {
-  // SC-20 r2: a benign resort name ("a taxi to the ocean club") is not a bar destination
-  return restrictedPlaceName(place) || readsAsNightOut(blankBenignPlaceNames(place));
+export function familyBlockedDestination(
+  place: string,
+  /**
+   * T-320: the trip's benign names (`benignNamesFor`: the bundled names for
+   * its country and the group's own stays). Without them, SC-20's reading:
+   * every country's bundled names, blanked as a marker name is.
+   */
+  ownPlaces?: readonly string[],
+): boolean {
+  // SC-20 r2 / T-320: a benign resort name ("a taxi to the ocean club") or the group's own
+  // stay is not a bar destination; "the ocean club bar" still is
+  if (restrictedPlaceName(place, ownPlaces)) return true;
+  if (ownPlaces !== undefined)
+    return readsAsNightOut(withoutBenignPlaces(place, { own: ownPlaces }), { ownPlaces });
+  const blanked = blankBenignPlaceNames(place);
+  return readsAsNightOut(withoutFoldBreaks(blanked)) || readsAsNightOut(foldBreaksAsStops(blanked));
 }
 
 // ---------- place kinds in age-restricted groups (T-240, SAFETY §2.7.1 E) ----------
@@ -693,7 +777,11 @@ export type PlaceKindVerdict = 'safe' | 'restricted' | 'unknown';
  * club, …, or a kind that reads as a night out: the place is dropped), or
  * `unknown` (no kind, or one on neither list: text, no link). Fails closed.
  */
-export function placeKindOf(place: string): {
+export function placeKindOf(
+  place: string,
+  /** T-320: the trip's benign names (`benignNamesFor`; as `nameShapeRestricted`). */
+  ownPlaces?: readonly string[],
+): {
   readonly place: string;
   readonly verdict: PlaceKindVerdict;
 } {
@@ -705,7 +793,11 @@ export function placeKindOf(place: string): {
     // no kind: only a place that reads as restricted on its own is dropped
     return {
       place,
-      verdict: readsAsNightOut(place) || restrictedPlaceName(name) ? 'restricted' : 'unknown',
+      verdict:
+        readsAsNightOut(place, ownPlaces !== undefined ? { ownPlaces } : {}) ||
+        restrictedPlaceName(name, ownPlaces)
+          ? 'restricted'
+          : 'unknown',
     };
   }
   const raw = parts.at(-1) ?? '';
@@ -713,13 +805,16 @@ export function placeKindOf(place: string): {
   const cleaned = safety.normalizeText(raw).replace(BENIGN_BAR_CLUB, ' ');
   // SC-20 r2: a restaurant with a bar in its name ("Salt Bar & Grill"), on no list and
   // marked restaurant-like: its text goes, no link (as before SC-20)
-  const foodBar = RESTAURANT_LIKE_KINDS.has(kind) && foodBarName(name);
+  const foodBar = RESTAURANT_LIKE_KINDS.has(kind) && foodBarName(name, ownPlaces);
   if (
     namesNightlifeVenue(parts.slice(0, -1).join(', ')) ||
-    (nameShapeRestricted(name) && !foodBar) ||
+    // T-324: the name field is a listed venue's short form ("Danny's", "D. Buoy's"); a
+    // restaurant-like kind does not excuse it
+    shortVenueFormIn(name, { nameField: true }) !== undefined ||
+    (nameShapeRestricted(name, ownPlaces) && !foodBar) ||
     RESTRICTED_KINDS.includes(kind) ||
     RESTRICTED_KIND_WORD.test(cleaned.toLowerCase()) ||
-    readsAsNightOut(raw)
+    readsAsNightOut(raw, ownPlaces !== undefined ? { ownPlaces } : {})
   )
     return { place: parts.slice(0, -1).join(', '), verdict: 'restricted' };
   if (foodBar) return { place: parts.slice(0, -1).join(', '), verdict: 'unknown' };
@@ -744,8 +839,11 @@ export function placeKindOf(place: string): {
  */
 export function screenPlaceKinds(
   text: string,
-  /** SC-25: what a dropped place's name forms are read against (member names, areas, lodging). */
-  opts: DroppedNameContext = {},
+  /**
+   * SC-25: what a dropped place's name forms are read against (member names, areas, lodging).
+   * T-320: `ownPlaces`, the group's own benign stay names (`ownBenignStays`).
+   */
+  opts: DroppedNameContext & { readonly ownPlaces?: readonly string[] } = {},
 ): {
   readonly text: string;
   readonly linkable: (place: string) => boolean;
@@ -772,7 +870,9 @@ export function screenPlaceKinds(
   let stays: string[] = [];
   let blockText = '';
   const closeBlock = (): void => {
-    for (const key of stays) if (STAY_DENY.test(blockText)) denied.add(key);
+    // SC-27: an adults-only resort on the bundled list ("Turkoise") reads like the words
+    for (const key of stays)
+      if (STAY_DENY.test(blockText) || namesAdultsOnlyStay(blockText)) denied.add(key);
     stays = [];
     blockText = '';
   };
@@ -793,7 +893,9 @@ export function screenPlaceKinds(
     }
     // a marker line starts a new block
     closeBlock();
-    const read = spans.map((s) => (s.place === undefined ? undefined : placeKindOf(s.place)));
+    const read = spans.map((s) =>
+      s.place === undefined ? undefined : placeKindOf(s.place, opts.ownPlaces),
+    );
     if (read.some((v) => v?.verdict === 'restricted')) {
       dropping = true;
       dropped += 1;
@@ -922,8 +1024,15 @@ export function droppedNameForms(
  * phrases as `readsAsNightOut` are blanked ("late lunch", "dancing
  * fountains"), and "juice bar" / "kids club" are not a bar or a club.
  */
-export function askIsNightOut(ask: string): boolean {
-  const t = ask.replace(DAYTIME_PHRASES, ' ').replace(BENIGN_BAR_CLUB, ' ');
+export function askIsNightOut(
+  ask: string,
+  /** T-320: the group's own benign stay names (`ownBenignStays`). */
+  ownPlaces: readonly string[] = [],
+): boolean {
+  // T-320: a benign place name ("how far is grace bay club?") is not a club ask
+  const t = withoutBenignPlaces(ask, { own: ownPlaces })
+    .replace(DAYTIME_PHRASES, ' ')
+    .replace(BENIGN_BAR_CLUB, ' ');
   if (safety.isRestrictedContent(safety.detectContentTags(t))) return true;
   return /\btonight\b/i.test(t) && NIGHT_ASK.test(t);
 }
@@ -937,9 +1046,14 @@ export function askIsNightOut(ask: string): boolean {
  * ("how do we get to the sunset drinks cruise?"). Fails closed: the text
  * still goes as one message and the screen judges it.
  */
-export function askBlocksLinks(ask: string): boolean {
+export function askBlocksLinks(
+  ask: string,
+  /** T-320: the group's own benign stay names (`ownBenignStays`). */
+  ownPlaces: readonly string[] = [],
+): boolean {
   // T-254 r3 #3: everyday clubs, bars and parties that are not a night out
-  const t = ask.replace(BENIGN_ASK_PHRASES, ' ');
+  // T-320: nor a benign place name ("how do we get to ocean club?")
+  const t = withoutBenignPlaces(ask, { own: ownPlaces }).replace(BENIGN_ASK_PHRASES, ' ');
   if (askIsNightOut(t) || readsAsNightOut(t)) return true;
   const u = t.replace(DAYTIME_PHRASES, ' ').replace(BENIGN_BAR_CLUB, ' ');
   // SC-20: a name the ask gives that is bar-shaped by the extra name words ("the tiki hut")
@@ -1007,6 +1121,11 @@ export interface PlaceMessageOptions {
   /** The member's ask, for the age-restricted night-out check. */
   readonly ask?: string;
   /**
+   * T-320: the group's own benign stay names (`ownBenignStays`): like the
+   * bundled resorts, not read as a club in the ask or the reply.
+   */
+  readonly ownPlaces?: readonly string[];
+  /**
    * T-238: a place to leave out (one the member said the group already did,
    * `places/alreadyDone.ts`). Its block is not sent; the opener still goes
    * with the first place that is.
@@ -1048,7 +1167,7 @@ export function placeLink(
   body: string,
   opts: Pick<
     PlaceMessageOptions,
-    'city' | 'members' | 'ageRestricted' | 'privateLeak' | 'linkable' | 'buildLink'
+    'city' | 'members' | 'ageRestricted' | 'privateLeak' | 'linkable' | 'buildLink' | 'ownPlaces'
   >,
 ): { readonly link: string } | { readonly reason: NoLinkReason } {
   if (sanitizePlaceText(place).length === 0) return { reason: 'empty' };
@@ -1057,7 +1176,13 @@ export function placeLink(
     return { reason: 'personal' };
   if (opts.privateLeak?.(place) === true) return { reason: 'private' };
   const safeKind = opts.linkable?.(place) === true;
-  if (opts.ageRestricted && readsAsNightOut(`${place}\n${body}`, { bareLateHour: !safeKind }))
+  if (
+    opts.ageRestricted &&
+    readsAsNightOut(`${place}\n${body}`, {
+      bareLateHour: !safeKind,
+      ...(opts.ownPlaces !== undefined ? { ownPlaces: opts.ownPlaces } : {}),
+    })
+  )
     return { reason: 'age_restricted' };
   // T-292: a shop that sells what a child can't buy, whatever kind it was given
   if (opts.ageRestricted && ADULT_SHOP.test(`${place}\n${body}`))
@@ -1114,13 +1239,16 @@ export function placeMessagesWithPlaces(
     );
   if (
     opts.ageRestricted &&
-    (readsAsNightOut(text, { bareLateHour: false }) ||
+    (readsAsNightOut(text, {
+      bareLateHour: false,
+      ...(opts.ownPlaces !== undefined ? { ownPlaces: opts.ownPlaces } : {}),
+    }) ||
       bareLate ||
       // T-254 r2 #2: an ask that names a nightlife venue ("how do we get to
       // razzmatazz?", "is razzmatazz open late?") or reads as a night out by
       // the same strong signals as a reply, or names drinks, a bar or a club
       // at all ("the sunset drinks cruise"): no split, no links
-      (opts.ask !== undefined && askBlocksLinks(opts.ask)))
+      (opts.ask !== undefined && askBlocksLinks(opts.ask, opts.ownPlaces)))
   )
     return undefined;
   // r2 flaw 7: a 4th place onward is never dropped silently; its lines ride
@@ -1132,7 +1260,7 @@ export function placeMessagesWithPlaces(
         ? { ...b, extra: parsed.blocks.slice(MAX_PLACES).flatMap((x) => x.lines) }
         : { ...b, extra: [] as string[] },
     );
-  const restore = placeNameRestore(opts.ageRestricted);
+  const restore = placeNameRestore(opts.ageRestricted, opts.ownPlaces);
   const out: string[] = [];
   /** SC-20: `out[i]`'s place. */
   const outPlace: string[] = [];

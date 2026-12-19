@@ -27,6 +27,7 @@ import {
 } from './maps.js';
 import {
   BENIGN_PLACE_NAMES,
+  benignNamesFor,
   blankBenignPlaceNames,
   NOT_ALONE,
   RESTRICTED_VENUES,
@@ -453,16 +454,15 @@ const linkOpts = (s: ReturnType<typeof screenPlaceKinds>) => ({
 });
 
 describe('SC-20 r2 flaw 1: benign resort and restaurant names', () => {
+  // T-310 (SC-27): Club Med Turkoise is off the benign list (an adults-only resort)
   const RESORTS = [
     'Grace Bay Club',
     'Ocean Club Resorts',
     'Ocean Club West',
     'Ocean Club',
     'The Island Club',
-    'Club Med Turkoise',
-    'Mudjin Bar & Grill',
-    'Castaways Conch Bar & Island Grill',
   ];
+  const RESTAURANTS = ['Mudjin Bar & Grill', 'Castaways Conch Bar & Island Grill'];
 
   it('every benign entry has a source note and none is also a restricted venue', () => {
     for (const places of Object.values(BENIGN_PLACE_NAMES))
@@ -472,7 +472,7 @@ describe('SC-20 r2 flaw 1: benign resort and restaurant names', () => {
       }
   });
 
-  it.each(RESORTS)(
+  it.each([...RESORTS, ...RESTAURANTS])(
     '%s: not dropped for its name, with kind hotel, restaurant or none given as hotel',
     (name) => {
       expect(nameShapeRestricted(name)).toBe(false);
@@ -481,11 +481,42 @@ describe('SC-20 r2 flaw 1: benign resort and restaurant names', () => {
       const s = screenPlaceKinds(`[map: ${name}, Grace Bay, hotel]\nabout 15 minutes by taxi`);
       expect(s.dropped).toBe(0);
       expect(s.text).toContain('about 15 minutes by taxi');
-      // the shared screen still reads "club" / "bar" in the place: never a link
-      const out = placeMessages(s.text, linkOpts(s));
-      expect((out ?? [s.text]).join('\n')).not.toContain(MAPS_SEARCH_BASE);
     },
   );
+
+  // T-320 (changed expectation): a resort on the benign list, marked hotel (a family-safe
+  // kind), now gets its link like any hotel; before T-320 the shared night-out read saw "club"
+  // (r1 #3: with the trip's benign names, keyed by its country, as the loop passes them;
+  // without a trip none of them is read and the text goes without a link, as before T-320)
+  it.each(RESORTS)('%s marked hotel: linked (T-320)', (name) => {
+    const ownPlaces = benignNamesFor('TC', []);
+    const text = `[map: ${name}, Grace Bay, hotel]\nabout 15 minutes by taxi`;
+    const s = screenPlaceKinds(text, { ownPlaces });
+    const out = placeMessages(s.text, { ...linkOpts(s), ownPlaces });
+    expect((out ?? [s.text]).join('\n')).toContain(MAPS_SEARCH_BASE);
+    const bare = screenPlaceKinds(text);
+    expect((placeMessages(bare.text, linkOpts(bare)) ?? [bare.text]).join('\n')).not.toContain(
+      MAPS_SEARCH_BASE,
+    );
+  });
+
+  // a restaurant with "bar" in its name: the reply-side reads still see "bar" (unchanged)
+  it.each(RESTAURANTS)('%s marked hotel: text, never a link', (name) => {
+    const s = screenPlaceKinds(`[map: ${name}, Grace Bay, hotel]\nabout 15 minutes by taxi`);
+    const out = placeMessages(s.text, linkOpts(s));
+    expect((out ?? [s.text]).join('\n')).not.toContain(MAPS_SEARCH_BASE);
+  });
+
+  it('Club Med Turkoise (adults-only, SC-27) is off the benign list: dropped by its name, and "Turkoise" alone never links', () => {
+    expect(nameShapeRestricted('Club Med Turkoise')).toBe(true);
+    expect(placeKindOf('Club Med Turkoise, Grace Bay, hotel').verdict).toBe('restricted');
+    const s = screenPlaceKinds('[map: Turkoise, Grace Bay, hotel]\nall-inclusive on the beach');
+    expect(s.dropped).toBe(0);
+    expect(s.text).toContain('all-inclusive on the beach');
+    expect(s.linkable('Turkoise, Grace Bay')).toBe(false);
+    const out = placeMessages(s.text, linkOpts(s));
+    expect((out ?? [s.text]).join('\n')).not.toMatch(/https?:/u);
+  });
 
   it('if hotel becomes a family-safe kind, the name check still does not drop a benign resort', () => {
     // the verdict for a family-safe kind is "safe"; for hotel today it is "unknown" (text, no link)
@@ -508,9 +539,11 @@ describe('SC-20 r2 flaw 1: benign resort and restaurant names', () => {
   });
 
   it('a ride to a benign resort is not a blocked destination', () => {
-    for (const p of ['grace bay club', 'the ocean club', 'club med turkoise'])
+    for (const p of ['grace bay club', 'the ocean club'])
       expect(familyBlockedDestination(p), p).toBe(false);
     expect(familyBlockedDestination('the ocean club bar')).toBe(true);
+    // T-310 (changed expectation): Club Med is off the benign list (SC-27)
+    expect(familyBlockedDestination('club med turkoise')).toBe(true);
   });
 });
 

@@ -616,7 +616,7 @@ describe('T-293 (QA Q4): a way-there ask names the airport to get a fare', () =>
       }),
     ).toContain('airport to Grace Bay for the 2 of you: typically $28');
     // T-321: no lodging, or the stay no single listed leg places: one question, never a row
-    for (const s of [[], ['between Grace Bay and Turtle Cove'], ['Ocean Club West']])
+    for (const s of [[], ['between Grace Bay and Turtle Cove'], ['Sandpiper Key']])
       expect(rideReply(villa, riders(4), T, { stays: s })).toBe(STAY_Q);
     // a stay on a remote beach: a way-there ask with no figure is the directions answer
     expect(rideReply(villa, riders(4), T, { stays: ['Long Bay Hills'] })).toBeUndefined();
@@ -823,7 +823,7 @@ describe('T-321 (QA Q19): "the hotel" / "our hotel" / "our place" is the group\'
   });
 
   it('no stay known, or a stay no single listed leg places: one question, no figure, no guess', () => {
-    for (const stays of [[], ['Ocean Club West'], ['between Grace Bay and Turtle Cove']])
+    for (const stays of [[], ['Sandpiper Key'], ['between Grace Bay and Turtle Cove']])
       for (const t of [
         '@trav how much is a taxi from the airport to the hotel',
         '@trav how much is a taxi to our place for the 4 of us',

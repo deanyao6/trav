@@ -58,6 +58,7 @@ import {
   bad,
   closedKeys,
   isRecord,
+  memberGivenWords,
   messageIdOf,
   nameOf,
   optEnum,
@@ -405,8 +406,16 @@ export type LogExpenseResult =
   | {
       readonly kind: 'clarify';
       readonly question: string;
-      /** T-290: as for `already_logged`. */
+      /**
+       * SC-28: only the description's words that the member typed this turn
+       * (`memberGivenWords`). The description is the model's tool argument
+       * for an expense never logged, so no other word of it is exempt from
+       * the screen's keyword scan (T-290's exemption is for the member's own
+       * words).
+       */
       readonly recordEchoes: readonly string[];
+      /** SC-28: the question naming nothing ("what was it in dollars? …"), sent if the screen holds it. */
+      readonly recordNeutral: string;
     };
 
 /** VOICE §4.4: "logged: €84 dinner on Dean, 5 ways (not Henry) → €16.80 each". */
@@ -590,17 +599,18 @@ export const logExpenseTool: ToolDefinition<LogExpenseInput, LogExpenseResult> =
       const converted = await convertToTrip(ctx, trip, draft, ways);
       if (converted.kind !== 'ok') {
         const desc = echoLabel(input.description);
+        const why =
+          converted.kind === 'too_small'
+            ? `${formatMoney(said)} comes to under ${formatMoney(money(1, trip.currency))} each split ${String(ways)} ways`
+            : undefined;
         return {
           kind: 'clarify',
-          question: noRateQuestion(
-            desc,
-            formatMoney(said),
-            trip.currency,
-            converted.kind === 'too_small'
-              ? `${formatMoney(said)} comes to under ${formatMoney(money(1, trip.currency))} each split ${String(ways)} ways`
-              : undefined,
-          ),
-          recordEchoes: [...new Set([desc, input.description])],
+          question: noRateQuestion(desc, formatMoney(said), trip.currency, why),
+          // SC-28 (r1 #5): the expense was never logged and the description is the model's,
+          // so only its words the member typed this turn are echoes; the screen reads every
+          // other word, and a held question goes out naming nothing
+          recordEchoes: memberGivenWords(ctx, input.description),
+          recordNeutral: noRateQuestion('', formatMoney(said), trip.currency, why),
         };
       }
       expense = converted.expense;
