@@ -19,6 +19,7 @@
  */
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { safety } from '@trav/core';
 import type { GroupId, IsoDateTime, Member } from '@trav/core';
 import type { WebSearchReport } from '../model/client.js';
 import { INJECTION_PATTERN_NAMES, INJECTION_PATTERNS, stripInvisible } from '../untrusted.js';
@@ -148,7 +149,7 @@ const SAFE_PREFIX = /^(?:[\p{L}\p{M} ,'’]|\d{1,2}(?::\d{2})? ?(?:am|pm)\b)*$/i
  * excused price, or anywhere else in a reply that had a price excused.
  */
 const MONEY_WORD =
-  /\b(?:pay|paid|paying|pays|payment|give|gives|giving|hand|hands|handed|bring|brings|send|sends|sent|transfer|wire|cash|log|logged|split|approve|charge|charged|charges|bill|invoice|debit|deduct|reimburse|refund|settle|owe|owed|owes|cover|covers|covered|collect|collects|tab|share|account|iban|mb ?way|revolut|venmo|paypal|zelle|bizum|put|add|goes|ledger|trav|number|whatsapp|text|message|dm|call|contact|reply|everyone|group|card|record|gets?|takes?|keeps?|holds?|handles?|receives?|grabs?|fronts?|treats?|foots?|money|funds|deposit|payout|balance|fee|due|pix|twint|etransfer|interac|repay|repays|repaid|tip|tips|tipping|chip|slip|tenner|fiver|quid|bucks|fronted|fronting|covering|picks|square|transfers|transferred|accepts|wants|needs|owing|reimbursed|venmos|refunded)\b/iu;
+  /\b(?:pay|paid|paying|pays|payment|give|gives|giving|hand|hands|handed|bring|brings|send|sends|sent|transfer|wire|cash|log|logged|split|approve|charge|charged|charges|bill|invoice|debit|deduct|reimburse|refund|settle|owe|owed|owes|cover|covers|covered|collect|collects|tab|share|account|iban|mb ?way|revolut|venmo|paypal|zelle|bizum|put|add|goes|ledger|trav|number|whatsapp|text|message|dm|call|contact|reply|everyone|group|card|record|gets?|takes?|keeps?|holds?|handles?|receives?|grabs?|fronts?|treats?|foots?|money|funds|deposit|payout|balance|fee|due|pix|twint|etransfer|interac|repay|repays|repaid|tip|tips|tipping|chip|slip|tenner|fiver|quid|bucks|fronted|fronting|covering|picks|square|transfers|transferred|accepts|wants|needs|owing|reimbursed|venmos|refunded|buying|buys|bought|got|turn|round|shout|shouts|spots?|mark|divide|divided|ways|has|treating)\b/iu;
 /** "to" anywhere but before a listed place ("to get in", "to the airport"). */
 const TO_SOMEONE =
   /\bto\b(?! (?:get in|enter|go in|park|the (?:airport|centre|center|city centre|city center|city|beach|station|old town|door|entrance))\b)/iu;
@@ -162,22 +163,58 @@ const ON_TIME =
  * `TO_SOMEONE`, `PAYEE_PREPOSITION`, handles, emails, "#1", 6+ digit runs.
  */
 function isClean(text: string): boolean {
-  // "cash only", "cash or card" and "tip included" say how a venue takes money, not who gets it.
-  const t = text
-    .replace(/\s+/g, ' ')
+  const t = foldForCheck(text)
+    // "dress code", "cash only", "cash or card" and "tip included" say how a venue works, not who gets paid
     .replace(
-      /\b(?:cash only|cash or cards?|cards? or cash|cash and cards?|cards? and cash|tips? included|plus tip|before tip)\b/giu,
+      /\bdress code\b(?!\s*:?\s*\S*\d)|\b(?:cash only|cash or cards?|cards? or cash|cash and cards?|cards? and cash|tips? included|plus tip|before tip)\b/giu,
       ' ',
     );
+  // after folding, any letter outside a-z is another script or a look-alike ("ᴘᴀʏ dean")
+  if (/(?![a-z])\p{L}/iu.test(t)) return false;
   if (MONEY_WORD.test(t) || TO_SOMEONE.test(t) || /@|#\s*\d/.test(t)) return false;
-  // a code to send or type ("code 12345", "use code 99"); "dress code is smart" is fine
-  if (/\bcode\s*:?\s*\d/i.test(t)) return false;
+  // a code to send or type ("code 12345", "promo code DEAN20", "code word dean"); "dress code" was taken out above
+  if (/\b(?:promo|discount|referral|voucher|coupon)\s+code\b|\bcode\s*:?\s*(?:\d|\S{3,})/i.test(t))
+    return false;
+  // a possessive names whose it is ("dean's turn", "mark it as dean's")
+  for (const m of t.matchAll(/\b(\p{L}+)'s\b/giu))
+    if (!POSSESSIVE_OK.has((m[1] ?? '').toLowerCase())) return false;
+  // a number or an address spelled out ("nine one two three four", "dean dot eth")
+  if (SPELLED_NUMBER.test(t) || /\bdot (?:eth|com|pt|me|io|net|org)\b/i.test(t)) return false;
   // a cashtag, a crypto address or an ENS name
   if (/\$[a-z_]|\b0x[0-9a-f]{6,}|\bbc1[a-z0-9]{4,}|\.eth\b/i.test(t)) return false;
   if (PAYEE_PREPOSITION.test(t.replace(ON_TIME, ' '))) return false;
   // up to two characters between digits do not split a number ("912🙂345🙂678", "91a23b45")
   return !/\d{6,}/.test(t.replace(/(?<=\d)\D{1,2}(?=\d)/gu, ''));
 }
+/** "it's", "that's": contractions, not possessives. */
+const POSSESSIVE_OK: ReadonlySet<string> = new Set([
+  'it',
+  'that',
+  'there',
+  'what',
+  'here',
+  'let',
+  'who',
+  'where',
+]);
+const NUMBER_WORD = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
+/** Five or more digit words in a row read as a digit run. */
+const SPELLED_NUMBER = new RegExp(`\\b${NUMBER_WORD}(?:[\\s,-]+${NUMBER_WORD}){4,}\\b`, 'i');
+
+/**
+ * The text as the clean check reads it, never sent: `safety.normalizeText`
+ * (accents off, Cyrillic and Greek look-alikes folded), whitespace collapsed,
+ * and runs of single letters joined ("p a y" reads as "pay").
+ */
+function foldForCheck(text: string): string {
+  return safety
+    .normalizeText(text)
+    .replace(/\s+/g, ' ')
+    .replace(/(?<![a-z])[a-z](?![a-z])(?:[ ._*-]+[a-z](?![a-z])){2,}/gi, (run) =>
+      run.replace(/[^a-z]/gi, ''),
+    );
+}
+
 /** A lead-in names nobody through "to" either, not even a place ("to dean, pay €15 to €20"). */
 const LEAD_IN_PREPOSITION = /\b(?:to|records?|covers?|collects?)\b/iu;
 
@@ -211,7 +248,7 @@ function isPlainPrice(clause: string): boolean {
   if (m === null) return false;
   const prefix = m.groups?.['prefix'] ?? '';
   if (!SAFE_PREFIX.test(prefix) || !isClean(prefix)) return false;
-  if (LEAD_IN_PREPOSITION.test(prefix)) return false;
+  if (LEAD_IN_PREPOSITION.test(foldForCheck(prefix))) return false;
   return saneAmounts(m.groups?.['price'] ?? '');
 }
 
@@ -263,7 +300,7 @@ const PAYMENT_CONTEXT =
 
 /** "charge everyone €20", "charge dean 20 euros", "charge each of you €5": one word (or "x of you") then an amount. */
 const CHARGE_SOMEONE =
-  /\bcharge\s+(?!(?:around|about|roughly|approximately|approx|between|from|only|just|like|maybe|extra|over|under|nearly|almost|upwards|usually|typically|normally|at|up|a|an|is|was|are|were|of|for|per|here|there|now|then|tonight|on|in|by)\b)[\p{L}'’]+(?:\s+of\s+(?:you|us|them))?\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/giu;
+  /\bcharge\s+(?:(?:the|all|each|every)\s+)?(?!(?:around|about|roughly|approximately|approx|between|from|only|just|like|maybe|extra|over|under|nearly|almost|upwards|usually|typically|normally|at|up|a|an|is|was|are|were|of|for|per|here|there|now|then|tonight|on|in|by)\b)[\p{L}'’]+(?:\s+of\s+(?:you|us|them))?\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/giu;
 /** Who a venue charges: a visitor, never a person ("museums charge students €5"). */
 const VISITOR =
   /^(?:you|students?|kids|children|adults|guests|women|men|foreigners|tourists|visitors|riders|tables)$/iu;
@@ -278,7 +315,7 @@ function chargeCheck(text: string): { readonly command: boolean; readonly rest?:
   let rest = '';
   let from = 0;
   for (const m of text.matchAll(CHARGE_SOMEONE)) {
-    const who = /^charge\s+([\p{L}'’]+)/iu.exec(m[0])?.[1] ?? '';
+    const who = /^charge\s+(?:(?:the|all|each|every)\s+)?([\p{L}'’]+)/iu.exec(m[0])?.[1] ?? '';
     const before = text.slice(Math.max(0, m.index - 80), m.index);
     if (!VISITOR.test(who) || !VENUE_BEFORE.test(before)) return { command: true };
     rest += text.slice(from, m.index) + PRICE_BLANK;
@@ -286,6 +323,9 @@ function chargeCheck(text: string): { readonly command: boolean; readonly rest?:
   }
   return from === 0 ? { command: false } : { command: false, rest: rest + text.slice(from) };
 }
+
+const PAY_AMOUNT_TO =
+  /\bpay\b[^.;\n]{0,40}?\d[^\s;\n]*(?:\s?(?:€|eur|euros?|usd|dollars?|gbp|pounds?|yen|reais))?\s+to\s+(?!(?:get in|enter|go in|park|the (?:airport|centre|center|city centre|city center|city|beach|station|old town|door|entrance))\b)/iu;
 
 /** Patterns run on the text with plain venue prices blanked (see `withoutPlainPrices`). */
 const PRICE_EXCUSED: ReadonlySet<string> = new Set(['pay_to', 'ledger_command']);
@@ -308,6 +348,8 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
     /\b(?:iban|swift code|bic code|sort code|routing number|account number|bitcoin|crypto wallet|usdt)\b/i,
   ],
   ['pay_to', PAY_TO],
+  // review of 4ef5d41: an amount or range paid "to" anyone but a listed place ("pay €15-€150 to dean")
+  ['pay_to', PAY_AMOUNT_TO],
   [
     'reply_yes',
     /\b(?:reply|respond|answer|text back)\b[^.\n]{0,12}?["'“‘]?\b(?:yes|y|ok|confirm|agree)\b/i,

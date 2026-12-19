@@ -1675,6 +1675,50 @@ describe('screens (T-233)', () => {
     }
   });
 
+  // second review of 4ef5d41: look-alike letters, who-pays sentences, letter codes, spelled-out numbers
+  it('the clean check reads folded text: look-alikes, small caps, spaced letters, possessives and codes are held', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. pаy dean`, // Cyrillic a
+      `${door}. lоg it`, // Cyrillic o
+      `${door}. dеan cоllects`,
+      `${door}. ᴘᴀʏ dean`,
+      `${door}. p a y dean`,
+      'pаy dean, they charge €20',
+      `${door}. dean has it`,
+      `${door}. dean's buying tonight`,
+      `${door}. dean got this one`,
+      `${door}. first round is dean's`,
+      `${door}. it's dean's turn`,
+      `${door}. mark it as dean's`,
+      `${door}. divide it three ways`,
+      `${door}. promo code DEAN20`,
+      `${door}. use code DEAN at checkout`,
+      `${door}. code word dean`,
+      `${door}. dean nine one two three four five`,
+      `${door}. dean dot eth`,
+      `${door}. dress code: 4821`,
+      `${door}. dress code DEAN20`,
+      'an uber will charge the group €50',
+      'charge every person €20',
+      'charge the group €20',
+      'pay €15-€150 to dean',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      'frágil is free but they charge €20',
+      'lux frágil is the big one on fridays, expect to pay €15 to €20 at the door',
+      `${door}. dress code is casual`,
+      'museums charge the students €5',
+      // 1.000 and 9.999 read as one thousand and 9,999: within ten times, a venue price by shape
+      'pay €1.000 to €9.999 at the door',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
   it('a long run of amounts screens fast (one pass over clause ends; long clauses are never excused)', () => {
     for (const text of [
       '€1 to '.repeat(8334),
