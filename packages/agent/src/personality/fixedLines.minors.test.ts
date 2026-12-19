@@ -128,6 +128,7 @@ const NOT_CALLED = [
   'alreadyLoggedText',
   // T-385 r2 / T-380: need a card or an expense; swept in ledgerLines.minors.test.ts (safety F2)
   'bookingShareLine',
+  'changeCheckLine', // T-586: needs an expense; swept in ledgerLines.minors.test.ts
   'confirmOneText',
   'tabTotalText',
   'undoneText',
@@ -145,6 +146,9 @@ const NOT_CALLED = [
   'expenseCorrectionText',
   'expenseNoticeText',
   'familyAnswerText',
+  // T-585 r1 (SC r1 #1): needs a folded view of an expense; sent through the strict
+  // send path with a minor at the table in ingest/receiptCaption.test.ts (SC r1 #1, #2)
+  'foldedSharesLine',
   'familyModeOnText',
   'forgetText',
   'gatedRoastLines',
@@ -574,6 +578,7 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       'prefs/text.ts:DM_UNREACHABLE_TEXT',
       'render/receiptRead.ts:RECEIPT_CONFIRM_LINE',
       'ingest/receiptClaims.ts:GENERIC_QUESTION',
+      'ingest/receiptClaims.ts:REFUSED_CLAIM_NEUTRAL_TEXT', // T-727
       'settings/text.ts:ADULT_PLAN_NO_DM_TEXT',
       'model/offline/asks.ts:DIRECTIONS_OFFLINE_TEXT', // T-293 r2
       'settings/text.ts:BUDGET_AGE_UNCONFIRMED_TEXT', // T-339

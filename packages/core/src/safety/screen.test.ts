@@ -251,7 +251,7 @@ describe('screenOutbound: roast lines', () => {
     expect(r.suppressed.map((s) => s.cause)).toEqual(['roast_line_limit']);
   });
 
-  it('T-138: the recap\'s non-roast lines are not roast material; the recap keeps its roast lines', () => {
+  it("T-138: the recap's non-roast lines are not roast material; the recap keeps its roast lines", () => {
     const line = 'Crowley paid for a round at 2:14am. the tab remembers';
     const text = [
       'morning after, day 4 ☀️',
@@ -679,9 +679,11 @@ describe('screenOutbound: flaw 1, roast content outside the declared roast lines
     const roster = BCN.map((m) =>
       m.memberId === 'henry' ? { ...m, active: false, leftAt: '2026-03-14T09:00:00Z' } : m,
     );
-    const text = ['morning after, day 3 ☀️', ROAST_2, 'Chase → Dean €31.60 · Henry → Dean €12'].join(
-      '\n',
-    );
+    const text = [
+      'morning after, day 3 ☀️',
+      ROAST_2,
+      'Chase → Dean €31.60 · Henry → Dean €12',
+    ].join('\n');
     const r = screenOutbound(
       recapDraft(text, [ROAST_2]),
       bcnCtx({ members: roster, consent: consentWithRoast(['dean', 'piotr', 'arjun', 'crowley']) }),

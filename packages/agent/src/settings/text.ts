@@ -370,6 +370,12 @@ export const BUDGET_AGE_UNCONFIRMED_TEXT =
  */
 export const BUDGET_AGE_UNCONFIRMED_SETUP_TEXT =
   'budget changes need a confirmed age, so i left it as is. whoever set me up can add birth dates';
+/**
+ * T-718: "@trav budget?" (a read, not a change) from a member whose age isn't confirmed, on a split
+ * tab. Fixed; no figure. The same line when nobody on the trip is confirmed.
+ */
+export const BUDGET_READ_AGE_TEXT =
+  "the trip budget's for confirmed adults. whoever set me up can add birth dates";
 
 /*
  * T-370 (QA Q48): NOBODY in the group is a confirmed adult (`ingest/noAdult.ts` picks one).

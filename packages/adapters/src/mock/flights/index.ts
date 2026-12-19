@@ -1,7 +1,13 @@
 /** Mock flights provider (T-029-a). Exports factories and pure mappers only. */
 export { createMockFlights } from './adapter.js';
 export type { MockFlightsAdapter, MockFlightsOptions } from './adapter.js';
-export { loadMockFlightInventory, parseMockFlightInventory } from './inventory.js';
+export {
+  BUNDLED_FLIGHT_INVENTORIES,
+  loadBundledFlightInventory,
+  loadMockFlightInventory,
+  mergeFlightInventories,
+  parseMockFlightInventory,
+} from './inventory.js';
 export type {
   FixtureTraveler,
   FlightOfferTemplate,

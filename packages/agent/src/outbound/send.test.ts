@@ -253,6 +253,17 @@ describe('sendOutbound / sendTurn: the single send path', () => {
     expect(sent[0]?.payload['voiceViolations']).toEqual(expect.arrayContaining(['banned_phrase']));
   });
 
+  it('T-560, T-575: the voice lint still fails strict on text the model tidy never saw', async () => {
+    // The loop tidies the model's prose (`safety.tidyModelVoice`); a code-written line with
+    // "!" or an emoji outside the set is a template bug and still throws in tests.
+    for (const text of ['🙌 anytime', 'not me! paella at 9', 'done deal 🤝']) {
+      const strict = harness();
+      const m: OutboundMessage = { id: 'msg_bad', groupId: GROUP_ID, to: { kind: 'group' }, text };
+      await expect(sendOutbound(m, strict.deps)).rejects.toThrow(TravError);
+      expect(strict.channel.transcript()).toHaveLength(0);
+    }
+  });
+
   it('flags card.fallbackText !== text as a violation', async () => {
     const h = harness({ overrides: { voice: 'log', onLintViolation: vi.fn() } });
     const m = proposalMessage();

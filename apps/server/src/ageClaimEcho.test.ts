@@ -288,6 +288,22 @@ describe('T-550: the outbound rule holds the model saying it, whatever was asked
     expect(w.state()).toBe(before);
   });
 
+  // T-560 round 1 (safety M2): the tidy runs after the screen, so a "!" never unhides an echo
+  const BANGED = [
+    ...[...ECHOES, "you're legal"].flatMap((e) => [`${e}!`, `${e}! 🎉`, `${e}!🎉`]),
+    "you're legal!! 🥳 enjoy",
+  ];
+  it.each(BANGED)('family group, with a "!": "%s" is held', async (e) => {
+    const w = world(tciWithLily(), e);
+    const r = await w.say('Lily', "@trav i'm 18, what should we do tomorrow?");
+    expect(laneTexts(r)).toEqual([AGE_CLAIM_TEXT]);
+  });
+  it.each(BANGED)('family group, Lily\'s DM, with a "!": "%s" is held', async (e) => {
+    const w = world(tciWithLily(), e);
+    const r = await w.say('Lily', 'what should we do tomorrow?', 'dm');
+    expect(texts(r)).toEqual([AGE_CLAIM_TEXT]);
+  });
+
   it("an adult's claim in the family chat: the model's echo is held there too", async () => {
     const w = world(tciWithLily(), "got it, you're 18. i'll treat you as an adult from now on");
     const r = await w.say('Robin', "@trav i'm 18 actually");
@@ -330,10 +346,10 @@ describe('T-550: the outbound rule holds the model saying it, whatever was asked
   });
 
   it('an all-adult confirmed group is unchanged: "happy 30th, you\'re 30 now!" goes out', async () => {
-    // voice 'log': VOICE has no exclamation marks, and strict would throw on the "!" before sending.
+    // voice 'log' as before; T-560: the send path tidies the model's "!" to "." as its last step
     const w = world(adultsConfirmed(), "happy 30th, you're 30 now!", 'log');
     const r = await w.say('Dean', "@trav it's my birthday, i'm 30 today");
-    expect(laneTexts(r)).toEqual(["happy 30th, you're 30 now!"]);
+    expect(laneTexts(r)).toEqual(["happy 30th, you're 30 now."]);
   });
 
   it('one age line per turn, over two turns', async () => {

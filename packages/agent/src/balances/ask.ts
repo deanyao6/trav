@@ -14,9 +14,10 @@
  * lane is ever on it (SAFETY §2.3), and a minor is never a debtor or creditor
  * (VOICE §8).
  */
-import type { Member, MemberId } from '@trav/core';
+import type { Expense, Member, MemberId } from '@trav/core';
 import { formatMoney, money } from '@trav/core';
 import type { BalancesResult } from '../tools/ledger.js';
+import { expensesBySubject } from '../ingest/correction.js'; // T-736
 
 export type BalanceAskKind =
   /** The whole group squares up: the settle_up card in the group. */
@@ -204,6 +205,50 @@ export function isShareAsk(text: string): boolean {
   return t.length > 0 && t.length <= 80 && SHARE_ASK.some((re) => re.test(t));
 }
 
+/** T-736: "how much is my share of the taxi", "what's my cut of dinner". */
+const SHARE_OF_ASK =
+  /^(?:what(?:'s| is)|how much is|how much's) my (?<noun>share|cut|part|bit)(?: (?:of|for|on) (?:(?:the|our|that|this|my) )?(?<x>[a-z0-9][\w' ,&-]{0,40}))?$/;
+/** Round 2: what a share is "of" that can only mean the tab. */
+const SHARE_OF_TAB = /^(?:tab|bill|costs?|expenses?|total|trip|split|money|damage)$/;
+/** T-779: the whole of it, for a share or a cut only ("my part for tonight" is a role). */
+const SHARE_OF_ALL = /^(?:everything|it all|all|tonight|today|the night|the day|night|day)$/;
+
+/**
+ * T-736: a share ask, with or without what it is a share of ("what's my share", "how much is my
+ * share of the taxi"). Round 2: with an "of / for / on X" part, X must be the tab (`SHARE_OF_TAB`)
+ * or name an expense on the tab (`logged`: the trip's expenses; "what's my share of the chores" is
+ * not one). Round 3: a trailing "lol", "pls", "rn" or "again" is dropped first (T-777); X may
+ * list several things ("the taxi and dinner"): one on the tab is enough (T-779); "everything",
+ * "tonight" and the like count for a share or a cut, never for a part or a bit ("what's my part
+ * for tonight" is a role); a name must be a logged expense's subject, with a trailing "bill" /
+ * "tab" / "cost" / "total" dropped ("the dinner bill"), never one word of it ("the dinner
+ * dishes", "dinner prep"). Read only for a minor or an age-refused asker.
+ */
+export function isOwnShareAsk(text: string, logged: readonly Expense[] = []): boolean {
+  if (isShareAsk(text)) return true;
+  const t = normalize(text);
+  if (t.length === 0 || t.length > 80) return false;
+  const m = SHARE_OF_ASK.exec(t);
+  if (m === null) return false;
+  const raw = m.groups?.['x'];
+  if (raw === undefined) return true;
+  let x = raw.trim();
+  for (let i = 0; i < 3; i += 1)
+    x = x.replace(/[\s,]+(?:lol|lmao|tho|though|pls|please|rn|again)$/u, '').trim();
+  const role = m.groups?.['noun'] === 'part' || m.groups?.['noun'] === 'bit';
+  const tab = (p: string): boolean => SHARE_OF_TAB.test(p) || (!role && SHARE_OF_ALL.test(p));
+  const live = logged.filter((e) => e.status === undefined || e.status === 'logged');
+  const named = (p: string): boolean =>
+    expensesBySubject(live, p.replace(/^\d+\s+/u, '').replace(/\s+(?:bill|tab|costs?|total)$/u, ''))
+      .length > 0;
+  if (tab(x)) return true;
+  return x
+    .split(/\s*,\s*|\s+and\s+/u)
+    .map((p) => p.replace(/^(?:the|our|that|this|my)\s+/u, '').trim())
+    .filter((p) => p.length > 0)
+    .some((p) => tab(p) || named(p));
+}
+
 /**
  * The ledger's running total, the same words the personal answer ends on.
  * T-385 r2: a bare total ask next to an open card gets this as text (the
@@ -263,6 +308,14 @@ export interface MyPositionInput {
   readonly members: readonly Member[];
   /** `safety.isMinor(me, now)`, decided by the caller. */
   readonly meIsMinor: boolean;
+  /**
+   * T-653: the age rules keep this asker (not a known minor) off the ledger
+   * (`ledgerAgeRefusal` is set: an age not confirmed in an age-restricted
+   * group). They hear only their own transfers: on a family pot the line a
+   * minor hears (no pot total, no budget, no payer), on a split tab their own
+   * transfers without the trip total. Decided by the caller.
+   */
+  readonly ageRefused?: boolean;
   /** A DM "who owes who": point at the group list (adults, split tab only). */
   readonly groupListHint?: boolean;
   /**
@@ -280,6 +333,12 @@ function joinNames(names: readonly string[], joiner: 'or' | 'and'): string {
   return `${names.slice(0, -1).join(', ')} ${joiner} ${names.at(-1)!}`;
 }
 
+/**
+ * A family pot, to someone who hears no pot numbers (a minor, VOICE §8; T-653:
+ * anyone the age rules keep off the ledger). True for everyone on a pot (D-060).
+ */
+export const FAMILY_TAB_MINE_TEXT = "you don't owe anything. it's all on the family tab";
+
 /** The last line of a DM "who owes who": the whole list belongs in the group. */
 export const GROUP_LIST_HINT_TEXT = 'everyone\'s transfers go in the group: "@trav settle now"';
 
@@ -295,13 +354,15 @@ export function myPositionText(input: MyPositionInput): string {
 
   if (meIsMinor) {
     const guardian = me.guardianMemberId;
-    if (b.mode === 'family_tab') return "you don't owe anything. it's all on the family tab";
+    if (b.mode === 'family_tab') return FAMILY_TAB_MINE_TEXT;
     // T-170 r2: an age told to Trav in a setup DM is never said in the group.
     if (me.ageSelfAttested === true && input.lane !== 'dm') return "you don't owe anyone";
     return guardian !== undefined && members.some((m) => m.memberId === guardian)
       ? `you don't owe anyone, under-18s never do. your share's on ${name(guardian)}'s tab`
       : "you don't owe anyone, under-18s never do";
   }
+  // T-653: an age-refused asker never hears the pot (its total, budget and payers)
+  if (input.ageRefused === true && b.mode === 'family_tab') return FAMILY_TAB_MINE_TEXT;
   // A minor with money and no guardian: the leads' question, never a guess (VOICE §8).
   // In a DM that is a personal line; the question itself stays in the group.
   if (b.needsGuardian !== undefined) {
@@ -345,7 +406,8 @@ export function myPositionText(input: MyPositionInput): string {
     );
   }
   if (lines.length === 0) lines.push("you're square, nothing to pay");
-  lines.push(total);
+  // T-653: the trip total is everyone's spend, so never to an age-refused asker
+  if (input.ageRefused !== true) lines.push(total);
   const mine = b.folded.filter((f) => f.guardian === me.memberId).map((f) => f.name);
   if (mine.length > 0) {
     lines.push(

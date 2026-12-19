@@ -381,3 +381,148 @@ export function lintVoice(text: string, kindOrOptions: MessageKind | LintOptions
 
   return { ok: violations.length === 0, violations };
 }
+
+// ---------- model prose tidy (T-560, T-575) ----------
+
+/**
+ * Emoji that signal a drink, nightlife, gambling or 18+. No screen reads emoji
+ * today (T-641 would); the send path tidies only after every check has read the
+ * model's own text anyway, and these are kept so a later reader still sees
+ * them. The voice lint still reports them.
+ */
+export const SIGNAL_EMOJI: readonly string[] = [
+  '🍺',
+  '🍻',
+  '🍷',
+  '🥂',
+  '🍾',
+  '🍸',
+  '🍹',
+  '🥃',
+  '🍶',
+  '🔞',
+  '🎰',
+  '🪩',
+  '💃',
+];
+
+const SIGNAL_CANON: ReadonlySet<string> = new Set(SIGNAL_EMOJI.map(canonicalEmoji));
+
+/**
+ * Round 2 safety M1: glyphs that carry a no or a warning. Dropping one turns a "no" into a
+ * yes ("pool's open ❌" → "pool's open"), so the tidy keeps them as written, skin tone and
+ * gender variants included ("🙅‍♀️", "🤷🏽‍♂️"). The voice lint still reports them.
+ */
+export const MEANING_EMOJI: readonly string[] = [
+  '❌',
+  '✖️',
+  '🚫',
+  '⛔',
+  '🛑',
+  '⚠️',
+  '🙅',
+  '✋',
+  '👎',
+  '🤷',
+];
+
+/** Canonical form without skin tone, variation selector or a ZWJ gender sign. */
+function meaningCanon(e: string): string {
+  return canonicalEmoji(e).replace(/\u200D[\u2640\u2642]/gu, '');
+}
+
+const MEANING_CANON: ReadonlySet<string> = new Set(MEANING_EMOJI.map(meaningCanon));
+
+/** Quoted human phrases ("double", “curly”, 'single' after a space): the tidy leaves them as written. */
+const QUOTED_SPAN = /"[^"\n]*"|“[^”\n]*”|(?<=^|[\s(])(?:'[^'\n]+'|‘[^’\n]+’)(?=[\s.,;:!?)]|$)/gmu;
+const BANG = /[!！]+/gu;
+
+/** A place or event marker the loop reads later ("[map: Wham! Bar, Gràcia]"): left as written. */
+const MARKER_SPAN = /\[[^\]\n]*\]/gu;
+
+function quotedMask(text: string): boolean[] {
+  const mask = new Array<boolean>(text.length).fill(false);
+  for (const m of [...text.matchAll(QUOTED_SPAN), ...text.matchAll(MARKER_SPAN)]) {
+    for (let i = m.index; i < m.index + m[0].length; i += 1) mask[i] = true;
+  }
+  return mask;
+}
+
+/**
+ * Every unquoted "!" run becomes "." ("not me! paella at 9" → "not me. paella at 9", "listo!" →
+ * "listo.", "wow!!! ok" → "wow. ok"), never a deletion that joins two words ("yay!your 18" →
+ * "yay. your 18"). Only right after "?", "." or "…" is it dropped ("what?!" → "what?"), and at
+ * the very start of a line. Kept as written: inside a quote, a "[map: …]" marker or a link
+ * ("x.com/#!/menu"), and inside a word that starts with a capital ("P!nk").
+ */
+function tidyBangs(text: string): string {
+  const mask = quotedMask(text);
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(BANG)) {
+    const at = m.index;
+    if (mask[at] === true) continue;
+    const token = /\S*$/u.exec(text.slice(0, at))?.[0] ?? '';
+    // a "!" inside a link ("https://x.com/#!/menu", "x.com/#!/menu") is part of the address
+    if (token.includes('/')) continue;
+    const after = text.slice(at + m[0].length);
+    // a capitalised word with a "!" inside it is a name ("P!nk")
+    if (/^\p{Lu}\p{L}*$/u.test(token) && /^\p{L}/u.test(after)) continue;
+    out += text.slice(last, at);
+    last = at + m[0].length;
+    const before = out.trimEnd();
+    if (before.length === 0 || /\n$/u.test(out.replace(/[ \t]+$/u, '')) || /[?.…]$/u.test(before))
+      continue; // "what?!" → "what?"; nothing to end at the start of a line
+    out = `${before}.${/^[\p{L}\p{N}]/u.test(after) ? ' ' : ''}`; // "ok ! see" → "ok. see"
+  }
+  return out + text.slice(last);
+}
+
+/**
+ * T-560, T-575: model-written prose brought to VOICE §1 rules 3 and 4 before
+ * it is sent (no exclamation marks outside a quoted phrase; at most one emoji,
+ * from `ALLOWED_EMOJI`). Tapback glyphs (👍 / 👎), `SIGNAL_EMOJI` and
+ * `MEANING_EMOJI` (a no or a warning) stay as written; any other emoji outside
+ * the set, and allowed ones past the first, are dropped. Words are never changed
+ * ("P!nk", a link's "#!", a "[map: …]" marker and quoted phrases keep their "!"),
+ * and text with nothing to fix comes back as it was. A reply the tidy would
+ * empty comes back unchanged (round 2 safety M1: never a 👍 standing in for a
+ * "🙅"); in production the lint only logs it, as on main.
+ * The send path runs it last (`OutboundSendOptions.tidyModelVoice`), after the
+ * screen and every hold or replace check has read the model's own text. For the model's words only: Trav's own templates are linted,
+ * never tidied, so a template slip still fails its tests.
+ */
+export function tidyModelVoice(text: string): string {
+  let allowedSeen = false;
+  let changed = false;
+  let out = '';
+  for (const { segment } of SEGMENTER.segment(tidyBangs(text))) {
+    if (!PICTOGRAPHIC.test(segment)) {
+      out += segment;
+      continue;
+    }
+    const canon = canonicalEmoji(segment);
+    if (
+      TAPBACK_CANON.has(canon) ||
+      SIGNAL_CANON.has(canon) ||
+      MEANING_CANON.has(meaningCanon(segment))
+    ) {
+      out += segment;
+      continue;
+    }
+    if (ALLOWED_CANON.has(canon) && !allowedSeen) {
+      allowedSeen = true;
+      out += segment;
+      continue;
+    }
+    changed = true;
+  }
+  if (!changed && out === text) return text;
+  const tidied = out
+    .split('\n')
+    .map((l) => l.replace(/[ \t]{2,}/gu, ' ').trim())
+    .join('\n')
+    .trim();
+  // round 2 safety M1: a reply the tidy would empty goes out as the screens passed it
+  return tidied.length === 0 ? text : tidied;
+}

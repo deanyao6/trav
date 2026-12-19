@@ -111,6 +111,7 @@ import type {
 import { convertMoney, convertSplit, formatMoney, ledger, money, parseDecimal } from '@trav/core';
 import { echoLabel } from '../context/groupContext.js';
 import { isVerbUse } from '../roster/nameVerbs.js';
+import { foldAccents } from '../settings/parse.js';
 import { stripInvisible } from '../untrusted.js';
 import { liveConversionRoundsToZero } from './fxZero.js'; // T-261 r2
 
@@ -376,25 +377,62 @@ interface NameHit {
   readonly end: number;
 }
 
-function memberPattern(m: ParseMember): RegExp | undefined {
-  const name = m.displayName.trim().toLowerCase();
-  if (name.length === 0) return undefined;
-  return new RegExp(`(?<![\\w])${escapeRe(name)}(?:'s|s')?(?![\\w])`, 'g');
+/** T-701: a member's name with its accents folded ("José" and "jose" are one name). */
+function foldedName(name: string): string {
+  return foldAccents(name.trim().toLowerCase());
+}
+
+/**
+ * T-734: a name's edges are Unicode letters, digits and "_", not ASCII `\w`,
+ * so "ana" is never found inside "anaïs" (or "jos" inside "josé").
+ */
+const NOT_AFTER_WORD = '(?<![\\p{L}\\p{N}_])';
+const NOT_BEFORE_WORD = '(?![\\p{L}\\p{N}_])';
+
+function namePattern(name: string): RegExp {
+  return new RegExp(`${NOT_AFTER_WORD}${escapeRe(name)}(?:'s|s')?${NOT_BEFORE_WORD}`, 'gu');
 }
 
 /**
  * Every member name in `low`, in order. A name that is also a verb in its
  * frame ("don't chase me for it", T-173) is not the member (`isVerbUse`);
  * `typed` (same offsets) keeps a capitalized "Chase" mid-sentence the name.
+ * T-701: the name and the text are also compared accent-folded ("jose" is
+ * José). The name as written wins at an offset; a folded-only match counts
+ * only when one member has it (round 1 review). A fold that changes the
+ * length ("Ægir") is matched as written only. Offsets are the text's own.
  */
 function findNames(low: string, members: readonly ParseMember[], typed?: string): NameHit[] {
-  const hits: NameHit[] = [];
+  const folded = foldAccents(low);
+  const sameLength = folded.length === low.length;
+  /** Per offset: who matches there as written, and who only with accents folded. */
+  const at = new Map<number, { raw: NameHit[]; folded: NameHit[] }>();
+  const add = (kind: 'raw' | 'folded', hit: NameHit): void => {
+    const slot = at.get(hit.start) ?? { raw: [], folded: [] };
+    slot[kind].push(hit);
+    at.set(hit.start, slot);
+  };
   for (const m of members) {
-    const re = memberPattern(m);
-    if (re === undefined) continue;
-    for (const x of low.matchAll(re)) {
+    const raw = m.displayName.trim().toLowerCase();
+    if (raw.length === 0) continue;
+    for (const x of low.matchAll(namePattern(raw))) {
       if (isVerbUse(low, x.index, x.index + x[0].length, typed)) continue;
-      hits.push({ memberId: m.memberId, start: x.index, end: x.index + x[0].length });
+      add('raw', { memberId: m.memberId, start: x.index, end: x.index + x[0].length });
+    }
+    if (!sameLength) continue;
+    for (const x of folded.matchAll(namePattern(foldedName(raw)))) {
+      if (isVerbUse(low, x.index, x.index + x[0].length, typed)) continue;
+      add('folded', { memberId: m.memberId, start: x.index, end: x.index + x[0].length });
+    }
+  }
+  const hits: NameHit[] = [];
+  for (const slot of at.values()) {
+    // round 1 review: the name as written wins; a folded-only match counts only
+    // when it is one member ("rene" with René and Rène here is nobody: asked about)
+    if (slot.raw.length > 0) hits.push(...slot.raw);
+    else {
+      const ids = new Set(slot.folded.map((h) => h.memberId));
+      if (ids.size === 1) hits.push(slot.folded[0]!);
     }
   }
   return hits.sort((a, b) => a.start - b.start);
@@ -405,7 +443,10 @@ function memberByWord(word: string, members: readonly ParseMember[]): MemberId |
     .trim()
     .toLowerCase()
     .replace(/'s$|s'$/, '');
-  const hits = members.filter((m) => m.displayName.trim().toLowerCase() === w);
+  // round 1 review (T-701): the name as written first; folded only when that's one member
+  const exact = members.filter((m) => m.displayName.trim().toLowerCase() === w);
+  if (exact.length > 0) return exact.length === 1 ? exact[0]!.memberId : undefined;
+  const hits = members.filter((m) => foldedName(m.displayName) === foldAccents(w));
   return hits.length === 1 ? hits[0]!.memberId : undefined;
 }
 
@@ -485,11 +526,21 @@ function scanAmounts(low: string, members: readonly ParseMember[]): AmountTok[] 
     push(m.index, m.index + m[0].length, m[2]!, m[1]);
   }
   // bare numbers in a money position
-  const namesRe = members
-    .map((m) => escapeRe(m.displayName.trim().toLowerCase()))
-    .filter((n) => n.length > 0);
+  // T-723: the names as written and accent-folded ("jose 20" with José here)
+  const namesRe = uniq(
+    members.flatMap((m) => {
+      const raw = m.displayName.trim().toLowerCase();
+      return [raw, foldedName(raw)];
+    }),
+  )
+    .filter((n) => n.length > 0)
+    .map(escapeRe);
+  const nameBeforeRe =
+    namesRe.length > 0 ? new RegExp(`(?:^|[\\s,])(?:${namesRe.join('|')})\\s*$`, 'u') : undefined;
   const nameBefore =
-    namesRe.length > 0 ? new RegExp(`(?:^|[\\s,])(?:${namesRe.join('|')})\\s*$`) : undefined;
+    nameBeforeRe === undefined
+      ? undefined
+      : { test: (b: string): boolean => nameBeforeRe.test(b) || nameBeforeRe.test(foldAccents(b)) };
   const weakBare: { s: number; e: number; raw: string }[] = [];
   for (const m of low.matchAll(/(?<![\w.,/])(\d+(?:[.,]\d+)*)(?![\w/]|[.,]\d)/g)) {
     const s = m.index;
@@ -506,7 +557,11 @@ function scanAmounts(low: string, members: readonly ParseMember[]): AmountTok[] 
     // "84 plus 10 tip", "tipped 10": the second figure is money too (T-010 r2 #3)
     const extraFigure =
       (toks.length > 0 && /(?:\+|\bplus|\btipped|\btip(?:ped)? of)\s*$/.test(before)) ||
-      /^\s*(?:tips?|tax|vat|service|gratuity)\b/.test(after);
+      /^\s*(?:tips?|tax|vat|service|gratuity)\b/.test(after) ||
+      // T-733: "dinner 52 plus €5 tip": the figure an extra is added to is money too
+      /^\s*(?:\+|plus)\s*(?:[€$£]\s?)?\d+(?:[.,]\d+)*\s?(?:€|\$|£|eur|euros?|usd|dollars?)?\s*(?:tips?|tax|vat|service(?: charge)?|gratuity)\b/.test(
+        after,
+      );
     const strongBefore =
       MONEY_BEFORE.test(before) || extraFigure || (nameBefore?.test(before) ?? false);
     if (strongBefore || hasDecimals) push(s, e, m[1]!, undefined);
@@ -566,8 +621,9 @@ function resolvePronoun(scan: Scan, pronoun: string, at: number): MemberId[] | u
 /** Subject words right before a verb ending at `at`: "crowley and henry", "he", "dean". */
 function subjectBefore(scan: Scan, at: number): MemberId[] | undefined {
   const before = scan.low.slice(0, at);
-  const two = /([a-z']+)\s+(?:and|&)\s+([a-z']+)(?:\s+(?:both|each|all))?\s*$/.exec(before);
-  const one = /([a-z']+)(?:\s+(?:both|each|all))?\s*$/.exec(before);
+  // T-723: a name with an accent is a word too
+  const two = /([\p{L}']+)\s+(?:and|&)\s+([\p{L}']+)(?:\s+(?:both|each|all))?\s*$/u.exec(before);
+  const one = /([\p{L}']+)(?:\s+(?:both|each|all))?\s*$/u.exec(before);
   if (one === null) return undefined;
   const known = (w: string): boolean =>
     PRONOUN.test(w) || w === 'i' || w === 'me' || memberByWord(w, scan.ctx.members) !== undefined;
@@ -624,7 +680,7 @@ function assignRoles(scan: Scan): Roles {
     for (const t of amounts) {
       if (t.explicit || t.role !== 'total') continue;
       const before = low.slice(0, t.start);
-      const who = /([a-z']+)\s*$/.exec(before)?.[1];
+      const who = /([\p{L}']+)\s*$/u.exec(before)?.[1];
       const id =
         who === undefined
           ? undefined
@@ -647,7 +703,7 @@ function assignRoles(scan: Scan): Roles {
   }
 
   // "i owe dean €20 for the tickets": Dean paid, all of it is the sender's.
-  const oweTo = /\bi\s+owe\s+([a-z']+)\s+(?:you\s+)?$/;
+  const oweTo = /\bi\s+owe\s+([\p{L}']+)\s+(?:you\s+)?$/u;
   // "crowley owes me 20": the sender paid; Crowley's share.
   for (const t of amounts) {
     if (t.role !== 'total') continue;
@@ -677,8 +733,8 @@ function assignRoles(scan: Scan): Roles {
       continue;
     }
     // "Dean owes 40, Chase 30": a name right before a bare amount is that member's share.
-    if (!t.explicit || /,\s*[a-z']+\s+$/.test(before)) {
-      const who = /(?:^|[\s,])([a-z']+)\s+$/.exec(before)?.[1];
+    if (!t.explicit || /,\s*[\p{L}']+\s+$/u.test(before)) {
+      const who = /(?:^|[\s,])([\p{L}']+)\s+$/u.exec(before)?.[1];
       const id = who === undefined ? undefined : memberByWord(who, ctx.members);
       if (
         id !== undefined &&
@@ -715,7 +771,9 @@ function findPayer(scan: Scan, segment?: [number, number]): ExpenseDraft['payer'
   const mine = new RegExp(`\\b(?:i|i've|ive|i just|just)\\s+${PAYER_VERB}\\b`);
   const iAt = text.search(mine);
   let named: { at: number; payer: ExpenseDraft['payer'] } | undefined;
-  for (const m of text.matchAll(new RegExp(`([a-z']+)\\s+(?:just\\s+)?${PAYER_VERB}\\b`, 'g'))) {
+  for (const m of text.matchAll(
+    new RegExp(`(?<![\\p{L}\\p{N}_'])([\\p{L}']+)\\s+(?:just\\s+)?${PAYER_VERB}\\b`, 'gu'),
+  )) {
     const word = m[1]!;
     if (/^(i|i've|ive|just|we|you|who|trav|and|so|then|also|me)$/.test(word)) continue;
     const id = memberByWord(word, ctx.members);
@@ -725,7 +783,10 @@ function findPayer(scan: Scan, segment?: [number, number]): ExpenseDraft['payer'
     }
     // A capitalized word that is not a member ("Alex paid") is a payer we can't put on the tab.
     const raw = orig.slice(a + m.index, a + m.index + word.length);
-    if (/^[A-Z][a-z]+$/.test(raw) && !/^(The|My|Our|We|They|He|She|It|Dinner|Lunch)$/.test(raw)) {
+    if (
+      /^\p{Lu}\p{Ll}+$/u.test(raw) &&
+      !/^(The|My|Our|We|They|He|She|It|Dinner|Lunch)$/.test(raw)
+    ) {
       named = { at: m.index, payer: { kind: 'unknown', name: raw } };
       break;
     }
@@ -741,10 +802,12 @@ function findPayer(scan: Scan, segment?: [number, number]): ExpenseDraft['payer'
 /** Text spans that name the payer or the creditor; names there are not "who's in". */
 function payerSpans(low: string): [number, number][] {
   const out: [number, number][] = [];
-  for (const m of low.matchAll(new RegExp(`([a-z']+)\\s+(?:just\\s+)?${PAYER_VERB}\\b`, 'g'))) {
+  for (const m of low.matchAll(
+    new RegExp(`(?<![\\p{L}\\p{N}_'])([\\p{L}']+)\\s+(?:just\\s+)?${PAYER_VERB}\\b`, 'gu'),
+  )) {
     out.push([m.index, m.index + m[1]!.length]);
   }
-  for (const m of low.matchAll(/\bi\s+owe\s+([a-z']+)/g)) {
+  for (const m of low.matchAll(/\bi\s+owe\s+([\p{L}']+)/gu)) {
     const s = m.index + m[0].length - m[1]!.length;
     out.push([s, s + m[1]!.length]);
   }
@@ -1583,8 +1646,8 @@ function itemized(scan: Scan, total: AmountTok): ExpenseDraft['lineItems'] | 'un
       )
       .replace(
         new RegExp(
-          `\\b(?:${ctx.members.map((m) => escapeRe(m.displayName.toLowerCase())).join('|') || 'zzz'})\\b`,
-          'g',
+          `${NOT_AFTER_WORD}(?:${ctx.members.map((m) => escapeRe(m.displayName.toLowerCase())).join('|') || 'zzz'})${NOT_BEFORE_WORD}`,
+          'gu',
         ),
         ' ',
       )
@@ -1756,39 +1819,8 @@ function parseExpenseTextInner(text: string, ctx: ExpenseTextContext): ExpenseTe
   if (/(?:\+|\bplus)\s*(?:the |a |an )?(?:tips?|tax|vat|service|gratuity)\b/.test(low))
     return { kind: 'unsure', reason: 'unstated_extra' };
   // "dinner €84 + €10 tip", "€84 for dinner plus €10 tip": one total (r1 #6).
-  // The second figure folds in only when nothing describes it as its own thing.
-  const EXTRA = /^\s*(?:(?:the|a|an)\s+)?(?:tips?|tax|vat|service(?: charge)?|gratuity|fees?)\b/;
-  for (let i = totals.length - 1; i > 0; i -= 1) {
-    const a = totals[i - 1]!;
-    const b = totals[i]!;
-    const gap = low.slice(a.end, b.start);
-    const afterB = low.slice(b.end);
-    // "84 for dinner and 10 tip", "…and tipped 10": the extra folds in too (r2 #3)
-    const tipJoin = /\btipped\s*$/.test(gap) || (/\band\s*$/.test(gap) && EXTRA.test(afterB));
-    if (!/(?:\+|\bplus)\s*$/.test(gap) && !tipJoin) continue;
-    const extraOnly = EXTRA.test(afterB) || /^\s*(?:$|[,;.!?)]|(?:for|on)\b)/.test(afterB);
-    if (!extraOnly) {
-      // "€84 + €20 cab": two things joined by a plus is past these rules
-      if (/^\s*(?:\+|plus)\s*$/.test(gap)) return { kind: 'unsure', reason: 'plus_two_things' };
-      continue; // "84 for dinner plus 20 for the cab": two expenses, split below
-    }
-    if (!/^\s*(?:\+|plus)\s*$/.test(gap) && /^\s*(?:for|on)\b/.test(afterB)) continue;
-    if (a.currency !== undefined && b.currency !== undefined && a.currency !== b.currency) {
-      return { kind: 'unsure', reason: 'mixed_currencies' };
-    }
-    const sum = centsToDecimal(decimalToCents(a.decimal) + decimalToCents(b.decimal));
-    const cur = a.currency ?? b.currency;
-    a.merged = true;
-    totals[i - 1] = {
-      ...a,
-      end: b.end,
-      decimal: sum,
-      ...(cur !== undefined ? { currency: cur } : {}),
-      explicit: a.explicit || b.explicit,
-    };
-    b.merged = true;
-    totals.splice(i, 1);
-  }
+  const folded = foldExtras(totals, low);
+  if (folded !== undefined) return { kind: 'unsure', reason: folded };
   // "…and he owes me 15 for the cab" beside another total is its own expense,
   // not a share of that one: past these rules (r1 #5).
   if (
@@ -1802,7 +1834,8 @@ function parseExpenseTextInner(text: string, ctx: ExpenseTextContext): ExpenseTe
 
   // "me and crowley paid €30": two payers in one clause is past these rules.
   for (const m of low.matchAll(
-    /\b([a-z']+)\s+(?:and|&)\s+([a-z']+)\s+(?:both\s+)?(?:paid|covered|fronted|bought|split the bill)\b/g,
+    // T-723: a name with an accent is a word too ("me and josé paid")
+    /(?<![\p{L}\p{N}_'])([\p{L}']+)\s+(?:and|&)\s+([\p{L}']+)\s+(?:both\s+)?(?:paid|covered|fronted|bought|split the bill)\b/gu,
   )) {
     const isPerson = (w: string): boolean =>
       w === 'me' || w === 'i' || memberByWord(w, ctx.members) !== undefined;
@@ -2002,6 +2035,269 @@ function parseExpenseTextInner(text: string, ctx: ExpenseTextContext): ExpenseTe
     }
   }
   return { kind: 'drafts', drafts };
+}
+
+// ---------- words with no amount (a receipt photo's caption, T-585) ----------
+
+/** Who a caption says is in, read exactly as a chat expense reads it. */
+export interface CaptionRoster {
+  /** `undefined`: the words say nothing about who's in. */
+  readonly spec?: ParticipantSpec;
+  /** A word in a list of people that is nobody in the chat ("me and bob"): ask, never guess. */
+  readonly unknown?: string;
+}
+
+/** Words that are never a person after "with"/"just"/"only" ("just now", "with cash"). */
+const NOT_A_PERSON = new Set([
+  'here',
+  'there',
+  'now',
+  'real',
+  'sure',
+  'cash',
+  'card',
+  'tip',
+  'tips',
+  'tax',
+  'service',
+  'dessert',
+  'drinks',
+  'food',
+  'one',
+  'once',
+  'it',
+  'this',
+  'that',
+  'everything',
+  'nothing',
+  'today',
+  'tonight',
+  'later',
+  'free',
+  'fun',
+  'lunch',
+  'dinner',
+  'breakfast',
+  'brunch',
+  'friends',
+  'family',
+]);
+/** A word that names people without being a member: handled by `parseParticipants`. */
+const PEOPLE_WORD =
+  /^(?:i|me|myself|us|we|you|him|her|them|everyone|everybody|all|both|each|guys|girls|others|rest)$/;
+const LIST_JOIN = /\s*(?:\band\b|&|\+)\s*/;
+
+/**
+ * "me and bob", "just me and bob", "split with bob", "for me, chase and Bob":
+ * a list of people with a word in it that is nobody in the chat. Lowercase
+ * "for x" alone is too often a thing ("for dessert"), so it counts only
+ * beside a known person or written with a capital.
+ */
+function unknownInList(
+  orig: string,
+  low: string,
+  members: readonly ParseMember[],
+): string | undefined {
+  const known = new Set<string>();
+  for (const h of findNames(low, members, orig.length === low.length ? orig : undefined))
+    known.add(low.slice(h.start, h.end).replace(/'s$|s'$/, ''));
+  const isKnown = (w: string): boolean =>
+    known.has(w) || memberByWord(w, members) !== undefined || PEOPLE_WORD.test(w);
+  const pieces = low.split(/[,;.:!?()\n]+/);
+  let offset = 0;
+  const starts: number[] = [];
+  for (const p of pieces) {
+    starts.push(low.indexOf(p, offset));
+    offset = starts.at(-1)! + p.length;
+  }
+  for (const [i, raw] of pieces.entries()) {
+    const piece = raw.trim().replace(/\s+(?:only|too|as well|also)$/, '');
+    if (piece.length === 0) continue;
+    const lead = /(?:^|\s)(split with|with|between|among|amongst|just|only|for)\s+(.+)$/.exec(
+      piece,
+    );
+    const list = lead?.[2] ?? piece;
+    const words = list.split(LIST_JOIN).map((w) => w.trim().replace(/'s$|s'$/, ''));
+    // not a plain list of words (T-701: a letter with an accent is still a letter)
+    if (words.some((w) => !/^\p{L}[\p{L}'-]*$/u.test(w))) continue;
+    const unknown = words.filter((w) => !isKnown(w) && !NOT_A_PERSON.has(w) && !/^\d/.test(w));
+    if (unknown.length === 0) continue;
+    if (unknown.some((w) => WORD_NUMBERS[w] !== undefined)) continue; // "for two"
+    const anyKnown = words.some((w) => isKnown(w));
+    const at = (starts[i] ?? 0) + raw.indexOf(unknown[0]!);
+    const capital = at >= 0 && /^[A-Z]/.test(orig.slice(at, at + 1)) && at > 0;
+    const leadWord = lead?.[1];
+    if (anyKnown && (leadWord !== undefined || words.length >= 2)) return unknown[0];
+    if (leadWord !== undefined && leadWord !== 'for' && words.length === 1) return unknown[0];
+    if (leadWord !== undefined && capital) return unknown[0];
+  }
+  return undefined;
+}
+
+/**
+ * T-585: who's in, from words with no amount (a receipt photo's caption or
+ * the answer to Trav's "who's in?"), through the same `parseParticipants`
+ * a chat expense uses, so the two can never disagree. `payer` is who paid
+ * ("split with X" puts them in too).
+ */
+export function readCaptionRoster(
+  text: string,
+  ctx: ExpenseTextContext,
+  payer: MemberId,
+): CaptionRoster {
+  if (ctx.members.length === 0) return {};
+  let orig = cleanText(text).replace(
+    // "us three" is "the 3 of us" (asked the same way when it doesn't fit)
+    /\bus (\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b/gi,
+    'the $1 of us',
+  );
+  let low = orig.toLowerCase();
+  if (low.length === 0 || low.length > 600) return {};
+  // T-585 r1 #2: people the chat can't name ride along: "+ 2 friends",
+  // "chase's friend", "his gf", "my sister". Ask, never split without them.
+  const extra = CAPTION_EXTRA_PEOPLE.exec(low);
+  if (extra !== null)
+    return { unknown: extra[0].replace(/^[\s,+]*(?:plus\s+|and\s+)?/, '').trim() };
+  for (const k of low.matchAll(CAPTION_KIN)) {
+    const owner = k[1]!.replace(/(?:'s|\s+is)$/, '');
+    const own = /^(?:my|his|her|their|our)$/.test(owner);
+    if (own || memberByWord(owner, ctx.members) !== undefined || owner === 'me')
+      return { unknown: own ? k[0].trim() : `${owner}'s ${k[2]!}` };
+  }
+  // "me and crowley and henry's sick": Henry is out, whatever list he sits in
+  const absent: MemberId[] = [];
+  const cuts: [number, number][] = [];
+  for (const m of low.matchAll(CAPTION_ABSENT)) {
+    const id = memberByWord(m[2]!, ctx.members);
+    if (id === undefined) continue;
+    absent.push(id);
+    cuts.push([m.index, m.index + m[0].length]);
+  }
+  for (const [a, b] of cuts.reverse()) orig = `${orig.slice(0, a)} ${orig.slice(b)}`;
+  low = orig.toLowerCase();
+  const unknown = unknownInList(orig, low, ctx.members);
+  if (unknown !== undefined) return { unknown };
+  const names = findNames(low, ctx.members, orig.length === low.length ? orig : undefined);
+  const scan: Scan = { orig, low, ctx, names, amounts: scanAmounts(low, ctx.members) };
+  assignRoles(scan);
+  const p =
+    low.trim().replace(/[,;.\s]+/g, '').length === 0
+      ? { spec: undefined }
+      : parseParticipants(scan, [0, low.length], { kind: 'member', memberId: payer }, []);
+  const spec = p.spec;
+  if (absent.length === 0) return spec !== undefined ? { spec } : {};
+  const out = uniq(absent);
+  if (spec === undefined || spec.kind === 'everyone')
+    return out.length < ctx.members.length
+      ? { spec: { kind: 'except', ids: out } }
+      : { spec: { kind: 'vague', phrase: 'everyone out' } };
+  if (spec.kind === 'except') return { spec: { kind: 'except', ids: uniq([...spec.ids, ...out]) } };
+  if (spec.kind === 'list') {
+    const ids = spec.ids.filter((id) => !out.includes(id));
+    return { spec: ids.length > 0 ? { kind: 'list', ids } : { kind: 'vague', phrase: 'names' } };
+  }
+  return { spec };
+}
+
+/** "+ 2 friends", "and 3 others", "plus a few people": people the chat can't name. */
+const CAPTION_EXTRA_PEOPLE =
+  /(?:\+|\bplus\b|\band\b|,)\s*(?:\d{1,2}|a|one|two|three|four|five|six|seven|eight|nine|ten|a few|a couple(?: of)?|some)\s+(?:more\s+)?(?:friends?|others?|people|ppl|mates?|guests?|more|guys|girls)\b/;
+/** "chase's friend", "crowley is sister" (a possessive the claim grammar rewrote), "my gf". */
+const CAPTION_KIN =
+  /(?<![\p{L}\p{N}_])(my|his|her|their|our|\p{L}+(?:'s|\s+is))\s+(friends?|mates?|sisters?|brothers?|gf|bf|girlfriend|boyfriend|wife|husband|partner|cousins?|mum|kids?|sons?|daughters?|date|plus ?one|roommates?|colleagues?|coworkers?|buddy|buddies|pals?|parents?)(?![\p{L}\p{N}_])/gu;
+/** "henry's sick", "and henry is out", "henry bailed": out, read off before the list is. */
+const CAPTION_ABSENT =
+  /(\s*(?:,|\band\b|&)\s*)?(?<![\p{L}\p{N}_])(\p{L}+)(?:'s|\s+is|\s+was|\s+has)?\s+(?:sick|ill|out|home|asleep|bailed|not coming|isn'?t coming|staying in|stayed (?:in|home)|didn'?t come|skipped(?: it)?|not in)(?![\p{L}\p{N}_])/gu;
+
+/**
+ * "dinner €84 + €10 tip", "€84 for dinner plus €10 tip": one total (r1 #6).
+ * The second figure folds in only when nothing describes it as its own thing.
+ * Folds `totals` in place; returns why not when the figures are past these
+ * rules. T-690: a receipt caption's `statedAmount` reads its total this way too.
+ */
+function foldExtras(
+  totals: AmountTok[],
+  low: string,
+): 'plus_two_things' | 'mixed_currencies' | undefined {
+  const EXTRA = /^\s*(?:(?:the|a|an)\s+)?(?:tips?|tax|vat|service(?: charge)?|gratuity|fees?)\b/;
+  for (let i = totals.length - 1; i > 0; i -= 1) {
+    const a = totals[i - 1]!;
+    const b = totals[i]!;
+    const gap = low.slice(a.end, b.start);
+    const afterB = low.slice(b.end);
+    // "84 for dinner and 10 tip", "…and tipped 10": the extra folds in too (r2 #3)
+    const tipJoin = /\btipped\s*$/.test(gap) || (/\band\s*$/.test(gap) && EXTRA.test(afterB));
+    if (!/(?:\+|\bplus)\s*$/.test(gap) && !tipJoin) continue;
+    const extraOnly = EXTRA.test(afterB) || /^\s*(?:$|[,;.!?)]|(?:for|on)\b)/.test(afterB);
+    if (!extraOnly) {
+      // "€84 + €20 cab": two things joined by a plus is past these rules
+      if (/^\s*(?:\+|plus)\s*$/.test(gap)) return 'plus_two_things';
+      continue; // "84 for dinner plus 20 for the cab": two expenses, split below
+    }
+    if (!/^\s*(?:\+|plus)\s*$/.test(gap) && /^\s*(?:for|on)\b/.test(afterB)) continue;
+    if (a.currency !== undefined && b.currency !== undefined && a.currency !== b.currency) {
+      return 'mixed_currencies';
+    }
+    const sum = centsToDecimal(decimalToCents(a.decimal) + decimalToCents(b.decimal));
+    const cur = a.currency ?? b.currency;
+    a.merged = true;
+    totals[i - 1] = {
+      ...a,
+      end: b.end,
+      decimal: sum,
+      ...(cur !== undefined ? { currency: cur } : {}),
+      explicit: a.explicit || b.explicit,
+    };
+    b.merged = true;
+    totals.splice(i, 1);
+  }
+  return undefined;
+}
+
+/**
+ * T-596: the one amount words state ("dinner €64 at the tasca"), as a chat
+ * expense reads it. Per-person figures ("€10 each"), asides in parentheses
+ * and refunds don't count; two or more figures are not one total.
+ */
+export function statedAmount(text: string, ctx: ExpenseTextContext): DraftAmount | undefined {
+  const orig = cleanText(text);
+  const low = orig.toLowerCase();
+  if (low.length === 0 || low.length > 600) return undefined;
+  const names = findNames(low, ctx.members, orig.length === low.length ? orig : undefined);
+  const scan: Scan = { orig, low, ctx, names, amounts: scanAmounts(low, ctx.members) };
+  assignRoles(scan);
+  const figures = scan.amounts.filter(
+    (t) => t.role === 'total' && !t.each && !t.inParens && !t.negative,
+  );
+  // T-690: "dinner €52 plus €5 tip" is one total (€57), read as a chat expense reads it
+  if (foldExtras(figures, low) !== undefined) return undefined;
+  const totals = figures.filter((t) => t.explicit);
+  if (totals.length !== 1) return undefined;
+  const merged = totals[0]!.merged === true;
+  // r1 #6: a figure that prices a part ("the €12 burrata was mine", "tip was
+  // €5", "€12 of it was wine") is a claim, not a competing total
+  const t0 = totals[0]!;
+  const before = low.slice(0, t0.start);
+  const after = low.slice(t0.end);
+  const clauseBefore = before.split(/[,;.!?]/).pop() ?? '';
+  if (/\b(?:the|a|an|my|his|her|their|our)\s*$/.test(before)) return undefined;
+  if (/^\s*(?:of\s+(?:it|that|this|the\s+\w+)|for\s+(?:the|my|his|her|a|an)\s+\w+)\b/.test(after))
+    return undefined;
+  // r2 A: "€5 tip" is the tip; "€52 with tip", "€50 incl tip" is a total that includes it
+  // (T-690: a folded "€52 plus €5 tip" ends on the tip's own figure, so its word is no part)
+  if (
+    !merged &&
+    /^\s*(?:(?!(?:with|incl|inc|including|plus|after)\b)\w+\s+)?(?:tips?|tax|vat|iva|service|gratuity|was mine|were mine)\b/.test(
+      after,
+    )
+  )
+    return undefined;
+  if (
+    /\b(?:tips?|tipped|tax|vat|iva|service|gratuity|had|ordered|got|drank|ate)\b/.test(clauseBefore)
+  )
+    return undefined;
+  const t = t0;
+  return { decimal: t.decimal, ...(t.currency !== undefined ? { currency: t.currency } : {}) };
 }
 
 // ---------- settling ----------

@@ -68,7 +68,9 @@ import type { TurnSender } from '../loop.js';
 import { benignPlaceNamesOf } from '../places/ownStays.js'; // T-320
 import * as T from './text.js';
 import { noAdultRefusal } from '../ingest/noAdult.js'; // T-370
-import { isDeleteOfLogged } from '../ingest/correction.js'; // T-394
+import { isDeleteOfLogged, ledgerAgeRefusal } from '../ingest/correction.js'; // T-394, T-653
+import { FAMILY_TAB_MINE_TEXT } from '../balances/ask.js'; // T-653
+import { keptOffLedgerQuestion } from '../ingest/ledgerStatus.js'; // T-735
 
 /** How long Trav's "yes to confirm?" stays answerable by a reply to it. */
 export const SETTINGS_CONFIRM_TTL_MS = 15 * 60 * 1000;
@@ -1073,9 +1075,16 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     if (trip === undefined) return say(ctx, T.NO_TRIP_TEXT, 'settings:budget:no_trip');
     if (cmd.amount === undefined) {
       const line = potBudgetLine(potFor(stores, trip, ctx.now));
-      return line === undefined
-        ? say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none')
-        : say(ctx, line, 'settings:budget:show');
+      if (line === undefined) return say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none');
+      // T-653 r1 (safety M1): the budget left is the group's spend, so never to a minor or a
+      // member the age rules keep off the ledger (the line they get for a balance ask)
+      if (ledgerAgeRefusal(groupNow(ctx), ctx.members, ctx.me, ctx.now) !== undefined)
+        return ledger.isFamilyPot(trip)
+          ? say(ctx, FAMILY_TAB_MINE_TEXT, 'settings:budget:kept_off')
+          : safety.isMinor(ctx.me, ctx.now)
+            ? say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:budget:minor')
+            : say(ctx, T.BUDGET_READ_AGE_TEXT, 'settings:budget:read_age'); // T-718: a read, not a change
+      return say(ctx, line, 'settings:budget:show');
     }
     if (ctx.forwarded === true || ctx.mergedBurst === true)
       return say(ctx, T.BUDGET_TYPED_TEXT, 'settings:budget:not_typed');
@@ -1239,6 +1248,19 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       .listByTrip(ctx.trip.tripId)
       .filter((e) => e.status === 'logged');
     if (isDeleteOfLogged(text, logged)) return undefined;
+    // T-735: a minor's or an age-refused asker's question about a logged expense ("did the 2
+    // cocktails get logged?", "did the 2 cocktails cost 30?") is the ledger's too: the loop
+    // answers it with their own balance line or the age line, never a drink. Any other drink
+    // ask from them ("can we get cocktails?") is refused as before.
+    if (
+      ledgerAgeRefusal(groupNow(ctx), ctx.members, ctx.me, ctx.now) !== undefined &&
+      keptOffLedgerQuestion(
+        text,
+        stores.group.expenses.listByTrip(ctx.trip.tripId, { includeUndone: true }),
+        ctx.members,
+      ) !== undefined
+    )
+      return undefined;
     const refuse = (ask: string): ReturnType<typeof minorNightlifeRefusal> =>
       ctx.trip === null
         ? undefined

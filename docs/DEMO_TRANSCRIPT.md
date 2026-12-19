@@ -328,7 +328,7 @@ _tue mar 17 · 10:30am · day 6_
       3 nights on the tab · latest receipt 2:14am
       biggest meal: €126, on Piotr
       places: Camp Nou · Razzmatazz
-      awards 🏆 MVP Spender: Dean (€1,986) · Uber Captain: Crowley (1 ride) · Night Owl: Arjun
+      awards 🏆 MVP Spender: Dean (€1,986) · Night Owl: Crowley · Always In: Chase (3 of 3)
       final settle is in the card, 4 transfers and you're done 💸
 > **Wrapped card, final settle-up** (5 transfers):
 >

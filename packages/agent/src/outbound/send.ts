@@ -107,6 +107,13 @@ export interface OutboundSendOptions {
   readonly modelWritten?: boolean;
   /** T-320: resort and own-stay names the keyword scan leaves out (see `safety.ScreenContext`). */
   readonly benignPlaceNames?: readonly string[];
+  /**
+   * T-560, T-575: the draft is the model's prose. Once the screen, the family-pot screen and the
+   * lane checks have passed it AS THE MODEL WROTE IT, its text is brought to VOICE
+   * (`safety.tidyModelVoice`) as the last change before the lint and the channel. A held draft
+   * is never tidied or sent.
+   */
+  readonly tidyModelVoice?: boolean;
 }
 
 export type DropReason = 'no_dm_lane' | 'no_dm_handle';
@@ -448,6 +455,12 @@ export async function sendOutbound(
       suppressions: [...screen.suppressed, ...laneSuppressions],
       violations: laneStrings,
     });
+  }
+
+  // 1c. T-560, T-575: the model's prose to VOICE, after every check above read it unchanged
+  if (options.tidyModelVoice === true && message.card === undefined) {
+    const tidied = safety.tidyModelVoice(message.text);
+    if (tidied !== message.text) message = { ...message, text: tidied };
   }
 
   // 2. voice lint + card invariants

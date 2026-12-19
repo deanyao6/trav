@@ -14,7 +14,7 @@ import { formatMoney } from '@trav/core';
 import { echoLabel, sanitizeInline } from '../context/groupContext.js';
 import { commandText } from '../settings/parse.js';
 import { expensesBySubject } from './correction.js';
-import { isPluralLabel } from './ledgerClaim.js';
+import { asksLoggedAmount, asksPayerAmount, isPluralLabel } from './ledgerClaim.js';
 
 export interface ExpenseStatusAsk {
   /** `off`: is it still on the tab; `fix`: what it is on the tab now. */
@@ -68,6 +68,11 @@ const SHAPES: readonly {
     re: new RegExp(
       String.raw`^(?:is|are) (?<s>.+?) (?:still )?(?<tab>(?:on|in) (?:the |our |my )?(?:tab|ledger|bill|list))${WHEN}$`,
     ),
+    mode: 'off',
+  },
+  // T-586: is the taxi still on there (a logged name only: "is the boat still on there?" is not)
+  {
+    re: new RegExp(String.raw`^(?:is|are) (?<s>.+?) still (?:on|in) there${WHEN}$`),
     mode: 'off',
   },
   // did you fix the taxi (to €25) / has the taxi been updated
@@ -139,6 +144,100 @@ export function parseExpenseStatusAsk(
     if (!tab && !named) return undefined;
     return { mode: shape.mode, subject: bare };
   }
+  return undefined;
+}
+
+const ON_TAB = String.raw`(?: (?:to|on|onto|in|into) (?:the |our |my )?(?:tab|ledger|bill|list))?`;
+/** T-735: "did the 2 cocktails get logged?", "did you log the taxi?", "is the taxi logged?". */
+const LOGGED_SHAPES: readonly RegExp[] = [
+  new RegExp(
+    String.raw`^(?:did|has|have) (?<s>.+?) (?:get|got|gotten|been|actually get) (?:logged|added|recorded|put down|put on)${ON_TAB}${WHEN}$`,
+  ),
+  new RegExp(
+    String.raw`^(?:did|have|has) ${YOU} ${ADV}(?:log|logged|add|added|record|recorded|put|put down|note|noted) (?<s>.+?)(?: down)?${ON_TAB}${WHEN}$`,
+  ),
+  new RegExp(
+    String.raw`^(?:is|are|was|were) (?<s>.+?) (?:already |actually )?(?:logged|added|recorded|noted)${ON_TAB}${WHEN}$`,
+  ),
+];
+
+/**
+ * T-735: a question whether one logged expense, named, got logged ("@trav did the 2 cocktails get
+ * logged?", "did you add the taxi to the tab?", "is the ice cream logged?"). Only a name on the tab
+ * now counts (`logged`: the trip's logged expenses); a pronoun, a person or a name not on the tab
+ * is not one. The loop reads it for a minor or an age-refused asker only (their own balance
+ * line): an adult's stays the model's, as before. Pure.
+ */
+export function asksLoggedStatus(
+  ask: string,
+  logged: readonly Expense[],
+  memberNames: readonly string[] = [],
+): boolean {
+  const t = commandText(ask, { dropEmoji: true })
+    .toLowerCase()
+    .replace(/[‘’]/gu, "'")
+    .replace(/^(?:(?:hey|so|ok|okay|wait|quick question|quick check|just checking)[,:]?\s+)+/u, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (t.length === 0 || t.length > 100) return false;
+  const onTab = logged.filter((e) => e.status === 'logged');
+  for (const re of LOGGED_SHAPES) {
+    const raw = re.exec(t)?.groups?.s?.trim();
+    if (raw === undefined || raw.length === 0 || raw.split(' ').length > 6) continue;
+    const bare = raw.replace(ARTICLE, '').trim();
+    if (PRONOUN.test(raw) || PRONOUN.test(bare)) continue;
+    if (NOT_AN_EXPENSE.test(bare) || NOT_AN_EXPENSE.test(raw)) continue;
+    if (memberNames.some((n) => n.length > 0 && (bare === n || bare.split(' ')[0] === n))) continue;
+    if (!/^[a-z0-9][a-z0-9 '&-]*$/u.test(bare)) continue;
+    // "the 2 cocktails" names "cocktails" logged from "2 cocktails €24"
+    const uncounted = bare.replace(/^\d+\s+/u, '');
+    if (expensesBySubject(onTab, bare).length > 0) return true;
+    if (
+      uncounted !== bare &&
+      uncounted.length > 0 &&
+      expensesBySubject(onTab, uncounted).length > 0
+    )
+      return true;
+  }
+  return false;
+}
+
+/** T-719: the display names of the logged expenses' payers (`asksPayerAmount`). */
+export function loggedPayerNames(logged: readonly Expense[], members: readonly Member[]): string[] {
+  return logged.flatMap((e) =>
+    e.paidBy.flatMap((p) => {
+      const who = members.find((m) => m.memberId === p.memberId);
+      return who === undefined ? [] : [who.displayName];
+    }),
+  );
+}
+
+/**
+ * T-735: a ledger question about a logged expense, as read for a minor or an age-refused asker
+ * before anything else answers it: `status` (where it stands, `parseExpenseStatusAsk`, or whether
+ * it got logged, `asksLoggedStatus`): their own balance line; `amount` (a figure put on it,
+ * `asksLoggedAmount`, or on what its payer paid, `asksPayerAmount`): the age line. `all`: the
+ * trip's expenses, logged and undone. Pure; the caller decides who is kept off.
+ */
+export function keptOffLedgerQuestion(
+  ask: string,
+  all: readonly Expense[],
+  members: readonly Member[],
+): 'status' | 'amount' | undefined {
+  const logged = all.filter((e) => e.status === 'logged');
+  const names = members.map((m) => m.displayName.toLowerCase());
+  if (parseExpenseStatusAsk(ask, all, names) !== undefined) return 'status';
+  if (asksLoggedStatus(ask, logged, names)) return 'status';
+  if (
+    asksLoggedAmount(ask, logged) ||
+    asksPayerAmount(
+      ask,
+      loggedPayerNames(logged, members),
+      logged,
+      members.map((m) => m.displayName),
+    )
+  )
+    return 'amount';
   return undefined;
 }
 
@@ -319,4 +418,66 @@ export function expenseStatusLine(
     echoes: [what],
     neutral: TAB_STATUS_NEUTRAL_TEXT,
   };
+}
+
+/**
+ * T-586: "did that work?", "did it go through?", "is that done?": a check on the change just made,
+ * answered from that change (`changeCheckLine`) while it is recent, never "i didn't change the
+ * tab" (the turn changed nothing, the one before did).
+ */
+const CHECK_ASK =
+  /^(?:(?:so|and|ok|okay|hey|wait)[,\s]+)*(?:(?:did|has|have)\s+(?:that|it|this)\s+(?:work(?:ed)?|go(?:ne)?\s+through|stick|stuck|take|happen|land)|(?:is|was)\s+(?:that|it)\s+(?:done|through|in|sorted)|(?:did|have)\s+(?:you|u)\s+(?:do|done)\s+(?:it|that)|(?:it|that)\s+worked)(?:\s+(?:ok|okay|then|now|properly|yet))?$/u;
+
+export function isChangeCheckAsk(ask: string): boolean {
+  const t = commandText(ask, { dropEmoji: true }).replace(/\s+/gu, ' ').trim();
+  return CHECK_ASK.test(t);
+}
+
+/** T-586: the latest ledger change, as the check line reads it. */
+export interface RecentChange {
+  /** The audit row's type (`ledger.entry_created` / `_deleted` / `_edited`). */
+  readonly type: string;
+  /** When the change was written (the audit row's ts). */
+  readonly at?: string;
+  /** An edit that put a deleted expense back (`before.status` was `undone`). */
+  readonly putBack: boolean;
+  /** An undo of an earlier change (`revertOf`): a fix put back reads "back to". */
+  readonly revert?: boolean;
+  /** The expense as it is now. */
+  readonly expense: Expense;
+}
+
+/**
+ * T-586: "yes, the taxi $14 is back on the tab" (an undo of a delete), "yes, the taxi $14 is off
+ * the tab" (a delete), "yes, the taxi is $40 on the tab now" (a fix or its undo), "yes, the taxi
+ * $14 is on the tab" (a new log). If the expense moved on since (deleted after its fix, put back
+ * after its delete), where it stands now.
+ */
+export function changeCheckLine(
+  change: RecentChange,
+  members: readonly Member[],
+): ExpenseStatusLine {
+  const e = change.expense;
+  const what = echoLabel(e.description);
+  const amount = formatMoney(e.amount);
+  const be = isPluralLabel(what) ? 'are' : 'is';
+  const live = e.status === 'logged';
+  const echoes = [...new Set([what, e.description])];
+  const line = (text: string): ExpenseStatusLine => ({
+    text,
+    echoes,
+    neutral: TAB_STATUS_NEUTRAL_TEXT,
+  });
+  if (change.type === 'ledger.entry_deleted' && !live) return line(offTabText(what, amount));
+  if (change.type === 'ledger.entry_edited' && change.putBack && live)
+    return line(`yes, the ${what} ${amount} ${be} back on the tab`);
+  if (change.type === 'ledger.entry_edited' && live)
+    return line(
+      change.revert === true
+        ? `yes, the ${what} ${be} back to ${amount} on the tab`
+        : `yes, the ${what} ${be} ${amount} on the tab now`,
+    );
+  if (change.type === 'ledger.entry_created' && live)
+    return line(`yes, the ${what} ${amount} ${be} on the tab`);
+  return quotedExpenseStatusLine('off', [e], members);
 }

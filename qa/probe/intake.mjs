@@ -8,6 +8,9 @@ await say(G, 'h_arjun', 'email receipts on', 'dm');
 await say(G, 'h_dean', 'card import on', 'dm');
 await show(G, 'consent');
 for (const doc of ['doc_bcn_arjun_email_1', 'doc_bcn_dean_card_1', 'doc_bcn_chase_email_1']) {
+  // T-597: Chase's email (Sunday's ride, received Mon 10:29am) arrives once the clock is past it
+  if (doc === 'doc_bcn_chase_email_1')
+    for (const step of ['morning', 'morning', 'hour']) await api('POST', '/api/clock', { step, groupId: G });
   const r = await api('POST', '/api/intake', { docId: doc });
   console.log(`> intake ${doc} -> ${r.status} [${r.ms}ms]`);
   await show(G, 'after ' + doc);

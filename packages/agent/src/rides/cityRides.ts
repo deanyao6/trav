@@ -323,16 +323,33 @@ export function cityRideTurn(ask: RideAsk, input: CityRideInput): CityRideTurn |
   const to = toEnd.kind === 'place' ? toEnd.place : undefined;
   const from = fromEnd.kind === 'place' ? fromEnd.place : undefined;
   const note = `rides:links:${ask.kind}`;
-  // T-321: a stay that can't be placed: one question, no figure, no link
-  if (toEnd.kind === 'ask_stay' || fromEnd.kind === 'ask_stay') {
-    const q = stayAreaQuestion(city.name, 'the centre');
-    return { messages: [ask.kind === 'ride_action' ? `${CANT_BOOK}. ${q}` : q], note };
-  }
   // r2 #5: an 18+ app link only to a confirmed adult, and never on the group
   // lane of a group a minor reads or whose ages aren't confirmed
   const linkOk =
     input.askerAdult &&
     (input.lane === 'dm' || (!input.ageRestricted && input.ageCaution !== true));
+  // T-595: "get us an uber from the hotel to belém" with a stay Trav can't place: the
+  // dropoff is known and the app picks them up where they are, so the link, no figure
+  // (a fare needs the start, so a fare ask still gets the question below)
+  if (
+    fromEnd.kind === 'ask_stay' &&
+    to !== undefined &&
+    toEnd.kind === 'place' &&
+    toEnd.stay === undefined &&
+    linkOk &&
+    (ask.kind === 'ride_action' || ask.kind === 'ride_info')
+  ) {
+    const link = linkTo(to, city);
+    if (link !== undefined) {
+      const first = ask.kind === 'ride_action' ? CANT_BOOK : cityAppsLine(city);
+      return { messages: [first, `${UBER_LINK_LEAD}\n${link}`], note };
+    }
+  }
+  // T-321: a stay that can't be placed: one question, no figure, no link
+  if (toEnd.kind === 'ask_stay' || fromEnd.kind === 'ask_stay') {
+    const q = stayAreaQuestion(city.name, 'the centre');
+    return { messages: [ask.kind === 'ride_action' ? `${CANT_BOOK}. ${q}` : q], note };
+  }
   const toStay = toEnd.kind === 'place' ? toEnd.stay : undefined;
   const linkMessage = (dest: RidePlace): string | undefined => {
     const link = linkOk ? linkTo(dest, city) : undefined;

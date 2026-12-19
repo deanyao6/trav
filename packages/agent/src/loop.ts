@@ -198,6 +198,8 @@ import {
   ledgerAgeRefusal,
   mayChangeExpense,
   mayRevertCorrection,
+  AGE_UNCONFIRMED_LEDGER_TEXT, // seam M1
+  MINOR_LEDGER_TEXT, // seam M1
   NOTHING_MORE_TO_UNDO_TEXT,
   notYoursText, // SC-63
   parseCorrection,
@@ -214,14 +216,20 @@ import {
   claimsPaymentState,
   claimsState,
   isPlainNo,
+  missingChangeTarget, // SC-82
   placeReplyClaims, // T-492 (round 1)
   TAB_UNCHANGED_PLAIN_TEXT,
   tabUnchangedLine,
 } from './ingest/ledgerClaim.js'; // SC-61
 import {
+  changeCheckLine, // T-586
   type ExpenseStatusAsk,
   type ExpenseStatusLine,
   expenseStatusLine,
+  isChangeCheckAsk, // T-586
+  keptOffLedgerQuestion, // T-735
+  loggedPayerNames, // T-719
+  type RecentChange, // T-586
   parseExpenseStatusAsk,
   parseExpenseStatusClause, // T-491
   quotedExpenseStatusLine,
@@ -285,7 +293,17 @@ import {
   FAMILY_CHECK_TIMEOUT_MS,
 } from './outbound/familyCheck.js';
 import type { FamilyVerdict } from './outbound/familyCheck.js';
-import { composeWrapped } from './recaps/wrapped.js';
+import { composeWrapped, wrappedJobFor } from './recaps/wrapped.js';
+import {
+  markWrapped,
+  parseRecapAsk,
+  presentsAsRecap,
+  recapAnswer,
+  WRAPPED_READY_TEXT,
+  WRAPPED_WAITING_TEXT,
+  wrappedMark,
+  type WrappedMark,
+} from './recaps/recapAsk.js'; // T-599
 import { composeMorningAfter, nextMorningAfterJob, RECAP_STALE_MS } from './recaps/morningAfter.js';
 // T-232 (D-063): the morning message's ideas section and its chat controls.
 import * as ideasMod from './recaps/morningIdeas.js';
@@ -406,6 +424,9 @@ import {
   ALL_AGES_DM_ADULT_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
   MERGED_CONFIRM_TEXT,
+  NO_ADULT_TAB_LEAD_TEXT, // seam M1
+  NO_ADULT_TAB_SETUP_TEXT, // seam M1
+  NO_ADULT_TAB_YOU_TEXT, // seam M1
   TASTES_HELD_TEXT,
   TRIP_LOG_HELD_TEXT,
   adultRoutedGroupText,
@@ -495,6 +516,7 @@ import { settleReplyAction, type SettleAction } from './settle/actions.js';
 import { WHICH_ROW_TEXT, type PendingAsk } from './settle/profiles.js';
 import {
   bookingShareLine,
+  isOwnShareAsk, // T-736
   isShareAsk,
   ledgerOnlyBalanceAsk,
   myPositionText,
@@ -1000,6 +1022,12 @@ const BRUSH_OFF_TEXTS: ReadonlySet<string> = new Set([
   CORRECTION_WHICH_TEXT,
   REPLACED_QUESTION_TEXT,
   WHICH_ROW_TEXT,
+  // seam M1: the age refusal to a correction (minor, unconfirmed, nobody confirmed)
+  MINOR_LEDGER_TEXT,
+  AGE_UNCONFIRMED_LEDGER_TEXT,
+  NO_ADULT_TAB_LEAD_TEXT,
+  NO_ADULT_TAB_YOU_TEXT,
+  NO_ADULT_TAB_SETUP_TEXT,
 ]);
 /** B4: an amount stated in a message (a price mark, a currency word, or paid / spent + a number). */
 const STATED_AMOUNT =
@@ -1009,8 +1037,9 @@ const OFFLINE_NOT_SURE_TEXTS: ReadonlySet<string> = new Set([
   OFFLINE_NOT_SURE_TEXT,
   OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT,
 ]);
+// seam M2: the receipt questions; seam M3: the web turn's question and page hold
 const BRUSH_OFF_START =
-  /^(?:i can't book rides\b|how much (?:was|did)\b|who paid for\b|who's in on\b|which \d+ are in on\b|what should i put on the tab\?|that question's closed\b|which one\?|didn't catch\b)/u;
+  /^(?:i can't book rides\b|how much (?:was|did)\b|who paid for\b|who's in on\b|which \d+ are in on\b|what should i put on the tab\?|that question's closed\b|which one\?|didn't catch\b|who's "[^"\n]*"\? (?:name them|tell me everyone)|which line is "|"[^"\n]*" could be .* which one\?$|couldn't match that to a line on the receipt|that could be more than one line on the receipt|one share has nobody to cover it|only \S+ can change who's in on this one|fancy or casual tonight\?|something on that page looked off)/u;
 function isBrushOff(text: string): boolean {
   return BRUSH_OFF_TEXTS.has(text.trim()) || BRUSH_OFF_START.test(text.trim());
 }
@@ -3991,9 +4020,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       journalExtra?.trip_journal_days === undefined
         ? withJournal
         : withExtra(withJournal, 'trip_journal_days', journalExtra.trip_journal_days);
+    // T-715: a minor or an age-refused asker's prompt carries no pot, budget, amounts or payers
+    const keptOffAsker =
+      safety.isMinor(me, r.now) || ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined;
     const prompt = renderGroupPrompt(ctx, template, {
       lane: r.lane === 'dm' ? 'dm' : 'group',
       ...(bookingsOn ? {} : { bookings: false }),
+      // T-736: with their own line, exactly as "what do i owe" says it
+      ...(keptOffAsker
+        ? {
+            keptOff: true,
+            ...(r.trip === null ? {} : { keptOffOwnLine: mineBalanceText(r, me, event) }),
+          }
+        : {}),
     });
     // T-213: the group lane never sees a member's DM wording, whatever wrote
     // it into the GroupStore or the transcript; the template is code.
@@ -4950,7 +4989,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // tab or position, but none of the empty-reply branches (the final settle, a
       // tool's line, "nothing to add") stands in for it; the held-reply fallback answers
       const said = text.length > 0 || openerDropped;
-      if (tabReads.length > 0 && (said || settleView) && r.lane === 'group' && r.trip !== null) {
+      if (tabReads.length > 0 && keptOffAsker && r.lane === 'group' && r.trip !== null) {
+        // T-711: a minor's or an age-refused asker's balances read is their own line, as
+        // `balanceTurn(…, 'mine')`, never the group's settle or running card
+        text = mineBalanceText(r, me, event);
+        note = 'tool:get_balances:mine';
+      } else if (
+        tabReads.length > 0 &&
+        (said || settleView) &&
+        r.lane === 'group' &&
+        r.trip !== null
+      ) {
         const rctx = {
           groupId: r.group.groupId,
           members: r.members,
@@ -5003,6 +5052,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           me,
           members: stores.group.members.listByGroup(r.group.groupId),
           meIsMinor: safety.isMinor(me, r.now),
+          // T-653: the asker's own transfers only, as on the rules path
+          ageRefused:
+            !safety.isMinor(me, r.now) &&
+            ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined,
           groupListHint: true,
           lane: 'dm',
         });
@@ -5016,6 +5069,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           .find((t) => t !== undefined);
         text = fallback ?? (results.length > 0 ? NOTHING_TO_ADD_TEXT : '');
         note = fallback !== undefined ? 'tool:text' : 'model:empty';
+      }
+      // T-599: a model reply that calls itself a Wrapped or a recap goes as the code line instead
+      const posed =
+        note === 'model:text'
+          ? presentsAsRecap(text, r.trip === null ? [] : [r.trip.city, r.trip.name])
+          : undefined;
+      if (posed !== undefined) {
+        const ans = recapAnswer(posed, { ...r, ...recapAskFacts(r), mayRun: false });
+        text = ans.kind === 'line' ? ans.text : WRAPPED_READY_TEXT;
+        note = `${ans.note}:model_posed`;
       }
       if (text.length > 0) {
         const draft = draftOf(text);
@@ -5268,11 +5331,64 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 : `ledger:status:${statusAsk.mode}`;
         }
       }
+      // T-586: "did that work?" right after a change (the turn before wrote it): that change, read
+      // from the ledger, never the model's word and never "i didn't change the tab"
+      // review r2: never in a DM (DM inbounds are not in `recent`, so the turn-before gate can't
+      // be read there); the model reply goes through the claim check as on main
+      const check =
+        r.lane === 'dm' ||
+        wrote ||
+        statusAsk !== undefined ||
+        event.replyToMessageId !== undefined ||
+        !isChangeCheckAsk(text)
+          ? undefined
+          : ((c) => {
+              // review r1 (2): only a change the turn just before made (its row at or after the
+              // lane's previous inbound message), never an older one ("delete the taxi" → "no" →
+              // "did that work?" is not about the dinner logged before)
+              if (c === undefined) return undefined;
+              const prev = (recent.get(laneKey(r.group.groupId, r.lane, null)) ?? [])
+                .filter((m) => !m.fromTrav && m.messageId !== event.messageId)
+                .at(-1);
+              return prev === undefined || parseIso(c.at ?? r.now) >= parseIso(prev.at)
+                ? c
+                : undefined;
+            })(recentChange(r));
+      if (check !== undefined) {
+        const keptOff =
+          safety.isMinor(me, r.now) ||
+          ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined;
+        const line: ExpenseStatusLine = keptOff
+          ? { text: mineBalanceText(r, me, event) }
+          : changeCheckLine(check, r.members);
+        replaceClaimed({
+          ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
+          to: claimed.to,
+        });
+        note = keptOff ? 'balances:mine' : 'ledger:status:check';
+      }
+      // T-716: a DM "did that work?" from a minor or an age-refused asker is their own line, as
+      // in the group, never the model's reply (an adult's DM stays the model's, review r2)
+      const dmKeptOffCheck =
+        r.lane === 'dm' &&
+        !wrote &&
+        statusAsk === undefined &&
+        event.replyToMessageId === undefined &&
+        isChangeCheckAsk(text) &&
+        (safety.isMinor(me, r.now) ||
+          ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined);
+      if (dmKeptOffCheck) {
+        replaceClaimed({
+          ...recordMessage(r, mineBalanceText(r, me, event), undefined, claimed.id),
+          to: claimed.to,
+        });
+        note = 'balances:mine';
+      }
       const otherToolChanged = results.some(
         (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
       );
       const kind =
-        wrote || statusAsk !== undefined
+        wrote || statusAsk !== undefined || check !== undefined || dmKeptOffCheck
           ? undefined
           : modelTextId === undefined
             ? // T-492 (round 1): a place answer: only a change Trav claims with the tab or a
@@ -5295,6 +5411,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 keptOff:
                   safety.isMinor(me, r.now) ||
                   ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined,
+                // T-719: "did mom pay 40 for 4 people?" names a logged payer, not an expense
+                payerNames: loggedPayerNames(logged, r.members),
               });
       if (kind !== undefined) {
         // a new expense is anyone's to log (the restate line); changes keep the age rule.
@@ -5303,18 +5421,30 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           kind === 'add' || kind === 'other'
             ? undefined
             : ledgerAgeRefusal(r.group, r.members, me, r.now);
+        // SC-82: a delete, clear or take-off of a name not on the tab: "i can't find the cocktails…"
+        const missing =
+          ageNo !== undefined || kind === 'add'
+            ? undefined
+            : missingChangeTarget(
+                text,
+                logged,
+                r.members.map((m) => m.displayName),
+              );
         const line =
           ageNo !== undefined
             ? { text: ageNo.text }
             : kind === 'add'
               ? { text: LEDGER_RESTATE_TEXT }
-              : tabUnchangedLine(
-                  kind,
-                  text,
-                  logged,
-                  r.lane === 'dm' ? 'dm' : 'group',
-                  ledger.isFamilyPot(r.trip),
-                );
+              : missing !== undefined
+                ? expenseStatusLine({ mode: 'off', subject: missing }, allExp, r.members)
+                : tabUnchangedLine(
+                    kind,
+                    text,
+                    logged,
+                    r.lane === 'dm' ? 'dm' : 'group',
+                    ledger.isFamilyPot(r.trip),
+                    r.members.map((m) => m.displayName),
+                  );
         const swap: OutboundMessage = {
           ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
           to: claimed.to,
@@ -5418,11 +5548,17 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         ].filter((n): n is string => n !== undefined);
       },
     );
+    // T-560/T-575 (round 1): every check above and the send path's screen read the model's own
+    // words; `tidyModelVoice` is the send path's last change to a model draft (`outbound/send.ts`)
+    const sendModelOptions = (o: Outbound): OutboundSendOptions | undefined =>
+      !isReaction(o) && modelDraftIds.has(o.id)
+        ? { ...(checkedOptions?.(o) ?? {}), tidyModelVoice: true }
+        : checkedOptions?.(o);
     const sent: Outbound[] = [];
     if ((placeTexts !== undefined || ticketAnswer !== undefined) && terminal === undefined) {
-      for (const d of drafts) sent.push(...(await send(r, [d], checkedOptions)));
+      for (const d of drafts) sent.push(...(await send(r, [d], sendModelOptions)));
     } else {
-      sent.push(...(await send(r, drafts, checkedOptions)));
+      sent.push(...(await send(r, drafts, sendModelOptions)));
     }
     // T-240: in family mode, a reply the all-ages screen held back is never
     // silence: one code-written line says what works. In a DM, the all-ages
@@ -6956,6 +7092,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       }
     }
 
+    // 4·0b. T-599: "@trav wrapped?" / "@trav recap?" get the real Wrapped or a code line, never model text.
+    if (canRequest(r.identity) && mention.addressed && mention.reason !== 'thanks') {
+      const kind = parseRecapAsk(text);
+      if (kind !== undefined) {
+        recordInbound();
+        const ans = recapAnswer(kind, {
+          ...r,
+          ...recapAskFacts(r),
+          mayRun: r.lane === 'group' && r.trip !== null,
+        });
+        if (ans.kind === 'run_wrapped' && r.trip !== null)
+          return { ...(await runWrappedJob(wrappedJobFor(r.trip), true)), note: ans.note };
+        const before = snapshotAudit(r.group.groupId);
+        const line = ans.kind === 'line' ? ans.text : WRAPPED_READY_TEXT;
+        return turnOf(r, await send(r, [message(r, line)]), ans.note, before);
+      }
+    }
+
     // ---- T-244: an unmistakable "spend" ask in the group or a non-operator's DM: one line,
     // no numbers (an operator's DM was answered in `handleInbound`, before routing).
     if (canRequest(r.identity) && event.forwarded !== true) {
@@ -7908,7 +8062,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (besideCard) {
       // safety F1: a minor never gets a card line (it reads as owing); the
       // existing balance answer only ("you don't owe anyone, under-18s never do").
-      if (safety.isMinor(me, r.now))
+      // T-714: nor anyone the age rules keep off the ledger (their own transfers only).
+      if (
+        safety.isMinor(me, r.now) ||
+        ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined
+      )
         return withResumed(await balanceTurn(r, me, event, besideKind ?? 'mine'));
       // A DM answer is personal (T-397): the asker's own share even for a total
       // wording; the card's total only in the group or for a family pot.
@@ -7929,6 +8087,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           total,
         }),
       );
+    }
+    // T-736, T-735, T-719: a minor's or an age-refused asker's "what's my share (of the taxi)?",
+    // "did the 2 cocktails get logged?" (their own line) or a figure put on a logged expense or
+    // its payer ("did the 2 cocktails cost 30?", "did mom pay 40 for 4 people?": the age line),
+    // from code, never the model. An adult's is unchanged.
+    if (
+      canRequest(r.identity) &&
+      r.trip !== null &&
+      boundRef === undefined &&
+      event.replyToMessageId === undefined
+    ) {
+      const keptOffNo = ledgerAgeRefusal(r.group, r.members, me, r.now);
+      const q =
+        keptOffNo === undefined
+          ? undefined
+          : ((all) =>
+              isOwnShareAsk(text, all) ? 'status' : keptOffLedgerQuestion(text, all, r.members))(
+              stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true }),
+            );
+      if (q === 'status') return withResumed(await balanceTurn(r, me, event, 'mine'));
+      if (q === 'amount' && keptOffNo !== undefined)
+        return withResumed(await textOnlyTurn(r, keptOffNo.text, `correction:${keptOffNo.cause}`));
     }
     // SC-61 r3 (rule 2): "did you take the taxi off?", "is the taxi off the tab?", "did you
     // fix the taxi?": where the expense stands, from the ledger, never the model's word. A
@@ -8643,8 +8823,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   function mineBalanceText(r: Resolved, me: Member, event: InboundMessage): string {
     const trip = r.trip!;
     const meIsMinor = safety.isMinor(me, r.now);
+    // T-653: nor anyone the age rules keep off the ledger (the pot or the trip total)
+    const ageRefused = !meIsMinor && ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined;
     const members = stores.group.members.listByGroup(r.group.groupId);
-    if (ledger.isFamilyPot(trip) && !meIsMinor)
+    if (ledger.isFamilyPot(trip) && !meIsMinor && !ageRefused)
       return potSummaryText(potFor(stores, trip, r.now), members, { settle: true });
     const ctx = {
       groupId: r.group.groupId,
@@ -8662,6 +8844,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       me,
       members,
       meIsMinor,
+      ageRefused,
       groupListHint: false,
       lane: r.lane,
     });
@@ -8705,7 +8888,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let note: string;
     // T-166: the final card goes out with one DM per payer on how to pay.
     let payerDms: OutboundMessage[] = [];
-    if (ledger.isFamilyPot(trip) && !safety.isMinor(me, r.now)) {
+    const meIsMinor = safety.isMinor(me, r.now);
+    // T-653: an asker the age rules keep off the ledger (an age not confirmed in an
+    // age-restricted group) hears no pot and no trip total, as a minor
+    const ageNo = meIsMinor ? undefined : ledgerAgeRefusal(r.group, r.members, me, r.now);
+    const ageRefused = ageNo !== undefined;
+    // T-567: a minor's ask of any kind ("settle now", "what's the tab", "did you mark chase as
+    // paid?") is their own line, never the group's card; T-653: so is an age-refused asker's
+    // on a family pot (the pot is the budget keeper's). T-710: on a split tab too, while
+    // someone in the group is a confirmed adult (who can settle); when nobody is, the group's
+    // own settle and running cards still answer them in the group (T-370's line needs them).
+    // An open card's line goes with them too: after "you don't owe anything" it reads as owing
+    // (safety F1 for a minor; T-714 for an age-refused asker).
+    if (meIsMinor || (ageRefused && (ledger.isFamilyPot(trip) || ageNo.noAdult !== true))) {
+      ask = 'mine';
+      beside = undefined;
+    }
+    if (ledger.isFamilyPot(trip) && !meIsMinor && !ageRefused) {
       // T-226 (D-060): one pot. Every ask gets the budget keeper's totals, never a debt.
       const members = stores.group.members.listByGroup(r.group.groupId);
       const pot = potFor(stores, trip, r.now);
@@ -8730,7 +8929,6 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // "what do i owe" anywhere, and every balance ask in a DM: the asker's
       // own position (T-101). A DM is personal; the group list stays in the
       // group, one "@trav settle now" away.
-      const meIsMinor = safety.isMinor(me, r.now);
       const members = stores.group.members.listByGroup(r.group.groupId);
       const balances = balancesFor(ctx);
       const text = myPositionText({
@@ -8738,6 +8936,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         me,
         members,
         meIsMinor,
+        ageRefused,
         groupListHint: r.lane === 'dm' && ask !== 'mine',
         lane: r.lane,
       });
@@ -9080,6 +9279,21 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     res: ReceiptOutcome,
     before: ReadonlySet<string>,
   ): Promise<TurnResult> {
+    // seam M2: in a distress turn the number line goes first; the read-it card follows
+    const ev = turnInbound.getStore()?.event;
+    if (ev !== undefined && ev.type === 'message') {
+      // T-797: an unaddressed follow-up on a receipt ("crowley had the priorat, crowley is
+      // bleeding") never went through urgentFirst (it reads only addressed words); its own
+      // words are read here, so the number goes ahead of the card
+      const c = r.trip === null ? undefined : essentialsFor(r.trip.countryCode);
+      if (!distressed(ev) && c !== undefined) {
+        const own = splitQuoted(stripInvisible(ev.text)).remainder;
+        const names = r.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]);
+        if (distressShaped(own, names, { adultsOnly: adultsOnlyGroup(r) }))
+          markDistress(ev, urgentLine(c) ?? essentialsLine({ topic: 'emergency' }, c));
+      }
+      await distressInstead(r, ev);
+    }
     const sent = await send(r, res.drafts);
     return {
       outbound: sent,
@@ -9247,17 +9461,33 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * on this trip: what "it" is in "did you take it off?".
    */
   function recentlyChanged(r: Resolved): Expense | undefined {
+    const c = recentChange(r);
+    return c !== undefined &&
+      (c.type === 'ledger.entry_deleted' || c.type === 'ledger.entry_edited')
+      ? c.expense
+      : undefined;
+  }
+
+  /**
+   * T-586: the group's latest ledger change of any kind (a log, a delete, a fix, a put-back),
+   * if it is recent (`RECENT_CHANGE_STATUS_MS`) and about an expense on this trip.
+   */
+  function recentChange(r: Resolved): RecentChange | undefined {
     if (r.trip === null) return undefined;
     const last = latestLedgerChange(stores, r.group.groupId);
-    if (
-      last === undefined ||
-      (last.type !== 'ledger.entry_deleted' && last.type !== 'ledger.entry_edited') ||
-      parseIso(r.now) - parseIso(last.ts) > RECENT_CHANGE_STATUS_MS
-    )
+    if (last === undefined || parseIso(r.now) - parseIso(last.ts) > RECENT_CHANGE_STATUS_MS)
       return undefined;
     const id = last.payload['expenseId'];
     const e = typeof id === 'string' ? stores.group.expenses.get(id) : undefined;
-    return e?.tripId === r.trip.tripId ? e : undefined;
+    if (e?.tripId !== r.trip.tripId) return undefined;
+    const before = last.payload['before'];
+    return {
+      type: last.type,
+      at: last.ts,
+      putBack: isRecord(before) && before['status'] === 'undone',
+      revert: typeof last.payload['revertOf'] === 'string',
+      expense: e,
+    };
   }
 
   /** T-510: the status line for an ask, "it" read as the latest change while it is recent. */
@@ -10917,10 +11147,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
 
   /** End-of-trip Wrapped (T-016): compose from the stores, send with its roast lines declared. */
-  async function runWrappedJob(job: ScheduledJob): Promise<TurnResult> {
+  /** T-599: what a recap or Wrapped answer needs beyond the turn: its lane and the trip's mark. */
+  function recapAskFacts(r: Resolved): { lane: 'group' | 'dm'; posted?: WrappedMark } {
+    const posted = r.trip === null ? undefined : wrappedMark(stores, r.trip);
+    return { lane: r.lane === 'group' ? 'group' : 'dm', ...(posted ? { posted } : {}) };
+  }
+
+  /**
+   * End-of-trip Wrapped (T-016): compose from the stores, send with its roast lines declared.
+   * T-599: once per trip, whoever starts it (this job, or an ask once it is due): the per-trip
+   * mark (`recaps/recapAsk.ts`) stops a second post, and a tab question already asked
+   * (`needs_guardian`) is never asked again (an ask gets the waiting line, the job stays quiet).
+   */
+  async function runWrappedJob(job: ScheduledJob, ask = false): Promise<TurnResult> {
     const group = stores.group.groups.get(job.groupId);
     const trip = job.tripId === null ? undefined : stores.group.trips.get(job.tripId);
     if (group === undefined || trip === undefined) return silent('scheduled:wrapped:no_trip');
+    const mark = wrappedMark(stores, trip);
+    if (mark?.state === 'posted') return silent('scheduled:wrapped:already_posted');
     const before = snapshotAudit(group.groupId);
     await tripJournal.flush(group.groupId); // T-234
     const r: Resolved = {
@@ -10990,11 +11234,28 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           part: 'wrapped_places',
         },
       });
+    if (composed.kind === 'needs_guardian' && mark?.state === 'asked') {
+      if (!ask) return silent('scheduled:wrapped:waiting');
+      const waiting = await send(r, [message(r, WRAPPED_WAITING_TEXT)]);
+      return {
+        outbound: waiting,
+        toolCalls: [],
+        auditEventIds: auditIdsSince(group.groupId, before),
+        silent: waiting.length === 0,
+        modelSources: [],
+        note: 'scheduled:wrapped:waiting',
+      };
+    }
     const roastLines = composed.kind === 'ok' ? composed.render.roastLines : [];
     const extra = composed.kind === 'needs_guardian' ? composed.dms : [];
     const sent = await send(r, [draft, ...extra], (o) =>
       o.id === draft.id ? { roastLines } : undefined,
     );
+    if (sent.some((o) => o.id === draft.id))
+      markWrapped(stores, trip, {
+        state: composed.kind === 'ok' ? 'posted' : 'asked',
+        at: r.now,
+      });
     return {
       outbound: sent,
       toolCalls: [],

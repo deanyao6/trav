@@ -409,6 +409,11 @@ function names(ids: readonly MemberId[], byId: ReadonlyMap<MemberId, Member>): s
   return ids.map((id) => sanitizeInline(byId.get(id)?.displayName ?? id, 40)).join(', ');
 }
 
+/** T-594: a headcount bigger than the chat ("you said 30, but there are 6 of you here"). */
+export function overChatLine(said: number, inChat: number): string {
+  return `you said ${String(said)}, but there are ${String(inChat)} of you here`;
+}
+
 /**
  * The "who's in?" roster question (VOICE §4.11). `ids` is who Trav has as
  * going, never anyone the member excluded (T-158); nobody left ⇒ just ask.
@@ -2486,7 +2491,13 @@ export function resolveParty(a: {
     : base.filter((id) => !excluded.has(id));
   if (problems.length > 0) return whoIsIn(attendees, [...new Set(problems)]);
   if (input.quantity !== undefined && input.quantity !== attendees.length) {
-    return whoIsIn(attendees, ['quantity_not_roster']);
+    const q = whoIsIn(attendees, ['quantity_not_roster']);
+    // T-594: "get 30 razzmatazz tickets" in a chat of 6: say the count is more than the
+    // chat, never drop it without a word. Wording only: the question, who it lists and
+    // what a 👍 confirms are the same as for any other count that isn't the roster.
+    return input.quantity > order.length && order.length > 0
+      ? { ...q, question: `${overChatLine(input.quantity, order.length)}\n${q.question}` }
+      : q;
   }
   if (attendees.length === 0) {
     return {

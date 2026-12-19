@@ -415,8 +415,22 @@ export function renderGroupPrompt(
     readonly lane?: 'group' | 'dm';
     /** T-227 (D-058): `false` when bookings are off on this line (default on). */
     readonly bookings?: boolean;
+    /**
+     * T-715: the asker is a minor or kept off the ledger by the age rules
+     * (`ledgerAgeRefusal`). The prompt then carries no pot, no budget, no
+     * expense amounts or payers and no balances, and the money rule says to
+     * talk only about the asker's own share. Default off: the prompt is as before.
+     */
+    readonly keptOff?: boolean;
+    /**
+     * T-736: with `keptOff`, the asker's own balance line exactly as "what do i owe" says it
+     * (`myPositionText`: their own transfers, never a total or anyone else's figure), so the
+     * model can tell them their own share. Ignored without `keptOff`.
+     */
+    readonly keptOffOwnLine?: string;
   },
 ): RenderedPrompt {
+  const keptOff = opts?.keptOff === true;
   const groupLane = (opts?.lane ?? 'group') === 'group';
   const tz: TimeZone = ctx.trip?.timeZone ?? 'UTC';
   const names = new Map(
@@ -499,18 +513,40 @@ export function renderGroupPrompt(
       // T-226 r2: a family pot's expense has no split to describe.
       const split = familyPot ? '' : ` · ${describeSplit(e.split, name)}`;
       lines.push(
-        `- ${label} (${sid(e.expenseId)}) · ${formatMoney(e.amount)} · paid by ${payers}${split} · ${when(e.occurredAt)}`,
+        keptOff
+          ? `- ${label} (${sid(e.expenseId)}) · ${when(e.occurredAt)}` // T-715: no amount, payer or split
+          : `- ${label} (${sid(e.expenseId)}) · ${formatMoney(e.amount)} · paid by ${payers}${split} · ${when(e.occurredAt)}`,
       );
     }
   }
 
-  if (familyPot) {
+  if (keptOff) {
+    // T-715: the asker hears no other member's amounts: no pot, budget, payers or balances
+    lines.push(
+      '',
+      familyPot
+        ? 'money: family tab, one pot, nobody owes anybody and there is nothing to settle'
+        : 'money: split tab',
+      KEPT_OFF_MONEY_RULE,
+      // T-737: a correction from them still edits the expense (the ledger refuses it by age)
+      ...(familyPot ? [FAMILY_POT_CORRECTION_RULE] : []),
+    );
+    // T-736: their own share, as "what do i owe" says it (no other member's figure)
+    const own = opts?.keptOffOwnLine?.trim();
+    if (own !== undefined && own.length > 0)
+      lines.push(
+        `${KEPT_OFF_OWN_LINE_LEAD} ${own
+          .split('\n')
+          .map((l) => sanitizeInline(l, 200))
+          .join(' · ')}`,
+      );
+  } else if (familyPot) {
     // T-226 (D-060): Trav keeps the budget; who paid is information, never a debt.
     lines.push(
       '',
       'money: family tab, one pot, nobody owes anybody and there is nothing to settle',
       'you keep the budget: talk totals, categories and who paid (information only), never shares, "each" or who owes whom',
-      'a correction or refund ("actually the taxi was €40", "got €20 back for the dinner") edits that expense; never log it as a new expense',
+      FAMILY_POT_CORRECTION_RULE,
       ...potPromptLines(ctx.pot, ctx.trip?.budget, name),
     );
   } else if ((ctx.balancesWaitingOn?.length ?? 0) > 0) {
@@ -597,6 +633,21 @@ function proposalLine(
     p.refundable ? 'refundable' : 'non-refundable',
   ].join(' · ');
 }
+
+/**
+ * T-715: the money rule for a minor or an age-refused asker, in place of "you keep the budget:
+ * talk totals, categories and who paid".
+ */
+export const KEPT_OFF_MONEY_RULE =
+  'this member hears only their own share: never a total, the budget, what anything cost, who paid or what anyone else owes';
+
+/** T-737: on a family pot, for every asker (kept off or not). */
+export const FAMILY_POT_CORRECTION_RULE =
+  'a correction or refund ("actually the taxi was €40", "got €20 back for the dinner") edits that expense; never log it as a new expense';
+
+/** T-736: the lead of the kept-off asker's own line in their prompt ("you" is the asker). */
+export const KEPT_OFF_OWN_LINE_LEAD =
+  'their own share, the only money figures you may tell them ("you" is them):';
 
 /** Group lane only (T-112): the DM lane does see the sender's own pending count. */
 export const GROUP_PENDING_RULE =

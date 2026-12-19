@@ -365,6 +365,10 @@ describe('T-090: the DM rail respects import consent', () => {
 
   it("Arjun's and Chase's emails before opt-in: no prompt for either", async () => {
     const b = await demoBackend();
+    // T-597: Chase's email (Sunday's ride, received Mon 10:29am) arrives once the clock is past it
+    for (const step of ['morning', 'morning', 'hour'] as const) {
+      await post(b, '/api/clock', { step, groupId: BARCELONA.groupId });
+    }
     for (const docId of ['doc_bcn_arjun_email_1', 'doc_bcn_chase_email_1']) {
       await post(b, '/api/intake', { docId });
     }
@@ -376,6 +380,35 @@ describe('T-090: the DM rail respects import consent', () => {
     }
     expectGroupClean(s);
   });
+});
+
+describe('T-597 (QA run 7): an email receipt arrives only once its time has passed', () => {
+  it("Saturday night: Chase's Sunday-ride email is not on the rail and the intake refuses it; Monday 11am it is", async () => {
+    const b = await demoBackend();
+    const s0 = b.state();
+    expect(bcn(s0).now < '2026-03-16T10:29:00+01:00').toBe(true);
+    // Arjun's early-Saturday ride email is already in; Chase's is not
+    expect(bcn(s0).intake['mem_arjun']).toEqual([
+      { docId: 'doc_bcn_arjun_email_1', kind: 'email' },
+    ]);
+    expect(bcn(s0).intake['mem_chase']).toEqual([]);
+    const refused = await handleApi(b, {
+      method: 'POST',
+      path: '/api/intake',
+      body: { docId: 'doc_bcn_chase_email_1' },
+    });
+    expect(refused.status).not.toBe(200);
+    expect(JSON.stringify(refused.body)).toContain("that email hasn't arrived yet");
+    expect(JSON.stringify(bcn(b.state()).dms['mem_chase'])).not.toContain('21.10');
+    // Sun 10am, Mon 10am: not yet (10:29); Mon 11am: on the rail
+    await post(b, '/api/clock', { step: 'morning', groupId: BARCELONA.groupId });
+    await post(b, '/api/clock', { step: 'morning', groupId: BARCELONA.groupId });
+    expect(bcn(b.state()).intake['mem_chase']).toEqual([]);
+    const s1 = await post(b, '/api/clock', { step: 'hour', groupId: BARCELONA.groupId });
+    expect(bcn(s1).intake['mem_chase']).toEqual([
+      { docId: 'doc_bcn_chase_email_1', kind: 'email' },
+    ]);
+  }, 30_000);
 });
 
 describe('real runtime without the seeded chat', () => {

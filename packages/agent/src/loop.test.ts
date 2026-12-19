@@ -1035,7 +1035,8 @@ describe('turn boundary (flaw 3, ARCHITECTURE §6)', () => {
   });
 
   it('a strict-voice throw from the send path is caught the same way', async () => {
-    const h = harness({ model: textModel('🎉🎉🎉🎉 PARTY TIME!!! 🎉🎉') });
+    // T-560: "!" and extra emoji are tidied off the model's prose now; a banned phrase is not
+    const h = harness({ model: textModel('Certainly. As an AI, I am happy to assist you all') });
     const turn = await h.say('h_dean', '@trav hype us up');
     expect(turn.note).toBe('error:invariant_violation');
     expect(firstMessage(turn).text).toBe(TURN_FAILED_TEXT);

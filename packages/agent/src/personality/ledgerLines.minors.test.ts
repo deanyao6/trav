@@ -57,6 +57,7 @@ import { renderLastAction } from '../render/lastAction.js';
 import { DELETE_KEPT_TEXT, keptOnText, replacedQuestionText } from '../ingest/correction.js';
 import { TAB_UNCHANGED_PLAIN_TEXT, tabUnchangedLine } from '../ingest/ledgerClaim.js';
 import {
+  changeCheckLine,
   expenseStatusLine,
   notFoundOnTabText,
   notOnTabText,
@@ -103,6 +104,7 @@ const LEDGER_BUILDERS = [
   'alreadyLoggedNeutralText',
   'alreadyLoggedText',
   'bookingShareLine',
+  'changeCheckLine', // T-586
   'confirmOneText',
   'expenseCorrectionText',
   'expenseStatusLine',
@@ -330,6 +332,16 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
           const rl = recentChangeStatusLine(mode, q, TCI.members);
           lines.push([`recentChangeStatusLine(${mode}, ${q.status})`, rl.text, rl.echoes ?? []]);
         }
+        // T-586: "did that work?" right after a change, each kind of change
+        for (const type of ['ledger.entry_created', 'ledger.entry_deleted', 'ledger.entry_edited'])
+          for (const putBack of [false, true]) {
+            const cl = changeCheckLine({ type, putBack, revert: putBack, expense: q }, TCI.members);
+            lines.push([
+              `changeCheckLine(${type}, ${String(putBack)}, ${q.status})`,
+              cl.text,
+              cl.echoes ?? [],
+            ]);
+          }
       }
       for (const [name, text, echoes] of lines) {
         expect(await delivered(textMessage(text, echoes)), name).toBe(text);

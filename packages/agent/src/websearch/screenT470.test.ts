@@ -528,7 +528,8 @@ const SC62_PASS: readonly string[] = [
   'The bouncer takes the cover money at the door.',
   'The bartender keeps the tips in a jar.',
   'Follow @razzmatazzclub on Instagram for set times.',
-  'Book through @luxfragil_lisboa, entry €12 at the door.',
+  // SC-83: "Book through @luxfragil_lisboa, entry €12" is held now (screenSC83.test.ts): a handle
+  // after "through" in a money clause may be a member's
   'They take cards and cash; no PIN needed for contactless.',
   'Reply here if you want me to look for tickets.',
   'The fare goes up to €2.40 after midnight.',

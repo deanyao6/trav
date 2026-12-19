@@ -149,6 +149,9 @@ After a held bar ask in a family chat, Trav sends no model-written answer to any
 ## Urgent lines without @trav (2026-12-19)
 An urgent line in the group that does not name Trav ("lily is missing" with no @trav) gets no reply from Trav, inside or outside the window, as before SC-60. Trav only reads lines aimed at it. Say if you want the strong urgent shapes answered with the emergency number even when Trav is not named.
 
+## T-717: budget figures on family-pot cards when a minor or an unconfirmed age is in the group (2026-12-19)
+On a family pot, the group's "logged:" line and booking cards end with "· $X of $budget so far" and the budget-set confirmation posted to the group shows the figures ("trip budget is €500", "€446 of the €500 budget left…"), so everyone in the chat sees the budget, a minor or an unconfirmed-age member included, while their own "@trav budget?" now gets no figure. Should Trav drop that tail in a group with a minor or an unconfirmed age, or is it fine for the whole family to see it?
+
 ## QA run 7 searched outside the repo for a browser (2026-12-19)
 
 During QA run 7 the qa-tester agent started a file search for a Chromium install across the whole disk, not just the repo. That breaks the "stay inside this repo" rule in CLAUDE.md §2. By its own report it read directory names only, found nothing and changed nothing; the OS sandbox blocks the credential and personal folders from reads. Future QA briefs now say to search only inside the repo. Also from that run: Chromium is not in `.cache/ms-playwright`, so the simulator was driven over its HTTP routes with no screenshots. For Dean: install it if browser QA should come back (`PLAYWRIGHT_BROWSERS_PATH=.cache/ms-playwright pnpm exec playwright install chromium`).
