@@ -193,6 +193,12 @@ const CAPITAL_HOLD: readonly string[] = [
   'entry €20, rock to\tJazz',
   'entry €20, rock to J a z z',
   'entry €20, rock to jаzz',
+  'entry €20, rock to Ⓙazz',
+  'entry €20, rock to 🄹azz',
+  'entry €20, rock to 🅹azz',
+  'entry €20, rock to Ⓢoul',
+  'entry €20, rock to ⒿⒶⓏⓏ',
+  'entry €20, rock to ⓙazz',
 ];
 /** T-508 r2: each genre or food top written in each unplain way, after each whitespace run (a day-part top such as "to Dawn" goes out at 4defaca too). */
 const TOPS: readonly string[] = ['jazz', 'techno', 'soul', 'deep house', 'cocktails', 'disco'];

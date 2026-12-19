@@ -392,7 +392,7 @@ function hasUnplainRangeTop(text: string): boolean {
       const start = starts[i] ?? 0;
       const end = starts[i + 1] ?? read.length;
       const inTop = start < m.index + m[0].length && m.index < end;
-      return inTop && /[^a-z]/u.test(w.replace(/[^\p{L}\p{M}]/gu, ''));
+      return inTop && /[^a-z]/u.test(w.replace(/[^\p{L}\p{M}\p{S}]/gu, ''));
     }),
   );
 }
