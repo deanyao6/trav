@@ -417,3 +417,31 @@ describe('T-449 r2: "undo" with a delete question open', () => {
     expect(text(r)).not.toMatch(/stays? on/u);
   });
 });
+
+describe('merge of ecfa5dd (T-440): an urgent line never answers an open delete question', () => {
+  it('"@trav sos" with the delete question open leaves it open; "@trav yes" then takes the taxi off', async () => {
+    const h = await barcelona();
+    await say(h, 'h_dean', '@trav delete the taxi');
+    const sos = await say(h, 'h_dean', '@trav sos');
+    expect(text(sos)).toMatch(/112/u);
+    expect(text(sos)).not.toMatch(/nothing comes off|left it as is|undone/u);
+    expect(logged(h)).toEqual(BEFORE);
+    // a bare "yes" is no longer the asker's very next message (SC-30): the hint, nothing changes
+    expect(text(await say(h, 'h_dean', 'yes'))).toBe(CORRECTION_ANSWER_HINT_TEXT);
+    expect(logged(h)).toEqual(BEFORE);
+    await say(h, 'h_dean', '@trav yes');
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+  });
+});
+
+describe('merge of ecfa5dd (SC-63) with T-449: whose undo it is', () => {
+  it("Chase's addressed undo while Dean's delete question is open: the payer line; Dean's question stays open", async () => {
+    const h = await barcelona();
+    await say(h, 'h_dean', '@trav delete the taxi');
+    expect(text(await say(h, 'h_chase', '@trav undo'))).toBe('only Dean can change that one');
+    expect(logged(h)).toEqual(BEFORE);
+    // Dean's own undo still closes his question (T-449)
+    expect(text(await say(h, 'h_dean', '@trav undo'))).toBe(keptOnText('taxi'));
+    expect(logged(h)).toEqual(BEFORE);
+  });
+});

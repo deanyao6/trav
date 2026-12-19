@@ -303,7 +303,7 @@ Card: `ticket`. Notes: QR image always present. Never include anyone else's tick
 Three modes:
 - **Unambiguous chat text** (payer, amount, currency, and who's in are all clear): Trav **logs immediately** and posts the record. The post is the confirmation; 👎 undoes within the trip.
 - **Ambiguous chat text:** Trav asks one question (§4.11) and logs nothing until answered.
-- **Unreadable expense in a family chat's follow-up window** (SC-51; SAFETY §2.7.1 E): right after a venue ask was held, a ledger message (a price mark, or "i paid / spent / covered" or "log" with an amount) that nothing logged and the expense reader can't take (in a DM: that the model's tool didn't log) gets one fixed line instead of the model's reply: `didn't log that one. tell me in one line what it was, how much, and who was in` (`LEDGER_RESTATE_TEXT`). Nothing is logged; the member's restated line is read fresh and logged once.
+- **Unreadable expense in a family chat's follow-up window** (SC-51; SAFETY §2.7.1 E): right after a venue ask was held, a ledger message (a price mark, or "i paid / spent / covered" or "log" with an amount) that nothing logged and the expense reader can't take (in a DM: that the model's tool didn't log) gets one fixed line instead of the model's reply: `didn't log that one. tell me in one line what it was, how much, and who was in` (`LEDGER_RESTATE_TEXT`). Nothing is logged; the member's restated line is read fresh and logged once. T-443: in a DM the line goes once per member per window; after it, the window line (§4.12 Example I), since a restated line again reaches only the model's tool.
 - **Receipt photo** (T-011, T-083; SAFETY §2.4): what Trav read off a photo is a proposal, never a ledger row. Trav posts the "read it" card and logs nothing until the **poster's** 👍 (Example C). Anyone else's 👍 is ignored silently.
 
 **Example A (unambiguous):**
@@ -770,6 +770,25 @@ A reply to "@trav any good spots for a drink?" or "@trav how far is razzmatazz?"
 - a journal answer ("@trav where have we been so far?"): "it's all in the trip log, i just can't list it in this chat" (`TRIP_LOG_HELD_TEXT`)
 - the preferences blend ("@trav what does everyone like?"): "everyone's tastes are saved, i'll use them when i suggest things" (`TASTES_HELD_TEXT`)
 
+**Example I (the window after a held bar ask, SC-60, SC-63, T-442; SAFETY §2.7.1 E):** for 2 minutes after a held or refused venue ask in a family or unconfirmed-age chat, nothing the model writes goes out. An addressed message there (named to Trav, a quote-reply to Trav, any DM line) that no code path answers, that is not a plain acknowledgement and that is not about going out or the held place gets one fixed line, never silence and never Example C or G:
+
+> **Mom:** @trav what's for breakfast?
+
+> **trav** (`windowHoldText`, the whole message):
+> can't get into that one for a couple of minutes, ask me again in a bit. if it's urgent, call 911 (999 works too)
+
+- It never names the place, the earlier ask or why. It always ends with the trip country's emergency number from the essentials table (no entry: "call the local emergency number").
+- In the group the full line goes once per member per window. That member's later addressed messages in the same window get its short form, every time, never silence (r1):
+
+> **trav** (`windowHoldAgainText`):
+> still can't get into that one. if it's urgent, call 911 (999 works too)
+
+- In a DM the full line goes every time.
+- A message that names a member, a child or family word, or says how someone is ("is lily coming with us?", "she isn't answering") gets this line, never Example C or G, unless it is plainly about the venue ("can kids get in?", "can lily come?").
+- An urgent message always gets the number line (§4.15), whoever sent it and however often.
+- A plain acknowledgement ("thanks!", "ok cool", "lol", "got it", emoji alone: a fixed list, not "anything short") gets no reply.
+- A message about going out or back at the held place ("can i get in?", "do we pay at the door there?", "is it open late", "directions to coco", "what should we do tomorrow?") keeps Example C or H in the group and Example G in a DM, as before.
+
 Card: none. Notes: no emoji, no lecture, no "i'm not able to". State the rule in plain words once, pivot to something useful if there is one, stop.
 
 ### 4.13 Ledger notice (any expense that lands on the tab, T-165)
@@ -871,6 +890,22 @@ Card: none. Notes: header plus up to 3 lines, under 280 characters; each line op
 > if it's urgent, call 911 (999 works too) for police, ambulance or fire
 > from my notes (dec 2026)
 
+**Urgent first, everywhere (T-440, T-444, SC-60):** the number line above goes first, then the turn, on an addressed line that clearly says someone needs help now. High precision outside the window, so an everyday line never gets a number in front of its answer: the shapes above, "sos", a named person or a child or family word with a strong predicate ("can't find lily", "has anyone seen kit", "lily hasn't come back", "she's not waking up", "kit broke her arm", "we lost lily at the beach", "dean was hit by a car", "a stranger is following lily"), and a danger statement ("there's a fire", "fire!", "we smell gas", "we got robbed", "car accident"). Never on its own: "help", "lost", "hurt", "where's henry", "wandered", "fell", "sick", a fever, "police", "hospital", "emergency" ("@trav lost passport", "where is henry", "hospital de sant pau tour?" get the ordinary turn). It comes before any open question (the preferences question, a fix question, a booking card): that line is never taken as the answer, and the question stays open. In the window, any of SC-51's words, a fever, a fall, "not back", "threw up", "blood" and the like count too.
+
+**In the window after a held bar ask (T-441):** no search turn runs, so a nearest-place ask (the templates above, or a kind said with "where / nearest / any / get / need": "kit's got a fever, where's the nearest hospital?", "where can we get medicine?", "we need a doctor", "where is the police station?", "any vet near here?") gets a maps search built by code from the trip's own data (the stay's address, else the trip city). The number goes first for a hospital, clinic, doctor, urgent care, emergency room or police station, and after the map for a pharmacy, dentist or vet:
+
+> **trav:**
+> pharmacies near Providenciales on the map: https://www.google.com/maps/search/pharmacy+near+Providenciales
+> if it's urgent, call 911 (999 works too) for police, ambulance or fire
+> from my notes (dec 2026)
+
+> **trav:** (hospital, clinic, doctor, urgent care, emergency room, police station)
+> if it's urgent, call 911 (999 works too) for police, ambulance or fire
+> hospitals near your stay on the map: https://www.google.com/maps/search/hospital+near+...
+> from my notes (dec 2026)
+
+Outside the window these asks are answered exactly as above.
+
 **A fact the table leaves out:** `don't have the plug type for <country> in my notes. your host or the hotel front desk will know`. The same goes for "the emergency number" and "the tipping custom". Never a guess.
 
 **Rules:**
@@ -879,7 +914,7 @@ Card: none. Notes: header plus up to 3 lines, under 280 characters; each line op
 - **Facts:** every fact comes from the table. Nothing else reaches the chat.
 - **Plain on purpose:** no joke, no emoji and never a roast line on these. The emergency number is never buried under anything else.
 - **Minors:** the table has no drinking-age, bar or nightlife fact, so the same line goes to a group with a minor. It still passes the outbound screen.
-- **Links:** a nearest-place ask on a turn where live search will run goes to the search turn. It names its source, and the place path adds the maps link. These lines build no links.
+- **Links:** a nearest-place ask on a turn where live search will run goes to the search turn. It names its source, and the place path adds the maps link. These lines build no links, except the window's map line (T-441): a search for the kind near the stay or the trip city, built by `mapsLink`, never a named place.
 
 ### 4.16 Rides where there is no Uber or Lyft (T-253, D-076)
 

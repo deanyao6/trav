@@ -7,7 +7,7 @@
  * not known, with the host or the hotel front desk as the place to ask.
  */
 import type { CountryEssentials, EmergencyFact, SourcedFact } from './data.js';
-import type { EssentialsAsk, NearestPlace } from './ask.js';
+import type { EssentialsAsk, NearestPlace, WindowPlace } from './ask.js';
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -55,6 +55,71 @@ function nearestLine(place: NearestPlace, c: CountryEssentials): string {
   const notes = `from my notes (${asOfText(e.asOf)})`;
   // a hospital, a clinic, a doctor: the number goes first
   return place === 'pharmacy' ? `${lookup}\n${urgent}\n${notes}` : `${urgent}\n${lookup}\n${notes}`;
+}
+
+/**
+ * SC-60 (b), SC-63, T-442 (VOICE §4.12 Example I): the one code-written line
+ * for an addressed message in a held venue ask's window that no code path
+ * answered and that is not about going out (or the held place). It says
+ * Trav can't answer that one for a couple of minutes and to ask again, never
+ * why, and always ends with the trip country's emergency number (the local
+ * one, by name, when the table has none), so no family is ever left without
+ * it. No venue, no earlier ask, no reason. `c`: the trip country's entry.
+ */
+export function windowHoldText(c?: CountryEssentials): string {
+  return `can't get into that one for a couple of minutes, ask me again in a bit. if it's urgent, call ${windowNumber(c)}`;
+}
+
+/**
+ * SC-60 r1 #2 (VOICE §4.12 I): the window line's short form, for a member's later addressed
+ * lines in the same window in the group. Never silence: it still carries the number.
+ */
+export function windowHoldAgainText(c?: CountryEssentials): string {
+  return `still can't get into that one. if it's urgent, call ${windowNumber(c)}`;
+}
+
+function windowNumber(c?: CountryEssentials): string {
+  const e = typeof c === 'object' && c !== null ? c.emergency : undefined;
+  return e === undefined
+    ? 'the local emergency number'
+    : `${e.number}${e.alsoWorks === undefined ? '' : ` (${e.alsoWorks} works too)`}`;
+}
+
+const PLURAL: Readonly<Record<WindowPlace, string>> = {
+  pharmacy: 'pharmacies',
+  hospital: 'hospitals',
+  clinic: 'clinics',
+  doctor: 'doctors',
+  'urgent care': 'urgent care',
+  'emergency room': 'emergency rooms',
+  dentist: 'dentists',
+  vet: 'vets',
+  'police station': 'police stations',
+};
+/** Map first, then the number, for these (no one needs help this minute); the rest number first. */
+const MAP_FIRST: ReadonlySet<WindowPlace> = new Set(['pharmacy', 'dentist', 'vet']);
+
+/**
+ * T-441 (VOICE §4.15, in the window): the essentials answer to a nearest-place
+ * ask while a held venue ask's window is open, where no search turn runs. A
+ * maps search link built by code from the trip's own data (`link`: the
+ * stay's address or the trip city, never a named venue), the emergency
+ * number first for a medical kind or the police, after the map for a
+ * pharmacy, a dentist or a vet. Undefined: no link.
+ */
+export function nearestOnMap(
+  place: WindowPlace,
+  c: CountryEssentials,
+  near: string,
+  link: string | undefined,
+): string | undefined {
+  if (link === undefined) return undefined;
+  const map = `${PLURAL[place]} near ${near} on the map: ${link}`;
+  const e = c.emergency;
+  if (e === undefined) return `${map}\n${FRONT_DESK}`;
+  const urgent = `if it's urgent, ${callLine(e)}`;
+  const notes = `from my notes (${asOfText(e.asOf)})`;
+  return MAP_FIRST.has(place) ? `${map}\n${urgent}\n${notes}` : `${urgent}\n${map}\n${notes}`;
 }
 
 /** Plugs a US charger fits as is (the IEC's A and B). */
