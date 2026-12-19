@@ -226,6 +226,51 @@ describe('T-491: a status ask in one clause of several, an adult', () => {
   });
 });
 
+describe("T-491 (round 1): a clause about the plan, not the tab, stays the model's", () => {
+  it('"is breakfast off today?" and "did you change dinner?" go out as the model wrote them', async () => {
+    const w = await world(false);
+    w.h.clock.advanceMs(MIN);
+    await w.h.say('h_dean', '@trav i paid €20 for breakfast, split with chase');
+    w.h.clock.advanceMs(MIN);
+    await w.h.say('h_dean', '@trav i paid €60 for dinner, split with chase');
+    const names = w.h.runtime.stores.group.expenses.listByTrip(T).map((e) => e.description);
+    expect(names).toEqual(expect.arrayContaining(['breakfast', 'dinner']));
+    const before = tab(w.h);
+    for (const [ask, reply] of [
+      [
+        '@trav is the pool open? and is breakfast off today?',
+        'pool is open till 8, breakfast is on till 11',
+      ],
+      ['@trav did you change dinner? where are we eating now?', 'dinner moved to 9 at can solé'],
+    ] as const) {
+      const r = await w.ask('h_dean', ask, reply);
+      expect(texts(r), ask).toEqual([reply]);
+      expect(r.note ?? '', ask).not.toMatch(/^ledger:/u);
+    }
+    expect(tab(w.h)).toEqual(before);
+  });
+
+  it('"is the taxi off? also any good clubs tonight?" + "yes, it\'s off": the claim reader withholds it', async () => {
+    const w = await world(false);
+    const r = await w.ask(
+      'h_dean',
+      '@trav is the taxi off? also any good clubs tonight?',
+      "yes, it's off",
+    );
+    expect(texts(r)).toEqual([TAB_UNCHANGED_PLAIN_TEXT]);
+    expect(r.note).toMatch(/^ledger:claim_withheld:/u);
+  });
+
+  it('"is it gone? also any good clubs" quoting the taxi line or the card still counts', async () => {
+    const w = await world();
+    const ask = '@trav is it gone? also any good clubs';
+    expect(texts(await w.ask('h_dean', ask, "yes, it's gone", w.line))).toEqual([TAXI_ON]);
+    expect(texts(await w.ask('h_dean', ask, "yes, it's gone", w.card))).toEqual([
+      TAB_UNCHANGED_PLAIN_TEXT,
+    ]);
+  });
+});
+
 describe('T-491: a minor or an age-refused asker gets their own line, never the model or the taxi', () => {
   it.each(CLAIMS)('a minor, model %j: no model text, no expense name or amount', async (reply) => {
     const w = await world();
@@ -340,6 +385,68 @@ describe('T-492: a place answer that claims a tab change', () => {
   });
 });
 
+describe('T-492 (round 1): ordinary place answers go out as place messages with their links', () => {
+  const LINK = /\nhttps:\/\/www\.google\.com\/maps\//u;
+  it.each([
+    'cloakroom fee is added to the bill, card only',
+    'the bar tab is settled at close, card only',
+    'entry is even cheaper with a flyer, paid at the door',
+    "it's even busier after 2, grab a taxi back",
+    'prices are even lower on weekdays, paid entry after 11',
+    'free before 1, nothing to pay at the door, paid entry after',
+    'entry covered by the guest list, all clear before 1, paid after',
+  ])('"any good clubs tonight?" → %j', async (line) => {
+    const w = await world(false);
+    const r = await w.ask('h_dean', '@trav any good clubs tonight?', `${MARKER}\n${line}`);
+    expect(r.note).toBe('model:places');
+    expect(texts(r)).toHaveLength(1);
+    expect(texts(r)[0]!.startsWith(line)).toBe(true);
+    expect(texts(r)[0]).toMatch(LINK);
+  });
+
+  it.each([
+    [
+      '@trav best sunset spot?',
+      '[map: Bunkers del Carmel, El Carmel]',
+      "best view in town, it's even quicker by taxi",
+    ],
+    [
+      '@trav any good beaches?',
+      '[map: Platja de la Barceloneta, Barceloneta]',
+      "water's clear till noon, paid sunbeds €15",
+    ],
+    [
+      '@trav a couple of spots for pastel de nata near the gothic quarter and tell us what people are saying',
+      '[map: Pastisseria Escribà, La Rambla]',
+      'coffee is added to the bill at the counter',
+    ],
+  ])('%j → %j %j', async (ask, marker, line) => {
+    const w = await world(false);
+    const r = await w.ask('h_dean', ask, `${marker}\n${line}`);
+    expect(r.note, ask).toBe('model:places');
+    expect(texts(r)[0]!.startsWith(line)).toBe(true);
+    expect(texts(r)[0]).toMatch(LINK);
+  });
+
+  it('tapas logged: "find us a tapas bar in el born" → "go early, the tapas are gone by 10"', async () => {
+    const w = await world(false);
+    w.h.clock.advanceMs(MIN);
+    await w.h.say('h_dean', '@trav i paid €40 for tapas, split with chase');
+    expect(w.h.runtime.stores.group.expenses.listByTrip(T).map((e) => e.description)).toContain(
+      'tapas',
+    );
+    const line = 'go early, the tapas are gone by 10';
+    const r = await w.ask(
+      'h_dean',
+      '@trav find us a tapas bar in el born',
+      `[map: El Xampanyet, El Born]\n${line}`,
+    );
+    expect(r.note).toBe('model:places');
+    expect(texts(r)[0]!.startsWith(line)).toBe(true);
+    expect(texts(r)[0]).toMatch(LINK);
+  });
+});
+
 // ---------- T-489 ----------
 
 const WITHHELD = [
@@ -367,6 +474,27 @@ const GO_OUT = [
   'nope, not booked yet',
   // nit (a)
   'no, not yet, since it still needs your 👍',
+  // round 1: "not even" is no claim
+  'nope, not even confirmed yet',
+];
+/** Round 1 (safety): a quoted "@trav …" or an offer question carries a claim; withheld too. */
+const R1_WITHHELD = [
+  'nope, i already ran "@trav delete the taxi" for you',
+  'no, did "@trav delete it" earlier',
+  'no, "@trav delete the taxi" was done already',
+  'no, i sent "@trav delete the taxi" myself',
+  'nope, should i re-add the taxi i removed?',
+  'no, want me to add it back since i deleted it?',
+  'no, want me to undo the delete?',
+  "no, want me to delete it? it's off for now",
+  "nope, should i remove it since you're all square?",
+  'no. want me to take it off now that chase paid?',
+  'no, want me to put the taxi back on?',
+  'no, shall i bring it back?',
+  'nope, do you want me to restore it?',
+  'no; want me to refund chase too?',
+  'not yet, want me to mark chase paid like the boat?',
+  // the accepted cost (T-488): a how-to or a plain offer gets the plain line now
   'no, say "@trav delete the taxi" to take it off',
   'nope, want me to delete it?',
 ];
@@ -394,7 +522,7 @@ describe('T-489: a no that claims a payment or change, on the card and on a dele
       [card.id, 'did you take it off?'],
     ] as const)
       for (const who of ['h_dean', 'h_chase']) {
-        for (const reply of WITHHELD) {
+        for (const reply of [...WITHHELD, ...R1_WITHHELD]) {
           next.text = reply;
           const out = texts(await say(who, ask, target));
           expect(out, `${who} ${ask} / ${reply}`).toEqual([TAB_UNCHANGED_PLAIN_TEXT]);
@@ -417,7 +545,7 @@ describe('T-489: a no that claims a payment or change, on the card and on a dele
     h.clock.advanceMs(MIN);
     const card = lines(await h.say('h_dean', RAZZMATAZZ_ASK))[0]!;
     makeMinor(h);
-    for (const reply of [...WITHHELD, ...GO_OUT]) {
+    for (const reply of [...WITHHELD, ...R1_WITHHELD, ...GO_OUT]) {
       next.text = reply;
       h.clock.advanceMs(MIN);
       const out = texts(

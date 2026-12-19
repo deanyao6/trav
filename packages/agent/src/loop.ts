@@ -208,6 +208,7 @@ import {
   claimsPaymentState,
   claimsState,
   isPlainNo,
+  placeReplyClaims, // T-492 (round 1)
   TAB_UNCHANGED_PLAIN_TEXT,
   tabUnchangedLine,
 } from './ingest/ledgerClaim.js'; // SC-61
@@ -5107,17 +5108,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 : `ledger:status:${statusAsk.mode}`;
         }
       }
+      const otherToolChanged = results.some(
+        (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
+      );
       const kind =
         wrote || statusAsk !== undefined
           ? undefined
-          : claimsLedgerChange({
-              reply: claimed.text,
-              ask: text,
-              logged,
-              otherToolChanged: results.some(
-                (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
-              ),
-            });
+          : modelTextId === undefined
+            ? // T-492 (round 1): a place answer: only a change Trav claims with the tab or a
+              // logged expense named, never the payment or state readers
+              otherToolChanged
+              ? undefined
+              : placeReplyClaims(claimed.text, text, logged)
+            : claimsLedgerChange({
+                reply: claimed.text,
+                ask: text,
+                logged,
+                otherToolChanged,
+              });
       if (kind !== undefined) {
         // a new expense is anyone's to log (the restate line); changes keep the age rule.
         // SC-61 r3: an ask that asked nothing of the tab gets the plain line at any age.

@@ -155,10 +155,14 @@ export function askClauses(ask: string): string[] {
     .filter((c) => c.length > 0);
 }
 
+const CLAUSE_TAB = /\b(?:tab|ledger|bill|list|expenses)\b/u;
+const CLAUSE_TAKE = /\b(?:take|took|taken|knock|knocked)\b/u;
+
 /**
  * T-491: the ask as a whole, else the first of its clauses (`askClauses`) that is a status
  * ask. Same arguments as `parseExpenseStatusAsk`; `clause` says the hit was one clause of
- * several (the post-model claim hook replaces the whole reply then).
+ * several (the post-model claim hook replaces the whole reply then). Round 1: such a clause
+ * counts only with a tab word or a take / knock-off verb in it, or as "it" in a quote-reply.
  */
 export function parseExpenseStatusClause(
   ask: string,
@@ -172,7 +176,13 @@ export function parseExpenseStatusClause(
   if (parts.length < 2) return undefined;
   for (const part of parts) {
     const hit = parseExpenseStatusAsk(part, all, memberNames, replyBound);
-    if (hit !== undefined) return { ...hit, clause: true };
+    if (hit === undefined) continue;
+    // round 1: one clause of several is a status ask only with the tab or a take-off verb in it
+    // ("is breakfast off today?", "did you change dinner?" are about the plan); "it" in a
+    // quote-reply ("is it gone?") still means the quoted line
+    const t = part.toLowerCase();
+    if (CLAUSE_TAB.test(t) || CLAUSE_TAKE.test(t) || (replyBound && hit.subject === undefined))
+      return { ...hit, clause: true };
   }
   return undefined;
 }

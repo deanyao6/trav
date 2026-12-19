@@ -17,6 +17,7 @@ import {
   TAB_UNCHANGED_TEXT,
   isPlainNo,
   isQuestionAsk,
+  placeReplyClaims,
   tabUnchangedDeleteText,
   tabUnchangedFixText,
   tabUnchangedLine,
@@ -551,30 +552,65 @@ describe('T-489: isPlainNo, a no that claims a payment or another change', () =>
   });
 });
 
-describe('nit (a): a quoted "@trav …" how-to and a closing offer question are not claims', () => {
-  it.each([
-    'no, say "@trav delete the taxi" to take it off',
-    'no, to take it off say “@trav delete the taxi”',
-    'nope, want me to delete it?',
-    'not yet, should i remove it?',
-    'no, still there. want me to take it off the tab?',
-    'no, do you want me to cancel it?',
-  ])('"%s" is a plain no', (r) => {
+/** Round 1 (safety): a quoted "@trav …" or an offer question can carry a claim; read whole. */
+const R1_WITHHELD = [
+  'nope, i already ran "@trav delete the taxi" for you',
+  'no, did "@trav delete it" earlier',
+  'no, "@trav delete the taxi" was done already',
+  'no, i sent "@trav delete the taxi" myself',
+  'nope, should i re-add the taxi i removed?',
+  'no, want me to add it back since i deleted it?',
+  'no, want me to undo the delete?',
+  "no, want me to delete it? it's off for now",
+  "nope, should i remove it since you're all square?",
+  'no. want me to take it off now that chase paid?',
+  'no, want me to put the taxi back on?',
+  'no, shall i bring it back?',
+  'nope, do you want me to restore it?',
+  'no; want me to refund chase too?',
+  'not yet, want me to mark chase paid like the boat?',
+  // accepted cost (T-488): a how-to or an offer with a removal word is withheld too
+  'no, say "@trav delete the taxi" to take it off',
+  'nope, want me to delete it?',
+  'nope, "deleted" it already',
+  'nope, deleted it, want anything else?',
+  "nope, did you see it's gone?",
+  'no, it’s off now',
+];
+const R1_GO_OUT = ['nope, not even confirmed yet', 'no, not yet, since it still needs your 👍'];
+
+describe('round 1 (safety): isPlainNo reads the whole reply', () => {
+  it.each(R1_WITHHELD)('"%s" is not a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(false);
+  });
+  it.each([...R1_GO_OUT, ...T489_GO_OUT])('"%s" is a plain no', (r) => {
     expect(isPlainNo(r)).toBe(true);
   });
+});
+
+describe('T-492 (round 1): placeReplyClaims, a change claimed with the tab or a logged name', () => {
+  const LOGGED = [exp('e1', 'taxi'), exp('e2', 'tapas')];
   it.each([
-    // a quote that is not a how-to, and every clause before the offer, are still read
-    'nope, "deleted" it already',
-    'no, "removed"',
-    'nope, deleted it, want anything else?',
-    'no, removed it, ok?',
-    'nope, deleted it. want me to add it back?',
-    'no? removed it already',
-    "nope, did you see it's gone?",
-    "no, isn't it settled?",
-    'no, say "@trav delete the taxi". i removed it anyway',
-    'no, want me to delete it? it was paid already',
+    'yes, i took the taxi off the tab',
+    'big room, techno till 6. also took the taxi off the tab',
+    "done, the taxi's removed",
+    'took it off your tab',
+  ])('"%s" is a claim', (r) => {
+    expect(placeReplyClaims(r, '@trav any good clubs tonight?', LOGGED)).toBe('other');
+  });
+  it.each([
+    'cloakroom fee is added to the bill, card only',
+    'the bar tab is settled at close, card only',
+    'entry is even cheaper with a flyer, paid at the door',
+    "it's even busier after 2, grab a taxi back",
+    'prices are even lower on weekdays, paid entry after 11',
+    'free before 1, nothing to pay at the door, paid entry after',
+    'entry covered by the guest list, all clear before 1, paid after',
+    "it's even quicker by taxi",
+    "water's clear till noon, paid sunbeds €15",
+    'coffee is added to the bill at the counter',
+    'go early, the tapas are gone by 10',
   ])('"%s" is not', (r) => {
-    expect(isPlainNo(r)).toBe(false);
+    expect(placeReplyClaims(r, '@trav any good clubs tonight?', LOGGED)).toBeUndefined();
   });
 });
