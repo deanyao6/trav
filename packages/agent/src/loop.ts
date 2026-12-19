@@ -6374,6 +6374,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       offline: model.mode !== 'live',
     });
   }
+  /** T-322: a spend ask in the DM of someone who sees the numbers (never forwarded, never a guest). */
+  function operatorSpendDm(r: Resolved, me: Member, event: InboundMessage, text: string): boolean {
+    if (event.forwarded === true || !canRequest(r.identity)) return false;
+    if (r.lane !== 'dm' || spendMod.parseSpendAsk(text) === undefined) return false; // the cheap check first
+    const sees = spendMod.seesSpend(me, deps.spendPeople, spendDirectory, r.now);
+    return spendMod.isOperatorSpendDm({ text, lane: r.lane, sees });
+  }
   // ---- end T-244 ----
 
   /** T-227: one honest line with bookings off; nothing else happens this turn. */
@@ -7729,6 +7736,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     }
     if (event.type !== 'message' || r.me === null) return { r };
     const text = stripInvisible(event.text);
+    // T-322: the operator's spend ask in their DM is never an open question's
+    // answer ("spend" was read as their trip preferences). It skips the
+    // answer windows below, so every question stays open, and takes its
+    // usual path in `dispatch` (T-244's spend line, then the usual wrap-up).
+    if (operatorSpendDm(r, r.me, event, text)) return { r };
     const turn =
       (await leaveTurn(
         r,

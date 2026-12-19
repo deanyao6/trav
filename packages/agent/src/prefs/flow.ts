@@ -38,6 +38,9 @@ import {
   wrapUntrusted,
 } from '../untrusted.js';
 import { rosterMembers } from '../roster/index.js';
+import { parseBalanceAsk } from '../balances/ask.js';
+import { parseMorningCommand } from '../recaps/morningCommand.js';
+import { commandText, findMember, parseSettingsCommand } from '../settings/parse.js';
 import { blendIsEmpty, blendPrefs, publicPart, soleSource } from './blend.js';
 import type { Blend } from './blend.js';
 import {
@@ -147,10 +150,64 @@ export function isSkip(text: string): boolean {
   return SKIP.test(plain(text));
 }
 
-/** Not an answer to the prefs question: a question, a payment-apps answer, an empty line. */
-export function isNotAnAnswer(text: string): boolean {
+/** What `isOwnCommand` needs about the chat: who is in it (a named consent must name one of them). */
+export interface OwnCommandContext {
+  readonly members: readonly Member[];
+}
+
+/**
+ * T-322: a whole-message command of its own: a consent or settings change
+ * ("photos off", "card import on", "roast me", "settings", "budget 1500"), a
+ * morning-message control ("no morning ideas") or a balance ask ("balances").
+ * The open question never swallows it (it was saved as a taste, or got the
+ * follow-up, and the command never ran).
+ *
+ * The rule (r1 #5): it counts only when the command path really acts on it
+ * for this sender now. Anything that would fall through to a model turn or
+ * get an unreadable / not-understood line stays a possible answer:
+ * - "chill" (roast mode off), a typical taste; the settings flow also lets a
+ *   bare "chill" fall through with roast mode off;
+ * - "no budget" (`amount: null`): a budget feel, and as a command it clears
+ *   the whole group's trip budget;
+ * - the bare "budget", an unreadable budget ("budget friendly stuff"), an
+ *   unreadable setting ("set_unreadable");
+ * - the split style ("family style" can be a dining taste);
+ * - quiet mode ("quieter") and an unreadable morning time ("mornings at the
+ *   beach", "mornings for yoga");
+ * - a named consent for nobody in the chat ("lily's photos on" with no Lily:
+ *   the settings flow passes it on). With no `ctx`, a named one never counts.
+ */
+export function isOwnCommand(text: string, ctx?: OwnCommandContext): boolean {
+  const s = parseSettingsCommand(text);
+  if (s !== undefined) {
+    switch (s.kind) {
+      case 'split_style':
+      case 'budget_unreadable':
+      case 'set_unreadable':
+        return false;
+      case 'budget':
+        return s.amount !== undefined && s.amount !== null;
+      case 'roast_mode':
+        return commandText(text) !== 'chill';
+      case 'consent':
+        return (
+          s.subject.kind === 'self' ||
+          (ctx !== undefined && findMember(ctx.members, s.subject.name) !== undefined)
+        );
+      default:
+        return true;
+    }
+  }
+  const morning = parseMorningCommand(text);
+  if (morning !== undefined) return morning.kind === 'ideas' || morning.kind === 'time';
+  return parseBalanceAsk(text) !== undefined;
+}
+
+/** Not an answer to the prefs question: a question, a payment-apps answer, an empty line, a command. */
+export function isNotAnAnswer(text: string, ctx?: OwnCommandContext): boolean {
   const t = plain(text);
   if (t.length === 0) return true;
+  if (isOwnCommand(text, ctx)) return true;
   if (t.endsWith('?') || QUESTION_START.test(t)) return true;
   // An ask or a payment is the rest of the turn's, never swallowed as a taste.
   if (REQUEST_START.test(t) || MONEY.test(t)) return true;
@@ -365,7 +422,7 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
           }
         : reply(input, none === 'easy' ? T.EASY_TEXT : T.SKIPPED_TEXT, 'prefs:skipped');
     }
-    if (how !== 'set' && isNotAnAnswer(input.text)) return undefined;
+    if (how !== 'set' && isNotAnAnswer(input.text, input)) return undefined;
     const body = plain(input.text);
     const { read: r, sources } = await read(input, body);
     if (isEmptyRead(r)) {
@@ -423,7 +480,7 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     const text = cmd?.kind === 'edit' ? cmd.body : input.text;
     if (isGreeting(text) || isSkip(text) || noPreference(text, namesOf(input)) !== undefined)
       return undefined;
-    if (isNotAnAnswer(text) || ASKS_FOR_SOMETHING.test(text)) return undefined;
+    if (isNotAnAnswer(text, input) || ASKS_FOR_SOMETHING.test(text)) return undefined;
     // "need coffee", "want a beer": a want right now, not a trip taste (T-230 r4).
     if (WANT_NOW.test(plain(text))) return undefined;
     const { read: r, sources } = await read(input, plain(text));
@@ -547,7 +604,7 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
         const groupAnswer = cmd.kind === 'edit' && inGroup && awaitingAnswer(me);
         if (cmd.kind === 'edit' && inGroup && !groupAnswer) return undefined;
         // "@trav i love seafood, book us a table at 8" is a request with a taste in it: the turn's.
-        if (groupAnswer && (isNotAnAnswer(cmd.body) || ASKS_FOR_SOMETHING.test(cmd.body)))
+        if (groupAnswer && (isNotAnAnswer(cmd.body, input) || ASKS_FOR_SOMETHING.test(cmd.body)))
           return undefined;
         const { read: r, sources } = await read(input, cmd.body);
         if (cmd.kind === 'edit' && (!cmd.explicit || groupAnswer) && !plainlyTaste(r))
