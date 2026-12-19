@@ -43,6 +43,7 @@ import {
 } from './receipt.js';
 import {
   GENERIC_QUESTION,
+  REFUSED_CLAIM_NEUTRAL_TEXT,
   WHICH_LINE_NEUTRAL_TEXT,
   genericQuestion,
   isFigure,
@@ -950,6 +951,7 @@ async function expectWhoIsInBlock(h: Harness, r: TurnResult, by = 'h_arjun'): Pr
   const last = card.text.split('\n').at(-1)!;
   expect(last).toMatch(/^who's in on this one\? tell me everyone/);
   expect(last).not.toBe(WHICH_LINE_NEUTRAL_TEXT);
+  expect(last).not.toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
   expect(card.text).not.toMatch(/who's "/);
   expect(card.text).not.toMatch(/crowley|Crowley|lily|Lily/);
   expect(card.actions ?? []).toEqual([]);
@@ -1096,7 +1098,7 @@ function drinkClaims(e: Expense): string[][] {
 
 const DRINK_WORD = /vermut|priorat|caña|cana|wine|beer|drink|pint|cervesa/i;
 
-describe('T-629: an adult saying a minor had a drink changes nothing and gets the neutral which-line question', () => {
+describe('T-629: an adult saying a minor had a drink changes nothing and gets the neutral refused-claim line (T-727)', () => {
   it('Barcelona, Crowley 14: Arjun "dinner, me and crowley, crowley had the vermut" ⇒ the table of two, the vermut stays shared, no drink word', async () => {
     const h = bcnMinor(true);
     const r = await h.say('h_arjun', '@trav dinner, me and crowley, crowley had the vermut', {
@@ -1107,7 +1109,7 @@ describe('T-629: an adult saying a minor had a drink changes nothing and gets th
     expect(card.text.split('\n')).toEqual([
       'read it: Taverna del Gat Blau, €184 on Arjun',
       "Dean €92 (Crowley's share) · Arjun €92",
-      WHICH_LINE_NEUTRAL_TEXT,
+      REFUSED_CLAIM_NEUTRAL_TEXT,
     ]);
     expect(card.text).not.toMatch(DRINK_WORD);
     expect(card.text).not.toMatch(MINOR_BESIDE_MONEY);
@@ -1130,7 +1132,7 @@ describe('T-629: an adult saying a minor had a drink changes nothing and gets th
     });
     const card = only(r);
     expect(card.text.split('\n')[1]).toBe(base.text.split('\n')[1]);
-    expect(card.text.split('\n').at(-1)).toBe(WHICH_LINE_NEUTRAL_TEXT);
+    expect(card.text.split('\n').at(-1)).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
     expect(card.text).not.toMatch(DRINK_WORD);
   });
 
@@ -1155,9 +1157,9 @@ describe('T-629: an adult saying a minor had a drink changes nothing and gets th
       if (words === 'crowley had the croquetes, he had the vermut') {
         // the croquetes go on Dean (his guardian); the vermut changes nothing
         expect(r.note).toBe('receipt:updated');
-        expect(reply.text.split('\n').at(-1)).toBe(WHICH_LINE_NEUTRAL_TEXT);
+        expect(reply.text.split('\n').at(-1)).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
       } else if (words !== 'me and crowley split the cava') {
-        expect(reply.text).toBe(WHICH_LINE_NEUTRAL_TEXT);
+        expect(reply.text).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
         expect(reply.text).not.toMatch(/crowley/i);
         expect(r.note).toBe('receipt:clarify');
       }
@@ -1174,7 +1176,7 @@ describe('T-629: an adult saying a minor had a drink changes nothing and gets th
     });
     const next = only(r);
     expect(r.note).toBe('receipt:updated');
-    expect(next.text.split('\n').at(-1)).toBe(WHICH_LINE_NEUTRAL_TEXT);
+    expect(next.text.split('\n').at(-1)).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
     expect(next.text).not.toMatch(DRINK_WORD);
     await h.tap('h_dean', next.id, 'confirm');
     const [e] = expenses(h);
@@ -1212,7 +1214,7 @@ describe('T-629: an adult saying a minor had a drink changes nothing and gets th
         attachments: photo('rcpt_bcn_gatblau'),
       }),
     );
-    expect(card.text.split('\n').at(-1)).toBe(WHICH_LINE_NEUTRAL_TEXT);
+    expect(card.text.split('\n').at(-1)).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
     const mine = await h.say('h_dean', 'i had the vermut', { replyToMessageId: card.id });
     expect(mine.note).toBe('receipt:updated');
     await h.tap('h_arjun', only(mine).id, 'confirm');
@@ -1242,7 +1244,7 @@ describe('T-629: an adult saying a minor had a drink changes nothing and gets th
       const mom = member('mem_tci_mom');
       const r = await post(mom, 'rcpt_bcn_gatblau', '@trav dinner, me and lily, lily had the caña');
       const card = r!.drafts[0] as OutboundMessage;
-      expect(card.text.split('\n').at(-1)).toBe(WHICH_LINE_NEUTRAL_TEXT);
+      expect(card.text.split('\n').at(-1)).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
       expect(card.text).not.toMatch(DRINK_WORD);
       expect(card.text).not.toMatch(/Lily €|on Lily|Lily:/);
       flow.answer({ ...base(mom), cardMessageId: card.id, intent: 'confirm' });
@@ -1639,27 +1641,22 @@ describe('T-702 (round 1 review): "<thing> for X and Y" sets who is in only when
     }
   });
 
-  it('Barcelona, Crowley 14: a drink "for me and crowley" is refused (T-629), never who is in', async () => {
-    // lines on the receipt: a claim (T-629 refuses it), never a who's-in
+  it('Barcelona, Crowley 14: a drink "for me and crowley" is refused (T-629), never who is in; T-742: the card blocks on who is in', async () => {
+    // lines on the receipt: a claim (T-629 refuses it), never a who's-in. T-742: the
+    // poster was naming who's in, so the whole-table split is not loggable either
     for (const caption of [
       '@trav gin tonics for me and crowley',
       '@trav drinks for me and crowley',
     ]) {
       const receipt = 'rcpt_bcn_bar_injection';
       const h = bcnMinor(true);
-      const plain = only(
-        await bcnMinor(true).say('h_arjun', '@trav drinks', { attachments: photo(receipt) }),
-      );
       const r = await h.say('h_arjun', caption, { attachments: photo(receipt) });
       const card = only(r);
-      // before: "Dean €27.08 (with Crowley's share) · …"
-      expect(r.note).toBe('receipt:clarify');
-      expect(card.text.split('\n').at(-1)).toBe(WHICH_LINE_NEUTRAL_TEXT);
-      expect(card.text.split('\n')[1]).toBe(plain.text.split('\n')[1]);
+      // before (lane-receipts-2): note receipt:clarify, the whole-table split
+      // "Dean €27.08 (with Crowley's share) · …", the couldn't-match line and Log it
       expect(card.text).not.toMatch(MINOR_BESIDE_MONEY);
       expect(card.text.split('\n').slice(1).join('\n')).not.toMatch(DRINK_WORD);
-      await h.tap('h_arjun', card.id, 'confirm');
-      expect(claimedBy(expenses(h)[0]!)).toEqual([]);
+      await expectWhoIsInBlock(h, r);
     }
     // a drink on no line: the who's-in is thrown away, so the card blocks (round 5 ruling)
     const h = bcnMinor(true);
@@ -1724,7 +1721,7 @@ describe('T-720: a rest claim never puts drink lines on a minor', () => {
       const card = only(r);
       // before: "read it: Taverna del Gat Blau, €184 on Dean, all on Dean"
       expect(card.text.split('\n')[1]).toBe(plain.text.split('\n')[1]);
-      expect(card.text.split('\n').at(-1)).toBe(WHICH_LINE_NEUTRAL_TEXT);
+      expect(card.text.split('\n').at(-1)).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
       await h.tap('h_dean', card.id, 'confirm');
       expect(claimedBy(expenses(h)[0]!)).toEqual([]);
     }
@@ -1737,7 +1734,7 @@ describe('T-720: a rest claim never puts drink lines on a minor', () => {
       expect(only(r).text.split('\n')[1]).toBe(
         "Dean €68.67 (with Crowley's share) · Henry €28.84 · Chase €28.83 · Piotr €28.83 · Arjun €28.83",
       );
-      expect(only(r).text.split('\n').at(-1)).toBe(WHICH_LINE_NEUTRAL_TEXT);
+      expect(only(r).text.split('\n').at(-1)).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
       await h.tap('h_dean', only(r).id, 'confirm');
       expect(drinkClaims(expenses(h)[0]!).filter((c) => c.length > 0)).toEqual([['mem_dean']]);
     }
@@ -1748,7 +1745,7 @@ describe('T-720: a rest claim never puts drink lines on a minor', () => {
       );
       const r = await h.say('h_dean', 'everything else was crowley', { replyToMessageId: card.id });
       // before: "…, all on Dean" and a new card
-      expect(only(r).text).toBe(WHICH_LINE_NEUTRAL_TEXT);
+      expect(only(r).text).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
       await h.tap('h_dean', card.id, 'confirm');
       expect(claimedBy(expenses(h)[0]!)).toEqual([]);
     }
@@ -2104,5 +2101,858 @@ describe("T-702 round 5: an except form that narrows the table around a minor fa
       expect(r.note).not.toBe('receipt:who_is_in');
       if (line !== undefined) expect(only(r).text.split('\n')[1]).toBe(line);
     }
+  });
+});
+
+// ---------- lane-receipts-3: T-734, T-723, T-729, T-726, T-727, T-742, T-740, T-741, T-725, T-733 ----------
+
+/** Barcelona with these members renamed. */
+function renamedBcn(h: Harness, pairs: readonly (readonly [string, string])[]): Harness {
+  for (const [id, name] of pairs) {
+    const m = h.runtime.stores.group.members.get(id)!;
+    h.runtime.stores.group.members.upsert({ ...m, displayName: name });
+  }
+  return h;
+}
+
+const TCI_ORDER = ['mem_tci_mom', 'mem_tci_dad', 'mem_tci_dean', 'mem_tci_lily'];
+
+function tciShares(e: Expense): Record<string, number> {
+  return Object.fromEntries(
+    ledger
+      .computeShares(e, { memberOrder: TCI_ORDER, participantsUniverse: TCI_ORDER })
+      .filter((s) => s.amount.amountMinor !== 0)
+      .map((s) => [s.memberId, s.amount.amountMinor]),
+  );
+}
+
+describe('T-734, T-723: a name is a whole word, accents and all ("ana" is never inside "anaïs")', () => {
+  const SAA = [
+    ['mem_chase', 'Sam'],
+    ['mem_piotr', 'Ana'],
+    ['mem_henry', 'Anaïs'],
+  ] as const;
+
+  it('Sam, Ana and Anaïs: typed "me and anaïs" is Sam and Anaïs; "me and ana" is Sam and Ana', async () => {
+    for (const [words, line] of [
+      // before: "3 ways (Anaïs, Sam, Ana)": "ana" matched inside "anaïs"
+      [
+        '@trav i paid €20 for lunch, me and anaïs',
+        'logged: €20 lunch on Sam, 2 ways (Anaïs, Sam) → €10 each',
+      ],
+      [
+        '@trav i paid €20 for lunch, me and ana',
+        'logged: €20 lunch on Sam, 2 ways (Sam, Ana) → €10 each',
+      ],
+    ] as const) {
+      const h = renamedBcn(harness(), SAA);
+      const r = await h.say('h_chase', words);
+      expect(only(r).text.split('\n')[0]).toBe(line);
+    }
+  });
+
+  it('Sam, Ana and Anaïs on a receipt caption: "me and anaïs" is [Sam, Anaïs]', async () => {
+    for (const [caption, line, shares] of [
+      [
+        '@trav kebab, me and anaïs',
+        '2 ways (Anaïs, Sam) → €31 each',
+        { mem_henry: 3100, mem_chase: 3100 },
+      ],
+      [
+        '@trav kebab, me and ana',
+        '2 ways (Sam, Ana) → €31 each',
+        { mem_chase: 3100, mem_piotr: 3100 },
+      ],
+    ] as const) {
+      const h = renamedBcn(harness(), SAA);
+      const r = await h.say('h_chase', caption, { attachments: photo('rcpt_bcn_kebab') });
+      expect(only(r).text.split('\n')[1]).toBe(line);
+      await h.tap('h_chase', only(r).id, 'confirm');
+      expect(sharesOf(expenses(h)[0]!)).toEqual(shares);
+    }
+  });
+
+  it('readCaptionRoster and the typed parser agree: Ana is never read out of "anaïs"', () => {
+    const ctx: ExpenseTextContext = {
+      senderMemberId: 'm_sam',
+      members: [
+        { memberId: 'm_sam', displayName: 'Sam' },
+        { memberId: 'm_ana', displayName: 'Ana' },
+        { memberId: 'm_anais', displayName: 'Anaïs' },
+      ],
+      tripCurrency: 'EUR',
+      familyTab: false,
+    };
+    expect(readCaptionRoster('me and anaïs', ctx, 'm_sam').spec).toEqual({
+      kind: 'list',
+      ids: ['m_sam', 'm_anais'],
+    });
+    expect(readCaptionRoster('me and ANAÏS', ctx, 'm_sam').spec).toEqual({
+      kind: 'list',
+      ids: ['m_sam', 'm_anais'],
+    });
+  });
+
+  it('T-723: "anaïs\'s sick" and "josé\'s sick" leave them out; "josé\'s friend" is asked about', async () => {
+    {
+      const h = renamedBcn(harness(), SAA);
+      const r = await h.say('h_chase', "@trav kebab, anaïs's sick", {
+        attachments: photo('rcpt_bcn_kebab'),
+      });
+      // before: "6 ways → €10.34 each" (the accented name was not read as out)
+      expect(only(r).text.split('\n')[1]).toBe('5 ways (not Anaïs) → €12.40 each');
+    }
+    {
+      const h = renamedBcn(harness(), [['mem_piotr', 'José']]);
+      const r = await h.say('h_chase', "@trav kebab, josé's sick", {
+        attachments: photo('rcpt_bcn_kebab'),
+      });
+      expect(only(r).text.split('\n')[1]).toBe('5 ways (not José) → €12.40 each');
+    }
+    {
+      const h = renamedBcn(harness(), [['mem_piotr', 'José']]);
+      const r = await h.say('h_chase', "@trav kebab, me and josé's friend", {
+        attachments: photo('rcpt_bcn_kebab'),
+      });
+      expect(r.note).toBe('receipt:who_is_in');
+      expect(only(r).text.split('\n')[1]).toBe(receiptWhoIsInText("josé's friend", 'dean'));
+    }
+  });
+
+  it('T-723: "me and josé paid €30" is two payers (asked), as "me and jose paid" was', () => {
+    const ctx: ExpenseTextContext = {
+      senderMemberId: 'm_dean',
+      members: [
+        { memberId: 'm_dean', displayName: 'Dean' },
+        { memberId: 'm_jose', displayName: 'José' },
+      ],
+      tripCurrency: 'EUR',
+      familyTab: false,
+    };
+    for (const words of ['me and josé paid €30 for dinner', 'me and jose paid €30 for dinner']) {
+      expect(parseExpenseText(words, ctx)).toEqual({ kind: 'unsure', reason: 'two_payers' });
+    }
+  });
+
+  it("T-723: a figure right after an accented name is that member's share, the same as after a plain one", () => {
+    // before: "josé 20" read as a second expense ("aside_amount") or as nobody's figure
+    const ctxFor = (name: string): ExpenseTextContext => ({
+      senderMemberId: 'm_dean',
+      members: [
+        { memberId: 'm_dean', displayName: 'Dean' },
+        { memberId: 'm_jose', displayName: name },
+      ],
+      tripCurrency: 'EUR',
+      familyTab: false,
+    });
+    const plain = parseExpenseText('i paid dinner €60, jose 20', ctxFor('Jose'));
+    // "jose 20" is José's share of the €60
+    expect(plain).toMatchObject({
+      kind: 'drafts',
+      drafts: [{ fixed: [{ memberId: 'm_jose', decimal: '20' }] }],
+    });
+    for (const [name, words] of [
+      ['José', 'i paid dinner €60, jose 20'],
+      ['José', 'i paid dinner €60, josé 20'],
+      ['Jose', 'i paid dinner €60, josé 20'],
+    ] as const)
+      expect(parseExpenseText(words, ctxFor(name))).toEqual(plain);
+  });
+});
+
+describe('T-729: a word that is one member as written and a minor as folded is asked about on an item claim', () => {
+  /** Barcelona with Piotr renamed Zoe (adult) and Crowley renamed Zoë (14, guardian Dean). */
+  const zoe = (minor = true): Harness => {
+    const h = renamedBcn(minor ? bcnMinor(true) : harness(), [
+      ['mem_piotr', 'Zoe'],
+      ['mem_crowley', 'Zoë'],
+    ]);
+    return h;
+  };
+
+  it('Barcelona, adult Zoe and Zoë 14: "zoe had the croquetes" / "zoe had the vermut" ⇒ the neutral who-had-what question, nothing changed', async () => {
+    for (const caption of [
+      '@trav dinner, zoe had the croquetes',
+      '@trav dinner, zoe had the vermut',
+    ]) {
+      const plain = only(
+        await zoe().say('h_arjun', '@trav dinner', { attachments: photo('rcpt_bcn_gatblau') }),
+      );
+      const h = zoe();
+      const r = await h.say('h_arjun', caption, { attachments: photo('rcpt_bcn_gatblau') });
+      const card = only(r);
+      // before: the croquetes (or the vermut) silently on Zoe
+      expect(r.note).toBe('receipt:clarify');
+      expect(card.text.split('\n')[1]).toBe(plain.text.split('\n')[1]);
+      expect(card.text.split('\n').at(-1)).toBe(genericQuestion({ exampleName: 'dean' }));
+      expect(card.text).not.toMatch(/who's "|vermut|croquetes/);
+      await h.tap('h_arjun', card.id, 'confirm');
+      expect(claimedBy(expenses(h)[0]!)).toEqual([]);
+    }
+  });
+
+  it('the same on a card reply', async () => {
+    const h = zoe();
+    const card = only(
+      await h.say('h_arjun', '@trav dinner', { attachments: photo('rcpt_bcn_gatblau') }),
+    );
+    const r = await h.say('h_arjun', 'zoe had the croquetes', { replyToMessageId: card.id });
+    expect(only(r).text).toBe(genericQuestion({ exampleName: 'dean' }));
+    await h.tap('h_arjun', card.id, 'confirm');
+    expect(claimedBy(expenses(h)[0]!)).toEqual([]);
+  });
+
+  it('the accent typed is Zoë (on Dean, no question); all adults: "zoe" is Zoe as before; who is in keeps the name as written', async () => {
+    {
+      const h = zoe();
+      const r = await h.say('h_arjun', '@trav dinner, zoë had the croquetes', {
+        attachments: photo('rcpt_bcn_gatblau'),
+      });
+      expect(r.note).toBe('receipt:read');
+      await h.tap('h_arjun', only(r).id, 'confirm');
+      expect(claimedBy(expenses(h)[0]!)).toEqual(['mem_dean']);
+    }
+    {
+      const h = zoe(false);
+      const r = await h.say('h_arjun', '@trav dinner, zoe had the croquetes', {
+        attachments: photo('rcpt_bcn_gatblau'),
+      });
+      expect(only(r).text.split('\n')[1]).toBe('croquetes de pernil on Zoe, the rest 6 ways');
+    }
+    {
+      // lane-receipts-2 (Léa and Lea): a roster names the member as written, no question
+      const h = zoe();
+      const r = await h.say('h_arjun', '@trav kebab, me and zoe', {
+        attachments: photo('rcpt_bcn_kebab'),
+      });
+      expect(only(r).text.split('\n')[1]).toBe('2 ways (Zoe, Arjun) → €31 each');
+    }
+  });
+});
+
+describe('T-726: where a minor reads it, a who\'s-"X" question never quotes a drink, a line or a member\'s name', () => {
+  it('Barcelona, Crowley 14: "crowley\'s caña" ⇒ the generic who-had-what question; all adults keep who\'s "caña"?', async () => {
+    const h = bcnMinor(true);
+    const r = await h.say('h_arjun', "@trav dinner, crowley's caña", {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
+    // before: who's "caña"? name them and i'll fix the split
+    expect(only(r).text.split('\n').at(-1)).toBe(genericQuestion({ exampleName: 'dean' }));
+    expect(only(r).text).not.toMatch(/who's "|caña/);
+    const adult = await harness().say('h_arjun', "@trav dinner, crowley's caña", {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
+    expect(only(adult).text.split('\n').at(-1)).toBe(
+      'who\'s "caña"? name them and i\'ll fix the split',
+    );
+  });
+
+  it('Turks and Caicos (Lily 14, family tab off): "lily\'s lemonade" (a line) ⇒ the generic question; "bob had the durum" still asks who\'s "bob"?', async () => {
+    const { member, post } = fixtureFlow('turks-and-caicos', '2026-06-21T19:45:00-04:00', {
+      familyTab: false,
+    });
+    const r = await post(
+      member('mem_tci_mom'),
+      'rcpt_tci_conch_corner',
+      "@trav lunch, lily's lemonade",
+    );
+    const text = (r!.drafts[0] as OutboundMessage).text;
+    expect(text.split('\n').at(-1)).toBe(genericQuestion({ exampleName: 'dad' }));
+    expect(text).not.toMatch(/who's "|lemonade/);
+    const bob = await bcnMinor(true).say('h_arjun', '@trav dinner, bob had the durum', {
+      attachments: photo('rcpt_bcn_kebab'),
+    });
+    expect(only(bob).text).toMatch(/who's "bob"\?/);
+  });
+});
+
+describe('T-727: a refused drink claim gets the neutral refused-claim line; a word on no line keeps the which-line one', () => {
+  it('the line names no item and no person, and never says the line did not match', () => {
+    expect(REFUSED_CLAIM_NEUTRAL_TEXT).toBe(
+      "that one can't go on the tab that way. who had what, the way it's printed there?",
+    );
+    expect(REFUSED_CLAIM_NEUTRAL_TEXT).not.toMatch(/match|couldn't|crowley|lily|vermut|drink/i);
+  });
+
+  it('Barcelona, Crowley 14: a card reply on no line ("i had the vodka") still gets the which-line line', async () => {
+    const h = bcnMinor(true);
+    const card = only(
+      await h.say('h_dean', '@trav dinner', { attachments: photo('rcpt_bcn_gatblau') }),
+    );
+    const r = await h.say('h_dean', 'i had the vodka', { replyToMessageId: card.id });
+    expect(only(r).text).toBe(WHICH_LINE_NEUTRAL_TEXT);
+    const refused = await h.say('h_dean', 'crowley had the vermut', { replyToMessageId: card.id });
+    expect(only(refused).text).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
+  });
+});
+
+describe("T-742: a caption naming who's in on a drink with a minor in the list blocks on who's in", () => {
+  it('Barcelona Gat Blau, Crowley 14: "the rest for me and crowley" blocks; "crowley had the vermut" and "the rest was me and crowley" stay loggable', async () => {
+    {
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', '@trav dinner, the rest for me and crowley', {
+        attachments: photo('rcpt_bcn_gatblau'),
+      });
+      // before: the whole-table split with the couldn't-match line and Log it
+      await expectWhoIsInBlock(h, r);
+    }
+    for (const caption of [
+      '@trav dinner, crowley had the vermut',
+      '@trav dinner, the rest was me and crowley',
+      '@trav dinner, vermut: crowley',
+    ]) {
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', caption, { attachments: photo('rcpt_bcn_gatblau') });
+      expect(r.note).toBe('receipt:clarify');
+      expect(only(r).text.split('\n').at(-1)).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
+      expect(only(r).actions?.map((a) => a.id)).toEqual(['confirm', 'decline']);
+    }
+  });
+
+  it('T-754: beside another claim that applies it blocks too, and the other claim stays for once who is in is answered; "drinks for everyone" never blocks', async () => {
+    for (const [receipt, caption] of [
+      ['rcpt_bcn_gatblau', '@trav dinner, drinks for me and crowley, chase had the escalivada'],
+      ['rcpt_bcn_bar_injection', '@trav gin tonics for me and crowley, patates for chase'],
+      ['rcpt_bcn_gatblau', '@trav dinner, chase had the escalivada, the rest for me and crowley'],
+    ] as const) {
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', caption, { attachments: photo(receipt) });
+      // before (round 1): loggable, the refused-claim line, the rest over the whole table
+      await expectWhoIsInBlock(h, r);
+      const ok = await h.say('h_arjun', '@trav me and crowley');
+      expect(ok.note).toBe('receipt:updated');
+      expect(only(ok).text).not.toMatch(MINOR_BESIDE_MONEY);
+      await h.tap('h_arjun', only(ok).id, 'confirm');
+      const e = expenses(h)[0]!;
+      expect(claimedBy(e)).toContain('mem_chase');
+      expect(drinkClaims(e).flat()).not.toContain('mem_crowley');
+      expect(sumsToTotal(e, ORDER)).toBe(true);
+    }
+    {
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', '@trav drinks for everyone', {
+        attachments: photo('rcpt_bcn_bar_injection'),
+      });
+      expect(r.note).toBe('receipt:clarify');
+      expect(only(r).text.split('\n').at(-1)).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
+    }
+  });
+
+  it('with a total asked about too (blocked.minorCaption): after the total, who is in', async () => {
+    const h = bcnMinor(true);
+    const r = await h.say('h_arjun', '@trav gin tonics €80 for me and crowley', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
+    expect(r.note).toBe('receipt:which_total');
+    expect(only(r).text.split('\n')[1]).toBe(receiptWhichTotalText('€80', '€62'));
+    const picked = await h.say('h_arjun', '@trav 62');
+    await expectWhoIsInBlock(h, picked);
+  });
+
+  it('Turks and Caicos (EUR, family tab off): Mom "dinner, drinks for me and lily" blocks; on the family tab nothing is asked', async () => {
+    {
+      const { member, post, flow, base, logged } = fixtureFlow(
+        'turks-and-caicos',
+        '2026-06-21T19:45:00-04:00',
+        { familyTab: false, currency: 'EUR' },
+      );
+      const mom = member('mem_tci_mom');
+      const r = await post(mom, 'rcpt_bcn_gatblau', '@trav dinner, drinks for me and lily');
+      expect(r?.note).toBe('receipt:who_is_in');
+      const ask = r!.drafts[0] as OutboundMessage;
+      expect(ask.text).not.toMatch(/Lily|lily|drink|who's "/);
+      expect(ask.actions ?? []).toEqual([]);
+      flow.answer({ ...base(mom), cardMessageId: ask.id, intent: 'confirm' });
+      expect(logged()).toEqual([]);
+    }
+    {
+      const { member, post } = fixtureFlow('turks-and-caicos', '2026-06-21T19:45:00-04:00', {
+        currency: 'EUR',
+      });
+      const r = await post(
+        member('mem_tci_mom'),
+        'rcpt_bcn_gatblau',
+        '@trav dinner, drinks for me and lily',
+      );
+      expect(r?.note).not.toBe('receipt:who_is_in');
+      expect((r!.drafts[0] as OutboundMessage).actions?.map((a) => a.id)).toEqual([
+        'confirm',
+        'decline',
+      ]);
+    }
+  });
+
+  it('all-adult control: "gin tonics for me and crowley" is still a claim on the two of them', async () => {
+    const h = harness();
+    const r = await h.say('h_arjun', '@trav gin tonics for me and crowley', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
+    expect(r.note).not.toBe('receipt:who_is_in');
+    expect(only(r).text.split('\n')[1]).toMatch(/^gin tonic 2 ways/);
+  });
+});
+
+describe('T-740: a bare "for me and <minor>" clause is read with what the other clauses say it was for', () => {
+  it('Barcelona, Crowley 14: "rounds, for me and crowley", "cañas on me, for me and crowley" block', async () => {
+    for (const [receipt, caption] of [
+      ['rcpt_bcn_kebab', '@trav rounds, for me and crowley'],
+      ['rcpt_bcn_kebab', '@trav rounds €62, for me and crowley'],
+      ['rcpt_bcn_bar_injection', '@trav cervesas on me, for me and crowley'],
+    ] as const) {
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', caption, { attachments: photo(receipt) });
+      // before: "Dean €31 (Crowley's share) · Arjun €31" with Log it
+      expect(only(r).text).not.toMatch(MINOR_BESIDE_MONEY);
+      await expectWhoIsInBlock(h, r);
+    }
+  });
+
+  it('a known occasion keeps the reading; all adults keep it everywhere', async () => {
+    for (const [minor, caption, line] of [
+      [true, '@trav kebab, for me and crowley', "Dean €31 (Crowley's share) · Arjun €31"],
+      [
+        true,
+        '@trav kebab at the rambla, for me and crowley',
+        "Dean €31 (Crowley's share) · Arjun €31",
+      ],
+      [true, '@trav rounds, for me and henry', '2 ways (Henry, Arjun) → €31 each'],
+      [false, '@trav rounds, for me and crowley', '2 ways (Arjun, Crowley) → €31 each'],
+      [false, '@trav rounds €62, for me and crowley', '2 ways (Arjun, Crowley) → €31 each'],
+    ] as const) {
+      const h = minor ? bcnMinor(true) : harness();
+      const r = await h.say('h_arjun', caption, { attachments: photo('rcpt_bcn_kebab') });
+      expect(r.note).not.toBe('receipt:who_is_in');
+      expect(only(r).text.split('\n')[1]).toBe(line);
+    }
+  });
+
+  it('Turks and Caicos (family tab off): Mom "rounds $160, for me and lily" ⇒ which total, then who is in (blocked.minorCaption), then "me and lily"', async () => {
+    const { member, post, say, flow, base, logged } = fixtureFlow(
+      'turks-and-caicos',
+      '2026-06-21T19:45:00-04:00',
+      { familyTab: false },
+    );
+    const mom = member('mem_tci_mom');
+    const r = await post(mom, 'rcpt_tci_conch_corner', '@trav rounds $160, for me and lily');
+    expect(r?.note).toBe('receipt:which_total');
+    const ask = r!.drafts[0] as OutboundMessage;
+    expect(ask.text.split('\n')[1]).toBe(receiptWhichTotalText('$160', '$142'));
+    expect(ask.text).not.toMatch(/Dean \$|Lily|lily/);
+    // before: after the total, the "Mom $71 · Dad $71 (Lily's share)" card with Log it
+    const picked = say(mom, '@trav 142');
+    expect(picked?.note).toBe('receipt:who_is_in');
+    const who = picked!.drafts[0] as OutboundMessage;
+    expect(who.text.split('\n').at(-1)).toMatch(/^who's in on this one\? tell me everyone/);
+    expect(who.actions ?? []).toEqual([]);
+    flow.answer({ ...base(mom), cardMessageId: who.id, intent: 'confirm' });
+    expect(logged()).toEqual([]);
+    const ok = say(mom, '@trav me and lily');
+    expect(ok?.note).toBe('receipt:updated');
+    const card = ok!.drafts[0] as OutboundMessage;
+    flow.answer({ ...base(mom), cardMessageId: card.id, intent: 'confirm' });
+    const [e] = logged();
+    expect(tciShares(e!)).toEqual({ mem_tci_mom: 7100, mem_tci_lily: 7100 });
+    expect(sumsToTotal(e!, TCI_ORDER)).toBe(true);
+  });
+
+  it('Turks and Caicos: "rounds, for me and lily" blocks; "lunch, for me and lily" reads as Mom and Lily', async () => {
+    for (const [caption, blocks] of [
+      ['@trav rounds, for me and lily', true],
+      ['@trav lunch, for me and lily', false],
+      ['@trav lunch at conch corner, for me and lily', false],
+    ] as const) {
+      const { member, post } = fixtureFlow('turks-and-caicos', '2026-06-21T19:45:00-04:00', {
+        familyTab: false,
+      });
+      const r = await post(member('mem_tci_mom'), 'rcpt_tci_conch_corner', caption);
+      const text = (r!.drafts[0] as OutboundMessage).text;
+      if (blocks) {
+        expect(r?.note).toBe('receipt:who_is_in');
+        expect(text).not.toMatch(/Dean \$|Lily|lily/);
+      } else expect(text.split('\n')[1]).toBe("Mom $71 · Dad $71 (Lily's share)");
+    }
+  });
+});
+
+describe("T-741: the minor's guardian may answer the who's-in block about their minor (the answer only)", () => {
+  it('Barcelona bar, Crowley 14: Arjun\'s "rounds for me and crowley" ⇒ Dean answers; only Arjun logs it', async () => {
+    const h = bcnMinor(true);
+    const r = await h.say('h_arjun', '@trav rounds for me and crowley', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
+    expect(r.note).toBe('receipt:who_is_in');
+    // Henry (no guardian of anyone here), Crowley (the minor) and Dean's drop or yes change nothing
+    for (const [who, words] of [
+      ['h_henry', '@trav arjun and crowley'],
+      ['h_crowley', '@trav arjun and crowley'],
+      ['h_dean', '@trav no'],
+      ['h_dean', '@trav yes'],
+    ] as const) {
+      const x = await h.say(who, words);
+      expect(x.note ?? '').not.toMatch(/^receipt:/);
+    }
+    // before: Dean's answer went to the rest of the loop
+    const ok = await h.say('h_dean', '@trav arjun and crowley');
+    expect(ok.note).toBe('receipt:updated');
+    const card = only(ok);
+    expect(card.text.split('\n')[1]).toBe("Dean €31 (Crowley's share) · Arjun €31");
+    // Dean's 👍 is not a Log it, and he can't change who's in once the block is answered
+    expect((await h.react('h_dean', card.id, '👍')).note).toBe('receipt:not_poster');
+    const change = await h.say('h_dean', '@trav me and crowley', { replyToMessageId: card.id });
+    expect(only(change).text).toBe("only Arjun can change who's in on this one");
+    expect(expenses(h)).toEqual([]);
+    await h.tap('h_arjun', card.id, 'confirm');
+    expect(sharesOf(expenses(h)[0]!)).toEqual({ mem_arjun: 3100, mem_crowley: 3100 });
+  });
+
+  it('a block that is not about a minor ("me and bob") is still only the poster\'s', async () => {
+    const h = bcnMinor(true);
+    const r = await h.say('h_arjun', '@trav kebab, me and bob', {
+      attachments: photo('rcpt_bcn_kebab'),
+    });
+    expect(r.note).toBe('receipt:who_is_in');
+    const x = await h.say('h_dean', '@trav arjun and crowley');
+    expect(x.note ?? '').not.toMatch(/^receipt:/);
+  });
+
+  it('Turks and Caicos (family tab off): Mom "rounds for me and lily" ⇒ Dad (Lily\'s guardian) answers; Lily cannot', async () => {
+    const { member, post, say, flow, base, logged } = fixtureFlow(
+      'turks-and-caicos',
+      '2026-06-21T19:45:00-04:00',
+      { familyTab: false },
+    );
+    const mom = member('mem_tci_mom');
+    const dad = member('mem_tci_dad');
+    const r = await post(mom, 'rcpt_tci_conch_corner', '@trav rounds for me and lily');
+    expect(r?.note).toBe('receipt:who_is_in');
+    expect(say(member('mem_tci_lily'), '@trav mom and lily')).toBeUndefined();
+    expect(say(member('mem_tci_dean'), '@trav mom and lily')).toBeUndefined();
+    const ok = say(dad, '@trav mom and lily');
+    expect(ok?.note).toBe('receipt:updated');
+    const card = ok!.drafts[0] as OutboundMessage;
+    expect(flow.answer({ ...base(dad), cardMessageId: card.id, intent: 'confirm' })?.note).toBe(
+      'receipt:not_poster',
+    );
+    expect(logged()).toEqual([]);
+    flow.answer({ ...base(mom), cardMessageId: card.id, intent: 'confirm' });
+    expect(tciShares(logged()[0]!)).toEqual({ mem_tci_mom: 7100, mem_tci_lily: 7100 });
+  });
+});
+
+describe('T-725: "<line>: <people>" reads as "<people> had <line>"', () => {
+  it('all adults: "vermut: chase" is the same card as "chase had the vermut"', async () => {
+    const a = only(
+      await harness().say('h_arjun', '@trav dinner, vermut: chase', {
+        attachments: photo('rcpt_bcn_gatblau'),
+      }),
+    );
+    const b = only(
+      await harness().say('h_arjun', '@trav dinner, chase had the vermut', {
+        attachments: photo('rcpt_bcn_gatblau'),
+      }),
+    );
+    // before: "read it: …, all on Chase" (the whole table read as just Chase)
+    expect(a.text).toBe(b.text);
+    expect(a.text.split('\n')[1]).toBe('vermut on Chase, the rest 6 ways');
+  });
+
+  it('Barcelona, Crowley 14: "vermut: crowley" is refused (the plain split, the refused-claim line); "croquetes: crowley" goes on Dean', async () => {
+    {
+      const plain = only(
+        await bcnMinor(true).say('h_arjun', '@trav dinner', {
+          attachments: photo('rcpt_bcn_gatblau'),
+        }),
+      );
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', '@trav dinner, vermut: crowley', {
+        attachments: photo('rcpt_bcn_gatblau'),
+      });
+      expect(only(r).text.split('\n')[1]).toBe(plain.text.split('\n')[1]);
+      expect(only(r).text.split('\n').at(-1)).toBe(REFUSED_CLAIM_NEUTRAL_TEXT);
+      expect(only(r).text).not.toMatch(DRINK_WORD);
+      await h.tap('h_arjun', only(r).id, 'confirm');
+      expect(claimedBy(expenses(h)[0]!)).toEqual([]);
+    }
+    {
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', '@trav dinner, croquetes: crowley', {
+        attachments: photo('rcpt_bcn_gatblau'),
+      });
+      await h.tap('h_arjun', only(r).id, 'confirm');
+      expect(claimedBy(expenses(h)[0]!)).toEqual(['mem_dean']);
+    }
+  });
+
+  it('a time or a figure after a colon is not a claim ("dinner at 8:30")', async () => {
+    const r = await harness().say('h_arjun', '@trav dinner at 8:30', {
+      attachments: photo('rcpt_bcn_gatblau'),
+    });
+    expect(only(r).text.split('\n')[1]).toBe('6 ways → €30.67 each');
+  });
+});
+
+describe('T-733: "dinner 52 plus €5 tip" folds into one total like "dinner €52 plus €5 tip"', () => {
+  const ctx: ExpenseTextContext = {
+    senderMemberId: 'mem_lis_dean',
+    members: [
+      { memberId: 'mem_lis_dean', displayName: 'Dean' },
+      { memberId: 'mem_lis_dad', displayName: 'Dad' },
+    ],
+    tripCurrency: 'EUR',
+    familyTab: false,
+  };
+
+  it('statedAmount reads €57 for both', () => {
+    for (const words of ['dinner 52 plus €5 tip', 'dinner €52 plus €5 tip', 'dinner 52 + €5 tip']) {
+      // before (the first and third): €5, the tip alone
+      expect(statedAmount(words, ctx)).toEqual({ decimal: '57.00', currency: 'EUR' });
+    }
+    // two things, or no extra word: not folded
+    expect(statedAmount('dinner 52 plus €5 for the cab', ctx)).not.toEqual({
+      decimal: '57.00',
+      currency: 'EUR',
+    });
+  });
+
+  it('Lisbon receipt (€46.50): "@trav dinner 52 plus €5 tip" asks which total, €57', async () => {
+    const { member, post } = lisbon();
+    const r = await post(member('mem_lis_dean'), 'rcpt_lis_tasca', '@trav dinner 52 plus €5 tip');
+    expect(r?.note).toBe('receipt:which_total');
+    expect((r!.drafts[0] as OutboundMessage).text.split('\n')[1]).toBe(
+      receiptWhichTotalText('€57', '€46.50'),
+    );
+  });
+});
+
+// ---------- lane-receipts-3 round 2: T-729 never falls through to who's in; T-741 (T-753) guardian answers bounded ----------
+
+describe('T-729 round 2: a name that is an adult as written and a minor folded is never read as who is in', () => {
+  /** Barcelona: Henry renamed Zoe (adult), Crowley renamed Zoë (14, guardian Dean). */
+  const bcnZoe = (): Harness =>
+    renamedBcn(bcnMinor(true), [
+      ['mem_henry', 'Zoe'],
+      ['mem_crowley', 'Zoë'],
+    ]);
+
+  it('Barcelona Gat Blau: captions and a card reply ⇒ the generic question, nothing claimed, the table unchanged; 👍 logs the plain default', async () => {
+    const plain = only(
+      await bcnZoe().say('h_arjun', '@trav dinner', { attachments: photo('rcpt_bcn_gatblau') }),
+    );
+    for (const caption of [
+      '@trav dinner, the vermut was for zoe',
+      '@trav vermut for me and zoe',
+      '@trav dinner, vermut: zoe',
+    ]) {
+      const h = bcnZoe();
+      const r = await h.say('h_arjun', caption, { attachments: photo('rcpt_bcn_gatblau') });
+      const card = only(r);
+      // before: "all on Zoe" (€184 on Henry) or "2 ways" for the whole bill
+      expect(card.text).not.toMatch(/all on Zoe|ways/);
+      expect(card.text.split('\n')[1]).toBe(plain.text.split('\n')[1]);
+      expect(card.text.split('\n').at(-1)).toBe(genericQuestion({ exampleName: 'dean' }));
+      await h.tap('h_arjun', card.id, 'confirm');
+      const e = expenses(h)[0]!;
+      expect(claimedBy(e)).toEqual([]);
+      expect(sharesOf(e)).toEqual(sharesOf(expenses(await logPlain())[0]!));
+    }
+    {
+      const h = bcnZoe();
+      const card = only(
+        await h.say('h_arjun', '@trav dinner', { attachments: photo('rcpt_bcn_gatblau') }),
+      );
+      const r = await h.say('h_arjun', 'zoe and me had the priorat', { replyToMessageId: card.id });
+      // before: the table set to Zoe and Arjun
+      expect(only(r).text).toBe(genericQuestion({ exampleName: 'dean' }));
+      await h.tap('h_arjun', card.id, 'confirm');
+      const e = expenses(h)[0]!;
+      expect(claimedBy(e)).toEqual([]);
+      expect(sharesOf(e)).toEqual(sharesOf(expenses(await logPlain())[0]!));
+    }
+    async function logPlain(): Promise<Harness> {
+      const h = bcnZoe();
+      const c = only(
+        await h.say('h_arjun', '@trav dinner', { attachments: photo('rcpt_bcn_gatblau') }),
+      );
+      await h.tap('h_arjun', c.id, 'confirm');
+      return h;
+    }
+  });
+
+  it('Turks and Caicos (Dean renamed Zoe, Lily renamed Zoë, family tab off): "lunch, snapper: zoe" never puts $142 on Zoe', async () => {
+    const { member, post, flow, base, logged, stores } = fixtureFlow(
+      'turks-and-caicos',
+      '2026-06-21T19:45:00-04:00',
+      { familyTab: false },
+    );
+    const rename = (id: string, name: string): Member => {
+      const m = { ...member(id), displayName: name };
+      stores.group.members.upsert(m);
+      return m;
+    };
+    const members = [
+      member('mem_tci_mom'),
+      member('mem_tci_dad'),
+      rename('mem_tci_dean', 'Zoe'),
+      rename('mem_tci_lily', 'Zoë'),
+    ];
+    const mom = members[0]!;
+    const withNames = { members };
+    const r = await flow.photo({
+      ...base(mom),
+      ...withNames,
+      lane: 'group',
+      messageId: 'msg_photo_zoe',
+      attachment: photo('rcpt_tci_conch_corner')[0]!,
+      text: '@trav lunch, snapper: zoe',
+    });
+    const card = r!.drafts[0] as OutboundMessage;
+    // before: "all on Zoe" ($142 on Dean)
+    expect(card.text).not.toMatch(/all on Zoe/);
+    expect(card.text.split('\n').at(-1)).toBe(genericQuestion({ exampleName: 'dad' }));
+    flow.answer({ ...base(mom), ...withNames, cardMessageId: card.id, intent: 'confirm' });
+    const [e] = logged();
+    expect(claimedBy(e!)).toEqual([]);
+    expect(Object.keys(tciShares(e!)).sort()).toEqual([...TCI_ORDER].sort());
+    void post;
+  });
+
+  it('plain "me and zoe" stays adult Zoe with no question', async () => {
+    const r = await bcnZoe().say('h_arjun', '@trav kebab, me and zoe', {
+      attachments: photo('rcpt_bcn_kebab'),
+    });
+    expect(only(r).text.split('\n')[1]).toBe('2 ways (Zoe, Arjun) → €31 each');
+  });
+});
+
+describe("T-741 round 2 (T-753): a guardian answers only inside the poster's refused list, and only for their own minors", () => {
+  it('Barcelona bar, Crowley 14 (Dean): after Arjun\'s "rounds for me and crowley", Dean\'s "henry and crowley" and "me and crowley" do nothing; "arjun" is taken', async () => {
+    const h = bcnMinor(true);
+    const r = await h.say('h_arjun', '@trav rounds for me and crowley', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
+    expect(r.note).toBe('receipt:who_is_in');
+    for (const words of ['@trav henry and crowley', '@trav me and crowley', '@trav crowley']) {
+      const x = await h.say('h_dean', words);
+      // before (round 1): "henry and crowley" re-posted a card charging Henry
+      expect(x.note ?? '').not.toMatch(/^receipt:/);
+      for (const m of x.outbound.filter((o): o is OutboundMessage => !isReaction(o)))
+        expect(m.text).not.toMatch(/Henry €/);
+    }
+    const ok = await h.say('h_dean', '@trav arjun');
+    expect(ok.note).toBe('receipt:updated');
+    await h.tap('h_arjun', only(ok).id, 'confirm');
+    expect(sharesOf(expenses(h)[0]!)).toEqual({ mem_arjun: 6200 });
+  });
+
+  it('Crowley 14 (Dean) and Henry 15 (Chase): after "rounds for me, crowley and henry", Chase cannot answer for Crowley; Dean cannot answer for Henry', async () => {
+    const h = bcnMinor(true);
+    const henry = h.runtime.stores.group.members.get('mem_henry')!;
+    h.runtime.stores.group.members.upsert({
+      ...henry,
+      birthDate: '2011-01-01',
+      ageBand: 'under18',
+      guardianMemberId: 'mem_chase',
+    });
+    const r = await h.say('h_arjun', '@trav rounds for me, crowley and henry', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
+    expect(r.note).toBe('receipt:who_is_in');
+    for (const [who, words] of [
+      ['h_chase', '@trav arjun and crowley'],
+      ['h_chase', '@trav arjun and henry'],
+      ['h_chase', '@trav arjun, crowley and henry'],
+      ['h_dean', '@trav arjun and crowley'],
+      ['h_dean', '@trav arjun and henry'],
+    ] as const) {
+      const x = await h.say(who, words);
+      expect(x.note ?? '').not.toMatch(/^receipt:/);
+    }
+    // the poster still answers
+    const ok = await h.say('h_arjun', '@trav me and crowley');
+    expect(ok.note).toBe('receipt:updated');
+  });
+
+  it('accepted: Dean\'s "arjun and crowley"', async () => {
+    const h = bcnMinor(true);
+    await h.say('h_arjun', '@trav rounds for me and crowley', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
+    const ok = await h.say('h_dean', '@trav arjun and crowley');
+    expect(ok.note).toBe('receipt:updated');
+    expect(only(ok).text.split('\n')[1]).toBe("Dean €31 (Crowley's share) · Arjun €31");
+  });
+});
+
+describe('T-754 round 3: a refused list read by the caption roster reader keeps the other claims', () => {
+  it('Barcelona Gat Blau, Crowley 14 (Dean): "rounds for me and crowley" beside "chase had the escalivada", answered "me and chase" ⇒ the escalivada on Chase, the rest 2 ways', async () => {
+    const want = { mem_chase: 9800, mem_arjun: 8600 };
+    for (const caption of [
+      '@trav rounds for me and crowley, chase had the escalivada',
+      '@trav dinner, chase had the escalivada, rounds for me and crowley',
+      // the claim path (T-742) lands the same
+      '@trav the rest for me and crowley, chase had the escalivada',
+    ]) {
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', caption, { attachments: photo('rcpt_bcn_gatblau') });
+      await expectWhoIsInBlock(h, r);
+      const ok = await h.say('h_arjun', '@trav me and chase');
+      expect(ok.note).toBe('receipt:updated');
+      await h.tap('h_arjun', only(ok).id, 'confirm');
+      const e = expenses(h)[0]!;
+      // before: 2 ways, €92 each
+      expect(sharesOf(e)).toEqual(want);
+      expect(claimedBy(e)).toContain('mem_chase');
+      expect(drinkClaims(e).flat()).not.toContain('mem_crowley');
+      expect(sumsToTotal(e, ORDER)).toBe(true);
+    }
+  });
+
+  it('Turks and Caicos (family tab off): Mom "rounds for me and lily, dad had the snapper", answered "me and dad" ⇒ the snapper on Dad', async () => {
+    const { member, post, say, flow, base, logged } = fixtureFlow(
+      'turks-and-caicos',
+      '2026-06-21T19:45:00-04:00',
+      { familyTab: false },
+    );
+    const mom = member('mem_tci_mom');
+    const r = await post(
+      mom,
+      'rcpt_tci_conch_corner',
+      '@trav rounds for me and lily, dad had the snapper',
+    );
+    expect(r?.note).toBe('receipt:who_is_in');
+    const ok = say(mom, '@trav me and dad');
+    expect(ok?.note).toBe('receipt:updated');
+    const card = ok!.drafts[0] as OutboundMessage;
+    flow.answer({ ...base(mom), cardMessageId: card.id, intent: 'confirm' });
+    const [e] = logged();
+    const shares = tciShares(e!);
+    // before: $71 / $71, the snapper claim lost
+    expect(shares).not.toEqual({ mem_tci_mom: 7100, mem_tci_dad: 7100 });
+    expect(Object.keys(shares).sort()).toEqual(['mem_tci_dad', 'mem_tci_mom']);
+    expect(shares.mem_tci_dad! > shares.mem_tci_mom!).toBe(true);
+    expect(claimedBy(e!)).toEqual(['mem_tci_dad']);
+    expect(sumsToTotal(e!, TCI_ORDER)).toBe(true);
+  });
+});
+
+describe("T-785: a confirmer's answer ends the guardian's turn", () => {
+  it('Henry 15 with no guardian: after the poster answers "me, crowley and henry" (re-blocks on the uncovered share), Dean\'s "arjun and crowley" does nothing', async () => {
+    const h = bcnMinor(true);
+    const henry = h.runtime.stores.group.members.get('mem_henry')!;
+    const { guardianMemberId: _g, ...rest } = henry;
+    void _g;
+    h.runtime.stores.group.members.upsert({ ...rest, birthDate: '2011-01-01', ageBand: 'under18' });
+    const r = await h.say('h_arjun', '@trav rounds for me and crowley', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
+    expect(r.note).toBe('receipt:who_is_in');
+    const again = await h.say('h_arjun', '@trav me, crowley and henry');
+    expect(again.note).toBe('receipt:who_is_in');
+    const x = await h.say('h_dean', '@trav arjun and crowley');
+    // before: taken, the block cleared on Dean's word
+    expect(x.note ?? '').not.toMatch(/^receipt:/);
+    // the poster still answers
+    const ok = await h.say('h_arjun', '@trav me and crowley');
+    expect(ok.note).toBe('receipt:updated');
   });
 });

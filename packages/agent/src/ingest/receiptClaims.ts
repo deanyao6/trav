@@ -19,6 +19,7 @@
  * tip stay unclaimed so core allocates them pro-rata to item subtotals.
  */
 import type { LineItem, MemberId, SplitSpec } from '@trav/core';
+import { foldAccents } from '../settings/parse.js';
 import { isDrinkLine, matchLines, normalizeWords } from './receiptLines.js';
 
 export interface ClaimMember {
@@ -45,7 +46,16 @@ export interface ClaimContext {
    * a chat expense reads them (`readCaptionRoster`). `none`: they say nothing
    * about who's in, so they are treated as before.
    */
-  readonly roster?: (clauses: readonly string[], payer: MemberId) => RosterRead;
+  readonly roster?: (
+    clauses: readonly string[],
+    payer: MemberId,
+    /**
+     * T-740: the words' other clauses (the ones the claim grammar placed), so
+     * a bare "for me and lily" beside "rounds" or "cañas on me" is read with
+     * what it is for.
+     */
+    others?: readonly string[],
+  ) => RosterRead;
   /** T-589: a first name from this chat for the "who had what?" example (default: none). */
   readonly exampleName?: string;
   /**
@@ -54,6 +64,12 @@ export interface ClaimContext {
    * who had the pints. Card replies keep reading it as a claim.
    */
   readonly caption?: boolean;
+  /**
+   * T-729: the members who are minors. An item claim naming a word that is one
+   * member's name as written and another's with accents folded ("zoe" with
+   * Zoe and Zoë here), one of them a minor, is asked about, never guessed.
+   */
+  readonly minorIds?: readonly MemberId[];
 }
 
 export type RosterRead =
@@ -65,6 +81,12 @@ export type RosterRead =
       /** Per clause: true when it was about who's in. */
       readonly consumed: readonly boolean[];
     }
+  /**
+   * T-754 round 3: the who's-in the words said was thrown away (the caller blocks
+   * on who's in); per clause, true for the clauses it threw away, which are then
+   * read as nothing, so the other claims stand.
+   */
+  | { readonly kind: 'refused'; readonly consumed: readonly boolean[] }
   | {
       readonly kind: 'ops';
       readonly ops: readonly ClaimOp[];
@@ -81,14 +103,20 @@ export type ClaimOp =
   | { readonly op: 'payer'; readonly memberId: MemberId }
   | { readonly op: 'exclude'; readonly memberIds: readonly MemberId[] }
   | { readonly op: 'include'; readonly memberIds: readonly MemberId[] }
-  | { readonly op: 'claim'; readonly lineIds: readonly string[]; readonly people: PeopleRef }
+  | {
+      readonly op: 'claim';
+      readonly lineIds: readonly string[];
+      readonly people: PeopleRef;
+      /** T-742: said as "<thing> for <people>" (the writer naming who's in on it). */
+      readonly forShape?: true;
+    }
   | {
       readonly op: 'only';
       readonly memberIds: readonly MemberId[];
       readonly lineIds: readonly string[];
     }
   | { readonly op: 'no_drinks'; readonly memberIds: readonly MemberId[] }
-  | { readonly op: 'rest'; readonly people: PeopleRef }
+  | { readonly op: 'rest'; readonly people: PeopleRef; readonly forShape?: true }
   | { readonly op: 'even' }
   /** T-585: "me and crowley": exactly these are at the table. */
   | { readonly op: 'table'; readonly memberIds: readonly MemberId[] };
@@ -150,7 +178,9 @@ const COUNT = /^(?:the |all )?(\d{1,2}|two|three|four|five|six|seven|eight|nine|
 const PRONOUN = /^(?:he|she|they|him|her|them)$/;
 
 type PeopleResult =
-  { readonly ok: true; readonly ref: PeopleRef } | { readonly ok: false; readonly what: string };
+  | { readonly ok: true; readonly ref: PeopleRef }
+  /** `minorFold`: T-729, a word that is an adult as written and a minor folded. */
+  | { readonly ok: false; readonly what: string; readonly minorFold?: true };
 
 function firstName(name: string): string {
   return normalizeWords(name).split(' ')[0] ?? '';
@@ -160,6 +190,8 @@ function resolvePeople(
   raw: string,
   ctx: ClaimContext,
   lastSubject: readonly MemberId[] | undefined,
+  /** T-729: the people an item goes on ("zoe had the vermut"), not who paid or who was there. */
+  item = false,
 ): PeopleResult {
   const s = raw
     .trim()
@@ -197,13 +229,21 @@ function resolvePeople(
         m.displayName.trim().toLowerCase() === raw ||
         (m.displayName.trim().toLowerCase().split(/\s+/)[0] ?? '') === raw,
     );
-    const hit =
-      exact.length > 0
-        ? exact
-        : ctx.members.filter(
-            (m) => normalizeWords(m.displayName) === norm || firstName(m.displayName) === norm,
-          );
+    const folded = ctx.members.filter(
+      (m) => normalizeWords(m.displayName) === norm || firstName(m.displayName) === norm,
+    );
+    const hit = exact.length > 0 ? exact : folded;
     if (hit.length !== 1) return { ok: false, what: p0 };
+    // T-729: "zoe" written without an accent is Zoe as written and Zoë folded:
+    // with a minor one of the two, an item is never put on either by guess
+    if (
+      item &&
+      exact.length === 1 &&
+      raw === foldAccents(raw) &&
+      folded.some((m) => m.memberId !== hit[0]!.memberId) &&
+      [hit[0]!, ...folded].some((m) => ctx.minorIds?.includes(m.memberId) === true)
+    )
+      return { ok: false, what: p0, minorFold: true };
     ids.push(hit[0]!.memberId);
   }
   return { ok: true, ref: { kind: 'members', ids: [...new Set(ids)] } };
@@ -245,7 +285,8 @@ type Clause =
       readonly ops: readonly ClaimOp[];
       readonly subject?: readonly MemberId[];
     }
-  | { readonly kind: 'question'; readonly question: string }
+  /** `minorFold`: the T-729 question, never handed to the roster reader (round 2). */
+  | { readonly kind: 'question'; readonly question: string; readonly minorFold?: true }
   | { readonly kind: 'noise' }
   | { readonly kind: 'unknown' };
 
@@ -281,9 +322,22 @@ const SUBJECT_SPLIT =
 const HAD = /^(.+?) (?:had|got|ordered|ate|drank|took|grabbed) (.+)$/;
 const WAS = /^(.+?) (?:was for|were for|is for|are for|was|were|is|are|for|on) (.+)$/;
 const REST_WORDS = /^(?:everything|everything else|it all|all of it|the rest|rest|the lot)$/;
+/** T-725: "<line>: <people>" ("vermut: crowley"). */
+const COLON = /^([^:]*[a-z][^:]*?)\s*:\s*(?!\d)([^:]+)$/;
+
+/** T-725: a clause of the "<line>: <people>" shape (the left side a line, or the rest). */
+function colonClaim(c: string, ctx: ClaimContext): boolean {
+  const m = COLON.exec(c);
+  if (m === null) return false;
+  const thing = m[1]!.trim();
+  return REST_WORDS.test(thing) || matchLines(thing, ctx.lines).kind !== 'none';
+}
 
 function itemOps(itemPhrase: string, people: PeopleResult, ctx: ClaimContext): Clause {
-  if (!people.ok) return askWho(people.what);
+  if (!people.ok)
+    return people.minorFold === true
+      ? { kind: 'question', question: genericQuestion(ctx), minorFold: true }
+      : askWho(people.what, ctx);
   const phrase = itemPhrase.trim();
   if (REST_WORDS.test(phrase)) return { kind: 'ops', ops: [{ op: 'rest', people: people.ref }] };
   const m = matchLines(phrase, ctx.lines);
@@ -310,6 +364,8 @@ function subjectOf(p: PeopleResult): readonly MemberId[] | undefined {
 
 function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | undefined): Clause {
   const people = (s: string): PeopleResult => resolvePeople(s, ctx, last);
+  /** T-729: people an item goes on. */
+  const eaters = (s: string): PeopleResult => resolvePeople(s, ctx, last, true);
   const ids = (p: PeopleResult): readonly MemberId[] | undefined =>
     p.ok && p.ref.kind === 'members' ? p.ref.ids : undefined;
 
@@ -319,7 +375,7 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
     if (m !== null) {
       const p = people(m[1]!);
       const who = ids(p);
-      if (who === undefined) return askWho(m[1]!);
+      if (who === undefined) return askWho(m[1]!, ctx);
       return { kind: 'ops', ops: [{ op: 'no_drinks', memberIds: who }], subject: who };
     }
   }
@@ -330,7 +386,7 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
       const who = ids(p);
       if (who === undefined) {
         if (p.ok) break; // "everyone wasn't there" is not an exclusion
-        return askWho(m[1]!);
+        return askWho(m[1]!, ctx);
       }
       return { kind: 'ops', ops: [{ op: 'exclude', memberIds: who }], subject: who };
     }
@@ -342,7 +398,7 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
       const who = ids(p);
       if (who !== undefined && who.length === 1)
         return { kind: 'ops', ops: [{ op: 'payer', memberId: who[0]! }], subject: who };
-      if (!p.ok && re !== PAYER[2]) return askWho(m[1]!);
+      if (!p.ok && re !== PAYER[2]) return askWho(m[1]!, ctx);
     }
   }
   {
@@ -354,11 +410,25 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
     }
   }
   {
+    // T-725: "vermut: crowley", "the paella: dean and me" (a line, a colon, people)
+    const m = COLON.exec(c);
+    if (m !== null && colonClaim(c, ctx)) {
+      const thing = m[1]!.trim();
+      const rest = m[2]!.trim();
+      {
+        const p = /^(?:shared|for (?:the )?table)$/.test(rest)
+          ? ({ ok: true, ref: { kind: 'table' } } as const)
+          : eaters(rest);
+        return itemOps(thing, p, ctx);
+      }
+    }
+  }
+  {
     const m = ONLY.exec(c);
     if (m !== null) {
-      const p = people(m[1]!);
+      const p = eaters(m[1]!);
       const who = ids(p);
-      if (who === undefined) return askWho(m[1]!);
+      if (who === undefined) return askWho(m[1]!, ctx);
       const lm = matchLines(m[2]!, ctx.lines);
       // "Crowley only had water" with no water on the receipt: Crowley had nothing on it.
       const lineIds = lm.kind === 'lines' ? lm.lineIds : [];
@@ -374,19 +444,19 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
   for (const re of REST) {
     const m = re.exec(c);
     if (m !== null) {
-      const p = people(m[1]!);
-      if (!p.ok) return askWho(m[1]!);
+      const p = eaters(m[1]!);
+      if (!p.ok) return askWho(m[1]!, ctx);
       return { kind: 'ops', ops: [{ op: 'rest', people: p.ref }] };
     }
   }
   {
     const m = SPLIT_ITEM.exec(c);
-    if (m !== null) return itemOps(m[1]!, people(m[2]!), ctx);
+    if (m !== null) return itemOps(m[1]!, eaters(m[2]!), ctx);
   }
   {
     const m = SUBJECT_SPLIT.exec(c);
     if (m !== null) {
-      const p = people(m[1]!);
+      const p = eaters(m[1]!);
       const out = itemOps(m[2]!, p, ctx);
       return out.kind === 'ops'
         ? { ...out, ...(subjectOf(p) !== undefined ? { subject: subjectOf(p)! } : {}) }
@@ -396,7 +466,7 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
   {
     const m = HAD.exec(c);
     if (m !== null) {
-      const p = people(m[1]!);
+      const p = eaters(m[1]!);
       const out = itemOps(m[2]!, p, ctx);
       return out.kind === 'ops'
         ? { ...out, ...(subjectOf(p) !== undefined ? { subject: subjectOf(p)! } : {}) }
@@ -411,7 +481,7 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
       // "the wine was mine", "the cava was the 3 of us", "the burrata was arjun's", "the wine was shared"
       const p = /^(?:shared|for (?:the )?table)$/.test(rest)
         ? ({ ok: true, ref: { kind: 'table' } } as const)
-        : people(rest);
+        : eaters(rest);
       return itemOps(subject, p, ctx);
     }
   }
@@ -476,11 +546,20 @@ export function drinkForPeople(clause: string): boolean {
   return thing !== undefined && (DRINK_CATEGORY.test(thing) || isDrinkLine(thing));
 }
 
+/** T-740: words with a drink in them ("rounds of cañas", "cañas on me", "drinks"). */
+export function hasDrinkWord(words: string): boolean {
+  return DRINK_CATEGORY.test(words) || isDrinkLine(words);
+}
+
 /** The "<thing>" of a "<thing> for <people>" clause, else `undefined`. */
 export function captionForThing(clause: string): string | undefined {
   // any thing at all ("g&ts", "night out"): this reader fails closed
   return /^(.+?)\s+for\s+(.+)$/.exec(clause.trim().toLowerCase())?.[1]?.trim();
 }
+
+/** T-742: "<thing> for <people>", not "<thing> was for <people>" (a claim as stated). */
+const FOR_SHAPE = /^(.+?)\s+for\s+(.+)$/;
+const NOT_FOR_SHAPE = /\b(?:was|were|is|are)\s+for\b/;
 
 /** A clause about the rest of the bill ("the rest for everyone", "rest split evenly"). */
 const REST_CLAUSE = /^(?:the |all the )?rest\b|^everything(?: else)?\b|\beverything else\b/;
@@ -541,6 +620,8 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
   let last: readonly MemberId[] | undefined;
   /** Clauses the claim grammar couldn't place, in order (T-585: maybe who's in). */
   const leftover: { readonly c: string; readonly r: Clause }[] = [];
+  /** T-740: the clauses the claim grammar placed (what a bare "for me and lily" is for). */
+  const placed: string[] = [];
   for (const [i, c] of clauses.entries()) {
     if (
       captionFor(
@@ -557,7 +638,14 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
     }
     const r = parseOne(c, ctx, last);
     if (r.kind === 'ops') {
-      ops.push(...r.ops);
+      // T-742: "gin tonics for me and crowley" names who's in on the thing
+      const forShape = FOR_SHAPE.test(c) && !NOT_FOR_SHAPE.test(c);
+      ops.push(
+        ...r.ops.map((o) =>
+          forShape && (o.op === 'claim' || o.op === 'rest') ? { ...o, forShape: true as const } : o,
+        ),
+      );
+      placed.push(c);
       if (r.subject !== undefined) last = r.subject;
       continue;
     }
@@ -566,19 +654,34 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
   let rosterQuestion: string | undefined;
   let consumed: readonly boolean[] = leftover.map(() => false);
   let rosterPlaced = false;
-  if (ctx.roster !== undefined && leftover.length > 0) {
+  // T-729 round 2: a name that is an adult as written and a minor folded is
+  // asked, never read as who's in ("the vermut was for zoe" is not "just Zoe")
+  const held = leftover.find((l) => l.r.kind === 'question' && l.r.minorFold === true);
+  if (held?.r.kind === 'question') return { kind: 'question', question: held.r.question };
+  // T-725 round 2: "<line>: <people>" is a claim; it never says who's in
+  const rosterable = leftover.map((l, i) => ({ c: l.c, i })).filter(({ c }) => !colonClaim(c, ctx));
+  if (ctx.roster !== undefined && rosterable.length > 0) {
     const payer = [...ops].reverse().find((o) => o.op === 'payer');
     const read = ctx.roster(
-      leftover.map((l) => l.c),
+      rosterable.map((l) => l.c),
       payer?.op === 'payer' ? payer.memberId : ctx.senderId,
+      placed,
     );
+    /** The reader's per-clause answer, back on `leftover`'s indexes. */
+    const back = (per: readonly boolean[]): boolean[] => {
+      const out = leftover.map(() => false);
+      rosterable.forEach(({ i }, j) => (out[i] = per[j] === true));
+      return out;
+    };
     if (read.kind === 'question') {
       // one question at a time, and this one blocks the 👍: the other clauses wait for the answer
       rosterQuestion = read.question;
-      consumed = read.consumed;
+      consumed = back(read.consumed);
+    } else if (read.kind === 'refused') {
+      consumed = back(read.consumed);
     } else if (read.kind === 'ops') {
       ops.unshift(...read.ops);
-      consumed = read.consumed;
+      consumed = back(read.consumed);
       rosterPlaced = true;
     }
   }
@@ -650,9 +753,32 @@ export function isFigure(what: string): boolean {
   return FIGURE.test(what.trim().toLowerCase().replace(/\s+/g, ' '));
 }
 
-/** The who's-"X" question, or nothing to ask when X is a figure (T-660). */
-function askWho(what: string): Clause {
-  return isFigure(what) ? { kind: 'unknown' } : { kind: 'question', question: whoQuestion(what) };
+/**
+ * The who's-"X" question, or nothing to ask when X is a figure (T-660).
+ * T-726: where a minor reads it (family mode, or ages unconfirmed), X is
+ * quoted only when it is one plain word that is no drink, no line on the
+ * receipt and no member's name ("bob"); anything else ("caña", "zoe" for
+ * Zoe and Zoë, "crowley for the pints") gets the neutral who-had-what line.
+ */
+function askWho(what: string, ctx: ClaimContext): Clause {
+  if (isFigure(what)) return { kind: 'unknown' };
+  const restricted = ctx.neutralItems === true || (ctx.minorIds?.length ?? 0) > 0;
+  return {
+    kind: 'question',
+    question: restricted && !quotable(what, ctx) ? genericQuestion(ctx) : whoQuestion(what),
+  };
+}
+
+/** T-726: a word a who's-"X" question may quote where a minor reads it. */
+function quotable(what: string, ctx: ClaimContext): boolean {
+  const w = what.trim().toLowerCase();
+  if (!/^\p{L}[\p{L}'-]*$/u.test(w)) return false;
+  if (CATEGORY_THING.test(w) || isDrinkLine(w) || matchLines(w, ctx.lines).kind !== 'none')
+    return false;
+  const norm = normalizeWords(w.replace(/'s$/, ''));
+  return !ctx.members.some(
+    (m) => normalizeWords(m.displayName) === norm || firstName(m.displayName) === norm,
+  );
 }
 
 function whoQuestion(what: string): string {
@@ -662,6 +788,13 @@ function whoQuestion(what: string): string {
 function labelsOf(ids: readonly string[], lines: readonly LineItem[]): string[] {
   return ids.map((id) => lines.find((l) => l.lineId === id)?.label ?? id);
 }
+
+/**
+ * T-727: a claim Trav turned down (a drink on a minor, T-629, T-720): it
+ * changed nothing. No item, no name, and no claim that the line didn't match.
+ */
+export const REFUSED_CLAIM_NEUTRAL_TEXT =
+  "that one can't go on the tab that way. who had what, the way it's printed there?";
 
 /** T-290 r2 #1: "which line is …? i've got …" in a family-mode group, naming nothing. */
 export const WHICH_LINE_NEUTRAL_TEXT =
@@ -747,6 +880,8 @@ export type ClaimRefusal = (
     | { readonly lineIds: readonly string[] }
     /** T-720: a rest claim: every line but these (the ones already claimed). */
     | { readonly restExcept: readonly string[] },
+  /** T-742: the op turned down (its `forShape` says how it was said). */
+  op: Extract<ClaimOp, { op: 'claim' | 'rest' }>,
 ) => boolean;
 
 /** Applies one message's ops, in order, to the receipt's claim state. */
@@ -795,7 +930,7 @@ export function applyClaims(
         const who = resolve(o.people);
         if (who === undefined || who.length === 0)
           return { kind: 'question', question: countQuestion(o.people) };
-        if (refuse?.(who, { lineIds: o.lineIds }) === true) {
+        if (refuse?.(who, { lineIds: o.lineIds }, o) === true) {
           refused = true;
           break;
         }
@@ -830,7 +965,7 @@ export function applyClaims(
         const claimed = Object.entries(s.claims)
           .filter(([, v]) => v.length > 0)
           .map(([k]) => k);
-        if (refuse?.(who, { restExcept: claimed }) === true) {
+        if (refuse?.(who, { restExcept: claimed }, o) === true) {
           refused = true;
           break;
         }
