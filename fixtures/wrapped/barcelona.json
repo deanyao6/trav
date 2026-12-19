@@ -201,14 +201,10 @@
         "mem_arjun",
         "mem_crowley"
       ],
-      "referenceWinner": "mem_crowley",
+      "referenceWinner": null,
       "runnerUpBecauseTopAlreadyAwarded": false,
       "repeatWinner": false,
-      "acceptableWinners": [
-        "mem_dean",
-        "mem_crowley",
-        "mem_arjun"
-      ]
+      "acceptableWinners": []
     },
     {
       "award": "Night Owl",
@@ -244,7 +240,7 @@
         "mem_arjun",
         "mem_crowley"
       ],
-      "referenceWinner": "mem_arjun",
+      "referenceWinner": "mem_crowley",
       "runnerUpBecauseTopAlreadyAwarded": false,
       "repeatWinner": false,
       "acceptableWinners": [
@@ -285,12 +281,11 @@
       "topHolders": [
         "mem_dean"
       ],
-      "referenceWinner": "mem_henry",
-      "runnerUpBecauseTopAlreadyAwarded": true,
-      "repeatWinner": false,
+      "referenceWinner": "mem_dean",
+      "runnerUpBecauseTopAlreadyAwarded": false,
+      "repeatWinner": true,
       "acceptableWinners": [
-        "mem_dean",
-        "mem_henry"
+        "mem_dean"
       ]
     },
     {
@@ -358,15 +353,14 @@
         "mem_arjun",
         "mem_crowley"
       ],
-      "referenceWinner": "mem_piotr",
+      "referenceWinner": "mem_arjun",
       "runnerUpBecauseTopAlreadyAwarded": true,
       "repeatWinner": false,
       "acceptableWinners": [
         "mem_dean",
         "mem_chase",
         "mem_arjun",
-        "mem_crowley",
-        "mem_piotr"
+        "mem_crowley"
       ]
     }
   ],
@@ -525,6 +519,7 @@
   },
   "rules": [
     "one award per person where possible (referenceWinner applies that greedily in the order listed; acceptableWinners = everyone tied at the top)",
+    "a stat must be worth celebrating to win (T-592, T-125): a count award (Planner, Uber Captain, Early Bird, Photographer, Most Fronted) needs at least 2; Always In needs every event and more than one event. One award per person then runs over the members who qualify; referenceWinner null = nobody qualifies, no award",
     "no award or stat references drinking volume, health, bodies, romance or anyone outside the chat",
     "stats come only from group-visible data: never from unconfirmed card or email items",
     "photos only from members whose photos consent is on at render time (Dean, Chase, Crowley); Arjun revoked on 2026-03-16"

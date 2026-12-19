@@ -42,12 +42,12 @@ import {
   checkApprovalProofValidity,
   checkRequestGroup,
 } from '../payments/proof.js';
-import { loadMockFlightInventory } from './inventory.js';
+import { loadBundledFlightInventory } from './inventory.js';
 import type { FlightOfferTemplate, MockFlightInventory, TemplateCondition } from './inventory.js';
 
 export interface MockFlightsOptions {
   readonly clock: Clock;
-  /** Defaults to `loadMockFlightInventory('barcelona')`. */
+  /** Defaults to every bundled fixture (`loadBundledFlightInventory`: Barcelona and Lisbon, T-593). */
   readonly inventory?: MockFlightInventory;
   /** If set, proofs for any other group are rejected with `approval_invalid`. */
   readonly groupId?: GroupId;
@@ -144,7 +144,7 @@ function localTimeOf(iso: string): string {
 
 export function createMockFlights(options: MockFlightsOptions): MockFlightsAdapter {
   const { clock } = options;
-  const inventory = options.inventory ?? loadMockFlightInventory('barcelona');
+  const inventory = options.inventory ?? loadBundledFlightInventory();
   const flexDays = options.dateFlexDays ?? 1;
   const quoteTtl = options.cancellationQuoteTtlMinutes ?? 15;
   const info: AdapterInfo = { provider: inventory.provider, mode: 'mock' };

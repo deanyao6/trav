@@ -546,3 +546,47 @@ function parseDuffelWireInventory(root: Obj): MockFlightInventory {
 export function loadMockFlightInventory(name = 'barcelona'): MockFlightInventory {
   return parseMockFlightInventory(loadFixture('flights', name));
 }
+
+/** T-593: the bundled inventories every mock airline serves (Barcelona flagship, Lisbon). */
+export const BUNDLED_FLIGHT_INVENTORIES: readonly string[] = ['barcelona', 'lisbon'];
+
+/**
+ * T-593: every bundled inventory as one (templates and travelers concatenated),
+ * so a Lisbon search finds Lisbon flights and a Barcelona search is unchanged
+ * (a template only matches its own route and dates). Template ids must be unique.
+ */
+export function mergeFlightInventories(
+  inventories: readonly MockFlightInventory[],
+): MockFlightInventory {
+  const first = inventories[0];
+  if (first === undefined) throw new TravError('invalid_argument', 'no flight inventories');
+  const ids = new Set<string>();
+  for (const inv of inventories) {
+    if (inv.provider !== first.provider || inv.currency !== first.currency) {
+      throw new TravError(
+        'invalid_argument',
+        'flight inventories must share provider and currency',
+      );
+    }
+    for (const t of inv.templates) {
+      if (ids.has(t.templateId)) {
+        throw new TravError(
+          'invalid_argument',
+          `flight template ${t.templateId} is in two inventories`,
+        );
+      }
+      ids.add(t.templateId);
+    }
+  }
+  return {
+    provider: first.provider,
+    currency: first.currency,
+    templates: inventories.flatMap((i) => i.templates),
+    travelers: inventories.flatMap((i) => i.travelers),
+  };
+}
+
+/** T-593: the default mock airline's inventory: every bundled fixture. */
+export function loadBundledFlightInventory(): MockFlightInventory {
+  return mergeFlightInventories(BUNDLED_FLIGHT_INVENTORIES.map((n) => loadMockFlightInventory(n)));
+}

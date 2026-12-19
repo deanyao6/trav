@@ -38,7 +38,7 @@ interface AwardTruth {
   readonly award: string;
   readonly stats: { memberId: MemberId; value: number }[];
   readonly topHolders: MemberId[];
-  readonly referenceWinner: MemberId;
+  readonly referenceWinner: MemberId | null;
   readonly acceptableWinners: MemberId[];
   readonly repeatWinner: boolean;
 }
@@ -160,23 +160,106 @@ function bcnInput(over: Partial<WrappedAwardsInput> = {}): WrappedAwardsInput {
   };
 }
 
+/** A logged ride on the Barcelona trip, shaped like the fixture's airport taxi. */
+function ride(n: number, payer: MemberId, description: string, amountMinor = 1500): Expense {
+  const base = LEDGER.expenses.find((e) => e.expenseId === 'exp_bcn_006')!;
+  return {
+    ...base,
+    expenseId: `exp_t592_${String(n)}` as Expense['expenseId'],
+    description,
+    amount: { amountMinor, currency: 'EUR' },
+    paidBy: [{ memberId: payer, amount: { amountMinor, currency: 'EUR' } }],
+    split: { method: 'equal', participants: [payer] },
+  };
+}
+
 describe('Wrapped awards on the Barcelona fixture (T-016)', () => {
   const result = computeAwards(bcnInput());
+  // Two more Crowley ubers: he leads the rides with 3, a count worth an award.
+  const ubers = bcnInput({
+    expenses: [
+      ...LEDGER.expenses,
+      ride(1, 'mem_crowley', 'uber to the beach'),
+      ride(2, 'mem_crowley', 'uber home'),
+    ],
+  });
 
   it('T-509: with no ride-hailing at the destination the rides award is Taxi Captain', () => {
-    const uber = result.awards.find((a) => a.id === 'uber_captain');
-    expect(uber?.title).toBe('Uber Captain');
-    const taxi = computeAwards(bcnInput({ noRideHailing: true })).awards.find(
+    const uber = computeAwards(ubers).awards.find((a) => a.id === 'uber_captain');
+    expect(uber).toMatchObject({ title: 'Uber Captain', memberId: 'mem_crowley', value: 3 });
+    const taxi = computeAwards({ ...ubers, noRideHailing: true }).awards.find(
       (a) => a.id === 'uber_captain',
     );
     expect(taxi).toEqual({ ...uber, title: NO_RIDE_HAIL_RIDES_TITLE });
     expect(NO_RIDE_HAIL_RIDES_TITLE).toBe('Taxi Captain');
     // every other award is unchanged
     expect(
-      computeAwards(bcnInput({ noRideHailing: true })).awards.filter(
+      computeAwards({ ...ubers, noRideHailing: true }).awards.filter(
         (a) => a.id !== 'uber_captain',
       ),
-    ).toEqual(result.awards.filter((a) => a.id !== 'uber_captain'));
+    ).toEqual(computeAwards(ubers).awards.filter((a) => a.id !== 'uber_captain'));
+  });
+
+  it('T-592: rides that were mostly taxis give Taxi Captain, never Uber Captain', () => {
+    const taxis = computeAwards(
+      bcnInput({
+        expenses: [
+          ...LEDGER.expenses,
+          ride(1, 'mem_piotr', 'taxi from the airport', 2200),
+          ride(2, 'mem_piotr', 'cab home'),
+        ],
+      }),
+    ).awards.find((a) => a.id === 'uber_captain');
+    expect(taxis).toMatchObject({ title: 'Taxi Captain', memberId: 'mem_piotr', value: 2 });
+    expect(taxis?.evidence).toBe('2 rides');
+    // 2 ubers and 1 taxi: mostly ride-hailing, so Uber Captain
+    const mixed = computeAwards(
+      bcnInput({
+        expenses: [
+          ...LEDGER.expenses,
+          ride(1, 'mem_piotr', 'taxi from the airport'),
+          ride(2, 'mem_piotr', 'uber home'),
+          ride(3, 'mem_piotr', 'lyft to the beach'),
+        ],
+      }),
+    ).awards.find((a) => a.id === 'uber_captain');
+    expect(mixed).toMatchObject({ title: 'Uber Captain', memberId: 'mem_piotr', value: 3 });
+  });
+
+  it('T-592: one ride is no award on any trip (T-125), and the fixture has 1 each at most', () => {
+    expect(result.awards.some((a) => a.id === 'uber_captain')).toBe(false);
+    const oneTaxi = computeAwards(
+      bcnInput({
+        expenses: [
+          ...LEDGER.expenses.filter((e) => e.category !== 'transport'),
+          ride(1, 'mem_dean', 'taxi from the airport', 2200),
+        ],
+      }),
+    );
+    expect(oneTaxi.awards.some((a) => a.id === 'uber_captain')).toBe(false);
+    // the standings still show the ride, for evals
+    expect(oneTaxi.standings.find((s) => s.id === 'uber_captain')?.topHolders).toEqual([
+      'mem_dean',
+    ]);
+  });
+
+  it('T-592: Always In needs every event, and more than one event', () => {
+    const rosters = (rs: MemberId[][]): ActivityRoster[] =>
+      rs.map((inMemberIds, i) => ({ activityId: `act_t592_${String(i)}`, inMemberIds }));
+    const alwaysIn = (rs: MemberId[][]) =>
+      computeAwards(bcnInput({ rosters: rosters(rs) })).awards.find((a) => a.id === 'always_in');
+    // Barcelona QA: one event, Chase in it ("Always In: Chase (1 of 1)")
+    expect(alwaysIn([['mem_chase']])).toBeUndefined();
+    // Lisbon QA: three events, Dean in one ("Always In: Dean (1 of 3)")
+    expect(alwaysIn([['mem_dean'], [], []])).toBeUndefined();
+    // in 2 of 3 is not always
+    expect(alwaysIn([['mem_henry'], ['mem_henry'], []])).toBeUndefined();
+    // in every one of 2: Always In, with the evidence
+    expect(alwaysIn([['mem_henry'], ['mem_henry', 'mem_dean']])).toMatchObject({
+      memberId: 'mem_henry',
+      evidence: '2 of 2',
+      repeat: false,
+    });
   });
 
   it('T-226 r3 #5: on one family pot, no Most Fronted and no count award under 2', () => {
@@ -189,25 +272,10 @@ describe('Wrapped awards on the Barcelona fixture (T-016)', () => {
     const counts = new Set(['planner', 'uber_captain', 'early_bird', 'photographer']);
     for (const a of pot.awards)
       if (counts.has(a.id)) expect(a.value, a.title).toBeGreaterThanOrEqual(2);
-    // one ride is no Uber Captain: keep only the first ride on the trip
-    const rides = LEDGER.expenses.filter(
-      (e) =>
-        e.category === 'transport' && /\b(uber|taxi|cab|bolt|cabify|lyft)\b/i.test(e.description),
-    );
-    expect(rides.length).toBeGreaterThan(1);
-    const oneRide = computeAwards(
-      bcnInput({
-        familyPot: true,
-        expenses: LEDGER.expenses.filter((e) => !rides.slice(1).includes(e)),
-      }),
-    );
-    expect(oneRide.awards.some((a) => a.id === 'uber_captain')).toBe(false);
-    // friends trips: unchanged
-    expect(
-      computeAwards(
-        bcnInput({ expenses: LEDGER.expenses.filter((e) => !rides.slice(1).includes(e)) }),
-      ).awards.some((a) => a.id === 'uber_captain'),
-    ).toBe(true);
+    // one ride is no Uber Captain, on a pot as on a friends trip (T-592)
+    expect(pot.awards.some((a) => a.id === 'uber_captain')).toBe(false);
+    for (const a of result.awards)
+      if (counts.has(a.id)) expect(a.value, a.title).toBeGreaterThanOrEqual(2);
   });
 
   for (const truth of TRUTH.awards) {
@@ -222,6 +290,11 @@ describe('Wrapped awards on the Barcelona fixture (T-016)', () => {
         );
       }
       expect([...standing.topHolders].sort()).toEqual([...truth.topHolders].sort());
+      // null: nobody's stat is worth an award (T-592: every rides count is 1)
+      if (truth.referenceWinner === null) {
+        expect(result.awards.find((a) => a.id === id)).toBeUndefined();
+        return;
+      }
       const award = result.awards.find((a) => a.id === id)!;
       expect(award.memberId).toBe(truth.referenceWinner);
       expect(truth.acceptableWinners).toContain(award.memberId);
@@ -243,23 +316,29 @@ describe('Wrapped awards on the Barcelona fixture (T-016)', () => {
     expect([...bird.trace].sort()).toEqual([...birdIds].sort());
   });
 
-  it('Most Fronted counts expenses fronted (not euros); everyone already has one, so it repeats', () => {
+  it('Most Fronted counts expenses fronted (not euros); it goes to the one fresh qualifier', () => {
     const counts = new Map<MemberId, number>();
     for (const e of LEDGER.expenses)
       for (const p of e.paidBy) counts.set(p.memberId, (counts.get(p.memberId) ?? 0) + 1);
     const standing = result.standings.find((s) => s.id === 'most_fronted')!;
     for (const s of standing.stats) expect(s.value).toBe(counts.get(s.memberId) ?? 0);
+    // T-592: Henry is the only member without an award, and he fronted 1
+    // (not a count worth an award), so it goes to Piotr, the top fresh qualifier
     const award = result.awards.find((a) => a.id === 'most_fronted')!;
-    expect(award.memberId).toBe('mem_dean');
-    expect(award.value).toBe(counts.get('mem_dean'));
-    expect(award.evidence).toBe(`${String(counts.get('mem_dean'))} tabs`);
-    expect(award.repeat).toBe(true);
+    expect(counts.get('mem_henry')).toBeLessThan(2);
+    expect(award.memberId).toBe('mem_piotr');
+    expect(award.value).toBe(counts.get('mem_piotr'));
+    expect(award.evidence).toBe(`${String(counts.get('mem_piotr'))} tabs`);
+    expect(award.repeat).toBe(false);
   });
 
-  it('one award per person where possible: the six members each get one before anyone repeats', () => {
+  it('one award per person where possible: everyone with a stat worth an award gets one before anyone repeats', () => {
     const fresh = result.awards.filter((a) => !a.repeat).map((a) => a.memberId);
     expect(new Set(fresh).size).toBe(fresh.length);
-    expect(new Set(fresh)).toEqual(new Set(BCN.members.map((m) => m.memberId)));
+    // Henry's best stats are 1 morning and 1 tab: none is worth an award (T-592)
+    expect(new Set(fresh)).toEqual(
+      new Set(BCN.members.map((m) => m.memberId).filter((m) => m !== 'mem_henry')),
+    );
   });
 
   it('every award has a basis and a trace that points at real ledger / booking / roster / album rows', () => {

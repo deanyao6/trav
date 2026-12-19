@@ -12,7 +12,16 @@ describe('demo documents', () => {
       sourceItemId: 'txn_crowley_uber_0315',
       availableAt: '2026-03-15T02:14:00+01:00',
     });
-    for (const d of DEMO_DOCUMENTS) expect(d.kind === 'card').toBe(d.availableAt !== undefined);
+    for (const d of DEMO_DOCUMENTS) expect(d.availableAt, d.docId).toBeDefined();
+  });
+
+  it("T-597: an email is offered from its receivedAt, so Chase's Sunday ride never arrives Saturday night", () => {
+    expect(DEMO_DOCUMENTS.find((d) => d.docId === 'doc_bcn_chase_email_1')?.availableAt).toBe(
+      '2026-03-16T10:29:00+01:00',
+    );
+    expect(DEMO_DOCUMENTS.find((d) => d.docId === 'doc_bcn_arjun_email_1')?.availableAt).toBe(
+      '2026-03-14T01:53:00+01:00',
+    );
   });
 
   it("Arjun's Uber email is parsed by the offline receipt parser (VOICE §4.5 C)", async () => {

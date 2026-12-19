@@ -782,6 +782,52 @@ describe('T-321 (QA Q19): "the hotel" in Lisbon and Barcelona is the group\'s st
     expect(r?.note).toBe('rides:links:fare');
   });
 
+  it('T-595 (QA run 7): "an uber from the hotel to belém" with no stay known: the Belém link, no question', () => {
+    const BELEM_LINK =
+      'https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.6916&dropoff%5Blongitude%5D=-9.2160&dropoff%5Bnickname%5D=Torre%20de%20Bel%C3%A9m';
+    const lis = input({ trip: LIS, now: LIS_NOV, going: 4, stays: () => [] });
+    for (const line of [
+      '@trav get us an uber from the hotel to belém',
+      '@trav get us an uber from the hotel to Belém',
+      '@trav get us an uber from the hotel to belem',
+      '@trav get us an uber to belém from the hotel',
+    ]) {
+      const r = cityRideFor(line, [], lis);
+      expect(r?.messages, line).toEqual([
+        "i can't book rides, nothing's booked or on its way",
+        `${UBER_LINK_LEAD}\n${BELEM_LINK}`,
+      ]);
+      expect(r?.messages.join(' '), line).not.toContain('staying in');
+    }
+    // the same dropoff as "to belém" with no start named
+    expect(cityRideFor('@trav get us an uber to belém', [], lis)?.messages.at(-1)).toBe(
+      `${UBER_LINK_LEAD}\n${BELEM_LINK}`,
+    );
+    // asked about, not asked for: the apps line and the link
+    expect(
+      cityRideFor('@trav should we get an uber from the hotel to belém', [], lis)?.messages,
+    ).toEqual([
+      "in Lisbon it's metered taxis, or Uber, Bolt and FREENOW in the apps",
+      `${UBER_LINK_LEAD}\n${BELEM_LINK}`,
+    ]);
+    // a fare needs the start: still the one question, no figure
+    expect(
+      cityRideFor('@trav how much is a taxi from the hotel to belém', [], lis)?.messages,
+    ).toEqual([LIS_Q]);
+    // no link for an asker who isn't a confirmed adult, or in an age-restricted group lane:
+    // the question as before
+    expect(
+      cityRideFor('@trav get us an uber from the hotel to belém', [], { ...lis, askerAdult: false })
+        ?.messages,
+    ).toEqual([`i can't book rides, nothing's booked or on its way. ${LIS_Q}`]);
+    expect(
+      cityRideFor('@trav get us an uber from the hotel to belém', [], {
+        ...lis,
+        ageRestricted: true,
+      })?.messages,
+    ).toEqual([`i can't book rides, nothing's booked or on its way. ${LIS_Q}`]);
+  });
+
   it('QA B-R1 repro: Barcelona, airport to the hotel with the stay known: the tariff estimate and the link', () => {
     const r = cityRideFor(
       '@trav how much is a taxi from the airport to the hotel',
