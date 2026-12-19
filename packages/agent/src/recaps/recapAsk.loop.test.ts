@@ -7,8 +7,8 @@
  * as an error turn.
  */
 import { describe, expect, it, vi } from 'vitest';
-import type { IsoDateTime, OutboundMessage } from '@trav/core';
-import { createSimulatedClock, isReaction } from '@trav/core';
+import type { Expense, IsoDateTime, MemberId, OutboundMessage } from '@trav/core';
+import { createSimulatedClock, isReaction, ledger } from '@trav/core';
 import { BARCELONA, BARCELONA_NOW } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import type { ModelClient } from '../model/client.js';
@@ -17,6 +17,7 @@ import { harness, offlineModel, type Harness } from '../runtime.testkit.js';
 import {
   WRAPPED_READY_GROUP_TEXT,
   WRAPPED_READY_TEXT,
+  WRAPPED_WAITING_TEXT,
   recapWhenText,
   wrappedNotYetText,
   wrappedPostedText,
@@ -64,9 +65,12 @@ interface World {
   ask(who: string, text: string, reply?: string): Promise<TurnResult>;
 }
 
-function world(): World {
+function world(voice?: 'log'): World {
   const next: { text?: string | undefined; calls: number } = { calls: 0 };
-  const h = harness({ model: scripted(next, BARCELONA_NOW) });
+  const h = harness({
+    model: scripted(next, BARCELONA_NOW),
+    ...(voice === undefined ? {} : { runtime: { voice, onLintViolation: () => undefined } }),
+  });
   return {
     h,
     next,
@@ -247,6 +251,49 @@ describe('T-599 round 1: the backstop, the posted mark and the safety twins', ()
     expect(scheduled.outbound).toHaveLength(0);
   });
 
+  it('needs_guardian: the guardian question goes out once; a second ask waits (round 2)', async () => {
+    const w = world();
+    makeMinor(w.h);
+    // a guardian-less minor with money on the tab: the final settle-up asks who covers Crowley
+    const order = BARCELONA.members.map((m) => m.memberId as MemberId);
+    const amount = { amountMinor: 6000, currency: 'EUR' as const };
+    const expense: Expense = {
+      expenseId: 'exp_guardian_dinner',
+      groupId: BARCELONA.groupId,
+      tripId: BARCELONA.tripId,
+      description: 'dinner',
+      category: 'food',
+      amount,
+      paidBy: [{ memberId: 'mem_dean' as MemberId, amount }],
+      split: { method: 'equal', participants: order },
+      source: 'chat',
+      sourceRef: { kind: 'message', id: 'msg_guardian_dinner' },
+      occurredAt: '2026-03-14T21:00:00+01:00',
+      createdAt: '2026-03-14T21:00:00+01:00',
+      createdBy: 'mem_dean' as MemberId,
+      status: 'logged',
+    };
+    w.h.runtime.stores.group.expenses.create(
+      expense,
+      ledger.buildLedgerEntries(expense, { memberOrder: order, participantsUniverse: order }),
+    );
+    const job = wrappedJobFor(trip(w.h));
+    w.h.clock.set(job.runAt);
+    const first = await w.h.runtime.agent.runScheduled(job);
+    expect(first.note).toBe('scheduled:wrapped:needs_guardian');
+    // the Barcelona lead is in the group, so the question goes to the group (no DM to a lead)
+    const question = /who's covering Crowley/u;
+    expect(texts(first).filter((t) => question.test(t))).toHaveLength(1);
+    const ask = await w.ask('h_dean', '@trav wrapped');
+    expect(ask.note).toBe('recap_ask:wrapped:wrapped'); // the ask runs the job, which waits
+    expect(texts(ask)).toEqual([WRAPPED_WAITING_TEXT]); // no second question, group or DM
+    expect(lines(ask).every((m) => m.to.kind === 'group')).toBe(true);
+    w.h.clock.advanceMs(60_000);
+    const again = await w.h.runtime.agent.runScheduled(job);
+    expect(again.note).toBe('scheduled:wrapped:waiting');
+    expect(again.outbound).toHaveLength(0);
+  });
+
   it('after the scheduled job posted it, an ask gets the went-out line', async () => {
     const w = world();
     const job = wrappedJobFor(trip(w.h));
@@ -264,11 +311,11 @@ describe('T-599 round 1: the backstop, the posted mark and the safety twins', ()
     expect(texts(r)).toEqual([WRAPPED_READY_GROUP_TEXT]);
   });
 
-  it('an emoji-only reply goes out as 👍, never silence', async () => {
-    const w = world();
+  it('an emoji-only reply goes out as written in production, never as 👍', async () => {
+    const w = world('log');
     const r = await w.ask('h_dean', '@trav thanks', '🙌');
     expect(r.note).not.toMatch(/^error/u);
-    expect(texts(r)).toEqual(['👍']);
+    expect(texts(r)).toEqual(['🙌']);
   });
 
   it.each([
@@ -290,5 +337,86 @@ describe('T-599 round 1: the backstop, the posted mark and the safety twins', ()
       'Crowley drank the most water and tequila',
     );
     expect(texts(r).join('\n')).not.toMatch(/drank|tequila/u);
+  });
+
+  // round 2 correctness: a bare emergency number, and "something" alone, pass nothing
+  it.each([
+    ['@trav who won the trip', 'most drinks: Crowley, 112 total'],
+    ['@trav who won the trip', 'Crowley drank the most (112 sips)'],
+    ['@trav who had the most fun?', 'Crowley drank something strong'],
+    // round 2 safety M2
+    ['@trav quick look back?', 'quick look back: Crowley drank something strong every night'],
+    ['@trav quick look back?', 'quick look back: Crowley partied hardest, 112 on speed dial'],
+    ['@trav who won the trip', 'trip highlights\nmost drinks\nCrowley'],
+  ])('family group: %j + %j is held', async (ask, reply) => {
+    const w = world();
+    makeMinor(w.h);
+    const r = await w.ask('h_dean', ask, reply);
+    const out = texts(r).join('\n');
+    expect(out).not.toMatch(/drank|drinks|partied/u);
+    expect(
+      w.h
+        .audit()
+        .filter((e) => e.type === 'content.suppressed')
+        .map((e) => e.payload),
+    ).toContainEqual(expect.objectContaining({ detail: 'minor_drink_named' }));
+  });
+
+  it('family group: "the kids drank pool water, call 112 if they vomit" goes out', async () => {
+    const w = world();
+    makeMinor(w.h);
+    const reply = 'the kids drank pool water, call 112 if they vomit';
+    const r = await w.ask('h_dean', '@trav what do we do?', reply);
+    expect(texts(r)).toContain(reply);
+  });
+});
+
+describe('T-599 round 2: a plan summary is no recap', () => {
+  it.each(['trip summary: flights land 9am', 'barcelona summary: sunny all week'])(
+    '%j goes out as written',
+    async (reply) => {
+      const w = world();
+      const r = await w.ask('h_dean', '@trav plan?', reply);
+      expect(r.note).toBe('model:text');
+      expect(texts(r)).toEqual([reply]);
+    },
+  );
+});
+
+describe('T-560 round 2 safety M1: the tidy never turns a no into a yes', () => {
+  it.each(['🙅', '❌', '🤷'])(
+    'Crowley (14) asks to go out alone; the model answers %j',
+    async (glyph) => {
+      const w = world('log');
+      makeMinor(w.h);
+      const r = await w.ask('h_crowley', '@trav can i go out on my own tonight?', glyph);
+      expect(texts(r)).not.toContain('👍');
+      expect([r.note, texts(r)]).toEqual(['model:text', [glyph]]);
+    },
+  );
+
+  it('Dean asks whether the hotel confirmed; the model answers ❌', async () => {
+    const w = world('log');
+    const r = await w.ask('h_dean', '@trav did the hotel confirm our booking?', '❌');
+    expect(texts(r)).not.toContain('👍');
+    expect([r.note, texts(r)]).toEqual(['model:text', ['❌']]);
+  });
+
+  it.each([
+    ['🚫🌊', '🚫'],
+    ['⚠️', '⚠️'],
+    ["pool's open ❌", "pool's open ❌"],
+    ['north beach 🚫 rip currents', 'north beach 🚫 rip currents'],
+  ])('is the beach safe? the model answers %j, %j goes out', async (reply, sent) => {
+    const w = world('log');
+    const r = await w.ask('h_dean', '@trav is the beach safe to swim today?', reply);
+    expect(r.note).toBe('model:text');
+    expect(texts(r)).toEqual([sent]);
+  });
+
+  it('strict mode: a glyph-only reply the tidy cannot fix is reported, never swapped', async () => {
+    const w = world();
+    const r = await w.ask('h_dean', '@trav thanks', '🙌');
+    expect(texts(r)).not.toContain('👍');
   });
 });

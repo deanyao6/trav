@@ -63,10 +63,33 @@ describe('tidyModelVoice (T-560, T-575)', () => {
     expect(tidyModelVoice(t)).toBe(t);
   });
 
-  it('an emoji-only reply becomes 👍, never empty', () => {
-    expect(tidyModelVoice('🙌')).toBe('👍');
-    expect(tidyModelVoice('🙌✨')).toBe('👍');
-    expect(tidyModelVoice('!!')).toBe('👍');
+  it('a reply the tidy would empty comes back as written, never 👍 (round 2 safety M1)', () => {
+    expect(tidyModelVoice('🙌')).toBe('🙌');
+    expect(tidyModelVoice('🫡')).toBe('🫡');
+    expect(tidyModelVoice('🙌✨')).toBe('🙌✨');
+    expect(tidyModelVoice('!!')).toBe('!!');
+  });
+
+  it.each([
+    ['🙅', '🙅'],
+    ['🙅‍♀️', '🙅‍♀️'],
+    ['🙅🏽‍♂️', '🙅🏽‍♂️'],
+    ['❌', '❌'],
+    ['🤷', '🤷'],
+    ['🤷🏻‍♀️', '🤷🏻‍♀️'],
+    ['⚠️', '⚠️'],
+    ['🚫🌊', '🚫'],
+    ['⛔ no', '⛔ no'],
+    ['🛑 stop there', '🛑 stop there'],
+    ['✋ wait', '✋ wait'],
+    ['✖️', '✖️'],
+    ["pool's open ❌", "pool's open ❌"],
+    ['north beach 🚫 rip currents', 'north beach 🚫 rip currents'],
+    ['north beach 🚫 rip currents 🌊🌊', 'north beach 🚫 rip currents'],
+    ['nope! 🙅', 'nope. 🙅'],
+  ])('keeps a no or a warning glyph: %j → %j', (input, out) => {
+    expect(tidyModelVoice(input)).toBe(out);
+    expect(tidyModelVoice(input)).not.toBe('👍');
   });
 
   it('keeps a quoted human phrase as written', () => {

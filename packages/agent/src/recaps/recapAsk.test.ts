@@ -93,6 +93,10 @@ describe('presentsAsRecap', () => {
     'recap: €300 on dinner',
     'morning recap — €300 on dinner',
     'dinner at 8\nturks and caicos wrapped 🎉', // a heading only on the first line
+    // round 2 review: a summary heading is a plan, not a recap
+    'trip summary: flights land 9am',
+    'providenciales summary: sunny all week',
+    'your summary: dinner at 8',
   ])('%j does not', (t) => {
     expect(presentsAsRecap(t, names)).toBeUndefined();
   });

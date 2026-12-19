@@ -104,6 +104,7 @@ export {
   DEFAULT_PROPER_NOUNS,
   KIND_LIMITS,
   SIGNAL_EMOJI,
+  MEANING_EMOJI,
   TAPBACK_GLYPHS,
   extractEmoji,
   lintVoice,

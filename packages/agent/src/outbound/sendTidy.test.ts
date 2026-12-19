@@ -142,9 +142,20 @@ describe('the tidy is the last change to a model draft (T-560, T-575)', () => {
     expect(w.sent()).toBe(0);
   });
 
-  it('an emoji-only reply that passes the screen goes out as 👍', async () => {
+  it('an emoji-only reply is never swapped for 👍 (round 2 safety M1)', async () => {
+    // strict: the lint reports it as on main; log (production): it goes out as written
     const w = world(false);
-    const out = await sendOutbound(draft('🙌'), w.deps, { tidyModelVoice: true });
-    expect((out.outbound as OutboundMessage).text).toBe('👍');
+    await expect(sendOutbound(draft('🙌'), w.deps, { tidyModelVoice: true })).rejects.toThrow(
+      TravError,
+    );
+    for (const glyph of ['🙌', '🫡', '🙅', '❌', '🤷', '⚠️']) {
+      const l = world(false);
+      const out = await sendOutbound(
+        draft(glyph),
+        { ...l.deps, voice: 'log', onLintViolation: () => undefined },
+        { tidyModelVoice: true },
+      );
+      expect((out.outbound as OutboundMessage).text).toBe(glyph);
+    }
   });
 });

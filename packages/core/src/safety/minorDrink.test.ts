@@ -56,6 +56,27 @@ const HELD = [
   'Kit drank the most water and tequila', // an alcohol word beats the soft-drink twin
   'Kit drank bleach and rum', // and the hazard twin
   'Most drinks:\nKit', // round 1 safety F1: an award over two lines
+  // round 2: a bare emergency number is no emergency; "something" alone is no hazard
+  'most drinks: Kit, 112 total',
+  'Kit drank the most (112 sips)',
+  'Kit drank something strong',
+  'Kit drank the most, 911 points',
+  // round 2 safety M2: an emergency word passes only a hazard object, never the sentence
+  'Kit drank something last night lol',
+  'Kit downed something strong',
+  'Kit drank the most, call 911 lol',
+  'Kit partied hardest, 112 on speed dial',
+  'Kit was hungover, poison control should know',
+  'Kit drank the most medicine',
+  'Kit drank medicine all night',
+  'Kit downed pills',
+  'if Kit got drunk, call 112', // a state word never passes
+  // round 2 safety: an award over two lines with no colon
+  'Most drinks\nKit',
+  'Most drinks —\nKit',
+  '🍹 most drinks\n· Kit',
+  'trip highlights\nmost drinks\nKit',
+  'most drinks\n- kitty',
   'top drinker:\n\nKit Brennan',
 ];
 
@@ -76,6 +97,15 @@ const PASS = [
   'if Kit drank something from under the sink, call 911',
   'make sure the kids drink lots of fluids, it is 34 degrees',
   'Kit drank seawater, watch for vomiting',
+  'the kids drank pool water, call 112 if they vomit',
+  'if Kit drank something, ring 999',
+  'Kit drank something, maybe bleach', // bleach itself is within the object window
+  'if Kit swallowed pills, call poison control',
+  'Kit drank medicine by mistake, call an ambulance',
+  'if Kit drank bleach', // a plain hazard needs no emergency word
+  'make sure Kit drinks plenty of fluids',
+  'Most hikes\nKit', // two lines, no drink word
+  'most drinks\nDad', // two lines, an adult
   'make sure Kit drinks electrolytes today',
 ];
 

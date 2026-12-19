@@ -408,6 +408,31 @@ export const SIGNAL_EMOJI: readonly string[] = [
 
 const SIGNAL_CANON: ReadonlySet<string> = new Set(SIGNAL_EMOJI.map(canonicalEmoji));
 
+/**
+ * Round 2 safety M1: glyphs that carry a no or a warning. Dropping one turns a "no" into a
+ * yes ("pool's open ❌" → "pool's open"), so the tidy keeps them as written, skin tone and
+ * gender variants included ("🙅‍♀️", "🤷🏽‍♂️"). The voice lint still reports them.
+ */
+export const MEANING_EMOJI: readonly string[] = [
+  '❌',
+  '✖️',
+  '🚫',
+  '⛔',
+  '🛑',
+  '⚠️',
+  '🙅',
+  '✋',
+  '👎',
+  '🤷',
+];
+
+/** Canonical form without skin tone, variation selector or a ZWJ gender sign. */
+function meaningCanon(e: string): string {
+  return canonicalEmoji(e).replace(/\u200D[\u2640\u2642]/gu, '');
+}
+
+const MEANING_CANON: ReadonlySet<string> = new Set(MEANING_EMOJI.map(meaningCanon));
+
 /** Quoted human phrases ("double", “curly”, 'single' after a space): the tidy leaves them as written. */
 const QUOTED_SPAN = /"[^"\n]*"|“[^”\n]*”|(?<=^|[\s(])(?:'[^'\n]+'|‘[^’\n]+’)(?=[\s.,;:!?)]|$)/gmu;
 const BANG = /[!！]+/gu;
@@ -456,11 +481,13 @@ function tidyBangs(text: string): string {
 /**
  * T-560, T-575: model-written prose brought to VOICE §1 rules 3 and 4 before
  * it is sent (no exclamation marks outside a quoted phrase; at most one emoji,
- * from `ALLOWED_EMOJI`). Tapback glyphs (👍 / 👎) and `SIGNAL_EMOJI` stay as
- * written; any other emoji outside the set, and allowed ones past the first,
- * are dropped. Words are never changed ("P!nk", a link's "#!", a "[map: …]"
- * marker and quoted phrases keep their "!"), and text with nothing to fix comes
- * back as it was. A reply that was only emoji comes back as 👍, never empty.
+ * from `ALLOWED_EMOJI`). Tapback glyphs (👍 / 👎), `SIGNAL_EMOJI` and
+ * `MEANING_EMOJI` (a no or a warning) stay as written; any other emoji outside
+ * the set, and allowed ones past the first, are dropped. Words are never changed
+ * ("P!nk", a link's "#!", a "[map: …]" marker and quoted phrases keep their "!"),
+ * and text with nothing to fix comes back as it was. A reply the tidy would
+ * empty comes back unchanged (round 2 safety M1: never a 👍 standing in for a
+ * "🙅"); in production the lint only logs it, as on main.
  * The send path runs it last (`OutboundSendOptions.tidyModelVoice`), after the
  * screen and every hold or replace check has read the model's own text. For the model's words only: Trav's own templates are linted,
  * never tidied, so a template slip still fails its tests.
@@ -475,7 +502,11 @@ export function tidyModelVoice(text: string): string {
       continue;
     }
     const canon = canonicalEmoji(segment);
-    if (TAPBACK_CANON.has(canon) || SIGNAL_CANON.has(canon)) {
+    if (
+      TAPBACK_CANON.has(canon) ||
+      SIGNAL_CANON.has(canon) ||
+      MEANING_CANON.has(meaningCanon(segment))
+    ) {
       out += segment;
       continue;
     }
@@ -492,6 +523,6 @@ export function tidyModelVoice(text: string): string {
     .map((l) => l.replace(/[ \t]{2,}/gu, ' ').trim())
     .join('\n')
     .trim();
-  // round 1 review: an emoji-only reply ("🙌") is never emptied into silence
-  return tidied.length === 0 && text.trim().length > 0 ? '👍' : tidied;
+  // round 2 safety M1: a reply the tidy would empty goes out as the screens passed it
+  return tidied.length === 0 ? text : tidied;
 }

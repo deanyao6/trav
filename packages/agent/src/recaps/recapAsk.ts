@@ -86,7 +86,7 @@ export function presentsAsRecap(
     .map(escapeRe)
     .join('|');
   const heading = new RegExp(
-    String.raw`^(?:${names})\s+(wrapped|recap|summary)\s*(?::|🎉|—|-\s|$)`,
+    String.raw`^(?:${names})\s+(wrapped|recap)\s*(?::|🎉|—|-\s|$)`,
     'u',
   ).exec(first);
   if (HERE_WRAPPED.test(t)) return 'wrapped';
