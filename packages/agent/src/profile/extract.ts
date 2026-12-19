@@ -255,7 +255,7 @@ const UNDER_18_WORDS = /\b(?:under\s*-?\s*(?:18|eighteen)|underage|minors?|not\s
 
 /** T-338: a correction of a birth date or birthday, or an age under 18 stated as a number or word. */
 function ageFixOrMinorAge(t: string): boolean {
-  if (AGE_FIX.test(t) || UNDER_18_WORDS.test(t)) return true;
+  if (AGE_FIX.test(t) || UNDER_18_WORDS.test(t) || youngAgeShape(t)) return true;
   for (const m of t.matchAll(NUMBERED_AGE)) {
     const n = Number(m[1] ?? m[2] ?? m[3]);
     if (Number.isFinite(n) && n < 18) return true;
@@ -291,34 +291,6 @@ const INTERESTS: readonly (readonly [RegExp, ProfileInterest])[] = [
 
 const LIKE_CUE =
   /\b(?:love|loves|loved|like|likes|into|want|wants|wanna|keen|down for|up for|let'?s|lets|can we|could we|should we|we should|how about|excited|obsessed|fan of|big on|sounds (?:good|fun|great|amazing)|who'?s in|i'?m in|more)\b/u;
-/**
- * T-337: the group saying what it likes in its own first person ("we love
- * snorkeling and seafood", "we're really into hiking"). Counted as said, even
- * when not addressed to Trav, for interests and pace only (never a kind, an
- * occasion or a budget): an ordinary like cue ("let's", "sounds fun") still
- * needs a second message.
- */
-const WE_LIKE =
-  /\bwe\s+(?:all\s+|really\s+|both\s+|just\s+)?(?:love|like|enjoy|adore)\b|\bwe(?:'re|\s+are)\s+(?:all\s+|really\s+|both\s+|big\s+)?(?:into|fans?\s+of)\b/u;
-/**
- * Correctness review 1 of fb91260: an unaddressed "we love …" counts as said
- * only when it is the member's own plain statement. Not a question ("do we
- * like hiking?", "would we like the beach tho"), not someone else's words
- * reported or quoted ("chase thinks we love museums", "\"we love hiking\" said
- * no one ever"), and not denied ("we love museums, we dont", "not really").
- * A line that reports, quotes or denies is not even evidence for it; a
- * question or a hedge ("lol", "maybe", "tho") is still evidence, as before.
- */
-const WE_QUESTION =
-  /^(?:(?:so|ok|okay|wait|hmm|lol|but|and)\s+)?(?:do|does|did|would|should|could|can|will|are|is|were|was)\s+we\b/u;
-const WE_REPORTED =
-  /\b(?:thinks?|thought|says?|said|saying|claims?|claimed|reckons?|reckoned|believes?|believed|told|tells|assumes?|assumed|apparently|supposedly|according to)\b/u;
-const WE_QUOTED = /["“”«»]|(?:^|\s)'\s*we\b/u;
-const WE_DENIED =
-  /\b(?:not|never|no|nope|nah|dont|don't|doesnt|doesn't|didnt|didn't|isnt|isn't|arent|aren't|wasnt|wasn't|werent|weren't|wont|won't|hardly|jk|kidding|sarcasm)\b|(?:^|\s)\/s\b/u;
-/** Hedged or joking: not said, but still evidence (as any like cue). */
-const WE_HEDGED = /\b(?:lol|lmao|haha\w*|ever|maybe|i guess|i think|probably|tho|though)\b/u;
-
 const DISLIKE_CUE =
   /\bnot\s+(?:really\s+|exactly\s+|big\s+|much\s+of\s+)?(?:a\s+|an\s+)?(?:[\w-]+\s+){1,2}(?:people|person|fans?|types?|crowd)\b|\b(?:not into|not big on|not a fan|don'?t (?:like|love|want|need)|no more|hate|hates|sick of|tired of|skip|not really into|not keen|never again|enough)\b/u;
 
@@ -665,10 +637,46 @@ const MINOR_WORDS =
 /** An explicit joke marker: "we're in high school lol jk". */
 const JOKING = /\b(?:jk|j\/k|just\s+kidding|kidding)\b/u;
 
+/**
+ * Lane round 2 (both reviewers): under-18 age shapes the flag used to miss.
+ * Caution only: these can only ever SET the flag (and block an occasion), so
+ * a false set is preferred over a miss. Guarded against the obvious adult
+ * lines: an ordinal needs a person's possessive before it and never a venue
+ * ("the 5th birthday of the bar", "the bar's 5th birthday", "our 10th
+ * anniversary" is not a birthday); the sender's own age and "<kid> is N" use
+ * `AGE_AFTER`, so a unit never reads as an age ("i'm 16 minutes away").
+ */
+const YOUNG_WHO = String.raw`(?:kid|kiddo|child|son|daughter|stepson|stepdaughter|sister|brother|sis|bro|sibling|niece|nephew|cousin|grandson|granddaughter|grandkid|grandchild|baby|boy|girl|teen|teenager|little one|youngest|oldest|eldest)`;
+const NOT_A_PERSON_OWNER = String.raw`(?:bar|bars|restaurant|club|pub|cafe|café|shop|store|company|business|brand|blog|podcast|hotel|place|venue|band|festival|show|event|app|website|site|church|school|team)`;
+const YOUNG_ORDINAL = new RegExp(
+  String.raw`(?:(?<!\b${NOT_A_PERSON_OWNER})'s|\b(?:my|our|his|her|their|your))\s+(?:\p{L}+\s+)?(\d{1,2})(?:st|nd|rd|th)\s+(?:birthday|bday|b-day)\b`,
+  'gu',
+);
+const SWEET_16 = /\bsweet\s+(?:16|sixteen)\b/u;
+
+function youngAgeShape(t: string): boolean {
+  if (SWEET_16.test(t)) return true;
+  for (const m of t.matchAll(YOUNG_ORDINAL)) {
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n >= 1 && n < 18) return true;
+  }
+  const who = new RegExp(
+    String.raw`\b${YOUNG_WHO}(?:'s)?(?:\s+is|\s+just\s+turned|\s+turned|\s+turns|\s+is\s+turning|'s\s+turning|\s+will\s+be|\s+will\s+turn)\s+(?:only\s+|just\s+)?${AGE_NUM}\b${AGE_AFTER}` +
+      String.raw`|\bi(?:'?m|\s+am|\s+turn|\s+just\s+turned|\s+turned|\s+am\s+turning|'m\s+turning|'ll\s+be|\s+will\s+be|\s+will\s+turn)\s+(?:only\s+|just\s+)?${AGE_NUM}\b${AGE_AFTER}`,
+    'gu',
+  );
+  for (const m of t.matchAll(who)) {
+    const n = ageOf(m[1] ?? m[2] ?? '');
+    if (Number.isFinite(n) && n >= 1 && n < 18) return true;
+  }
+  return false;
+}
+
 function minorHint(t: string, msg: ProfileMessage): boolean {
   // Explicit ages first: a joke marker never hides one ("my daughter is 16 jk
   // she's 15", "i was kidding about bars, my son is 14"). When unsure: set it.
   if (MINOR_WORDS.test(t)) return true;
+  if (youngAgeShape(t)) return true;
   for (const m of t.matchAll(AGE_NOUN)) {
     const n = Number(m[1] ?? m[2]);
     if (Number.isFinite(n) && n >= 0 && n < 18) return true;
@@ -773,27 +781,22 @@ export function readProfileMessage(msg: ProfileMessage): ProfileObservation {
     break;
   }
 
-  const like = mention || LIKE_CUE.test(t) || WE_LIKE.test(t);
+  // Unaddressed lines are evidence only, as on main (correctness review round 2 of the lane:
+  // a one-message "said" path read sarcasm as said); only a line addressed to Trav is said.
+  const like = mention || LIKE_CUE.test(t);
   const dislike = !mention && DISLIKE_CUE.test(t);
-  const weCue = !addressed && WE_LIKE.test(t);
-  // reported, quoted or denied: someone else's words or a "no", never evidence for the cue
-  const weNot = weCue && (WE_QUOTED.test(t) || WE_REPORTED.test(t) || WE_DENIED.test(t));
-  const weAsked = weCue && (raw.includes('?') || WE_QUESTION.test(t) || WE_HEDGED.test(t));
-  const weSaid = addressed || (!dislike && weCue && !weNot && !weAsked);
   const interests: (Stated<ProfileInterest> & { negative: boolean })[] = [];
-  if ((like || dislike) && !weNot) {
+  if (like || dislike) {
     for (const [re, interest] of INTERESTS) {
       if (!re.test(t)) continue;
-      interests.push({ value: interest, stated: dislike ? addressed : weSaid, negative: dislike });
+      interests.push({ value: interest, stated: addressed, negative: dislike });
     }
   }
 
-  const pace: Stated<ProfilePace>[] = (weNot ? [] : PACE)
-    .filter(([re]) => re.test(t))
-    .map(([, value]) => ({
-      value,
-      stated: weSaid,
-    }));
+  const pace: Stated<ProfilePace>[] = PACE.filter(([re]) => re.test(t)).map(([, value]) => ({
+    value,
+    stated: addressed,
+  }));
 
   const budgetHit = MONEY_TROUBLE.test(t) ? undefined : BUDGET.find(([re]) => re.test(t));
 

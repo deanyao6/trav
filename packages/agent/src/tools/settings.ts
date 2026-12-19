@@ -12,7 +12,7 @@
  * mode on behind the same gates, the ages flag, and the requester's own
  * awards opt-out. Caps and reply mode then change nothing.
  */
-import type { Group, Member } from '@trav/core';
+import type { Group, IsoDateTime, Member } from '@trav/core';
 import {
   currencyExponent,
   formatMoney,
@@ -24,6 +24,7 @@ import {
 import type { SettingsCommand } from '../settings/parse.js';
 import {
   ADULTS_CONFIRM_TYPED_TEXT,
+  ADULTS_FAMILY_TEXT,
   ADULTS_HAS_MINOR_TEXT,
   ROAST_AGE_QUESTION_TEXT,
   ROAST_LEAD_ONLY_TEXT,
@@ -52,6 +53,13 @@ export interface SettingsView {
     readonly approvalTtlSeconds: number;
     readonly perPersonCap: string;
   };
+}
+
+/** The model's ask to mark everyone 18+: never set here; the line that reaches the chat. */
+function adultsToolText(group: Group, members: readonly Member[], now: IsoDateTime): string {
+  if (safety.groupHasMinor(members, now)) return ADULTS_HAS_MINOR_TEXT;
+  if (safety.isFamilyMode(group, members, now)) return ADULTS_FAMILY_TEXT;
+  return ADULTS_CONFIRM_TYPED_TEXT;
 }
 
 export function settingsView(group: Group, familyMode: boolean): SettingsView {
@@ -249,9 +257,9 @@ export const requestSettingsChangeTool: ToolDefinition<SettingsChangeInput, Sett
           after: before,
           // T-240: with a minor in the group the "18+" line would be held by the
           // all-ages screen (silence); say what is true instead.
-          text: safety.groupHasMinor(ctx.stores.group.members.listByGroup(ctx.groupId), ctx.now)
-            ? ADULTS_HAS_MINOR_TEXT
-            : ADULTS_CONFIRM_TYPED_TEXT,
+          // SC-53 (lane round 2): forced family mode gets the all-ages line, which the family
+          // screen passes (the typed-command line has "18+": held, silence). Nothing stored.
+          text: adultsToolText(group, ctx.stores.group.members.listByGroup(ctx.groupId), ctx.now),
         };
       }
       const gateway = (ctx as Partial<TurnToolContext>).settings;

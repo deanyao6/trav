@@ -388,6 +388,18 @@ describe('T-337: "what do you know about us?" in the family group', () => {
     for (const m of TCI.members) expect(texts(r).join(' ')).not.toContain(m.displayName);
   });
 
+  it('lane round 2: groups-file family mode on a group the setup does not call a family (Lisbon, no guardian): "an all-ages group of 2"', async () => {
+    const w = fixtureWorld(LISBON, LISBON_NOW, 'lisbon', undefined, { familyModeForced: true });
+    const r = await w.say('h_dean', '@trav what do you know about us?');
+    expect(texts(r)[0]).toMatch(/^you're an all-ages group of 2\n/u);
+    expect(texts(r).join(' ')).not.toMatch(/family/u);
+    // a stated family is shown as stated
+    await w.say('h_dad', "@trav it's a father and son trip");
+    expect(loadGroupProfile(w.stores.group, w.groupId).statedKind?.value).toBe('family');
+    const r2 = await w.say('h_dean', '@trav what do you know about us?');
+    expect(texts(r2)[0]).toMatch(/^you're family/u);
+  });
+
   it('forced family mode, nobody known under 18: the same', async () => {
     const w = tci(
       (m) =>
@@ -400,9 +412,13 @@ describe('T-337: "what do you know about us?" in the family group', () => {
     expect(texts(r)[0]).toMatch(/^you're a family of 4\n/u);
   });
 
-  it('the group\'s own unaddressed "we love …" is learned offline and shown, family-safe', async () => {
+  it('the group\'s own unaddressed "we love …": evidence, shown after two messages as on main, family-safe', async () => {
     const w = tci();
     await w.say('h_mom', 'we love snorkeling and seafood, slow mornings please');
+    // one unaddressed line is evidence only (lane round 2: no one-message "said")
+    const one = loadGroupProfile(w.stores.group, w.groupId);
+    expect(one.interests.filter((i) => i.source === 'stated')).toEqual([]);
+    await w.say('h_dad', 'yes we love snorkeling and seafood, slow mornings for sure');
     const r = await w.say('h_dad', '@trav what do you know about us?');
     const [text] = texts(r);
     expect(text).toContain("you're a family of 4");
@@ -417,10 +433,15 @@ describe('T-337: "what do you know about us?" in the family group', () => {
     ['h_chase', 'lol "we love hiking" said no one ever'],
     ['h_arjun', 'chase thinks we love museums, we dont'],
     ['h_arjun', 'would we like the beach tho'],
+    // lane round 2: sarcasm
+    ['h_chase', 'as if we love hiking'],
+    ['h_chase', 'yeah right, we love hiking'],
+    ['h_chase', 'we love hiking 🙄'],
+    ['h_chase', 'as if we love clubbing'],
   ];
 
   it.each(REVIEW_LINES)(
-    'correctness review 1: %s "%s" alone is never said, and teaches nothing shown',
+    'an unaddressed line is never said, and one alone shows nothing: %s "%s"',
     async (from, line) => {
       const w = barcelona();
       await w.say(from, line);
@@ -428,27 +449,33 @@ describe('T-337: "what do you know about us?" in the family group', () => {
       expect(p.interests.filter((i) => i.source === 'stated')).toEqual([]);
       const r = await w.say('h_dean', '@trav what do you know about us?');
       expect(texts(r)).toEqual([PROFILE_NOTHING_YET_TEXT]);
+      expect(texts(r).join(' ')).not.toMatch(/nights out|hik|museum|beach/u);
     },
   );
 
-  it('correctness review 1: the four lines together teach nothing said or shown', async () => {
+  it('the review lines together are never said (evidence counts as on main)', async () => {
     const w = barcelona();
     for (const [from, line] of REVIEW_LINES) await w.say(from, line);
     const p = loadGroupProfile(w.stores.group, w.groupId);
     expect(p.interests.filter((i) => i.source === 'stated')).toEqual([]);
-    const r = await w.say('h_dean', '@trav what do you know about us?');
-    expect(texts(r)[0]).not.toMatch(/hik|museum|beach/u);
   });
 
-  it.each(['we love museums', 'we really love hiking and the beach', "we're big fans of museums"])(
-    'a plain own "%s" is still said from one line',
-    async (line) => {
-      const w = barcelona();
-      await w.say('h_piotr', line);
-      const p = loadGroupProfile(w.stores.group, w.groupId);
-      expect(p.interests.some((i) => i.source === 'stated')).toBe(true);
-    },
-  );
+  it.each([
+    ['we love hiking, not gonna lie', 'hikes'],
+    ['no joke we love the beach', 'beach'],
+    ['we love the beach no matter what', 'beach'],
+    ['we love hiking, never gets old', 'hikes'],
+    ['we love food, no question', 'food'],
+    ['we love museums i think', 'museums'],
+    ['we love museums', 'museums'],
+  ])('a plain own "%s" is evidence (as on main), never said from one line', async (line, value) => {
+    const w = barcelona();
+    await w.say('h_piotr', line);
+    const p = loadGroupProfile(w.stores.group, w.groupId);
+    const hit = p.interests.find((i) => i.value === value);
+    expect(hit?.source).not.toBe('stated');
+    expect(hit?.evidence ?? 0).toBeGreaterThanOrEqual(1);
+  });
 
   it('never from a DM (the member\'s private lane), even a "we love …"', async () => {
     const w = tci();

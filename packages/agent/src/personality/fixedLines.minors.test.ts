@@ -399,6 +399,18 @@ const T304_VIEW = profileMod.profileView(T304_PROFILE, {
 const T304_LINES: [string, string][] = [
   ['profileSummaryText(family view)', profileMod.profileSummaryText(T304_VIEW)],
   // safety review of fb91260: the "you're a family of N" form (T-337), learned view and empty
+  // lane round 2: the "you're an all-ages group of N" form (family mode the setup doesn't call a family)
+  ...[2, 6].map((n): [string, string] => [
+    `profileSummaryText(empty view, allAgesOf ${String(n)})`,
+    profileMod.profileSummaryText(
+      profileMod.profileView(profileMod.parseGroupProfile(undefined), {
+        members: TCI.members,
+        now: NOW,
+        ageRestricted: true,
+      }),
+      { allAgesOf: n, restricted: true },
+    ),
+  ]),
   ...[2, 4, 7].flatMap((n): [string, string][] => [
     [
       `profileSummaryText(family view, familyOf ${String(n)})`,
@@ -515,9 +527,14 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
   it('T-304: the profile lines, with a profile that learned nightlife, are never held and name no age', () => {
     expect(T304_VIEW.interests).not.toContain('nightlife');
     expect(T304_LINES[0]![1]).toContain("Dad is Dean's dad");
-    const familyOf = T304_LINES.filter(([n]) => n.startsWith('profileSummaryText(empty view'));
+    const familyOf = T304_LINES.filter(
+      ([n]) => n.startsWith('profileSummaryText(empty view') && n.includes('familyOf'),
+    );
     expect(familyOf).toHaveLength(3);
     for (const [, text] of familyOf) expect(text).toMatch(/^you're a family of \d/u);
+    const allAges = T304_LINES.filter(([n]) => n.includes('allAgesOf'));
+    expect(allAges).toHaveLength(2);
+    for (const [, text] of allAges) expect(text).toMatch(/^you're an all-ages group of \d/u);
     for (const [name, text] of T304_LINES) {
       expect(held(text), name).toEqual([]);
       expect(text, name).not.toMatch(/\b14\b|under 18|bachelor|club|night/iu);

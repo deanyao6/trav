@@ -305,13 +305,23 @@ export function runProfileCommand(
   const profile = loadGroupProfile(store, group.groupId);
   switch (cmd.type) {
     case 'what': {
-      // T-337: what provisioning says counts too: family mode is a family (the people in the
-      // chat counted, nobody named, no age); where anyone may be under 18 the example fits that
-      const family = safety.isFamilyMode(group, members, now);
+      // T-337: what provisioning says counts too, in family mode (the people in the chat
+      // counted, nobody named, no age). Lane round 2: "a family" only when the setup says so (a
+      // guardian, or a member linked to one); a groups-file family mode on friends is "an
+      // all-ages group". A stated kind is shown as stated (kindPhrase). Where anyone may be
+      // under 18 the example fits that.
+      const familyMode = safety.isFamilyMode(group, members, now);
+      const n = inTheChat(members);
+      const setupFamily = members.some(
+        (m) =>
+          m.active &&
+          m.leftAt === undefined &&
+          (m.role === 'guardian' || m.guardianMemberId !== undefined),
+      );
       return {
         text: profileSummaryText(groupProfileViewOf(store, group, members, now), {
           restricted,
-          ...(family ? { familyOf: inTheChat(members) } : {}),
+          ...(familyMode ? (setupFamily ? { familyOf: n } : { allAgesOf: n }) : {}),
         }),
         note: 'profile:what',
       };

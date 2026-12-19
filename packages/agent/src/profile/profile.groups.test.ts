@@ -415,6 +415,48 @@ describe('T-304 r2 safety: where ages are restricted only family or mixed is sai
 
 // ---------- the caution flag ----------
 
+describe('lane round 2: under-18 age shapes set the flag and block the occasion', () => {
+  const dean = member('dean', 'Dean');
+  const chase = member('chase', 'Chase');
+  const roster = [dean, chase];
+  const read = (text: string) => readProfileMessage({ text, sender: dean, members: roster });
+
+  it.each([
+    "@trav we're here for a birthday, kid is 14",
+    'the kid is 14',
+    "here for my son's 14th birthday",
+    'celebrating her 15th birthday',
+    "chase's little sister turns 14 on friday",
+    "@trav my kid's 8th birthday",
+    "@trav it's my daughter's sweet 16 birthday trip",
+    '@trav birthday trip, i turn 16',
+    "i'm 16",
+    'im 15 lol',
+    'my brother is 12',
+  ])('sets the flag, no occasion: %s', (text) => {
+    const o = read(text);
+    expect(o.minorHint).toBe(true);
+    expect(o.occasions).toEqual([]);
+  });
+
+  it.each([
+    '@trav our 10th anniversary trip',
+    'the 5th birthday of the bar',
+    "it's the bar's 5th birthday tonight",
+    "i'm 16 minutes away",
+    'room 14',
+    "i'm 30",
+    'my brother is 30',
+    "chase's 30th birthday",
+    "@trav we're here for chase's birthday, he turns 30",
+    'i turn 40 next week',
+    "i'm 2 beers deep",
+    'my son is 5 minutes out',
+  ])('no flag: %s', (text) => {
+    expect(read(text).minorHint).toBe(false);
+  });
+});
+
 describe('T-304 r2: the caution flag', () => {
   const dean = member('dean', 'Dean');
   const chris = member('chris', 'Chris');

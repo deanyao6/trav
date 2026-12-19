@@ -49,6 +49,11 @@ function andList(items: readonly string[]): string {
  */
 export interface ProfileSummaryOptions {
   readonly familyOf?: number;
+  /**
+   * Lane round 2: family mode that the setup does not call a family (a
+   * groups-file "familyMode": true on friends): "you're an all-ages group of N".
+   */
+  readonly allAgesOf?: number;
   readonly restricted?: boolean;
 }
 
@@ -57,6 +62,8 @@ function kindPhrase(v: ProfileView, o: ProfileSummaryOptions): string | undefine
   const occasion = v.occasion === undefined ? '' : `, here for ${OCCASION_LABEL[v.occasion.value]}`;
   if (k.kind === 'unknown' && o.familyOf !== undefined)
     return `you're a family${o.familyOf >= 2 ? ` of ${String(o.familyOf)}` : ''}${occasion}`;
+  if (k.kind === 'unknown' && o.allAgesOf !== undefined)
+    return `you're an all-ages group${o.allAgesOf >= 2 ? ` of ${String(o.allAgesOf)}` : ''}${occasion}`;
   if (k.kind === 'unknown')
     return v.occasion === undefined ? undefined : `here for ${OCCASION_LABEL[v.occasion.value]}`;
   const label = KIND_LABEL[k.kind];
@@ -77,7 +84,7 @@ export const PROFILE_SUMMARY_MAX_CHARS = 279;
  *   to drop any of it, "@trav forget that …"
  */
 export function profileSummaryText(v: ProfileView, o: ProfileSummaryOptions = {}): string {
-  if (isEmptySummary(v) && o.familyOf === undefined)
+  if (isEmptySummary(v) && o.familyOf === undefined && o.allAgesOf === undefined)
     return o.restricted === true ? PROFILE_NOTHING_YET_FAMILY_TEXT : PROFILE_NOTHING_YET_TEXT;
   const build = (rels: number, interests: number, pace: number): string => {
     const lines = [kindPhrase(v, o) ?? "here's what i've picked up"];

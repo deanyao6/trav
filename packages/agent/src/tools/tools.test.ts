@@ -3,7 +3,7 @@ import { createMockFxRates } from '@trav/adapters';
 import { TravError, markPrivate, type PendingPrivateItem } from '@trav/core';
 import { BARCELONA } from '../compose.js';
 import { renderLastAction } from '../render/lastAction.js';
-import { ADULTS_CONFIRM_TYPED_TEXT } from '../settings/text.js';
+import { ADULTS_CONFIRM_TYPED_TEXT, ADULTS_FAMILY_TEXT } from '../settings/text.js';
 import { FIVE, harness, type Harness } from '../runtime.testkit.js';
 import type { ProposeResult } from '../booking/proposals.js';
 import type { BalancesResult, LogExpenseResult } from './ledger.js';
@@ -830,6 +830,28 @@ describe('settings tools', () => {
     await expect(run({ setting: 'roastMode', value: 'yes' }, 'mem_dean')).rejects.toMatchObject({
       code: 'invalid_argument',
     });
+  });
+
+  it('SC-53 (lane round 2): in forced family mode the tool gives the all-ages line (no "18+"), nothing stored', async () => {
+    const h = harness();
+    const groups = h.runtime.stores.group.groups;
+    const g = groups.get(G)!;
+    groups.update({
+      ...g,
+      settings: { ...g.settings, allAdultsConfirmed: false, familyModeForced: true },
+    });
+    const crowley = h.runtime.stores.group.members.get('mem_crowley')!;
+    const { birthDate: _b, ...noBirth } = crowley;
+    h.runtime.stores.group.members.upsert({ ...noBirth, ageBand: 'unknown' });
+    const r = (await h.runtime.tools.run(
+      'request_settings_change',
+      { setting: 'allAdultsConfirmed', value: true },
+      as(h, 'mem_dean'),
+    )) as SettingsChangeResult;
+    expect(r).toMatchObject({ kind: 'needs_confirmation', text: ADULTS_FAMILY_TEXT });
+    expect(r.text).not.toMatch(/18/u);
+    expect(groups.get(G)?.settings.allAdultsConfirmed).toBe(false);
+    expect(groups.get(G)?.settings.familyModeForced).toBe(true);
   });
 
   it("SC-13: no model tool call marks the group 18+, even a lead's; roast mode stays refused after", async () => {
