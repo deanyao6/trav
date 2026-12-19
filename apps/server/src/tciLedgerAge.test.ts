@@ -504,3 +504,75 @@ describe('T-343 r1: new expenses from a non-confirmed member log as on 7ce2848; 
     }
   });
 });
+
+describe('T-380 r2 #3: a family-pot delete is confirmed first, with the same who-may-change checks', () => {
+  async function lunch(w: ReturnType<typeof world>): Promise<void> {
+    expect((await w.say('Pat', '@trav i paid $40 for lunch')).note).toBe('expense:logged');
+  }
+
+  it('an exact name asks first and changes nothing; the asker\'s "yes" takes it off', async () => {
+    const w = world(tciFile([], { family: true }));
+    await lunch(w);
+    const before = w.audit().length;
+    const q = await w.say('Robin', '@trav delete the lunch');
+    expect(q.note).toBe('correction:confirm_one');
+    expect(oneLine(q)).toMatch(
+      /^you mean the lunch \$40 on Pat, [^?]+\? "yes" and i'll take off that one$/,
+    );
+    expect(w.ledgerSince(before)).toEqual([]);
+    expect(w.expenses()).toEqual([{ d: 'lunch', minor: 4000, status: 'logged' }]);
+    expect(oneLine(await w.say('Robin', 'yes'))).toBe(
+      "undone: $40 lunch on Pat, it's off the tab · $0 so far",
+    );
+    expect(w.expenses()).toEqual([]);
+    w.runtime.close();
+  });
+
+  it("only the asker's \"yes\" answers it: another adult's and the minor's never delete", async () => {
+    const w = world(tciFile([], { family: true }));
+    await lunch(w);
+    const q = await w.say('Robin', '@trav delete the lunch');
+    const question = groupLines(q)[0]!;
+    const before = w.audit().length;
+    await w.say('Sam', 'yes');
+    await w.say('Sam', 'yes', { replyTo: question.id });
+    await w.say('Kit', '@trav yes');
+    await w.say('Kit', 'yes', { replyTo: question.id });
+    expect(w.ledgerSince(before)).toEqual([]);
+    expect(w.expenses()).toEqual([{ d: 'lunch', minor: 4000, status: 'logged' }]);
+    // Robin's own yes still does
+    expect(oneLine(await w.say('Robin', 'yes', { replyTo: question.id }))).toMatch(
+      /^undone: \$40 lunch on Pat/,
+    );
+    expect(w.expenses()).toEqual([]);
+    w.runtime.close();
+  });
+
+  it('the minor is refused, never asked (D-092); nothing changes', async () => {
+    const w = world(tciFile([], { family: true }));
+    await lunch(w);
+    const before = w.audit().length;
+    const r = await w.say('Kit', '@trav delete the lunch');
+    expect(oneLine(r)).toBe(MINOR_LEDGER_TEXT);
+    const yes = groupLines(await w.say('Kit', 'yes')).map((l) => l.text);
+    expect(yes.join('\n')).not.toMatch(/^undone:/m);
+    expect(w.ledgerSince(before)).toEqual([]);
+    expect(w.expenses()).toEqual([{ d: 'lunch', minor: 4000, status: 'logged' }]);
+    w.runtime.close();
+  });
+
+  it('a member whose age is unconfirmed is refused, never asked (D-092); a confirmed adult is asked', async () => {
+    const w = world(tciFile(['Robin'], { family: true }));
+    await lunch(w);
+    const before = w.audit().length;
+    const r = await w.say('Robin', '@trav delete the lunch');
+    expect(r.note).toBe('correction:age');
+    expect(oneLine(r)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    await w.say('Robin', 'yes');
+    expect(w.ledgerSince(before)).toEqual([]);
+    expect(w.expenses()).toEqual([{ d: 'lunch', minor: 4000, status: 'logged' }]);
+    expect((await w.say('Pat', '@trav delete the lunch')).note).toBe('correction:confirm_one');
+    expect(oneLine(await w.say('Pat', 'yes'))).toMatch(/^undone: \$40 lunch on Pat/);
+    w.runtime.close();
+  });
+});

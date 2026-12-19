@@ -109,6 +109,8 @@ import {
   MERGED_APPROVAL_TEXT,
   NOT_ME_TEXT_ALIASES,
   approvalCounts,
+  isAddressedBookingVerb,
+  looseYes,
   nearMissKind,
   nearMissReply,
   onCardReply,
@@ -441,10 +443,13 @@ import {
 import { settleReplyAction, type SettleAction } from './settle/actions.js';
 import { WHICH_ROW_TEXT, type PendingAsk } from './settle/profiles.js';
 import {
+  bookingShareLine,
+  isShareAsk,
   ledgerOnlyBalanceAsk,
   myPositionText,
   NO_TRIP_BALANCE_TEXT,
   parseBalanceAsk,
+  tabTotalText,
   type BalanceAskKind,
 } from './balances/ask.js';
 import type { ToolRegistry } from './tools/registry.js';
@@ -1113,6 +1118,13 @@ export function splitQuoted(
 // ---------- attendance lines with a tail ----------
 
 const AT_TRAV_TOKEN = /(^|[^\w@])@trav(?![\w-])\s*[,:]?/gi;
+/** SC-50: a Trav line about one member's fix question (a re-ask, the which-line). */
+interface QuestionEcho {
+  readonly groupId: string;
+  readonly memberId: MemberId;
+  readonly questionId: string;
+}
+
 const TRAV_VOCATIVE_PREFIX = /^\s*(?:(?:hey|hi|yo|ok|okay|yeah)\s+)?trav\s*[,:]\s*/i;
 /** "too", "now too", "after all": filler on an attendance line. A bare "now" is not ("crowley is going now" means leaving). */
 const ATTENDANCE_FILLER = /\s+(?:now\s+too|now\s+as\s+well|too|as\s+well|again|after\s+all)$/i;
@@ -1766,14 +1778,34 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * "the change" answers only that one. No approval answer is ever kept.
    */
   const yesCollisions = new Map<string, { at: IsoDateTime; questionId: string }>();
-  /** SC-34: the which-lines Trav sent, by message id: the member each one answered. In memory. */
-  const whichLines = new Map<string, MemberId>();
+  /**
+   * SC-34: the which-lines Trav sent, by message id: the member each one
+   * answered and (SC-50) the fix question it was about. In memory. Kept after
+   * that question closes: anyone else's yes or no on it stays quiet.
+   */
+  const whichLines = new Map<string, QuestionEcho>();
   /** SC-30 r1 #2: fix questions that already got the answer hint (once per question). In memory. */
-  const hintedQuestions = new Set<string>();
-  /** SC-30 r1: Trav's lines that asked a member's open fix question again, by asker. In memory. */
-  const questionEchoes = new Map<string, MemberId>();
-  /** SC-30 r2 #4: of those, the ones sent to the asker (the answer pointer, the merged-burst line), by asker. */
-  const askerEchoes = new Map<string, MemberId>();
+  const hintedQuestions = new Map<string, QuestionEcho>();
+  /** T-382: "proposal|member" pairs already pointed at the card once. In memory. */
+  const cardPointers = new Set<string>();
+  /**
+   * SC-30 r1: Trav's lines that asked a member's open fix question again, by
+   * message id. SC-50: keyed to the question too, so a line counts only for
+   * the question it asked while that same question is open. In memory;
+   * pruned once the question is no longer open (`pruneEchoes`).
+   */
+  const questionEchoes = new Map<string, QuestionEcho>();
+  /** SC-30 r2 #4: of those, the ones sent to the asker (the answer pointer, the merged-burst line). */
+  const askerEchoes = new Map<string, QuestionEcho>();
+  /** SC-50: drop echoes and hints whose fix question is no longer open (answered, replaced, expired). */
+  const pruneEchoes = (groupId: string, now: IsoDateTime): void => {
+    const open = corrections.othersOpen(groupId, '' as MemberId, now);
+    const live = (e: QuestionEcho): boolean =>
+      e.groupId !== groupId || open.get(e.questionId) === e.memberId;
+    for (const m of [questionEchoes, askerEchoes])
+      for (const [id, e] of m) if (!live(e)) m.delete(id);
+    for (const [q, e] of hintedQuestions) if (!live(e)) hintedQuestions.delete(q);
+  };
   const chatExpenses = createChatExpenseFlow({
     stores,
     model,
@@ -2994,6 +3026,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         gate.cause === 'not_requester' && r.me !== null && text.length > 0
           ? detectClaimedApproval(text, r.members, r.me.memberId)
           : undefined;
+      // T-382: an addressed text "yes" from a member whose 👍 on a card would
+      // count (a required approver who hasn't approved yet) gets one pointer at
+      // the card; it never approves by itself. Everyone else stays quiet.
+      const pointTo =
+        gate.cause === 'not_requester' &&
+        via === 'text' &&
+        intent === 'approve' &&
+        bookingsOn &&
+        r.me !== null &&
+        claim === undefined &&
+        (hasAtTrav(text) || TRAV_VOCATIVE_PREFIX.test(text))
+          ? pending.find(
+              (p) =>
+                decisionFor(p.proposalId)?.requiredApprovers.includes(r.me!.memberId) === true &&
+                !grantedBy(p.proposalId).has(r.me!.memberId) &&
+                !cardPointers.has(`${p.proposalId}|${r.me!.memberId}`),
+            )
+          : undefined;
       invalid(
         gate.cause,
         boundProposalId ?? pending[0]?.proposalId,
@@ -3007,6 +3057,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               ...(claim.kind === 'with_self' ? { group: claim.group } : {}),
             },
       );
+      if (pointTo !== undefined && r.me !== null) {
+        cardPointers.add(`${pointTo.proposalId}|${r.me.memberId}`);
+        const sent = await send(r, [message(r, onCardReply('generic'))]);
+        return finish(sent, 'approval:point_to_card');
+      }
       return finish([], `approval:${gate.cause}`);
     }
 
@@ -5337,7 +5392,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       now: r.now,
     };
 
+    if (r.lane === 'group') pruneEchoes(r.group.groupId, r.now);
     const intent = classifyApprovalText(rawText);
+    // SC-37 / SC-42: a yes outside the whitelist ("yes ok", "yup", "send it").
+    // Never an approval; read only as a pointer or a fix question's answer.
+    const looseYesSaid = intent === undefined && looseYes(rawText);
 
     // 0. the requester's yes/no to Trav's own "yes to confirm?" on a settings
     // change (T-017, `settings/flow.ts`): a reply to that question, or a bare
@@ -5378,10 +5437,30 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       corrQ !== undefined &&
       event.replyToMessageId !== undefined &&
       (event.replyToMessageId === corrQ.questionId ||
-        (me !== null && askerEchoes.get(event.replyToMessageId) === me.memberId))
+        (me !== null &&
+          askerEchoes.get(event.replyToMessageId)?.memberId === me.memberId &&
+          askerEchoes.get(event.replyToMessageId)?.questionId === corrQ.questionId))
         ? corrQ.questionId
         : event.replyToMessageId;
     const answersCorrection = corrQ !== undefined && quotedQuestion === corrQ.questionId;
+    // SC-50: a quote-reply on a line about one of this member's earlier fix
+    // questions (that question itself, its pointer or merged line, its
+    // which-line) never answers the question open now, even said to Trav.
+    const staleQuote =
+      me !== null &&
+      corrQ !== undefined &&
+      event.replyToMessageId !== undefined &&
+      !answersCorrection &&
+      (() => {
+        const id = event.replyToMessageId;
+        const mine = (e: QuestionEcho | undefined): string | undefined =>
+          e?.memberId === me.memberId ? e.questionId : undefined;
+        const q =
+          corrections.questionAsker(id) === me.memberId
+            ? id
+            : (mine(whichLines.get(id)) ?? mine(askerEchoes.get(id)));
+        return q !== undefined && q !== corrQ.questionId;
+      })();
     // SC-30: a quote-reply to a plain Trav line (the which-line itself, a
     // "fixed:" line, an idea) is read here as the bare answer it is. A reply
     // on a card, on the correction question, or on the member's settings or
@@ -5417,8 +5496,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         })(),
         now: r.now,
       }).kind !== 'ignored';
+    // SC-37: a loose yes collides with a card the member could act on like "yes" does
+    const collideIntent: ApprovalIntent | undefined =
+      intent ?? (looseYesSaid ? 'approve' : undefined);
     const bookingTakes =
-      corrQ !== undefined && intent !== undefined && unboundAnswer ? gateWouldTake(intent) : false;
+      corrQ !== undefined && collideIntent !== undefined && unboundAnswer
+        ? gateWouldTake(collideIntent)
+        : false;
     // With a correction question open, an unbound answer the gate would refuse
     // goes to the correction (as with one question open), never to approval.
     const keepFromApproval =
@@ -5440,6 +5524,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const unnamed = said.replace(/^the\s+/, '');
       if (
         yesCollisions.has(collisionKey) &&
+        !staleQuote &&
         (/^(?:change|fix|change to the tab)$/.test(unnamed) || corrQ.labels.includes(unnamed))
       ) {
         yesCollisions.delete(collisionKey);
@@ -5448,6 +5533,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const yesNo =
         intent === 'approve' ||
         intent === 'decline' ||
+        looseYesSaid ||
         settingsIntent === 'approve' ||
         settingsIntent === 'decline' ||
         isRosterConfirmText(rawText);
@@ -5468,7 +5554,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           const sent = await send(r, [
             message(r, yesCollisionText(bookingTakes, settingsBare, rosterBare)),
           ]);
-          for (const o of sent) if (!isReaction(o)) whichLines.set(o.id, me.memberId);
+          for (const o of sent)
+            if (!isReaction(o))
+              whichLines.set(o.id, {
+                groupId: r.group.groupId,
+                memberId: me.memberId,
+                questionId: corrQ.questionId,
+              });
           return {
             outbound: sent,
             toolCalls: [],
@@ -5489,7 +5581,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       yesNoOnly &&
       event.replyToMessageId !== undefined &&
       whichLines.has(event.replyToMessageId) &&
-      whichLines.get(event.replyToMessageId) !== me.memberId
+      whichLines.get(event.replyToMessageId)?.memberId !== me.memberId
     ) {
       recordInbound();
       return silent('answer:which_question_not_theirs');
@@ -5529,37 +5621,86 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // it was open).
     const othersQuestionOwner = (id: string | undefined): MemberId | undefined => {
       if (id === undefined || me === null) return undefined;
-      const direct = corrections.othersOpen(r.group.groupId, me.memberId, r.now).get(id);
+      const open = corrections.othersOpen(r.group.groupId, me.memberId, r.now);
+      const direct = open.get(id);
       if (direct !== undefined) return direct;
-      const owner = questionEchoes.get(id);
-      return owner !== undefined &&
-        owner !== me.memberId &&
-        corrections.awaiting(r.group.groupId, owner, r.now)
-        ? owner
+      // SC-50: an echo stands for its own question, only while that one is open
+      const echo = questionEchoes.get(id);
+      return echo !== undefined && open.get(echo.questionId) === echo.memberId
+        ? echo.memberId
         : undefined;
+    };
+    /** SC-50: the open question of another member that Trav's line `id` stands for. */
+    const othersQuestionAt = (id: string | undefined): string | undefined => {
+      if (id === undefined || me === null) return undefined;
+      const open = corrections.othersOpen(r.group.groupId, me.memberId, r.now);
+      if (open.has(id)) return id;
+      const echo = questionEchoes.get(id);
+      return echo !== undefined && open.get(echo.questionId) === echo.memberId
+        ? echo.questionId
+        : undefined;
+    };
+    // SC-42: "yess", "y", "yup", "send it", "lets do it" are read here as the
+    // bare yes they mean (the on-card line or quiet, as "yes"); never an approval.
+    const bareYesNo: 'approve' | 'decline' | undefined = yesNoOnly
+      ? (intent as 'approve' | 'decline')
+      : looseYesSaid
+        ? 'approve'
+        : undefined;
+    // SC-40: the requester's own "@trav book it" / "@trav do it", which the gate
+    // would bind to their own card, goes to the gate and ApprovalPolicy as before.
+    const requesterBookingVerb = (): boolean => {
+      if (me === null || intent !== 'approve' || isMergedBurst(event)) return false;
+      if (!isAddressedBookingVerb(rawText)) return false;
+      const id = cardIndexFor(r.group.groupId).lastTravQuestion(r.lane, me.memberId)?.proposalId;
+      const g = gateApproval({
+        identity: r.identity,
+        intent,
+        text: rawText,
+        members: r.members,
+        pending: pendingFor(r).filter((p) => delivered(p.proposalId)),
+        decisionFor,
+        ...(id === undefined ? {} : { boundProposalId: id }),
+        now: r.now,
+      });
+      return g.kind === 'candidate' && g.proposal.requestedBy === me.memberId;
     };
     if (
       r.lane === 'group' &&
       me !== null &&
       r.trip !== null &&
       corrQ === undefined &&
-      yesNoOnly &&
-      intent !== undefined &&
+      bareYesNo !== undefined &&
       event.replyToMessageId === undefined &&
       event.forwarded !== true &&
-      !ownQuestionOpen()
+      !ownQuestionOpen() &&
+      !requesterBookingVerb()
     ) {
       const lastTrav = (recent.get(groupKey) ?? []).filter((m) => m.fromTrav).at(-1)?.messageId;
-      const owner = othersQuestionOwner(lastTrav);
-      if (owner !== undefined) {
+      // SC-41: another member's fix question still open (its 15-minute
+      // window), though no longer Trav's latest line: a bare yes or no the gate
+      // would put on the sender's card is just as ambiguous. The on-card line;
+      // nothing moves.
+      const questionId =
+        othersQuestionAt(lastTrav) ??
+        (canRequest(r.identity) && gateWouldTake(bareYesNo)
+          ? [...corrections.othersOpen(r.group.groupId, me.memberId, r.now).keys()][0]
+          : undefined);
+      const owner =
+        questionId === undefined
+          ? undefined
+          : corrections.othersOpen(r.group.groupId, me.memberId, r.now).get(questionId);
+      if (owner !== undefined && questionId !== undefined) {
         recordInbound();
-        if (canRequest(r.identity) && intent !== 'not_me' && gateWouldTake(intent)) {
+        if (canRequest(r.identity) && gateWouldTake(bareYesNo)) {
           const before = snapshotAudit(r.group.groupId);
           const sent = await send(r, [
-            message(r, onCardReply(intent === 'decline' ? 'decline' : 'generic')),
+            message(r, onCardReply(bareYesNo === 'decline' ? 'decline' : 'generic')),
           ]);
           // still about that open question: a bare yes right after it is no answer either
-          for (const o of sent) if (!isReaction(o)) questionEchoes.set(o.id, owner);
+          for (const o of sent)
+            if (!isReaction(o))
+              questionEchoes.set(o.id, { groupId: r.group.groupId, memberId: owner, questionId });
           return turnOf(r, sent, 'correction:not_theirs_card', before);
         }
         return silent('correction:not_theirs');
@@ -6426,12 +6567,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // not for me", "i don't approve", "oh yeah sure"), said to Trav (quote-
       // reply, reply window, @trav): never an approval, one question back. The
       // gate binds it like a "yes" and the whitelist then refuses it.
-      const nearMiss = addressed
-        ? nearMissKind(
-            text,
-            r.members.map((m) => m.displayName),
-          )
-        : undefined;
+      // T-382: the requester's own unaddressed "ok do it" / "go for it" to their
+      // card gets the same question back as when said to Trav (never a booking)
+      const ownCardOpen =
+        /\b(?:do it|go for it|go ahead|book it)\b/i.test(text) &&
+        pending.some((p) => p.requestedBy === me.memberId && delivered(p.proposalId));
+      const nearMiss =
+        addressed || (ownCardOpen && event.forwarded !== true)
+          ? nearMissKind(
+              text,
+              r.members.map((m) => m.displayName),
+            )
+          : undefined;
       if (nearMiss !== undefined && pending.some((p) => delivered(p.proposalId))) {
         recordInbound();
         return routeApproval(
@@ -6442,7 +6589,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           'text',
           boundProposalId,
           event.messageId,
-          addressed,
+          // T-382: the requester's own near miss to their card is for Trav
+          addressed || ownCardOpen,
           nearMiss,
         );
       }
@@ -6577,17 +6725,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const named = mention.reason === 'at_mention' || mention.reason === 'leading_name';
       const answered = await correctionTurn((ctx) =>
         corrections.answer(ctx, answerCorrectionAsYes ? 'yes' : rawText, {
-          addressed: named || answerCorrectionAsYes,
+          // SC-50: a quote-reply on a line about an earlier question is never addressed to this one
+          addressed: (named || answerCorrectionAsYes) && !staleQuote,
           ...(isMergedBurst(event) ? { merged: true } : {}),
           ...(quotedQuestion !== undefined ? { replyToMessageId: quotedQuestion } : {}),
         }),
       );
       if (answered !== undefined) {
-        if (answered.note === 'correction:merged')
+        const asked = corrections.openQuestion(stores, r.group.groupId, me.memberId, r.now);
+        if (answered.note === 'correction:merged' && asked !== undefined)
           for (const o of answered.outbound)
             if (!isReaction(o)) {
-              questionEchoes.set(o.id, me.memberId);
-              askerEchoes.set(o.id, me.memberId);
+              const echo = {
+                groupId: r.group.groupId,
+                memberId: me.memberId,
+                questionId: asked.questionId,
+              };
+              questionEchoes.set(o.id, echo);
+              askerEchoes.set(o.id, echo);
             }
         return answered;
       }
@@ -6598,19 +6753,24 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // rules keep off the ledger (their refusal stands), never a reply to a
       // member's line.
       if (
-        yesNoOnly &&
+        (yesNoOnly || looseYesSaid) &&
         corrQ !== undefined &&
         !hintedQuestions.has(corrQ.questionId) &&
         (event.replyToMessageId === undefined || isTravMessage(event.replyToMessageId)) &&
         ledgerAgeRefusal(r.group, r.members, me, r.now) === undefined
       ) {
-        hintedQuestions.add(corrQ.questionId);
+        const echo = {
+          groupId: r.group.groupId,
+          memberId: me.memberId,
+          questionId: corrQ.questionId,
+        };
+        hintedQuestions.set(corrQ.questionId, echo);
         const before = snapshotAudit(r.group.groupId);
         const sent = await send(r, [message(r, CORRECTION_ANSWER_HINT_TEXT)]);
         for (const o of sent)
           if (!isReaction(o)) {
-            questionEchoes.set(o.id, me.memberId);
-            askerEchoes.set(o.id, me.memberId);
+            questionEchoes.set(o.id, echo);
+            askerEchoes.set(o.id, echo);
           }
         return turnOf(r, sent, 'correction:answer_hint', before);
       }
@@ -6980,6 +7140,40 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
     }
     if (balanceAsk !== undefined) return withResumed(await balanceTurn(r, me, event, balanceAsk));
+    // T-385 r2: a personal ask, a share ask or a bare total next to an open
+    // proposal card, which T-362 kept off the ledger because it might mean the
+    // ticket share: the ledger answer first, from the same balance path as with
+    // no card open (the asker's position, or the total so far), then one line on
+    // what the card would add ("plus €18 …": a leading "+" is a markdown bullet to
+    // the voice lint). Both, so neither is hidden. Never the card moved.
+    const openCard =
+      canRequest(r.identity) && r.trip !== null && r.lane === 'group' && boundRef === undefined
+        ? pendingFor(r).find((p) => delivered(p.proposalId))
+        : undefined;
+    const besideKind = openCard !== undefined ? parseBalanceAsk(text) : undefined;
+    if (openCard !== undefined && (besideKind !== undefined || isShareAsk(text))) {
+      // safety F1: a minor never gets a card line (it reads as owing); the
+      // existing balance answer only ("you don't owe anyone, under-18s never do").
+      if (safety.isMinor(me, r.now))
+        return withResumed(await balanceTurn(r, me, event, besideKind ?? 'mine'));
+      const total = besideKind === 'tab' || ledger.isFamilyPot(r.trip!);
+      const share = openCard.payers.find((p) => p.memberId === me.memberId)?.shareMinor;
+      const line = bookingShareLine(
+        {
+          headline: bookingHeadline(openCard),
+          currency: openCard.currency,
+          totalMinor: openCard.totalMinor,
+        },
+        share,
+        total,
+      );
+      return withResumed(
+        await balanceTurn(r, me, event, besideKind === 'tab' ? 'tab' : 'mine', {
+          line,
+          total,
+        }),
+      );
+    }
 
     // 5d. place suggestions and Trav's one "fancy or casual tonight?" (T-167,
     // `tiers/suggest.ts`): rules, never the model, and never a booking. The
@@ -7341,6 +7535,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     me: Member,
     event: InboundMessage,
     ask: BalanceAskKind,
+    /**
+     * T-385 r2: the ask came next to an open proposal card. `line` (what the
+     * card would add) goes after the ledger answer in the same message;
+     * `total` answers a bare total ask with the total so far instead of the
+     * asker's position. Always a text answer, never a card.
+     */
+    beside?: { readonly line: string; readonly total: boolean },
   ): Promise<TurnResult> {
     const trip = r.trip!;
     const before = snapshotAudit(r.group.groupId);
@@ -7377,7 +7578,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       draft = card!;
       payerDms = dms;
       note = 'balances:settle_up';
-    } else if (r.lane === 'group' && ask === 'tab') {
+    } else if (r.lane === 'group' && ask === 'tab' && beside === undefined) {
       // "who's paid for what so far" (T-085): the running tab with the total.
       const [card, ...guardianDm] = renderSettleUpFor(ctx, 'running', rctx, { showTotal: true });
       draft = card;
@@ -7390,20 +7591,29 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const meIsMinor = safety.isMinor(me, r.now);
       const members = stores.group.members.listByGroup(r.group.groupId);
       const balances = balancesFor(ctx);
-      const text = myPositionText({
-        balances,
-        me,
-        members,
-        meIsMinor,
-        groupListHint: r.lane === 'dm' && ask !== 'mine',
-        lane: r.lane,
-      });
+      // T-385 r2: a bare total beside a card is the total so far (the number
+      // the running tab card shows), unless a guardian question comes first.
+      const text =
+        beside?.total === true && balances.needsGuardian === undefined
+          ? tabTotalText(balances)
+          : myPositionText({
+              balances,
+              me,
+              members,
+              meIsMinor,
+              groupListHint: r.lane === 'dm' && ask !== 'mine',
+              lane: r.lane,
+            });
       draft = message(r, text);
       // T-170 r2: in the group the line says a lead got the guardian question; send it.
       const guardianDm = balances.needsGuardian?.dm;
       if (r.lane === 'group' && !meIsMinor && guardianDm !== undefined)
         payerDms = guardianDmMessages(rctx, { group: text, dm: guardianDm });
       note = 'balances:mine';
+    }
+    if (beside !== undefined) {
+      draft = { ...draft, text: `${draft.text}\n${beside.line}` };
+      note = beside.total ? 'balances:total_beside_card' : 'balances:mine_beside_card';
     }
     const sent = await send(r, [draft, ...payerDms]);
     return {

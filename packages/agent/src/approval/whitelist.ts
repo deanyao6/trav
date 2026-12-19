@@ -293,6 +293,63 @@ const CANT_WAIT = /\b(?:can'?t|cant|cannot) wait\b/g;
 const NEGATED = /\b(?:don'?t|dont|do not|doesn'?t|never|no|not|won'?t|can'?t|cant)\b/;
 
 /**
+ * SC-37 / SC-42: a yes that is not one of `APPROVE_REPLIES` ("yess", "y",
+ * "yup", "yeah", "send it", "lets do it", "yes ok"). It never approves a
+ * card (the whitelist stays the only text that does); the loop reads it only
+ * where a plain yes would only be pointed somewhere or answer the sender's own
+ * fix question through its usual checks.
+ */
+const LOOSE_YES_PHRASES: ReadonlySet<string> = new Set([
+  'y',
+  'ya',
+  'yea',
+  'yeah',
+  'yup',
+  'yus',
+  'send it',
+  'lets do it',
+  "let's do it",
+  'go for it',
+  'go ahead',
+]);
+/** One word of a stacked yes ("yes ok", "ok yes", "yeah sure"). */
+const LOOSE_YES_WORD = /^(?:y|ya|yea|yeah|yup|yep|ye+s+|ok|okay|sure|please|pls|plz)$/;
+/** At least one of these makes the stack a yes ("ok sure" alone does not). */
+const LOOSE_YES_CORE = /^(?:y|ya|yea|yeah|yup|yep|ye+s+)$/;
+
+export function looseYes(text: string): boolean {
+  const t = normalizeApprovalReply(text);
+  if (t.length === 0 || t.length > 20 || approvalReplyIntent(text) !== undefined) return false;
+  if (LOOSE_YES_PHRASES.has(t) || /^ye+s+$/.test(t)) return true;
+  const words = t.split(/[\s,]+/).filter(Boolean);
+  return (
+    words.length >= 2 &&
+    words.length <= 3 &&
+    words.every((w) => LOOSE_YES_WORD.test(w)) &&
+    words.some((w) => LOOSE_YES_CORE.test(w))
+  );
+}
+
+/**
+ * SC-40: "@trav book it", "trav, do it": the whitelisted booking verbs, said
+ * to Trav by name. Never a bare "yes", a 👍 or an unaddressed "do it".
+ */
+const BOOKING_VERB_REPLIES: ReadonlySet<string> = new Set([
+  'book it',
+  'do it',
+  'yes book it',
+  'yes do it',
+  'yep book it',
+  'yep do it',
+]);
+export function isAddressedBookingVerb(text: string): boolean {
+  const raw = stripInvisible(text).trim();
+  const addressed =
+    /^\(?\s*@trav\b/i.test(raw) || /^(?:(?:hey|hi|yo|ok|okay|yeah)\s+)?trav\s*[,:]/i.test(raw);
+  return addressed && BOOKING_VERB_REPLIES.has(normalizeApprovalReply(raw));
+}
+
+/**
  * T-363: the same lines while the member's fix question is also open. A bare
  * "yes" is refused then (the T-336 which-line, D-090), so every line points at
  * a reply on the card itself. No new way to approve: only what the card took.

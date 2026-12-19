@@ -61,6 +61,7 @@ import { echoLabel, sanitizeInline } from '../context/groupContext.js';
 import { potSoFar } from '../render/expenseConfirm.js';
 import { commandText } from '../settings/parse.js';
 import { normalizeDecimal } from './expenseText.js';
+import { looseYes } from '../approval/whitelist.js';
 import { noAdultTabRefusal } from './noAdult.js';
 
 interface AmountFields {
@@ -285,7 +286,14 @@ export function parseCorrection(
     const a = amountOf(m, 2);
     if (subject !== undefined && a !== undefined) return with_('refund', a, subject);
   }
-  // deletes
+  // deletes ("delete the beers"; T-369 / T-380: "take the beers off the tab")
+  const off = new RegExp(
+    String.raw`^take\s+${THE}${SUBJ}\s+off(?:\s+(?:the|our)\s+(?:tab|bill))?$`,
+  ).exec(core);
+  if (off !== null) {
+    const subject = subjectOf(off[1]);
+    return subject === undefined ? undefined : { kind: 'delete', subject };
+  }
   const d = /^(?:delete|remove)\s+(.+?)(?:\s+expense)?$/.exec(core);
   if (d !== null) {
     const raw = d[1]!.trim();
@@ -635,6 +643,11 @@ export interface CorrectionFlow {
    * (their question line ids, by asker). Another member's "yes" never answers them.
    */
   othersOpen(groupId: string, memberId: MemberId, now: IsoDateTime): ReadonlyMap<string, MemberId>;
+  /**
+   * SC-50: whose fix question Trav's line `messageId` was, open or not (in
+   * memory): a quote-reply on an earlier question never answers a newer one.
+   */
+  questionAsker(messageId: string): MemberId | undefined;
   /** T-336 r2 #2: a new fix or undo from this member drops their older question. */
   clear(groupId: string, memberId: MemberId): void;
   /** T-336 r2 #2: the expense changed (an edit, delete or undo): no question about it stands. */
@@ -670,6 +683,35 @@ function describeAll(
   });
 }
 
+/**
+ * T-380: the one-expense confirm ("you mean the beers €8 on Chase, 9pm? "yes"
+ * and i'll take off that one"). `neutral` drops the expense's name (T-290 r2 #4).
+ * A ledger record: sent with the expense's words as its echoes.
+ */
+export function confirmOneText(
+  e: Expense,
+  members: readonly Member[],
+  tz: string,
+  verb: 'take off' | 'change',
+  neutral = false,
+): string {
+  return `you mean the ${describeAll([e], members, tz, neutral)[0]!}? "yes" and i'll ${verb} that one`;
+}
+
+/**
+ * A delete's result line ("undone: €8 beers on Chase, it's off the tab").
+ * `twin`: another expense of that name, so the time is said; `sofar`: the
+ * family pot's " · €99 of €1,500 so far" ('' on a friends trip). A ledger record.
+ */
+export function undoneText(
+  e: Expense,
+  members: readonly Member[],
+  tz: string,
+  o: { readonly twin: boolean; readonly sofar: string },
+): string {
+  return `undone: ${formatMoney(e.amount)} ${label(e)} on ${payerName(members, e.paidBy[0]?.memberId)}${o.twin ? `, ${formatClockTime(e.occurredAt, tz)}` : ''}, it's off the tab${o.sofar}`;
+}
+
 function sameText(a: string): string {
   return commandText(a).replace(/\s+/g, ' ').trim();
 }
@@ -689,11 +731,11 @@ export function createCorrectionFlow(): CorrectionFlow {
     }
     return p;
   };
-  const asked = (ctx: CorrectionContext): Asked => ({
-    askedAt: ctx.now,
-    questionId: ctx.replyId,
-    askSeq: seqOf(ctx.trip.groupId),
-  });
+  const askers = new Map<string, MemberId>();
+  const asked = (ctx: CorrectionContext): Asked => {
+    askers.set(ctx.replyId, ctx.me.memberId);
+    return { askedAt: ctx.now, questionId: ctx.replyId, askSeq: seqOf(ctx.trip.groupId) };
+  };
   const later = (ctx: CorrectionContext, text: string): LogLater => ({
     text,
     messageId: ctx.messageId,
@@ -728,13 +770,14 @@ export function createCorrectionFlow(): CorrectionFlow {
     const items = describeAll(shown, ctx.members, ctx.trip.timeZone);
     const bare = describeAll(shown, ctx.members, ctx.trip.timeZone, true);
     if (shown.length === 1 && extra.orNew === undefined) {
-      // One near match (a word inside a longer name): confirm it, never act on a guess.
+      // One near match (a word inside a longer name), or any delete (T-380): confirm it, never act on a guess.
       const verb = intent.kind === 'delete' ? 'take off' : 'change';
+      const tz = ctx.trip.timeZone;
       return sayRecord(
-        `you mean the ${items[0]!}? "yes" and i'll ${verb} that one`,
+        confirmOneText(shown[0]!, ctx.members, tz, verb),
         'correction:confirm_one',
         shown,
-        `you mean the ${bare[0]!}? "yes" and i'll ${verb} that one`,
+        confirmOneText(shown[0]!, ctx.members, tz, verb, true),
       );
     }
     const what = label(shown[0]!);
@@ -897,6 +940,10 @@ export function createCorrectionFlow(): CorrectionFlow {
       return out;
     },
 
+    questionAsker(messageId) {
+      return askers.get(messageId);
+    },
+
     clear(groupId, memberId) {
       pending.delete(key(groupId, memberId));
     },
@@ -917,9 +964,11 @@ export function createCorrectionFlow(): CorrectionFlow {
         seqOf(g) === p.askSeq + 1 &&
         parseIso(ctx.now) - parseIso(p.nextAt ?? p.askedAt) <= CORRECTION_NEXT_MESSAGE_MS;
       if (!quoted && !via.addressed && !next) return undefined;
-      const t = commandText(text)
+      const said = commandText(text)
         .replace(/[.!?]+$/, '')
         .trim();
+      // SC-37: "yes ok", "yess", "send it": the asker's yes, through the same checks
+      const t = looseYes(said) ? 'yes' : said;
       if (t.length === 0 || t.length > 40) return undefined;
       const done = (): void => {
         pending.delete(key(g, ctx.me.memberId));
@@ -979,7 +1028,7 @@ export function createCorrectionFlow(): CorrectionFlow {
           done();
           const target = logged.find((e) => e.expenseId === p.expenseId);
           if (target === undefined) return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:gone');
-          if (!mayCorrect(ctx, target, 'maybe')) return undefined; // T-261 r3
+          if (!mayCorrect(ctx, target)) return undefined; // T-261 r3
           // T-336 r2 #2: changed since it was asked: never applied to what it holds now
           if (versionOf(ctx.stores, target) !== p.version)
             return changedSince(ctx, amountIntent(p.intent), target);
@@ -1004,7 +1053,7 @@ export function createCorrectionFlow(): CorrectionFlow {
       }
       const candidates = p.expenseIds
         .map((id) => logged.find((e) => e.expenseId === id))
-        .filter((e): e is Expense => e !== undefined && mayCorrect(ctx, e, p.intent.kind));
+        .filter((e): e is Expense => e !== undefined && mayCorrect(ctx, e));
       const choose = (e: Expense): CorrectionOutcome => {
         done();
         // T-336 r2 #2: changed since it was asked: never applied to what it holds now
@@ -1070,11 +1119,13 @@ export function createCorrectionFlow(): CorrectionFlow {
       // one converted at a reference rate); refunds and deletes keep the
       // friends flows (👎 / undo on the logged line).
       const fxOnly = !ledger.isFamilyPot(trip);
+      // T-380: a delete of a logged expense takes this path too (asked first, below).
       if (
         fxOnly &&
         intent.kind !== 'amount' &&
         intent.kind !== 'maybe' &&
-        intent.kind !== 'unclear'
+        intent.kind !== 'unclear' &&
+        intent.kind !== 'delete'
       )
         return undefined;
       if (safety.isMinor(me, now)) return undefined;
@@ -1088,7 +1139,7 @@ export function createCorrectionFlow(): CorrectionFlow {
       const all = loggedOf(stores, trip);
       // T-261 r3: on a friends trip only the asker's own expenses (they logged
       // or paid it, as for undo) are candidates.
-      const logged = all.filter((e) => mayCorrect(input, e, intent.kind));
+      const logged = all.filter((e) => mayCorrect(input, e));
       if (intent.kind === 'unclear')
         return fxOnly && logged.length === 0
           ? undefined
@@ -1097,22 +1148,38 @@ export function createCorrectionFlow(): CorrectionFlow {
       // as a new one: it says who can change it.
       const theirs = (list: readonly Expense[]): CorrectionOutcome | undefined => {
         const e = list.find((x) => !mayChangeExpense(x, me.memberId, now));
-        if (!fxOnly || intent.kind !== 'amount' || e === undefined) return undefined;
+        if (!fxOnly || (intent.kind !== 'amount' && intent.kind !== 'delete') || e === undefined)
+          return undefined;
         // a booking's price follows its receipt, whoever asks
         if (e.sourceRef.kind === 'booking')
           return say(CORRECTION_BOOKING_TEXT, 'correction:booking');
         return say(notYoursText(e, input.members), 'correction:not_yours');
       };
-      if (fxOnly && logged.length === 0 && intent.kind !== 'amount') return undefined;
+      if (
+        fxOnly &&
+        logged.length === 0 &&
+        intent.kind !== 'amount' &&
+        intent.kind !== 'maybe' &&
+        intent.kind !== 'delete'
+      )
+        return undefined;
 
       if (intent.kind === 'maybe') {
         // Only when that thing was logged this trip day: else a new expense, as before.
         const today = tripDay(now, trip.timeZone);
-        const same = newestFirst(
-          logged.filter(
-            (e) => rank(e, intent.subject) === 2 && tripDay(e.occurredAt, trip.timeZone) === today,
-          ),
-        );
+        const sameDay = (list: readonly Expense[]): Expense[] =>
+          newestFirst(
+            list.filter(
+              (e) =>
+                rank(e, intent.subject) === 2 && tripDay(e.occurredAt, trip.timeZone) === today,
+            ),
+          );
+        const own = sameDay(logged);
+        // SC-38: on a friends trip, one of that name today that the asker may not
+        // change (someone else's) is never changed and never silently logged
+        // twice: only "a new one?", as for a member the age rules keep off the tab.
+        const othersOnly = fxOnly && own.length === 0;
+        const same = othersOnly ? sameDay(all) : own;
         if (same.length === 0) return undefined;
         if (intent.currency !== undefined && intent.currency !== trip.currency) return undefined;
         let to: Money;
@@ -1126,7 +1193,10 @@ export function createCorrectionFlow(): CorrectionFlow {
         // T-343 (r1): never the change half for a member who may not change the
         // ledger by age: only "a new one?" (so nothing is logged twice silently);
         // yes or "a new one" logs it, as the adult's "a new one" does.
-        if (ageNo !== undefined && (same.length > 1 || to.amountMinor !== e.amount.amountMinor)) {
+        if (
+          (ageNo !== undefined || othersOnly) &&
+          (same.length > 1 || to.amountMinor !== e.amount.amountMinor)
+        ) {
           pending.set(key(trip.groupId, me.memberId), {
             kind: 'another',
             orNew,
@@ -1224,7 +1294,7 @@ export function createCorrectionFlow(): CorrectionFlow {
         // Trav, never from the reply window or a follow-up.
         if (input.named !== true)
           return fxOnly ? undefined : say(CORRECTION_WHICH_TEXT, 'correction:which');
-        const mine = near.filter((e) => mayCorrect(input, e, intent.kind));
+        const mine = near.filter((e) => mayCorrect(input, e));
         if (near.length === 1 && mine.length === 1) {
           const e = mine[0]!;
           // r1 (correctness #2): and only while nobody (Trav included) has
@@ -1249,7 +1319,9 @@ export function createCorrectionFlow(): CorrectionFlow {
         // else's is said (T-336); an unmarked line or nothing named at all
         // keeps the friends flows, a marked one is asked about.
         const other: Picked =
-          intent.kind === 'amount' ? pickBySubject(all, subject) : { kind: 'none' };
+          intent.kind === 'amount' || intent.kind === 'delete'
+            ? pickBySubject(all, subject)
+            : { kind: 'none' };
         if (other.kind === 'one') return theirs([other.expense]);
         if (other.kind === 'many') return theirs(other.expenses);
         // r1 (correctness #4): no expense of that name at all: the friends
@@ -1259,8 +1331,10 @@ export function createCorrectionFlow(): CorrectionFlow {
       if (intent.kind === 'delete') {
         // A delete naming no expense is someone else's command (r4 #5).
         if (picked.kind === 'none') return undefined;
-        // Only an exact name deletes outright; anything else is asked.
-        if (picked.kind === 'one' && picked.rank === 2) return run(input, intent, picked.expense);
+        // T-380: a delete is always confirmed first ("yes" takes it off), on a
+        // friends trip and (r2 #3) in a family pot too, where an exact name used
+        // to delete at once. `ask` keeps the age checks (D-092) and only the
+        // asker's own "yes" answers it.
         return ask(input, intent, picked.kind === 'one' ? [picked.expense] : picked.expenses);
       }
       if (picked.kind === 'none') return say(CORRECTION_WHICH_TEXT, 'correction:which');
@@ -1359,18 +1433,14 @@ function ageRefusalOf(
 /**
  * T-261 r3: what this correction reader may touch. A family pot: any logged
  * expense, as before. A friends trip: only an expense the asker logged or
- * paid; T-336: any such expense for an explicit correction ("actually …",
- * "… not €24", "should be", "change … to"), and for an unmarked "<thing> was
- * N" (`maybe`) still only one converted at a live rate.
+ * paid (`mayChangeExpense`). SC-38 / T-326: that holds for an unmarked "the
+ * taxi was 25" (`maybe`) too, which before read only an expense converted at
+ * a live rate; the maybe path still asks first ("change the €20 taxi to €25,
+ * or a new one?") and only about one of that name logged this trip day.
  */
-function mayCorrect(
-  ctx: Pick<CorrectionContext, 'trip' | 'me' | 'now'>,
-  e: Expense,
-  kind: CorrectionIntent['kind'],
-): boolean {
+function mayCorrect(ctx: Pick<CorrectionContext, 'trip' | 'me' | 'now'>, e: Expense): boolean {
   if (ledger.isFamilyPot(ctx.trip)) return true;
-  if (!mayChangeExpense(e, ctx.me.memberId, ctx.now)) return false;
-  return kind === 'maybe' ? isLiveConverted(e) : true;
+  return mayChangeExpense(e, ctx.me.memberId, ctx.now);
 }
 
 /** T-336: the expense was `not` ("26 not 24"), in the trip currency or as paid. */
@@ -1541,11 +1611,12 @@ function applyCore(
         restore: restoreOf(target),
       },
     });
-    const pot = familyPotFor(stores, trip, now);
+    // T-380: the pot total only on a family pot; a friends trip has none (T-261)
+    const sofar = ledger.isFamilyPot(trip) ? potSoFar(familyPotFor(stores, trip, now)) : '';
     return sayRecord(
       cause === 'refunded'
-        ? `refund: ${label(target)}${which} ${formatMoney(target.amount)}${on} back in full, it's off the tab${potSoFar(pot)}`
-        : `undone: ${formatMoney(target.amount)} ${label(target)} on ${payerName(members, target.paidBy[0]?.memberId)}${twin ? `, ${formatClockTime(target.occurredAt, trip.timeZone)}` : ''}, it's off the tab${potSoFar(pot)}`,
+        ? `refund: ${label(target)}${which} ${formatMoney(target.amount)}${on} back in full, it's off the tab${sofar}`
+        : undoneText(target, members, trip.timeZone, { twin, sofar }),
       `correction:${cause}`,
       [target],
     );

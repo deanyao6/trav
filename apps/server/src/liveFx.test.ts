@@ -587,12 +587,14 @@ describe('T-261: startup rules and the doctor', () => {
 });
 
 describe('T-261 r2 #2: fixture conversions keep the friends flows', () => {
-  it('off a live line with the fixture table, an unmarked "<thing> was N" keeps the friends flows; an explicit fix (T-336) edits it', async () => {
+  it('off a live line with the fixture table, an unmarked "<thing> was N" asks change or new (SC-38); an explicit fix (T-336) edits it', async () => {
     const b = await boot(false, {}, 'friends');
     await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
     expect(expenses(b)[0]!.original?.source).not.toBe(ECB_REFERENCE_SOURCE);
+    // SC-38: before, a second museum expense ("who's in on the €37 museum …?")
     const plain = await say(b, DEAN, '@trav the museum was €37');
-    expect(plain).toEqual(["who's in on the €37 museum, everyone or just some of you?"]);
+    expect(plain).toEqual(['change the €36.90 museum to €37, or a new one?']);
+    expect(expenses(b)).toHaveLength(1);
     const out = await say(b, DEAN, '@trav actually the museum was €37');
     expect(out).toEqual(['fixed: museum €36.90 → €37 on Dean']);
   }, 30_000);

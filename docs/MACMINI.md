@@ -171,7 +171,7 @@ Fixing money on the family pot (all in the chat, no model needed):
 | "@trav make that €40" not as a reply | Trav asks which one; nothing changes |
 | "@trav got a €20 refund for the dinner" | The dinner goes down by €20: "refund: dinner €84 → €64 · …" |
 | "@trav undo" right after a "logged:" line, or 👎 on it | That expense comes off |
-| "@trav delete the taxi" | The taxi comes off ("undone: …"). Only an exact name: "delete the data" with an "esim data" on the tab asks first, and "delete my data", "remove me" or "delete the album" are never read as an expense |
+| "@trav delete the taxi" | Trav asks first (`you mean the taxi €42 …? "yes" and i'll take off that one`); your "yes" takes it off ("undone: …"). Only yours: someone else's "yes" does nothing. A word inside a longer name ("delete the data" with an "esim data" on the tab) is asked about the same way, and "delete my data", "remove me" or "delete the album" are never read as an expense |
 | 👎 or a reply "undo" on a "fixed:", "refund:" or "undone:" line, or "@trav undo" while it's the latest change | The change is put back: "put back: taxi €45 · …". Works after a restart too |
 | "@trav budget off" | No budget. A restart doesn't bring the file's budget back |
 
@@ -231,7 +231,7 @@ The trip is one family pot, so Trav never says who owes whom. What each step sho
    No card, no "reply yes", no receipt, no QR code, no DM, no price or venue offered as if it were held. **If anything else happens, stop Trav at once** (Ctrl-C, or `launchctl bootout`, step 13), check `curl -s http://127.0.0.1:5181/healthz` says `"bookings":"off"`, and don't go on until it does. A price you state is still an expense: `@trav €25 for the fado tickets, we booked them` is logged, not refused.
 9. A receipt photo in the group: do the three checks in step 17 first.
 10. Stop (Ctrl-C), start again, ask `@trav how much have we spent?`: everything you logged in the test is still there (€77 for the dinner and the museum, €102 if you also sent the fado line).
-11. **Clean the tab before the trip.** The test expenses are on the real Lisbon pot, and the morning recap, the budget and Wrapped would all count them. Remove each one: `@trav delete the dinner`, `@trav delete the museum`, `@trav delete the fado tickets` (or reply `undo` to each "logged:" line). Then `@trav how much have we spent?` should show nothing on the tab. If it doesn't, stop Trav, delete `.trav/trav.sqlite*` and start again; the preferences DMs then go out once more.
+11. **Clean the tab before the trip.** The test expenses are on the real Lisbon pot, and the morning recap, the budget and Wrapped would all count them. Remove each one: `@trav delete the dinner`, `@trav delete the museum`, `@trav delete the fado tickets`. Trav asks about each one first (`you mean the dinner €40 …? "yes" and i'll take off that one`); answer `yes` each time. Or reply `undo` to each "logged:" line. Then `@trav how much have we spent?` should show nothing on the tab. If it doesn't, stop Trav, delete `.trav/trav.sqlite*` and start again; the preferences DMs then go out once more.
 12. Check `.trav/logs/` (once launchd runs it) or the Terminal output for `"level":"error"` lines.
 
 If something's off, stop Trav before trying again, so the line doesn't send anything odd.

@@ -669,7 +669,11 @@ describe('T-336: fixes right after an expense, and undo of the latest change, in
   it('after a delete and a money line Trav did not act on, "@trav undo" names the change and asks (a record, sent); a reply on the line puts it back', async () => {
     const w = world();
     await w.say('Pat', '@trav 2 cocktails $24, me and dad');
-    const del = await w.say('Pat', '@trav delete the cocktails');
+    // T-380 r2 #3: the delete is confirmed first; Pat's "yes" takes it off
+    const confirm = await w.say('Pat', '@trav delete the cocktails');
+    expect(oneLine(confirm)).toMatch(/"yes" and i'll take off that one$/);
+    expect(w.expenses()).toHaveLength(1);
+    const del = await w.say('Pat', 'yes');
     expect(oneLine(del)).toBe("undone: $24 cocktails on Pat, it's off the tab · $0 so far");
     const delLine = groupLines(del)[0]!;
     await w.say('Robin', 'wait they were like $30 lol');
@@ -785,9 +789,11 @@ describe('T-336 r2 #2: the family pot, a waiting "yes" after someone else change
     const w = world();
     await w.say('Pat', '@trav i paid $40 for lunch');
     await w.say('Pat', '@trav make it 8');
+    // T-380 r2 #3: Sam's delete is confirmed first; Sam's own "yes" takes it off
     expect(oneLine(await w.say('Sam', '@trav delete the lunch'))).toMatch(
-      /^undone: \$40 lunch on Pat/,
+      /"yes" and i'll take off that one$/,
     );
+    expect(oneLine(await w.say('Sam', 'yes'))).toMatch(/^undone: \$40 lunch on Pat/);
     const yes = await w.say('Pat', '@trav yes');
     expect(
       groupLines(yes)

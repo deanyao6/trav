@@ -580,7 +580,12 @@ describe('Turks and Caicos: no guardian set, no trip (r2 #2, #3)', () => {
 
 // ---------- a pending booking owns "my share" and "the total" (r2 #1) ----------
 
-describe('balance asks next to a booking go to the model, not the ledger', () => {
+// T-385 r2 (deliberate change to T-362's test): a personal ask or a bare total next to
+// an open card used to stay off the ledger because it might mean the ticket share. That
+// hid a real debt ("what do i owe" answered only with the ticket share). The answer is
+// now both: the ledger first, from the same balance path as with no card open, then one
+// line on what the card would add. A quote-reply to the card is still the booking's.
+describe('balance asks next to a booking: the ledger first, then the card line', () => {
   async function withProposal(h: Harness): Promise<OutboundMessage> {
     await withTab(h);
     const turn = await h.say('h_dean', RAZZMATAZZ_ASK);
@@ -592,18 +597,39 @@ describe('balance asks next to a booking go to the model, not the ledger', () =>
 
   it.each([
     "@trav what's my share",
-    "@trav what's the total",
     "@trav what's my balance",
     '@trav how much do i owe',
-  ])('%s while the Razzmatazz proposal is open', async (text) => {
+    '@trav whats my share',
+  ])(
+    '%s while the Razzmatazz proposal is open: the same position as without it, + the share',
+    async (text) => {
+      const plain = harness();
+      await withTab(plain);
+      const ledgerOnly = only(await plain.say('h_chase', '@trav how much do i owe')).text;
+      expect(ledgerOnly).toContain('you owe Dean');
+
+      const h = harness();
+      await withProposal(h);
+      const share = h.pending()[0]!.payers.find((p) => p.memberId === 'mem_chase')!.shareMinor;
+      const turn = await h.say('h_chase', text);
+      expect(turn.note).toBe('balances:mine_beside_card');
+      expect(only(turn).text).toBe(
+        `${ledgerOnly}\nplus €${(share / 100).toFixed(2).replace(/\.00$/, '')} for razzmatazz if it's booked`,
+      );
+      expect(h.pending()).toHaveLength(1);
+    },
+  );
+
+  it("@trav what's the total while the proposal is open: the tab total, + the card's total", async () => {
     const h = harness();
     await withProposal(h);
-    const turn = await h.say('h_chase', text);
-    expect(turn.note ?? '').not.toMatch(/^balances:/);
-    for (const m of messages(turn)) {
-      expect(m.text).not.toContain('€16.80');
-      expect(m.text).not.toContain('€84');
-    }
+    const total = h.pending()[0]!.totalMinor;
+    const turn = await h.say('h_chase', "@trav what's the total");
+    expect(turn.note).toBe('balances:total_beside_card');
+    expect(only(turn).text).toBe(
+      `€107.40 on the tab so far\nplus €${(total / 100).toFixed(2).replace(/\.00$/, '')} for razzmatazz if it's booked`,
+    );
+    expect(h.pending()).toHaveLength(1);
   });
 
   it('a quote-reply to the proposal card is about the booking, even past the window', async () => {

@@ -117,6 +117,50 @@ export function ledgerOnlyBalanceAsk(text: string): boolean {
   return !MAYBE_BOOKING_PRICE.some((re) => re.test(t));
 }
 
+/**
+ * T-385 r2: "what's my share" / "how much is my cut". Only asked next to an
+ * open proposal card (it is never a ledger ask on its own): the loop answers
+ * it like "what do i owe" there, plus the card's share line.
+ */
+const SHARE_ASK: readonly RegExp[] = [
+  /^what(?:'s| is) my (?:share|cut|part|bit)(?: (?:of it|of that|so far|now|then))?$/,
+  /^how much is my (?:share|cut|part|bit)(?: (?:of it|of that))?$/,
+  /^my (?:share|cut)$/,
+];
+
+/** T-385 r2: a share ask ("what's my share"), whatever the casing or address. */
+export function isShareAsk(text: string): boolean {
+  const t = normalize(text);
+  return t.length > 0 && t.length <= 80 && SHARE_ASK.some((re) => re.test(t));
+}
+
+/**
+ * The ledger's running total, the same words the personal answer ends on.
+ * T-385 r2: a bare total ask next to an open card gets this as text (the
+ * running tab card can't carry the card's line, VOICE §3.7 one message).
+ */
+export function tabTotalText(b: BalancesResult): string {
+  return `${formatMoney(money(b.totalSpentMinor, b.currency))} on the tab so far`;
+}
+
+/**
+ * T-385 r2: the one line after the ledger answer when a proposal card is open:
+ * what the card would add. `total` (a total ask, or a family pot): the card's
+ * total; else the asker's share on it, or (not on the card) its total and that
+ * it isn't on the tab. Never said to a minor (the loop's minor check).
+ */
+export function bookingShareLine(
+  card: { readonly headline: string; readonly currency: string; readonly totalMinor: number },
+  shareMinor: number | undefined,
+  total: boolean,
+): string {
+  const fmt = (minor: number): string => formatMoney(money(minor, card.currency));
+  if (total) return `plus ${fmt(card.totalMinor)} for ${card.headline} if it's booked`;
+  return shareMinor === undefined
+    ? `${card.headline} isn't on the tab yet, ${fmt(card.totalMinor)} total if it's booked`
+    : `plus ${fmt(shareMinor)} for ${card.headline} if it's booked`;
+}
+
 function normalize(text: string): string {
   let t = text.toLowerCase().replace(/[‘’ʼ]/g, "'").replace(/\s+/g, ' ').trim();
   // Leading address: "@trav", "trav,", "hey trav", "yo @trav:".
@@ -131,6 +175,8 @@ function normalize(text: string): string {
   // Leading politeness: "pls settle up", "can you tell me who owes who".
   t = t.replace(/^(?:please |pls |plz )/, '');
   t = t.replace(/^(?:can|could) you (?:tell me |show me |check )/, '');
+  // T-385: "whats the tab", "wheres", "hows" typed without the apostrophe
+  t = t.replace(/^(what|where|how|who)s\b/, "$1's");
   return t.replace(/\s+/g, ' ').trim();
 }
 
@@ -203,7 +249,7 @@ export function myPositionText(input: MyPositionInput): string {
   }
   if (b.mode === 'family_tab') return b.text;
 
-  const total = `${fmt(b.totalSpentMinor)} on the tab so far`;
+  const total = tabTotalText(b);
   const owe = b.transfers.filter((t) => t.from === me.memberId);
   const owed = b.transfers.filter((t) => t.to === me.memberId);
   const lines: string[] = [];

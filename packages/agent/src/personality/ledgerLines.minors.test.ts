@@ -39,9 +39,13 @@ import { alreadyLoggedNeutralText, alreadyLoggedText } from '../ingest/chatExpen
 import { postedAskText, postedUpdatedText } from '../ingest/card.js';
 import {
   AGE_UNCONFIRMED_LEDGER_TEXT,
+  confirmOneText,
   MINOR_LEDGER_TEXT,
   refundTooBigText,
+  undoneText,
 } from '../ingest/correction.js';
+import { bookingShareLine, tabTotalText } from '../balances/ask.js';
+import type { BalancesResult } from '../tools/ledger.js';
 import { noRateQuestion } from '../ingest/expenseText.js';
 import {
   expenseCorrectionText,
@@ -86,6 +90,8 @@ const DRINKS = ['2 cocktails', 'rum punch', 'beers', 'bottle of wine', 'margarit
 const LEDGER_BUILDERS = [
   'alreadyLoggedNeutralText',
   'alreadyLoggedText',
+  'bookingShareLine',
+  'confirmOneText',
   'expenseCorrectionText',
   'expenseNoticeText',
   'noRateQuestion',
@@ -95,6 +101,8 @@ const LEDGER_BUILDERS = [
   'renderExpenseLoggedText',
   'renderExpenseNotice',
   'renderLastAction',
+  'tabTotalText',
+  'undoneText',
 ];
 
 function expense(description: string, i = 0): Expense {
@@ -245,6 +253,30 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
           renderExpenseLoggedText(e, [], TCI.members, [], {}),
           [e.description],
         ],
+        // T-380 (safety F2): the delete confirm and its result, as `ask` / `remove` send them
+        [
+          'confirmOneText(take off)',
+          confirmOneText(e, TCI.members, TCI.trip.timeZone, 'take off'),
+          [e.description],
+        ],
+        [
+          'confirmOneText(change)',
+          confirmOneText(e, TCI.members, TCI.trip.timeZone, 'change'),
+          [e.description],
+        ],
+        [
+          'undoneText',
+          undoneText(e, TCI.members, TCI.trip.timeZone, { twin: false, sofar: '' }),
+          [e.description],
+        ],
+        [
+          'undoneText(twin, pot)',
+          undoneText(e, TCI.members, TCI.trip.timeZone, {
+            twin: true,
+            sofar: ' · $24 of $1,500 so far',
+          }),
+          [e.description],
+        ],
       ];
       for (const [name, text, echoes] of lines) {
         expect(await delivered(textMessage(text, echoes)), name).toBe(text);
@@ -258,6 +290,7 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
     for (const d of DRINKS) {
       const e = expense(d);
       for (const text of [
+        confirmOneText(e, TCI.members, TCI.trip.timeZone, 'take off', true),
         alreadyLoggedNeutralText(e),
         postedUpdatedText('', e.amount, e.amount),
         postedAskText('', e.amount, e.amount),
@@ -346,5 +379,41 @@ describe('T-343: the ledger refusals by age are sent, to the group and to the me
       ST.NO_ADULT_BUDGET_YOU_TEXT,
     ])
       expect(await viaUnconfirmed(text), text).toBe(text);
+  });
+});
+
+describe('T-385 r2 (safety F2): the lines beside an open card go out in a family group', () => {
+  const card = { headline: 'snorkel trip', currency: TCI.trip.currency, totalMinor: 9000 };
+  const totals = {
+    currency: TCI.trip.currency,
+    mode: 'split',
+    totalSpentMinor: 10740,
+    folded: [],
+    balances: [],
+    transfers: [],
+  } as unknown as BalancesResult;
+
+  it('the share, total and not-on-the-card lines and the tab total, to the group and to Lily', async () => {
+    const lines = [
+      bookingShareLine(card, 1800, false),
+      bookingShareLine(card, 1800, true),
+      bookingShareLine(card, undefined, false),
+      tabTotalText(totals),
+      `${tabTotalText(totals)}\n${bookingShareLine(card, undefined, true)}`,
+    ];
+    expect(lines.slice(0, 4)).toEqual([
+      "plus $18 for snorkel trip if it's booked",
+      "plus $90 for snorkel trip if it's booked",
+      "snorkel trip isn't on the tab yet, $90 total if it's booked",
+      '$107.40 on the tab so far',
+    ]);
+    for (const text of lines) {
+      expect(safety.isRestrictedText(text), text).toBe(false);
+      expect(await delivered(textMessage(text)), text).toBe(text);
+      expect(
+        await delivered({ ...textMessage(text), to: { kind: 'member', memberId: LILY } }),
+        text,
+      ).toBe(text);
+    }
   });
 });
