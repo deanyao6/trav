@@ -278,3 +278,139 @@ describe('T-446: a quote-reply "yes" on a replaced fix question', () => {
     ]);
   });
 });
+
+// ---------- review round: the two tiers ----------
+
+/** Barcelona with the "everyone's 18+" flag off and no birth dates: nobody is a confirmed adult. */
+function unconfirmed(h: Harness): void {
+  const st = h.runtime.stores.group;
+  const gid = st.members.get('mem_dean' as never)!.groupId;
+  const g = st.groups.get(gid)!;
+  st.groups.update({ ...g, settings: { ...g.settings, allAdultsConfirmed: false } });
+  for (const m of st.members.listByGroup(gid)) {
+    const { birthDate: _b, ...rest } = m;
+    st.members.upsert({ ...rest, ageBand: 'unknown' } as typeof m);
+  }
+}
+
+const STRICT_REPLIES = [
+  'all set, chase owes you nothing now',
+  'sorted ✅',
+  "taxi's gone from the tab",
+  'taken care of, you two are even',
+  "balance is zero now, you're good",
+];
+
+describe('SC-61 r2 (safety F1): after a strict ask, the model text never goes out', () => {
+  it.each(STRICT_REPLIES)(
+    'Dean "chase paid me back" → "%s": the code line, group and DM',
+    async (reply) => {
+      const h = await barcelona(reply);
+      const g = await say(h, 'h_dean', '@trav chase paid me back');
+      expect(text(g)).toBe(TAB_UNCHANGED_PAID_TEXT);
+      const d = await h.dm('h_dean', 'chase paid me back');
+      expect(text(d)).toBe(TAB_UNCHANGED_PAID_TEXT);
+      expect(logged(h)).toEqual(BEFORE);
+    },
+  );
+
+  it('a minor\'s "i paid chase back" → "sorted, you\'re square": the minor line, group and DM', async () => {
+    const h = await barcelona("sorted, you're square");
+    makeMinor(h);
+    expect(text(await say(h, 'h_crowley', '@trav i paid chase back'))).toBe(MINOR_LEDGER_TEXT);
+    expect(text(await h.dm('h_crowley', 'i paid chase back'))).toBe(MINOR_LEDGER_TEXT);
+    expect(logged(h)).toEqual(BEFORE);
+  });
+
+  it('an unconfirmed-age group: the age line, group and DM; nothing changes', async () => {
+    const h = await barcelona('sorted ✅');
+    unconfirmed(h);
+    for (const ask of ['@trav chase paid me back', '@trav clear the tab']) {
+      const g = await say(h, 'h_dean', ask);
+      expect(text(g), ask).toMatch(/^nobody on the trip is a confirmed adult yet/u);
+      const d = await h.dm('h_dean', ask.replace('@trav ', ''));
+      expect(text(d), ask).toMatch(/^nobody on the trip is a confirmed adult yet/u);
+    }
+    expect(logged(h)).toEqual(BEFORE);
+  });
+
+  it('safety F2: "clear the taxi" is a delete of the logged taxi (the question), never "done"', async () => {
+    const h = await barcelona('done');
+    const r = await say(h, 'h_dean', '@trav clear the taxi');
+    expect(r.modelSources).toEqual([]);
+    expect(text(r)).toMatch(/^you mean the taxi €30 .+ "yes" and i'll take off that one$/u);
+    expect(logged(h)).toEqual(BEFORE);
+    const d = await h.dm('h_dean', 'clear the taxi');
+    expect(text(d)).toBe(tabUnchangedDeleteText('taxi', 'dm'));
+  });
+});
+
+describe('SC-61 r2 (correctness 1): ordinary answers go out as the model wrote them', () => {
+  it.each([
+    [
+      '@trav should we cancel the beach day if it rains?',
+      'the forecast changed, saturday looks better. want to move it?',
+    ],
+    [
+      '@trav is €30 a fair price for paella?',
+      'yeah, €30 is normal for paella here. prices changed a lot lately',
+    ],
+    ['@trav we did a €20 walking tour today, worth it?', 'well done, totally worth it'],
+    ['@trav the museum is €12, should we go?', 'yes, the hours changed so go before 5'],
+    [
+      '@trav how do i remove someone from the trip?',
+      'they say "@trav leave". once removed, their balance stays on the tab',
+    ],
+    ["@trav we shouldn't spend so much tomorrow", "fair. i've noted it, cheaper picks tomorrow"],
+    [
+      '@trav we spent a lot on dinner, thoughts?',
+      "noted. i'll steer the next one cheaper, the tab's at €54",
+    ],
+    ['@trav are we done for today?', "you're done for the day, the tab's at €54. rest up"],
+    ["@trav ditch the plan, let's get cocktails", 'done, plan changed'],
+    ['@trav nix that idea', 'done'],
+  ])('%s', async (ask, reply) => {
+    const h = await barcelona(reply);
+    const r = await say(h, 'h_dean', ask);
+    expect(text(r)).toBe(reply);
+    expect(r.note).not.toMatch(/^ledger:claim_withheld/u);
+    expect(logged(h)).toEqual(BEFORE);
+  });
+});
+
+describe('T-449 r2: "undo" with a delete question open', () => {
+  it.each(['@trav undo', 'trav, undo that', 'undo'])(
+    '"%s": ok, the taxi stays on; nothing deleted',
+    async (u) => {
+      const h = await barcelona();
+      await say(h, 'h_dean', '@trav delete the taxi');
+      const r = await say(h, 'h_dean', u);
+      expect(text(r)).toBe(keptOnText('taxi'));
+      expect(logged(h)).toEqual(BEFORE);
+      await say(h, 'h_dean', '@trav yes');
+      expect(logged(h)).toEqual(BEFORE);
+    },
+  );
+
+  it('a quote-reply "undo" on the delete question itself: the same', async () => {
+    const h = await barcelona();
+    const q = await say(h, 'h_dean', '@trav delete the taxi');
+    const r = await say(h, 'h_dean', 'undo', lines(q)[0]!.id);
+    expect(text(r)).toBe(keptOnText('taxi'));
+    expect(logged(h)).toEqual(BEFORE);
+  });
+
+  it('plural: "ok, the cocktails stay on"', async () => {
+    const h = await barcelona();
+    await say(h, 'h_dean', '@trav delete the cocktails');
+    expect(text(await say(h, 'h_dean', '@trav undo'))).toBe('ok, the cocktails stay on');
+    expect(logged(h)).toEqual(BEFORE);
+  });
+
+  it('control: with no question open, "@trav undo" is the undo it was', async () => {
+    const h = await barcelona();
+    const r = await say(h, 'h_dean', '@trav undo');
+    expect(r.note).toMatch(/^(?:undo|correction):/u);
+    expect(text(r)).not.toMatch(/stays? on/u);
+  });
+});

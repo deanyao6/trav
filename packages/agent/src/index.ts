@@ -97,6 +97,8 @@ export {
   parseCorrection,
 } from './ingest/correction.js';
 export {
+  POT_UNCHANGED_CLEAR_TEXT,
+  POT_UNCHANGED_PAID_TEXT,
   TAB_UNCHANGED_CLEAR_TEXT,
   TAB_UNCHANGED_PAID_TEXT,
   TAB_UNCHANGED_TEXT,

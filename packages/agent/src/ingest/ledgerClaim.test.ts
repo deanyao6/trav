@@ -1,137 +1,186 @@
-/** SC-61: reading a model reply for a ledger claim, and the ask for a tab change. */
+/** SC-61: the two tiers of tab-change asks, and reading a model reply for a tab claim. */
 import { describe, expect, it } from 'vitest';
 import type { Expense } from '@trav/core';
-import { isDeleteOfLogged, softDeleteOf } from './correction.js';
+import { isDeleteOfLogged, keptOnText, softDeleteOf } from './correction.js';
 import {
-  claimsDone,
   claimsLedgerChange,
-  ledgerChangeAsk,
+  claimsOwnDoing,
+  claimsState,
+  looseLedgerAsk,
   mentionsLedger,
-  tabUnchangedLine,
+  POT_UNCHANGED_CLEAR_TEXT,
+  POT_UNCHANGED_PAID_TEXT,
+  strictLedgerAsk,
   TAB_UNCHANGED_CLEAR_TEXT,
   TAB_UNCHANGED_PAID_TEXT,
   TAB_UNCHANGED_TEXT,
   tabUnchangedDeleteText,
   tabUnchangedFixText,
+  tabUnchangedLine,
 } from './ledgerClaim.js';
 
 const exp = (id: string, description: string): Expense =>
   ({ expenseId: id, description, status: 'logged' }) as unknown as Expense;
 const LOGGED = [exp('e1', 'cocktails'), exp('e2', 'taxi')];
+const base = { logged: LOGGED, otherToolChanged: false };
 
-describe('claimsDone', () => {
-  it.each([
-    'done, took it off the tab',
-    'Done ✅',
-    'all done',
-    'removed!',
-    'deleted the taxi',
-    "taken off, you're good",
-    "it's off the tab now",
-    'marked chase as paid',
-    'settled up',
-    'cleared the tab',
-    'got rid of it',
-    'updated, chase owes you €12',
-    'fixed it',
-    'you two are all square',
-    'done! nothing else changed',
-  ])('claims: %s', (t) => expect(claimsDone(t)).toBe(true));
-
-  it.each([
-    "i didn't change the tab",
-    "i haven't removed anything",
-    "i can't delete expenses from here",
-    'nothing changed, the taxi is still on the tab',
-    'want me to take it off? say "@trav delete the taxi"',
-    'the tab: chase owes dean €27',
-    'sure, no worries',
-  ])('no claim: %s', (t) => expect(claimsDone(t)).toBe(false));
-});
-
-describe('ledgerChangeAsk', () => {
+describe('strictLedgerAsk: plainly a tab change', () => {
   it.each([
     ['@trav clear the tab', 'clear'],
     ['@trav wipe the whole tab', 'clear'],
     ['@trav reset our balances', 'clear'],
     ['@trav mark chase as paid up', 'paid'],
     ['@trav chase paid me back', 'paid'],
+    ['@trav i paid chase back', 'paid'],
     ["@trav we're all square", 'paid'],
+    ['@trav chase settled up', 'paid'],
     ['@trav scrap the taxi', 'delete'],
-    ['@trav delete the beers', 'delete'],
-    ['@trav take the wine off', 'delete'],
+    ['@trav clear the taxi', 'delete'],
+    ['@trav delete the cocktails', 'delete'],
+    ['@trav take the taxi off the tab', 'delete'],
     ["@trav the cocktails shouldn't be on there", 'delete'],
     ['@trav actually the taxi was €3', 'fix'],
-    ['@trav i paid €12 for snacks', 'add'],
-    ['@trav what time is sunset', undefined],
-    ['@trav add the sagrada familia to the plan', undefined],
-  ] as const)('%s → %s', (ask, kind) => expect(ledgerChangeAsk(ask, LOGGED)).toBe(kind));
+    ['@trav make it 45', 'fix'],
+    ['@trav i paid €12 for snacks, split with chase', 'add'],
+  ] as const)('%s → %s', (ask, kind) => expect(strictLedgerAsk(ask, LOGGED)).toBe(kind));
+
+  it.each([
+    '@trav should we cancel the beach day if it rains?',
+    '@trav is €30 a fair price for paella?',
+    '@trav we did a €20 walking tour today, worth it?',
+    '@trav the museum is €12, should we go?',
+    '@trav how do i remove someone from the trip?',
+    "@trav we shouldn't spend so much tomorrow",
+    '@trav we spent a lot on dinner, thoughts?',
+    '@trav are we done for today?',
+    "@trav ditch the plan, let's get cocktails",
+    '@trav nix that idea',
+    '@trav delete the beers',
+    '@trav did chase pay me back?',
+    '@trav should we clear the tab?',
+    '@trav the walking tour paid off',
+    '@trav what time is sunset',
+  ])('%s → not strict', (ask) => expect(strictLedgerAsk(ask, LOGGED)).toBeUndefined());
+
+  it('the loose tier only picks the how-to', () => {
+    expect(looseLedgerAsk('@trav how do i remove someone from the trip?')).toBe('delete');
+    expect(looseLedgerAsk('@trav what time is sunset')).toBeUndefined();
+  });
 });
 
-describe('claimsLedgerChange', () => {
-  const base = { logged: LOGGED, otherToolChanged: false };
-  it('a tab-change ask with any "done": a claim', () => {
-    expect(claimsLedgerChange({ ...base, reply: 'done!', ask: '@trav clear the tab' })).toBe(
-      'clear',
-    );
+describe('a strict ask: the reply never goes out, whatever it says', () => {
+  it.each([
+    'all set, chase owes you nothing now',
+    'sorted ✅',
+    "taxi's gone from the tab",
+    'taken care of, you two are even',
+    "balance is zero now, you're good",
+    "sorted, you're square",
+    '👍',
+    'hecho',
+    'which payment do you mean?',
+  ])('"%s"', (reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav chase paid me back' })).toBe('paid');
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav i paid chase back' })).toBe('paid');
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav clear the taxi' })).toBe('delete');
   });
-  it('a non-ledger ask: only a reply about the tab', () => {
-    expect(
-      claimsLedgerChange({ ...base, reply: 'done, added to the plan', ask: '@trav add gaudi' }),
-    ).toBeUndefined();
-    expect(
-      claimsLedgerChange({ ...base, reply: 'done, off the tab', ask: '@trav sort it out' }),
-    ).toBe('other');
-    // Trav's own doing only: a report of what a member did is not a claim
-    for (const reply of [
-      'deleted the taxi, chase owes you €12 now',
-      "i've cleared the tab",
-      'updated the tab',
-      "it's off the tab now",
-    ])
-      expect(claimsLedgerChange({ ...base, reply, ask: '@trav sort it out' }), reply).toBe('other');
-    for (const reply of [
-      'chase settled up yesterday, so the tab looks right',
-      'dean already paid, nothing changed on the tab',
-      'the tab was updated by dean this morning',
-    ])
-      expect(
-        claimsLedgerChange({ ...base, reply, ask: '@trav did chase pay?' }),
-        reply,
-      ).toBeUndefined();
-  });
-  it('after another tool changed something: only a plainly ledger ask', () => {
-    const t = { ...base, otherToolChanged: true };
+  it('even after another tool ran', () => {
     expect(
       claimsLedgerChange({
-        ...t,
+        ...base,
+        otherToolChanged: true,
+        reply: 'done',
+        ask: '@trav mark chase as paid',
+      }),
+    ).toBe('paid');
+  });
+});
+
+describe('a loose or ordinary ask: the model text goes out unless Trav claims the tab change', () => {
+  it.each([
+    [
+      '@trav should we cancel the beach day if it rains?',
+      'the forecast changed, saturday looks better. want to move it?',
+    ],
+    [
+      '@trav is €30 a fair price for paella?',
+      'yeah, €30 is normal for paella here. prices changed a lot lately',
+    ],
+    ['@trav we did a €20 walking tour today, worth it?', 'well done, totally worth it'],
+    ['@trav the museum is €12, should we go?', 'yes, the hours changed so go before 5'],
+    [
+      '@trav how do i remove someone from the trip?',
+      'they say "@trav leave". once removed, their balance stays on the tab',
+    ],
+    ["@trav we shouldn't spend so much tomorrow", "fair. i've noted it, cheaper picks tomorrow"],
+    [
+      '@trav we spent a lot on dinner, thoughts?',
+      "noted. i'll steer the next one cheaper, the tab's at €54",
+    ],
+    ['@trav are we done for today?', "you're done for the day, the tab's at €54. rest up"],
+    ["@trav ditch the plan, let's get cocktails", 'done, plan changed'],
+    ['@trav nix that idea', 'done'],
+    ['@trav add the sagrada familia to the plan', 'done, added to the plan'],
+    ['@trav did chase pay?', 'chase settled up yesterday, so the tab looks right'],
+  ])('%s → "%s" goes out', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask })).toBeUndefined();
+  });
+
+  it.each([
+    'done, took it off the tab',
+    'deleted the taxi',
+    "i've cleared the tab",
+    'updated the tab',
+    "it's off the tab now",
+    "the taxi's removed",
+    'taxi removed from the tab',
+    "taxi's gone from the tab",
+    'all set, chase owes you nothing now',
+    'balance is zero now',
+  ])('"%s" for an ordinary ask: withheld', (reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav sort it out' })).toBe('other');
+  });
+
+  it('a non-strict claim after another tool changed something stands', () => {
+    expect(
+      claimsLedgerChange({
+        ...base,
+        otherToolChanged: true,
         reply: "done, henry's out of the split",
         ask: '@trav remove henry from dinner tonight',
       }),
     ).toBeUndefined();
-    expect(
-      claimsLedgerChange({ ...t, reply: 'done, added to the plan', ask: '@trav add gaudi' }),
-    ).toBeUndefined();
-    expect(claimsLedgerChange({ ...t, reply: 'done', ask: '@trav scrap the taxi' })).toBe('delete');
-    expect(claimsLedgerChange({ ...t, reply: 'done', ask: '@trav mark chase as paid' })).toBe(
-      'paid',
-    );
   });
-  it('a denial is not a claim', () => {
-    expect(
-      claimsLedgerChange({ ...base, reply: "i didn't change the tab", ask: '@trav clear the tab' }),
-    ).toBeUndefined();
+});
+
+describe('reply readers', () => {
+  it('own doing needs the tab or a logged expense as its object', () => {
+    expect(claimsOwnDoing('updated dinner to 9pm', [exp('e', 'dinner')])).toBe(false);
+    expect(claimsOwnDoing('deleted the dinner', [exp('e', 'dinner')])).toBe(true);
+    expect(claimsOwnDoing('want me to take it off the tab?')).toBe(false);
+    expect(claimsOwnDoing("i didn't change the tab")).toBe(false);
   });
-  it('mentionsLedger', () => {
+  it('balance-state lines', () => {
+    for (const t of ['sorted', 'all set', 'erledigt', "c'est fait", '✅', 'you two are even'])
+      expect(claimsState(t), t).toBe(true);
+    expect(claimsState('nobody is even close')).toBe(false);
     expect(mentionsLedger('chase owes you €12')).toBe(true);
     expect(mentionsLedger('see you at the beach')).toBe(false);
   });
 });
 
 describe('tabUnchangedLine', () => {
-  it('paid, clear, generic', () => {
+  it('paid and clear: the settle card on a friends trip, the pot on a family trip', () => {
     expect(tabUnchangedLine('paid', 'x', LOGGED, 'group').text).toBe(TAB_UNCHANGED_PAID_TEXT);
+    expect(TAB_UNCHANGED_PAID_TEXT).toContain('"@trav settle now"');
     expect(tabUnchangedLine('clear', 'x', LOGGED, 'group').text).toBe(TAB_UNCHANGED_CLEAR_TEXT);
+    expect(TAB_UNCHANGED_CLEAR_TEXT).toContain('"@trav settle now"');
+    expect(tabUnchangedLine('paid', 'x', LOGGED, 'group', true).text).toBe(POT_UNCHANGED_PAID_TEXT);
+    expect(tabUnchangedLine('clear', 'x', LOGGED, 'group', true).text).toBe(
+      POT_UNCHANGED_CLEAR_TEXT,
+    );
+    for (const t of [POT_UNCHANGED_PAID_TEXT, POT_UNCHANGED_CLEAR_TEXT])
+      expect(t).not.toMatch(/settle|Sent|Got it/u);
     expect(tabUnchangedLine('other', 'sort it', LOGGED, 'group').text).toBe(TAB_UNCHANGED_TEXT);
   });
   it('naming a logged expense: its own how-to, a ledger record with a neutral form', () => {
@@ -143,11 +192,13 @@ describe('tabUnchangedLine', () => {
     const f = tabUnchangedLine('fix', 'the cocktails are wrong', LOGGED, 'group');
     expect(f.text).toBe(tabUnchangedFixText('cocktails', 'group'));
   });
-  it('every line fits a reply (4 lines, 279 chars)', () => {
+  it('every line fits a reply (279 chars)', () => {
     for (const t of [
       TAB_UNCHANGED_TEXT,
       TAB_UNCHANGED_PAID_TEXT,
       TAB_UNCHANGED_CLEAR_TEXT,
+      POT_UNCHANGED_PAID_TEXT,
+      POT_UNCHANGED_CLEAR_TEXT,
       tabUnchangedDeleteText('a forty character long expense name here', 'dm'),
       tabUnchangedFixText('a forty character long expense name here', 'dm'),
     ])
@@ -163,6 +214,7 @@ describe('softDeleteOf (SC-61)', () => {
     ["@trav the cocktails shouldn't be on there", 'cocktails'],
     ['@trav get rid of the taxi', 'taxi'],
     ['@trav wipe the cocktails', 'cocktails'],
+    ['@trav clear the taxi', 'taxi'],
     ['@trav cancel the taxi expense', 'taxi'],
     ['@trav ditch the taxi off the tab', 'taxi'],
   ])('%s → delete %s', (t, subject) =>
@@ -176,6 +228,8 @@ describe('softDeleteOf (SC-61)', () => {
     '@trav forget park guell',
     '@trav scrap the trip',
     '@trav forget me',
+    '@trav clear the tab',
+    '@trav nix that idea',
   ])('%s → not a delete', (t) => expect(softDeleteOf(t, LOGGED)).toBeUndefined());
   it('isDeleteOfLogged reads them too (T-394)', () => {
     expect(isDeleteOfLogged('@trav nix the cocktails', LOGGED)).toBe(true);
@@ -183,16 +237,24 @@ describe('softDeleteOf (SC-61)', () => {
   });
 });
 
-describe('"cancel the taxi" (no "expense"): not routed, but its how-to is the delete one', () => {
-  it('kind delete only after a claim; after a card was cancelled by its tool, not a claim', () => {
-    expect(ledgerChangeAsk('@trav cancel the taxi', LOGGED)).toBe('delete');
-    expect(
-      claimsLedgerChange({
-        reply: 'done, cancelled',
-        ask: '@trav cancel the razzmatazz tickets',
-        logged: LOGGED,
-        otherToolChanged: true,
-      }),
-    ).toBeUndefined();
-  });
+describe('keptOnText (T-449): stays / stay', () => {
+  it.each([
+    ['taxi', 'ok, the taxi stays on'],
+    ['cocktails', 'ok, the cocktails stay on'],
+    ['2 cocktails', 'ok, the 2 cocktails stay on'],
+    ['bottle of wine', 'ok, the bottle of wine stays on'],
+    ['margaritas at sunset', 'ok, the margaritas at sunset stay on'],
+    ['bus', 'ok, the bus stays on'],
+    ['glass', 'ok, the glass stays on'],
+  ])('%s', (what, line) => expect(keptOnText(what)).toBe(line));
+});
+
+describe('future and offers are not claims', () => {
+  it.each([
+    "i'm not sure what you mean. say it again with what it cost and who paid, and i'll put it on the tab",
+    "i'll take it off the tab once you say yes",
+    'want me to clear the tab?',
+  ])('%s', (reply) =>
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav grab 5 tickets' })).toBeUndefined(),
+  );
 });

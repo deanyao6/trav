@@ -408,7 +408,7 @@ export function softDeleteOf(
   const OFF = String.raw`(?:\s+(?:off|from)\s+(?:the|our)\s+(?:tab|bill|list))?`;
   let raw: string | undefined;
   let m = new RegExp(
-    String.raw`^(?:scrap|nix|wipe|ditch|bin|axe|drop|get rid of|forget(?: about)?)\s+(.+?)(?:\s+expense)?${OFF}$`,
+    String.raw`^(?:scrap|nix|wipe|clear|ditch|bin|axe|drop|get rid of|forget(?: about)?)\s+(.+?)(?:\s+expense)?${OFF}$`,
   ).exec(core);
   if (m !== null) {
     if (/^forget\b/.test(core) && parseForgetPlace(core) !== undefined) return undefined;
@@ -431,6 +431,11 @@ export function softDeleteOf(
   const subject = s === null ? undefined : subjectOf(s[1]);
   if (subject === undefined || pickBySubject(logged, subject).kind === 'none') return undefined;
   return { kind: 'delete', subject };
+}
+
+/** SC-61: the subject names an expense on the tab (`pickBySubject`). */
+export function namesLoggedExpense(subject: string, logged: readonly Expense[]): boolean {
+  return pickBySubject(logged, subject).kind !== 'none';
 }
 
 function newestFirst(list: readonly Expense[]): Expense[] {
@@ -569,7 +574,15 @@ export const CORRECTION_DECLINED_TEXT = 'ok, left it as is';
 export const DELETE_KEPT_TEXT = 'ok, nothing comes off';
 /** T-449: the asker called off a delete question: "ok, the dinner stays on". */
 export function keptOnText(what: string): string {
-  return `ok, the ${what} stays on`;
+  // the head noun ("margaritas at sunset", "bottle of wine") decides stays / stay
+  const head =
+    what
+      .split(/\s+(?:at|of|for|from|with|in|on)\s+/u)[0]!
+      .trim()
+      .split(/\s+/u)
+      .at(-1) ?? '';
+  const plural = /s$/u.test(head) && !/(?:ss|us|is)$/u.test(head);
+  return `ok, the ${what} ${plural ? 'stay' : 'stays'} on`;
 }
 
 /**
@@ -720,6 +733,8 @@ export interface CorrectionFlow {
   note(groupId: string, memberId?: MemberId, yesNo?: boolean): void;
   /** An open question to this member in this group. */
   awaiting(groupId: string, memberId: MemberId, now: IsoDateTime): boolean;
+  /** T-449: this member's open delete question ("…? "yes" and i'll take off that one"): its line. */
+  openDelete(groupId: string, memberId: MemberId, now: IsoDateTime): string | undefined;
   /**
    * T-336 r2 #1: this member's open question, if any: Trav's line (a quote-reply
    * to it answers it) and the expense words a member may name it by.
@@ -1007,6 +1022,11 @@ export function createCorrectionFlow(): CorrectionFlow {
 
     awaiting(groupId, memberId, now) {
       return open(groupId, memberId, now) !== undefined;
+    },
+
+    openDelete(groupId, memberId, now) {
+      const p = open(groupId, memberId, now);
+      return p?.kind === 'which' && p.intent.kind === 'delete' ? p.questionId : undefined;
     },
 
     openQuestion(stores, groupId, memberId, now) {

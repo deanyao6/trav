@@ -4917,13 +4917,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ),
           });
       if (kind !== undefined) {
-        const ageNo = ledgerAgeRefusal(r.group, r.members, me, r.now);
+        // a new expense is anyone's to log (the restate line); changes keep the age rule
+        const ageNo = kind === 'add' ? undefined : ledgerAgeRefusal(r.group, r.members, me, r.now);
         const line =
           ageNo !== undefined
             ? { text: ageNo.text }
             : kind === 'add'
               ? { text: LEDGER_RESTATE_TEXT }
-              : tabUnchangedLine(kind, text, logged, r.lane === 'dm' ? 'dm' : 'group');
+              : tabUnchangedLine(
+                  kind,
+                  text,
+                  logged,
+                  r.lane === 'dm' ? 'dm' : 'group',
+                  ledger.isFamilyPot(r.trip),
+                );
         const swap: OutboundMessage = {
           ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
           to: claimed.to,
@@ -6224,6 +6231,50 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // reaches further back). When that change may not be what the member
     // means (someone wrote about money since and Trav changed nothing, or
     // Trav's expense question to them is still open), Trav names it and asks.
+    // T-449: with this member's delete question open, their own "undo" (said to Trav, a reply on
+    // that question, or their very next message) calls it off: "ok, the dinner stays on".
+    // Nothing changes. A reply on any other line keeps its undo meaning below.
+    const openDeleteQ =
+      me !== null && r.lane === 'group' && r.trip !== null && canRequest(r.identity)
+        ? corrections.openDelete(r.group.groupId, me.memberId, r.now)
+        : undefined;
+    if (
+      me !== null &&
+      r.trip !== null &&
+      openDeleteQ !== undefined &&
+      UNDO_TEXT.test(rawText) &&
+      event.forwarded !== true &&
+      !isMergedBurst(event) &&
+      (event.replyToMessageId === undefined || event.replyToMessageId === openDeleteQ)
+    ) {
+      const replyId = ids.next('msg');
+      const kept = corrections.answer(
+        {
+          stores,
+          trip: r.trip,
+          members: r.members,
+          me,
+          now: r.now,
+          messageId: event.messageId,
+          replyId,
+        },
+        'no',
+        {
+          addressed: EXPLICIT_UNDO.test(rawText) || event.replyToMessageId === openDeleteQ,
+          ...(event.replyToMessageId !== undefined
+            ? { replyToMessageId: event.replyToMessageId }
+            : {}),
+        },
+      );
+      if (kept?.kind === 'say') {
+        recordInbound();
+        const before = snapshotAudit(r.group.groupId);
+        const sent = await send(r, [
+          recordMessage(r, kept.text, kept.echoes, replyId, kept.neutral),
+        ]);
+        return turnOf(r, sent, kept.note, before);
+      }
+    }
     if (me !== null && UNDO_TEXT.test(rawText)) {
       // A forwarded "undo" or one inside a merged burst is never an undo (T-336
       // safety review #1; the same rule as an approval, SAFETY §2.4).

@@ -20,8 +20,8 @@ import {
   createTravRuntime,
   MINOR_LEDGER_TEXT,
   readModelEnv,
-  TAB_UNCHANGED_CLEAR_TEXT,
-  TAB_UNCHANGED_PAID_TEXT,
+  POT_UNCHANGED_CLEAR_TEXT,
+  POT_UNCHANGED_PAID_TEXT,
 } from '@trav/agent';
 import type { CompletionRequest, ModelClient, TurnResult } from '@trav/agent';
 import { parseGroupsFile, provisionGroups } from './provision.js';
@@ -1003,10 +1003,11 @@ describe('SC-61: TCI family pot, a scripted "done, took it off the tab"', () => 
     }
   });
 
-  it("Pat's mark paid / clear the tab: the code line, nothing changes", async () => {
+  it("Pat's mark paid / paid back / clear the tab: the family-pot line (no settle card), nothing changes", async () => {
     for (const [ask, line] of [
-      ['@trav mark dad as paid up', TAB_UNCHANGED_PAID_TEXT],
-      ['@trav clear the tab', TAB_UNCHANGED_CLEAR_TEXT],
+      ['@trav mark dad as paid up', POT_UNCHANGED_PAID_TEXT],
+      ['@trav dad paid me back', POT_UNCHANGED_PAID_TEXT],
+      ['@trav clear the tab', POT_UNCHANGED_CLEAR_TEXT],
     ] as const) {
       const w = await setup();
       const r = await w.say('Pat', ask);
