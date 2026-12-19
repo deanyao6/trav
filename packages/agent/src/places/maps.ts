@@ -36,7 +36,7 @@
  *   opener goes too.
  * - No marker, no split: the caller sends the reply as ordinary text.
  */
-import { countOpenerStale, isSubjectlessFragment } from './leftovers.js';
+import { countOpenerStale, isSubjectlessFragment, refersToDroppedPlaces } from './leftovers.js';
 import type { Member } from '@trav/core';
 import { safety } from '@trav/core';
 import { loadAllTicketInventories } from '@trav/adapters';
@@ -1107,6 +1107,22 @@ export function screenPlaceKinds(
           countOpenerStale(e.line, keptMarkers) ||
           (keptMarkers === 0 && isSubjectlessFragment(e.line))
         ),
+    );
+    // T-381: a prose line outside every kept place's block (before the first place) that stands
+    // for the reply's places together or by pronoun ("both are lively tonight", "they fill up
+    // after 9") with no kept place of its own goes with the dropped places; an opener left alone
+    // then gets the fallback (`openerOnly`). SC-51 r1: never inside a kept place's own block
+    // ("both the fish and the conch are great" stays with its place and link).
+    const keptForms = kept
+      .filter((e) => e.marker)
+      .flatMap((e) => markerSpans(e.line).map((sp) => venueFold(markerName(sp.place ?? ''))))
+      .filter((n) => n.length > 0);
+    const namesKept = (l: string): boolean => {
+      const f = ` ${venueFold(l)} `;
+      return keptForms.some((n) => f.includes(` ${n} `));
+    };
+    kept = kept.filter(
+      (e) => e.marker || e.block >= 0 || !refersToDroppedPlaces(e.line, namesKept),
     );
   }
   return {

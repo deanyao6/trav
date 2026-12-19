@@ -12,6 +12,13 @@
  * Both directions: nothing about a bar or a drink reaches the family group or
  * Lily's DM, and an innocent ask gets its real answer instead of "nothing on
  * the plan for the four of you that fits yet".
+ *
+ * SC-52: the salvage never runs where a minor is KNOWN (Lily with her birth date), whatever
+ * `TRAV_FAMILY_SALVAGE` says. So the harness runs on `FORCED` by default: the same family with
+ * family mode forced on and Lily's age not known (no known minor), the one kind of family
+ * group the switch still reaches (with the age-unconfirmed group). The TCI group as shipped
+ * (Lily 14) gets the fallback for every salvage shape, with no extra classifier call (the
+ * SC-52 block at the end).
  */
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,6 +67,19 @@ const fixture = (name: string): GroupFixture =>
     ),
   ) as GroupFixture;
 const TCI = fixture('turks-and-caicos');
+/**
+ * SC-52: TCI with family mode forced on and Lily's birth date unknown: a family group with no
+ * KNOWN minor, where the switch still applies (this file's default).
+ */
+const FORCED: GroupFixture = {
+  ...TCI,
+  group: { ...TCI.group, settings: { ...TCI.group.settings, familyModeForced: true } },
+  members: TCI.members.map((m) => {
+    if (m.memberId !== 'mem_tci_lily') return m;
+    const { birthDate: _b, guardianMemberId: _g, ...rest } = m;
+    return { ...rest, ageBand: 'unknown' as const };
+  }),
+};
 
 const NOW: IsoDateTime = '2026-06-22T09:00:00-04:00';
 const DEAN = 'mem_tci_dean';
@@ -182,7 +202,7 @@ function world(
     salvageEnv?: string | null;
   } = {},
 ): World {
-  const fx = opts.fx ?? TCI;
+  const fx = opts.fx ?? FORCED; // SC-52: no known minor (the TCI group never salvages)
   const clock = createSimulatedClock(NOW);
   const ids = createDeterministicIdGenerator('t364');
   const stores = createMemoryStores({ clock, ids });
@@ -541,8 +561,8 @@ describe('T-364: never salvaged, each still gets the fallback', () => {
 
   it('roast mode on (set on the group): never salvaged', async () => {
     const fx: GroupFixture = {
-      ...TCI,
-      group: { ...TCI.group, settings: { ...TCI.group.settings, roastMode: true } },
+      ...FORCED,
+      group: { ...FORCED.group, settings: { ...FORCED.group.settings, roastMode: true } },
     };
     const w = world(M3, { fx, live: true });
     await w.say('h_dean', M3_ASK);
@@ -590,6 +610,7 @@ describe('T-364: never salvaged, each still gets the fallback', () => {
         '[map: Infiniti Bar, Grace Bay Club, bar]',
         'infiniti bar: long infinity-edge bar on the beach, cocktails at sunset',
       ),
+      { fx: TCI }, // SC-52: routing needs Lily's known age (as before the FORCED default)
     );
     await w.say('h_dean', "@trav somewhere for me and dad to get a drink after lily's in bed");
     expect(w.dmOut().join('\n')).toContain('infiniti bar: long infinity-edge bar');
@@ -855,5 +876,76 @@ describe('T-364 round 3: TRAV_FAMILY_SALVAGE unset or anything but "on": nothing
     await w.say('h_dean', M3_ASK);
     expect(w.groupOut()).toEqual([COCO_ANSWER]);
     expect(w.check.calls.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+// ---------- SC-52: never where a minor is known, whatever the switch says ----------
+
+describe('SC-52: switch on, a KNOWN minor, an always-"no" live checker: the fallback, no extra call', () => {
+  /** Lily under 18 by her age band alone (no birth date), family mode not forced. */
+  const BAND: GroupFixture = {
+    ...TCI,
+    members: TCI.members.map((m) => {
+      if (m.memberId !== LILY) return m;
+      const { birthDate: _b, ...rest } = m;
+      return { ...rest, ageBand: 'under18' as const };
+    }),
+  };
+  const KIDS_MENU = lines(
+    'coco bistro is the pick:',
+    '[map: Coco Bistro, Grace Bay Road, restaurant]',
+    'coco bistro: under the palm grove, book ahead. there is a kids menu.',
+    'the infiniti bar next door is nice to walk past too',
+  );
+  const SHAPES: readonly [string, string, string][] = [
+    ['QA M3', M3, M3_ASK],
+    ['QA M2', M2, M2_ASK],
+    ['the NYE reply', NYE, '@trav fireworks on the beach?'],
+    ['a kids-menu reply', KIDS_MENU, M3_ASK],
+  ];
+
+  it.each(SHAPES)('%s in the TCI group (Lily 14, birth date)', async (_n, reply, ask) => {
+    const w = world(reply, { fx: TCI, live: true, salvageEnv: 'on' });
+    await w.say('h_dean', ask);
+    expect(w.groupOut()).toEqual([family(w, DEAN, true)]);
+    expect(salvageRows(w)).toEqual([]);
+    expect(w.check.calls).toHaveLength(0);
+    noBarOrDrink(w.groupOut());
+  });
+
+  it.each(SHAPES)('%s with Lily under 18 by age band only', async (_n, reply, ask) => {
+    const w = world(reply, { fx: BAND, live: true, salvageEnv: 'on' });
+    await w.say('h_dean', ask);
+    expect(w.groupOut()).toEqual([family(w, DEAN, true)]);
+    expect(salvageRows(w)).toEqual([]);
+    expect(w.check.calls).toHaveLength(0);
+  });
+
+  it("Lily's own DM in the TCI group: the all-ages DM line, no extra call", async () => {
+    const w = world(M3, { fx: TCI, live: true, salvageEnv: 'on' });
+    const turn = await w.dm('h_lily', 'good breakfast spot near grace bay?');
+    expect(dmTexts(turn, LILY)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    expect(salvageRows(w)).toEqual([]);
+    expect(w.check.calls).toHaveLength(0);
+  });
+
+  it('a clean reply in the TCI group: exactly one meaning-check call (the send path only)', async () => {
+    const w = world('coco bistro has great pancakes, book ahead', {
+      fx: TCI,
+      live: true,
+      salvageEnv: 'on',
+    });
+    await w.say('h_dean', M3_ASK);
+    expect(w.groupOut()).toEqual(['coco bistro has great pancakes, book ahead']);
+    expect(w.check.calls).toHaveLength(1);
+  });
+
+  it('the control: the same switch salvages in a forced family group and an age-unconfirmed one (no known minor)', async () => {
+    for (const fx of [FORCED, UNCONFIRMED]) {
+      const w = world(M3, { fx, live: true, salvageEnv: 'on' });
+      await w.say('h_dean', M3_ASK);
+      expect(w.groupOut()).toEqual([COCO_ANSWER]);
+      expect(salvageRows(w)).toHaveLength(1);
+    }
   });
 });

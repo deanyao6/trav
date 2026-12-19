@@ -31,6 +31,8 @@ export const LOG_FIELDS: ReadonlySet<string> = new Set([
   'detail',
   'duplicates',
   'env',
+  // SC-52: the startup line's TRAV_FAMILY_SALVAGE (on or off).
+  'familySalvage',
   'fx',
   'groupId',
   'groups',

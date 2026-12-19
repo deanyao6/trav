@@ -901,3 +901,91 @@ describe('SC-25 the adults path and adult groups are unchanged', () => {
     expect(w.check.calls).toHaveLength(0);
   });
 });
+
+// ---------- T-381: a leftover line about the dropped places ----------
+
+describe('T-381: a line left over about the dropped places never goes alone', () => {
+  const FUN = '@trav anywhere fun tonight?';
+  const TWO_BARS = [
+    "[map: Danny Buoy's, Grace Bay Road, bar]",
+    "danny buoy's: irish pub with live music",
+    '[map: Infiniti Bar, Grace Bay Club, bar]',
+    'infiniti bar: cocktails at sunset',
+  ].join('\n');
+  const THREE_BARS = `${TWO_BARS}\n[map: Lupo, Grace Bay, bar]\nlupo: late drinks`;
+
+  it.each([
+    ["QA's shape", `both are lively tonight:\n${TWO_BARS}`],
+    ['no colon', `both are lively tonight\n${TWO_BARS}`],
+    ['either', `either is a fun one tonight.\n${TWO_BARS}`],
+    ['all three', `all three get going after 9\n${THREE_BARS}`],
+    ['they', `they both have live music\n${TWO_BARS}`],
+    ['these', `these two fill up after 9, go early\n${TWO_BARS}`],
+    ['those', `those are the liveliest near grace bay\n${TWO_BARS}`],
+    ['each', `each has a dance floor\n${TWO_BARS}`],
+    ['the first one', `the first one is quieter\n${TWO_BARS}`],
+    ['neither', `neither takes reservations, just show up\n${TWO_BARS}`],
+    // SC-51 r1
+    ['the two of them', `the two of them are lively:\n${TWO_BARS}`],
+    ['the pair', `the pair are lively:\n${TWO_BARS}`],
+    ['one of them', `one of them is lively:\n${TWO_BARS}`],
+    ['the three of them', `the three of them stay open\n${THREE_BARS}`],
+    ["'em both", `love 'em both, live music\n${TWO_BARS}`],
+    ['any of those', `any of those works tonight\n${TWO_BARS}`],
+  ])('%s: the family answer, never the line', async (_n, reply) => {
+    for (const from of ['h_dean', 'h_lily'] as const) {
+      const w = world(reply);
+      const turn = await w.say(from, FUN);
+      const me = from === 'h_dean' ? DEAN : LILY;
+      const sent = groupTexts(turn);
+      expect(sent).toHaveLength(1);
+      expect([family(w, me, true), family(w, me, false)]).toContain(sent[0]);
+      expect(w.groupOut().join('\n')).not.toMatch(
+        /lively|either|all three|both|these|those|each|first one|neither|dance|music|pair|of them|works|stay open/u,
+      );
+    }
+  });
+
+  it("Lily's own DM: the all-ages DM line", async () => {
+    const w = world(`both are lively tonight\n${TWO_BARS}`);
+    const turn = await w.dm('h_lily', 'anywhere fun tonight?');
+    expect(dmTexts(turn, LILY)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+  });
+
+  it('a kept place: it goes with its link; the line about both does not', async () => {
+    const w = world(
+      `both are lively tonight\n[map: Aziza, Grace Bay, restaurant]\naziza: on the water, great with kids\n${TWO_BARS}`,
+    );
+    await w.say('h_dean', MIXED_ASK);
+    expect(w.groupOut()).toEqual([`aziza: on the water, great with kids\n${AZIZA_LINK}`]);
+  });
+
+  it('SC-51 r1: inside a kept place\'s own block the rule never applies ("both the fish and the conch are great" goes with its link)', async () => {
+    const w = world(
+      `[map: Aziza, Grace Bay, restaurant]\naziza: on the water\nboth the fish and the conch are great\n${TWO_BARS}`,
+    );
+    await w.say('h_dean', MIXED_ASK);
+    expect(w.groupOut()).toEqual([
+      `aziza: on the water\nboth the fish and the conch are great\n${AZIZA_LINK}`,
+    ]);
+  });
+
+  it.each([
+    ['its own subject', 'the airport is 15 min away.'],
+    ['its own subject, with a time', 'the beach is about 15 min by taxi from the hotel.'],
+  ])('%s still goes: %j', async (_n, line) => {
+    const w = world(`${line}\n${TWO_BARS}`);
+    await w.say('h_dean', '@trav how far is the beach from the hotel?');
+    expect(w.groupOut()).toEqual([line]);
+  });
+
+  it('a line naming the kept place still goes ("aziza and … are both great with kids")', async () => {
+    const w = world(
+      `aziza is great with kids, both menus are\n[map: Aziza, Grace Bay, restaurant]\naziza: on the water\n${TWO_BARS}`,
+    );
+    await w.say('h_dean', MIXED_ASK);
+    expect(w.groupOut()).toEqual([
+      `aziza is great with kids, both menus are\naziza: on the water\n${AZIZA_LINK}`,
+    ]);
+  });
+});

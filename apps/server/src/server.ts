@@ -62,6 +62,7 @@ import {
   createTravRuntime,
   defaultAttachmentsDir,
   familyNoticeAt,
+  familySalvageFromEnv,
   familyNoticeJob,
   sendTurn,
 } from '@trav/agent';
@@ -200,6 +201,8 @@ export interface TravServer {
   readonly relayConfig: RelayEnvConfig;
   /** T-227 (D-058): `off` on a live line unless the env says otherwise (and `on` there is refused). */
   readonly bookings: 'on' | 'off';
+  /** SC-52: `TRAV_FAMILY_SALVAGE` as the server runs it (experimental; never where a minor is known). */
+  readonly familySalvage: 'on' | 'off';
   /** T-235 (D-066): the FX and import sources (no mock on a live line). */
   readonly sources: ServerSources;
   /** T-262: `TRAV_HOLIDAYS` as the server runs it. */
@@ -271,6 +274,10 @@ export function createTravServer(options: TravServerOptions): TravServer {
   // providers are mocks), before anything is opened or provisioned.
   const liveLine = resolveRelayConfig(serverRelayEnv(options.env, demo)).live;
   const bookings = resolveServerBookings(options.env['TRAV_BOOKINGS'], { live: liveLine });
+  // SC-52: the experimental family sentence salvage (T-364), off unless exactly `on`. The loop
+  // never salvages in a group with a known minor whatever this says; the doctor FAILs `on` for
+  // any family or age-unconfirmed group, and the startup line names it.
+  const familySalvage = familySalvageFromEnv(options.env['TRAV_FAMILY_SALVAGE']);
   // T-235 (D-066): no fixture FX and no mock card, email or album source on a live line.
   const sources = resolveServerSources(options.env, { live: liveLine });
   // T-260: the weather provider for `sources.weather` (a test may pass its own).
@@ -431,6 +438,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
     // DM at its own address (`resolveContact` admits a pending row), then is a member.
     onboarding: true,
     bookings,
+    familySalvage, // SC-52
     // T-261: `live` is Frankfurter (ECB reference rates) behind the rate cache.
     ...serverFxOption(sources.fx, {
       clock,
@@ -920,6 +928,7 @@ export function createTravServer(options: TravServerOptions): TravServer {
     config,
     relayConfig,
     bookings,
+    familySalvage,
     sources,
     holidays: holidaySource.kind, // T-262
     runtime,

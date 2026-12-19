@@ -135,3 +135,6 @@ An earlier QA run left a simulator server running (pid 48582, bound to 127.0.0.1
 
 ## T-364: family sentence salvage ships off (2026-12-18, round cap)
 An innocent breakfast or lunch answer that mentions a drink is still held whole in a family chat. The fix (drop the sentence, send the rest) is in the tree behind `TRAV_FAMILY_SALVAGE=on` and is off by default: after three review rounds, paraphrases of "leave the child out" and "late night" still got past its word lists, and the live meaning check does not ask about either. Do not turn it on in a chat with a minor. T-371 makes it safe to turn on; it needs a live calibration run, which needs your approval.
+
+## SC-51: round cap, one change after the last review (2026-12-19)
+After a held bar ask in a family chat, Trav sends no model-written answer to anyone for 2 minutes (code answers such as the tab, a pharmacy or a fare still go). The last review left one must-fix (urgent short messages were silent in that window); it was fixed as the reviewer prescribed but that change has had no review round of its own. Costs: breakfast or weather asks in those 2 minutes get the family options line. Say if you want the window shorter.

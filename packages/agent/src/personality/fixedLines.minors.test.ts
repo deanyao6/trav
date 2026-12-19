@@ -522,6 +522,7 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       'settings/text.ts:NO_ADULT_TAB_SETUP_TEXT', // T-370
       'settings/text.ts:NO_ADULT_BUDGET_SETUP_TEXT', // T-370
       'settings/text.ts:BUDGET_AGE_UNCONFIRMED_SETUP_TEXT', // T-370
+      'loop.ts:LEDGER_RESTATE_TEXT', // SC-51 r1
     ])
       expect(names).toContain(n);
   });

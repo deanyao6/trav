@@ -474,6 +474,8 @@ export interface FamilyModeStatus {
   readonly on: boolean;
   /** Off, with an age nobody has confirmed (`groupAgeUnconfirmed`): a minor among them is not protected. */
   readonly unprotected: boolean;
+  /** SC-52: active members known to be under 18 (a birth date or an under-18 age band). */
+  readonly minors: number;
   /** One line, ids and counts only: `grp_tci family mode ON (1 member under 18)`. */
   readonly note: string;
 }
@@ -498,6 +500,7 @@ export function familyModeStatusOf(
     return {
       on: true,
       unprotected: false,
+      minors,
       note:
         minors > 0
           ? `${id} family mode ON (${membersCount(minors)} under 18)`
@@ -507,17 +510,20 @@ export function familyModeStatusOf(
     return {
       on: false,
       unprotected: true,
+      minors,
       note: `${id} family mode OFF, ${membersCount(Math.max(unknown, 1))} with no birth date: an under-18 member without a birth date is NOT protected`,
     };
   if (unknown === 0)
     return {
       on: false,
       unprotected: false,
+      minors,
       note: `${id} family mode OFF (every member is 18 or over)`,
     };
   return {
     on: false,
     unprotected: false,
+    minors,
     note: `${id} family mode OFF (${membersCount(unknown)} with no birth date, stated adults)`,
   };
 }
