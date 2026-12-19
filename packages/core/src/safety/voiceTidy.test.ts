@@ -10,14 +10,28 @@ const FIXED: [string, string][] = [
   ['done deal 🤝', 'done deal'],
   ['not me! paella at 9', 'not me. paella at 9'],
   ['all tidy ✨', 'all tidy'],
-  ['listo!', 'listo'],
-  ['done! 🎉', 'done 🎉'],
+  ['listo!', 'listo.'],
+  ['done! 🎉', 'done. 🎉'],
   ['what?! no way', 'what? no way'],
   ['wow!!! ok', 'wow. ok'],
-  ['nice!\nsee you at 9!', 'nice\nsee you at 9'],
+  ['nice!\nsee you at 9!', 'nice.\nsee you at 9.'],
   ['🎉 done ✅', '🎉 done'], // one allowed emoji: the first stays
   ['beach day 🏖️ ☀️', 'beach day ☀️'],
   ['ok！ dinner at 9', 'ok. dinner at 9'],
+  // round 1 review
+  ['ok ! see you', 'ok. see you'],
+  ['yay!your 18', 'yay. your 18'], // never joins two words
+  ["you're legal!! 🥳 enjoy", "you're legal. enjoy"],
+  ['your 18!🎉', 'your 18.🎉'],
+  // chosen: a band's "!" reads as a name's ("thanks Dean! see you"), so it becomes "."
+  ['Wham! tribute night at 10', 'Wham. tribute night at 10'],
+  ['Panic! at the Disco plays at 9', 'Panic. at the Disco plays at 9'],
+];
+
+const KEPT: string[] = [
+  'P!nk tickets are €80',
+  '[map: Wham! Bar, Gràcia]',
+  'menu at x.com/#!/menu',
 ];
 
 describe('tidyModelVoice (T-560, T-575)', () => {
@@ -45,6 +59,16 @@ describe('tidyModelVoice (T-560, T-575)', () => {
     expect(tidyModelVoice('menu at https://x.com/#!/menu!')).toBe('menu at https://x.com/#!/menu!');
   });
 
+  it.each(KEPT)('keeps the "!" that is part of a word, marker or link: %j', (t) => {
+    expect(tidyModelVoice(t)).toBe(t);
+  });
+
+  it('an emoji-only reply becomes 👍, never empty', () => {
+    expect(tidyModelVoice('🙌')).toBe('👍');
+    expect(tidyModelVoice('🙌✨')).toBe('👍');
+    expect(tidyModelVoice('!!')).toBe('👍');
+  });
+
   it('keeps a quoted human phrase as written', () => {
     expect(tidyModelVoice('Dean said "vamos!" so dinner at 9')).toBe(
       'Dean said "vamos!" so dinner at 9',
@@ -59,7 +83,7 @@ describe('tidyModelVoice (T-560, T-575)', () => {
   });
 
   it('never changes a word', () => {
-    const raw = 'Kit drank the most! 🙌 here is your wrapped: $5,000';
+    const raw = 'Kit drank the most! 🙌 here is your wrapped: $5,000 yay!your';
     const words = (s: string): string[] => s.split(/[^\p{L}\p{N}$,]+/u).filter(Boolean);
     expect(words(tidyModelVoice(raw))).toEqual(words(raw));
   });

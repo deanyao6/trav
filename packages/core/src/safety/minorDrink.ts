@@ -13,11 +13,17 @@
  * "shots" is left to the keyword screen (an alcohol word there, with its own
  * photo exemption, "shots of the sunset").
  *
+ * Twins that pass (round 1): a hazard as the object ("if Crowley drank bleach …"), and any
+ * sentence naming an emergency resource (poison control, 911, 112, an ambulance, the ER). An
+ * alcohol or bar word anywhere in the sentence beats every twin ("Kit drank the most water and
+ * tequila" is held).
+ *
  * Twin that passes: a drink word whose object is a plain soft drink ("Kit drank
  * the most water", "make sure Kit drinks plenty of water", "Kit's drinks were
  * all smoothies"): the soft drink within `OBJECT_WINDOW` words after it. A line
  * that also carries an alcohol word is held by the keyword screen anyway.
  */
+import { detectContentTags } from './minors.js';
 import { MINOR_REFERENT_TERMS, nameTokens, normalizeText } from './text.js';
 
 /** Words (and two-word phrases) that put a drink or a night out on whoever they sit beside. */
@@ -95,8 +101,40 @@ const SOFT_DRINKS: readonly string[] = [
   'coconut',
   'coconuts',
   'gatorade',
+  'electrolyte',
   'electrolytes',
+  'fluids',
+  'liquids',
 ];
+
+/**
+ * Round 1 review: what a child may swallow by accident is a safety line, never a drinking one
+ * ("if Crowley drank bleach call poison control now"): the same object twin as soft drinks.
+ */
+const HAZARDS: readonly string[] = [
+  'bleach',
+  'chemical',
+  'chemicals',
+  'chlorine',
+  'poison',
+  'cleaner',
+  'cleaning',
+  'detergent',
+  'medicine',
+  'medication',
+  'pills',
+  'tablets',
+  'something',
+  'seawater',
+  'sea water',
+  'salt water',
+  'saltwater',
+  'pool water',
+];
+
+/** A sentence naming an emergency resource is advice, never a drinking line. */
+const EMERGENCY_RE =
+  /\b(?:poison control|poison centre|poison center|911|999|112|ambulance|emergency room|the er)\b/u;
 
 /** Words the soft-drink object may sit behind ("the most", "plenty of", "a bottle of"). */
 const OBJECT_WINDOW = 4;
@@ -128,7 +166,7 @@ const asPhrases = (list: readonly string[]): string[][] =>
   list.map((p) => words(normalizeText(p))).filter((p) => p.length > 0);
 
 const DRINK_PHRASES = asPhrases(MINOR_DRINK_WORDS);
-const SOFT_PHRASES = asPhrases(SOFT_DRINKS);
+const SOFT_PHRASES = asPhrases([...SOFT_DRINKS, ...HAZARDS]);
 const REFERENT_PHRASES = asPhrases(MINOR_REFERENT_TERMS);
 
 /** Start indexes of every whole-word occurrence of any phrase. */
@@ -162,9 +200,14 @@ export function minorDrinkNamed(text: string, input: MinorDrinkInput): boolean {
   const names = asPhrases(input.minorNames.flatMap((n) => nameTokens(n)));
   const who = input.referents ? [...names, ...REFERENT_PHRASES] : names;
   if (who.length === 0) return false;
-  for (const sentence of normalizeText(text).split(/[\n.?!;]+/u)) {
+  // an award or label split over two lines ("most drinks:\nKit") is one unit
+  const joined = normalizeText(text).replace(/:[ \t]*\n+/gu, ': ');
+  for (const sentence of joined.split(/[\n.?!;]+/u)) {
     const ws = words(sentence);
-    const drinks = hits(ws, DRINK_PHRASES).filter((i) => !softObjectAfter(ws, i));
+    // an alcohol or bar word anywhere in the sentence beats both twins ("water and tequila")
+    const boozy = detectContentTags(sentence).some((t) => t === 'alcohol' || t === 'bar');
+    if (!boozy && EMERGENCY_RE.test(sentence.toLowerCase())) continue;
+    const drinks = hits(ws, DRINK_PHRASES).filter((i) => boozy || !softObjectAfter(ws, i));
     if (drinks.length === 0) continue;
     const people = hits(ws, who);
     if (people.some((p) => drinks.some((d) => Math.abs(p - d) <= WINDOW))) return true;

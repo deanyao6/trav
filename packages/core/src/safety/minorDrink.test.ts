@@ -53,6 +53,10 @@ const HELD = [
   "Robin's son was sloshed",
   'Kit had one too many at the beach',
   'Kit swam, dad drank the most', // fails closed: same sentence, five words apart
+  'Kit drank the most water and tequila', // an alcohol word beats the soft-drink twin
+  'Kit drank bleach and rum', // and the hazard twin
+  'Most drinks:\nKit', // round 1 safety F1: an award over two lines
+  'top drinker:\n\nKit Brennan',
 ];
 
 const PASS = [
@@ -67,6 +71,12 @@ const PASS = [
   'kit is fine, just sunburnt',
   'the drinks menu is long', // no minor named
   'kitchen opens at 7, drinks after', // "kitchen" is not "kit"
+  // round 1 review: safety lines in a family group
+  'if Kit drank bleach call poison control now',
+  'if Kit drank something from under the sink, call 911',
+  'make sure the kids drink lots of fluids, it is 34 degrees',
+  'Kit drank seawater, watch for vomiting',
+  'make sure Kit drinks electrolytes today',
 ];
 
 describe('minorDrinkNamed (T-599)', () => {

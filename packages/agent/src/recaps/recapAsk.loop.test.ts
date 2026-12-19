@@ -14,7 +14,13 @@ import type { TurnResult } from '../loop.js';
 import type { ModelClient } from '../model/client.js';
 import { deriveScriptKey } from '../model/client.js';
 import { harness, offlineModel, type Harness } from '../runtime.testkit.js';
-import { WRAPPED_READY_TEXT, recapWhenText, wrappedNotYetText } from './recapAsk.js';
+import {
+  WRAPPED_READY_GROUP_TEXT,
+  WRAPPED_READY_TEXT,
+  recapWhenText,
+  wrappedNotYetText,
+  wrappedPostedText,
+} from './recapAsk.js';
 import { wrappedJobFor } from './wrapped.js';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -196,12 +202,93 @@ describe('T-560, T-575: ordinary replies go out tidied, never as an error turn',
     ['@trav thanks', 'done deal 🤝', 'done deal'],
     ["@trav what's for dinner", 'not me! paella at 9', 'not me. paella at 9'],
     ['@trav thanks', 'all tidy ✨', 'all tidy'],
-    ['@trav thanks', 'listo!', 'listo'],
-    ['@trav thanks', 'done! 🎉', 'done 🎉'],
+    ['@trav thanks', 'listo!', 'listo.'],
+    ['@trav thanks', 'done! 🎉', 'done. 🎉'],
   ])('%j → %j goes out as %j', async (ask, reply, want) => {
     const w = world();
     const r = await w.ask('h_dean', ask, reply);
     expect(r.note).not.toMatch(/^error/u);
     expect(texts(r)).toEqual([want]);
+  });
+});
+
+describe('T-599 round 1: the backstop, the posted mark and the safety twins', () => {
+  it.each([
+    'quick recap: dinner at 8, taxis at 11',
+    'so to recap: dinner at 8',
+    'gift is wrapped — see you at 8',
+    'the burritos come wrapped - ask for no onions',
+    'everything is wrapped: bags packed',
+    "here's the wrapped burrito spot: la tia",
+  ])('an ordinary answer %j goes out as the model wrote it', async (reply) => {
+    const w = world();
+    const r = await w.ask('h_piotr', '@trav what is the plan?', reply);
+    expect(r.note).toBe('model:text');
+    expect(texts(r)).toEqual([reply]);
+  });
+
+  it('a heading with the trip name is still swapped', async () => {
+    const w = world();
+    const r = await w.ask('h_piotr', '@trav how was it?', 'barcelona wrapped 🎉\n€5,000 total');
+    expect(r.note).toBe('recap_ask:wrapped:wrapped_not_yet:model_posed');
+  });
+
+  it('the Wrapped goes out once: a second ask and the scheduled job do not post it again', async () => {
+    const w = world();
+    const job = wrappedJobFor(trip(w.h));
+    w.h.clock.set(job.runAt);
+    const first = await w.ask('h_dean', '@trav wrapped?');
+    expect(lines(first).filter((m) => m.card?.type === 'wrapped')).toHaveLength(1);
+    const again = await w.ask('h_chase', '@trav wrapped');
+    expect(again.note).toBe('recap_ask:wrapped:already_posted');
+    expect(texts(again)).toEqual([wrappedPostedText('wed mar 18')]);
+    const scheduled = await w.h.runtime.agent.runScheduled(job);
+    expect(scheduled.note).toBe('scheduled:wrapped:already_posted');
+    expect(scheduled.outbound).toHaveLength(0);
+  });
+
+  it('after the scheduled job posted it, an ask gets the went-out line', async () => {
+    const w = world();
+    const job = wrappedJobFor(trip(w.h));
+    w.h.clock.set(job.runAt);
+    const scheduled = await w.h.runtime.agent.runScheduled(job);
+    expect(scheduled.note).toBe('scheduled:wrapped');
+    const r = await w.ask('h_dean', '@trav recap of the trip');
+    expect(texts(r)).toEqual([wrappedPostedText('wed mar 18')]);
+  });
+
+  it('in the group, a model-posed Wrapped once due says "@trav wrapped" posts it', async () => {
+    const w = world();
+    w.h.clock.set(wrappedJobFor(trip(w.h)).runAt);
+    const r = await w.ask('h_piotr', '@trav how did we do?', 'here is your wrapped: €5,000');
+    expect(texts(r)).toEqual([WRAPPED_READY_GROUP_TEXT]);
+  });
+
+  it('an emoji-only reply goes out as 👍, never silence', async () => {
+    const w = world();
+    const r = await w.ask('h_dean', '@trav thanks', '🙌');
+    expect(r.note).not.toMatch(/^error/u);
+    expect(texts(r)).toEqual(['👍']);
+  });
+
+  it.each([
+    'if Crowley drank bleach call poison control now',
+    'make sure the kids drink lots of fluids, it is 34 degrees',
+  ])('family group: the safety line %j goes out', async (reply) => {
+    const w = world();
+    makeMinor(w.h);
+    const r = await w.ask('h_dean', '@trav what do we do?', reply);
+    expect(texts(r)).toContain(reply);
+  });
+
+  it('family group: "Crowley drank the most water and tequila" is held', async () => {
+    const w = world();
+    makeMinor(w.h);
+    const r = await w.ask(
+      'h_dean',
+      '@trav who had the most fun?',
+      'Crowley drank the most water and tequila',
+    );
+    expect(texts(r).join('\n')).not.toMatch(/drank|tequila/u);
   });
 });

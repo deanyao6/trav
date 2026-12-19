@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_GROUP_SETTINGS } from '@trav/core';
 import type { Trip } from '@trav/core';
 import {
+  WRAPPED_READY_GROUP_TEXT,
+  wrappedPostedText,
   NO_TRIP_RECAP_TEXT,
   NO_TRIP_WRAPPED_TEXT,
   WRAPPED_READY_TEXT,
@@ -27,6 +29,8 @@ describe('parseRecapAsk', () => {
     '@trav post the trip wrapped now',
     '@trav trip recap?',
     '@trav recap the trip',
+    '@trav recap of the trip',
+    '@trav recap for our trip',
     '@trav is the wrapped ready yet?',
   ])('%j is a Wrapped ask', (t) => {
     expect(parseRecapAsk(t)).toBe('wrapped');
@@ -58,17 +62,20 @@ describe('parseRecapAsk', () => {
 });
 
 describe('presentsAsRecap', () => {
+  const names = ['Providenciales', 'turks and caicos'];
   it.each([
     ['here is your wrapped: you spent $5,000 and Kit drank the most', 'wrapped'],
     ["here's your trip wrapped", 'wrapped'],
     ['turks and caicos wrapped 🎉\n$5,000 total', 'wrapped'],
+    ['providenciales wrapped: 3 dinners', 'wrapped'],
     ['your wrapped: 3 dinners', 'wrapped'],
     ['trip recap: 3 dinners', 'wrapped'],
+    ['turks and caicos recap: 3 dinners', 'wrapped'],
     ["here's last night's recap", 'recap'],
-    ['recap: €300 on dinner', 'recap'],
-    ['morning recap — €300 on dinner', 'recap'],
+    ['here is the recap: €300 on dinner', 'recap'],
+    ['your recap: €300 on dinner', 'recap'],
   ] as const)('%j presents itself as a %s', (t, kind) => {
-    expect(presentsAsRecap(t)).toBe(kind);
+    expect(presentsAsRecap(t, names)).toBe(kind);
   });
 
   it.each([
@@ -76,8 +83,18 @@ describe('presentsAsRecap', () => {
     'the gifts are wrapped',
     'not yet, the recap comes in the morning',
     'paella at 9',
+    // round 1 review: ordinary answers
+    'quick recap: dinner at 8, taxis at 11',
+    'so to recap: dinner at 8',
+    'gift is wrapped — see you at 8',
+    'the burritos come wrapped - ask for no onions',
+    'everything is wrapped: bags packed',
+    "here's the wrapped burrito spot: la tia",
+    'recap: €300 on dinner',
+    'morning recap — €300 on dinner',
+    'dinner at 8\nturks and caicos wrapped 🎉', // a heading only on the first line
   ])('%j does not', (t) => {
-    expect(presentsAsRecap(t)).toBeUndefined();
+    expect(presentsAsRecap(t, names)).toBeUndefined();
   });
 });
 
@@ -125,6 +142,24 @@ describe('recapAnswer', () => {
     expect(recapAnswer('recap', { group, trip, now, mayRun: true }).kind).toBe('run_wrapped');
     expect(recapAnswer('wrapped', { group, trip, now, mayRun: false })).toEqual(
       expect.objectContaining({ kind: 'line', text: WRAPPED_READY_TEXT }),
+    );
+    expect(recapAnswer('wrapped', { group, trip, now, mayRun: false, lane: 'group' })).toEqual(
+      expect.objectContaining({ kind: 'line', text: WRAPPED_READY_GROUP_TEXT }),
+    );
+  });
+
+  it('once it has gone out: the went-out line, never a second post', () => {
+    const now = '2027-01-04T15:30:00Z';
+    const posted = { state: 'posted' as const, at: '2027-01-03T15:00:00Z' };
+    expect(recapAnswer('wrapped', { group, trip, now, mayRun: true, posted })).toEqual({
+      kind: 'line',
+      text: wrappedPostedText('sun jan 3'),
+      note: 'recap_ask:wrapped:already_posted',
+    });
+    // a tab question asked first is not "gone out": the job decides (the waiting line)
+    const asked = { state: 'asked' as const, at: '2027-01-03T15:00:00Z' };
+    expect(recapAnswer('wrapped', { group, trip, now, mayRun: true, posted: asked }).kind).toBe(
+      'run_wrapped',
     );
   });
 });
