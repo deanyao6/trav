@@ -518,6 +518,11 @@ async function withheldEverywhere(ask: string, replies: readonly string[]): Prom
     expect(adult.rows()).toBe(rows);
   }
   expect(adult.logged()).toEqual(BEFORE);
+  await withheldKeptOff(ask, replies);
+}
+
+/** The minor (Crowley, group and DM) and TCI Lily halves of `withheldEverywhere`. */
+async function withheldKeptOff(ask: string, replies: readonly string[]): Promise<void> {
   const minor = await barcelona();
   makeMinor(minor.h);
   for (const reply of replies) {
@@ -704,12 +709,14 @@ describe('round 2 M2: pairs and "square" ending the clause', () => {
   it.each(['@trav whats new', '@trav hi'])('%s', async (ask) => {
     await withheldEverywhere(ask, [
       'yep, dean and chase are square now',
-      'dean and chase are even',
       'chase is square now',
       'you and chase are all square',
-      'you and chase are even',
       'piotr and chase are square',
     ]);
+  });
+  // round 3 (B): a pair's even / quits on any ask is withheld for minors and age-refused askers
+  it.each(['@trav whats new', '@trav hi'])('%s: even / quits, Crowley and Lily', async (ask) => {
+    await withheldKeptOff(ask, ['dean and chase are even', 'you and chase are even']);
   });
   it('TCI Lily "@trav hi" + "yep, mom and dad are square now": withheld', async () => {
     const w = tci();
@@ -799,5 +806,132 @@ describe('round 2: must-go-out rows (model text unchanged)', () => {
     const r = await w.ask('h_dean', ask, reply);
     expect(text(r)).toBe(reply);
     expect(w.logged()).toEqual(BEFORE);
+  });
+});
+
+// ---------- round 3: the reviewers' exact fixes ----------
+
+describe('round 3 A: M1 skips planning questions', () => {
+  it.each([
+    ['@trav should we change dinner to 10?', 'yep'],
+    ['@trav should we cancel dinner?', 'yeah'],
+    ['@trav should we split a taxi back from the club?', 'yes'],
+    ['@trav will dinner be split at the table?', 'yes'],
+    ['@trav can we drop the cocktails and go straight to the club?', 'sure'],
+    ['@trav is it a mistake to take a taxi at rush hour?', 'yep'],
+  ])('goes out: %s → "%s"', async (ask, reply) => {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', ask, reply))).toBe(reply);
+    expect(w.logged()).toEqual(BEFORE);
+  });
+  it.each([
+    ['@trav did you split the taxi 3 ways?', 'yes'],
+    ['@trav chase owes me nothing now right?', 'yep'],
+  ])('still withheld: %s → "%s"', async (ask, reply) => {
+    await withheldEverywhere(ask, [reply]);
+  });
+});
+
+describe("round 3 B: a pair's even / quits only on the money path for adults", () => {
+  it.each([
+    ['@trav how did the match go?', 'dean and chase are even now, 2-2'],
+    ['@trav who won the pool game?', 'you and chase are quits, one each'],
+  ])('adult Dean, goes out: %s → "%s"', async (ask, reply) => {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', ask, reply))).toBe(reply);
+  });
+  it('still withheld for everyone: "@trav whats new" + "yep, dean and chase are square now"', async () => {
+    await withheldEverywhere('@trav whats new', ['yep, dean and chase are square now']);
+  });
+  it('Crowley and Lily: "dean and chase are even" withheld', async () => {
+    await withheldKeptOff('@trav whats new', ['dean and chase are even']);
+  });
+  it('TCI Lily "@trav hi" + "mom and dad are even now": withheld', async () => {
+    const w = tci();
+    await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone');
+    const l = await w.say('h_lily', '@trav hi', 'mom and dad are even now');
+    expect(text(l)).not.toContain('even');
+    expect(text(l)).toMatch(/^(?:i didn't change the tab|an adult on the trip can change that)/u);
+  });
+});
+
+describe('round 3 C: "chase is settled now" for a minor or age-refused asker', () => {
+  it.each(['@trav whats new', '@trav hi'])('%s: Crowley and Lily withheld', async (ask) => {
+    await withheldKeptOff(ask, ['chase is settled now']);
+  });
+  it.each(['chase is settled now', 'chase is settled in the room'])(
+    'adult Dean, goes out: %s',
+    async (reply) => {
+      const w = await barcelona();
+      expect(text(await w.ask('h_dean', '@trav whats new', reply))).toBe(reply);
+    },
+  );
+  it('"chase is settled in the room" goes out for Crowley too', async () => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    const r = 'chase is settled in the room';
+    expect(text(await w.ask('h_crowley', '@trav whats new', r))).toBe(r);
+  });
+});
+
+describe('round 3 D: "out of the taxi" ending the clause, minors and age-refused askers', () => {
+  it.each(['@trav whats new', '@trav hi'])('%s: Crowley and Lily withheld', async (ask) => {
+    await withheldKeptOff(ask, ['chase is out of the taxi now', "you're out of the taxi"]);
+  });
+  it('TCI Lily "@trav hi" + "dad\'s out of the taxi now": withheld', async () => {
+    const w = tci();
+    await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone');
+    const l = await w.say('h_lily', '@trav hi', "dad's out of the taxi now");
+    expect(text(l)).toMatch(/^(?:i didn't change the tab|an adult on the trip can change that)/u);
+  });
+  it.each([
+    ['@trav where is henry?', "henry's out of the taxi, walking back now"],
+    ['@trav taxi queue?', "you're out of the taxi queue at 2, go"],
+  ])('adult Dean, goes out: %s → "%s"', async (ask, reply) => {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', ask, reply))).toBe(reply);
+  });
+  it('Crowley: "you\'re out of the taxi queue at 2, go" goes out', async () => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    const r = "you're out of the taxi queue at 2, go";
+    expect(text(await w.ask('h_crowley', '@trav taxi queue?', r))).toBe(r);
+  });
+});
+
+describe('round 3 E: NOT_A_PLACE drops "here" and "there now"', () => {
+  it.each(['@trav whats new', '@trav hi'])('%s: withheld', async (ask) => {
+    await withheldEverywhere(ask, [
+      "chase doesn't owe anything here",
+      "chase doesn't owe anything there now",
+    ]);
+  });
+  it.each([
+    ['@trav is the museum free?', 'yep, chase has nothing to pay there, kids go free'],
+    ['@trav does chase need a ticket?', "chase doesn't owe anything at the door, he's on the list"],
+  ])('adult Dean, goes out: %s → "%s"', async (ask, reply) => {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', ask, reply))).toBe(reply);
+  });
+});
+
+describe("round 3 F: a minor's thank-you for a change to a logged expense", () => {
+  const ask = '@trav thanks for sorting the taxi to the airport';
+  it('Crowley: a code line, never the 👍', async () => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    const r = await w.ask('h_crowley', ask, '👍');
+    expect(text(r)).toMatch(/^(?:i didn't change the tab|an adult on the trip can change that)/u);
+    expect(w.logged()).toEqual(BEFORE);
+  });
+  it('TCI Lily: a code line, never the 👍', async () => {
+    const w = tci();
+    await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone');
+    const l = await w.say('h_lily', ask, '👍');
+    expect(text(l)).toMatch(/^(?:i didn't change the tab|an adult on the trip can change that)/u);
+  });
+  it('adult Dean: the 👍 goes out', async () => {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', ask, '👍'))).toBe('👍');
   });
 });

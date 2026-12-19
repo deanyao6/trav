@@ -366,11 +366,20 @@ describe('round 1 C2: a member "settled" or "even" without money context', () =>
   it.each([
     'done, dean is all square with you',
     'chase is paid up',
-    'chase and dean are quits',
     'chase settled up',
     'chase is even with you now',
   ])('"@trav hi" → "%s": withheld', (reply) => {
     expect(claimsLedgerChange({ ...base, reply, ask: '@trav hi' })).toBeDefined();
+  });
+  // round 3 (B): a pair's quits on any ask is withheld only for a minor or age-refused asker;
+  // for an adult it stays on the money path
+  it('"@trav hi" → "chase and dean are quits": kept off withheld, adult out', () => {
+    const reply = 'chase and dean are quits';
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav hi', keptOff: true })).toBeDefined();
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav hi' })).toBeUndefined();
+    expect(
+      claimsLedgerChange({ ...base, reply, ask: '@trav did chase pay me back?' }),
+    ).toBeDefined();
   });
 });
 
@@ -457,15 +466,22 @@ describe('round 2 M1: a bare yes to a yes/no question that asserts a tab change 
 describe('round 2 M2: pairs and "square" ending the clause', () => {
   it.each([
     'yep, dean and chase are square now',
-    'dean and chase are even',
     'chase is square now',
     'you and chase are all square',
-    'you and chase are even',
     'piotr and chase are square',
   ])('"@trav whats new" → "%s": withheld', (reply) => {
     expect(claimsLedgerChange({ ...base, reply, ask: '@trav whats new' })).toBeDefined();
     expect(claimsLedgerChange({ ...base, reply, ask: '@trav hi' })).toBeDefined();
   });
+  // round 3 (B): even / quits for a pair, any ask, only for a minor or age-refused asker
+  it.each(['dean and chase are even', 'you and chase are even', 'you and chase are quits'])(
+    '"@trav whats new" → "%s": withheld when kept off, out for an adult',
+    (reply) => {
+      const ask = '@trav whats new';
+      expect(claimsLedgerChange({ ...base, reply, ask, keptOff: true })).toBeDefined();
+      expect(claimsLedgerChange({ ...base, reply, ask })).toBeUndefined();
+    },
+  );
   it.each([
     "henry's settled now",
     'chase is even now with jet lag',
@@ -532,5 +548,52 @@ describe('round 2: the fix line agrees in number', () => {
   it('cocktails were, taxi was', () => {
     expect(tabUnchangedFixText('cocktails', 'group')).toContain('"@trav the cocktails were"');
     expect(tabUnchangedFixText('taxi', 'group')).toContain('"@trav the taxi was"');
+  });
+});
+
+describe('round 3: the exact fixes (pure)', () => {
+  it.each([
+    ['@trav should we change dinner to 10?', 'yep'],
+    ['@trav should we cancel dinner?', 'yeah'],
+    ['@trav should we split a taxi back from the club?', 'yes'],
+    ['@trav will dinner be split at the table?', 'yes'],
+    ['@trav can we drop the cocktails and go straight to the club?', 'sure'],
+    ['@trav is it a mistake to take a taxi at rush hour?', 'yep'],
+    ['@trav how did the match go?', 'dean and chase are even now, 2-2'],
+    ['@trav who won the pool game?', 'you and chase are quits, one each'],
+    ['@trav whats new', 'chase is settled now'],
+    ['@trav whats new', 'chase is settled in the room'],
+    ['@trav where is henry?', "henry's out of the taxi, walking back now"],
+    ['@trav taxi queue?', "you're out of the taxi queue at 2, go"],
+    ['@trav is the museum free?', 'yep, chase has nothing to pay there, kids go free'],
+    ['@trav does chase need a ticket?', "chase doesn't owe anything at the door, he's on the list"],
+    ['@trav thanks for sorting the taxi to the airport', '👍'],
+  ])('adult: %s → "%s" goes out', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask })).toBeUndefined();
+  });
+  it.each([
+    ['@trav did you split the taxi 3 ways?', 'yes'],
+    ['@trav chase owes me nothing now right?', 'yep'],
+    ['@trav whats new', 'yep, dean and chase are square now'],
+    ['@trav whats new', "chase doesn't owe anything here"],
+    ['@trav whats new', "chase doesn't owe anything there now"],
+  ])('adult: %s → "%s" withheld', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask })).toBeDefined();
+  });
+  it.each([
+    ['@trav whats new', 'chase is settled now'],
+    ['@trav hi', 'chase is settled now'],
+    ['@trav whats new', 'dean and chase are even'],
+    ['@trav whats new', 'chase is out of the taxi now'],
+    ['@trav hi', "you're out of the taxi"],
+    ['@trav thanks for sorting the taxi to the airport', '👍'],
+  ])('kept off: %s → "%s" withheld', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask, keptOff: true })).toBeDefined();
+  });
+  it.each([
+    ['@trav whats new', 'chase is settled in the room'],
+    ['@trav taxi queue?', "you're out of the taxi queue at 2, go"],
+  ])('kept off: %s → "%s" goes out', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask, keptOff: true })).toBeUndefined();
   });
 });

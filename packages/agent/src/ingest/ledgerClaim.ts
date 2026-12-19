@@ -470,8 +470,13 @@ export function claimsMemberState(
   reply: string,
   memberNames: readonly string[] = [],
   withMoney = false,
+  /** Round 3 (B): a minor or age-refused asker: a pair's even / quits counts on any ask. */
+  keptOff = false,
 ): boolean {
   const firsts = firstNames(memberNames).map(esc);
+  const PAIR_STATE = keptOff
+    ? String.raw`(?:even|square|squared(?:\s+up)?|settled(?:\s+up)?|quits)`
+    : String.raw`(?:square|squared(?:\s+up)?|settled\s+up)`;
   const PRONOUNS = String.raw`you\s+two|you\s+guys|you\s+all|y'all|everyone|everybody|you|we|they|he|she`;
   const NAMED = firsts.length > 0 ? firsts.join('|') : undefined;
   const OTHER = String.raw`(?:you|u|me|us|him|her|them|each\s+other|everyone|everybody${NAMED === undefined ? '' : `|${NAMED}`})`;
@@ -483,7 +488,9 @@ export function claimsMemberState(
       ? undefined
       : new RegExp(
           [
-            String.raw`\b(?:${NAMED})${BE}?\s+(?:now\s+)?(?:all\s+)?(?:paid\s+up|quits|(?:squared|settled)\s+up(?=\s*$|\s+(?:now|with|already|again)\b)|(?:even|square|squared|settled)\s+with\b)`,
+            String.raw`\b(?:${NAMED})${BE}?\s+(?:now\s+)?(?:all\s+)?(?:paid\s+up|(?:squared|settled)\s+up(?=\s*$|\s+(?:now|with|already|again)\b)|(?:even|square|squared|settled)\s+with\b)`,
+            // round 3 (B): "quits" of one member; a pair's quits is the pair alternative's
+            String.raw`\b(?<!(?:and|&)\s+)(?:${NAMED})${BE}?\s+(?:now\s+)?(?:all\s+)?quits\b`,
             String.raw`\b(?:${NAMED})\s+(?:now\s+)?owes?\s+(?:[\w']+\s+){0,2}?nothing\b`,
             String.raw`\b(?:${NAMED})\s+(?:has\s+|already\s+|just\s+)*paid\s+(?:you|u|him|her|them|me|us|${NAMED})\s+back\b`,
             String.raw`\b(?:${NAMED})\s+(?:doesn'?t|does\s+not|no\s+longer)\s+owes?\s+(?:[\w']+\s+){0,2}?(?:anything|a\s+thing|any\s+more|anymore)\b${NOT_A_PLACE}`,
@@ -491,7 +498,7 @@ export function claimsMemberState(
             String.raw`\b(?:${NAMED})\s+(?:has\s+)?(?:cleared|paid\s+off|settled)\s+(?:his|her|their)\s+(?:debt|share|tab|balance|part)\b`,
             String.raw`\b(?:${NAMED})\s+has\s+nothing\s+(?:left\s+)?to\s+pay\b${NOT_A_PLACE}`,
             // round 2 (M2): a pair ("dean and chase are square now", "you and chase are even")
-            String.raw`\b(?:${NAMED}|you|me)\s+(?:and|&)\s+(?:${NAMED}|you|me|i)\s+(?:are|'re|were)\s+(?:now\s+)?(?:all\s+)?(?:even|square|squared(?:\s+up)?|settled(?:\s+up)?|quits)(?=\s*$|\s+(?:now|with|already|again|up|too)\b)`,
+            String.raw`\b(?:${NAMED}|you|me)\s+(?:and|&)\s+(?:${NAMED}|you|me|i)\s+(?:are|'re|were)\s+(?:now\s+)?(?:all\s+)?${PAIR_STATE}(?=\s*$|\s+(?:now|with|already|again|up|too)\b)`,
             // round 2 (M2): one member, square ending the clause ("chase is square now")
             String.raw`\b(?:${NAMED})${BE}\s+(?:now\s+)?(?:all\s+)?(?:square|squared)(?:\s+now)?\s*$`,
           ].join('|'),
@@ -511,8 +518,11 @@ export function claimsMemberState(
   );
 }
 
-/** Round 2 (C2): "nothing to pay there / at the door / for the entry" is about a place. */
-const NOT_A_PLACE = String.raw`(?!\s+(?:there|here|at|on\s+entry|for\s+(?:the\s+)?(?:entry|ticket|tickets|door|museum|tour))\b)`;
+/**
+ * Round 2 (C2): "nothing to pay there / at the door / for the entry" is about a place. Round 3
+ * (E): "here" and "there now" are not ("chase doesn't owe anything there now").
+ */
+const NOT_A_PLACE = String.raw`(?!\s+(?:there\b(?!\s+now)|at|on\s+entry|for\s+(?:the\s+)?(?:entry|ticket|tickets|door|museum|tour))\b)`;
 
 /**
  * Round 1 (S2): who is on a logged expense, said as done: "chase is off the taxi now", "you're
@@ -524,15 +534,21 @@ export function claimsSplitState(
   reply: string,
   logged: readonly Expense[],
   memberNames: readonly string[] = [],
+  /** Round 3 (D): a minor or age-refused asker: "out of the taxi" ending the clause counts too. */
+  keptOff = false,
 ): boolean {
   const L = loggedNames(logged);
   if (L === undefined) return false;
   const firsts = firstNames(memberNames).map(esc);
   const WHO = String.raw`(?:you|i|he|she|they|we|him|her|them|me|us${firsts.length > 0 ? `|${firsts.join('|')}` : ''})`;
+  const OFF = keptOff
+    ? String.raw`(?:off|out\s+of(?=\s+(?:the\s+|that\s+)?${L}(?:\s+now)?\s*$))`
+    : 'off';
   const re = new RegExp(
     [
-      // round 2 (C1): "off" only ("out of the taxi queue" is somewhere)
-      String.raw`\b${WHO}(?:'s|'re|'m|\s+is|\s+are|\s+am|\s+was|\s+were|\s+(?:has|have)\s+been)?\s+(?:now\s+)?off\s+(?:the\s+|that\s+)?${L}\b`,
+      // round 2 (C1): "off" only ("out of the taxi queue" is somewhere); round 3 (D): for a
+      // minor or age-refused asker, "out of the taxi" ending the clause too
+      String.raw`\b${WHO}(?:'s|'re|'m|\s+is|\s+are|\s+am|\s+was|\s+were|\s+(?:has|have)\s+been)?\s+(?:now\s+)?${OFF}\s+(?:the\s+|that\s+)?${L}\b`,
       String.raw`\b(?:just|only)\s+${WHO}\s+on\s+(?:the\s+|that\s+)?${L}\b`,
       String.raw`\b${L}(?:'s|\s+is|\s+are)\s+(?:now\s+)?(?:all\s+)?(?:yours|his|hers|theirs|mine|ours|(?:just|only)\s+${WHO}\b)`,
       // round 2 (M3)
@@ -897,20 +913,47 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
     // a bare state word counts in its clause only, and only when the ask was no question
     (!isQuestionAsk(input.ask) && claimsState(input.reply, input.logged)) ||
     // SC-70 / T-486: a payment state about a person ("dean is all square with you"), any ask
-    claimsMemberState(input.reply, names, aboutTab || moneyContext(input.reply, input.logged)) ||
+    claimsMemberState(
+      input.reply,
+      names,
+      aboutTab || moneyContext(input.reply, input.logged),
+      input.keptOff === true,
+    ) ||
     // round 1 (S2): who is on a logged expense ("chase is off the taxi now"), any ask
-    claimsSplitState(input.reply, input.logged, names);
+    claimsSplitState(input.reply, input.logged, names, input.keptOff === true) ||
+    // round 3 (C): for a minor or age-refused asker, "chase is settled now" on any ask
+    (input.keptOff === true &&
+      firstNames(names).length > 0 &&
+      rawClauses(input.reply).some((c) =>
+        new RegExp(
+          String.raw`\b(?:${firstNames(names).map(esc).join('|')})(?:'s|\s+is|\s+are|\s+has\s+been)\s+(?:now\s+)?(?:all\s+)?settled(?:\s+up)?(?:\s+now)?\s*$`,
+          'iu',
+        ).test(c),
+      ));
   if (claim) return looseLedgerAsk(input.ask) ?? 'other';
   // round 2 (M1): a bare "yes" / "yep 👍" to a yes/no question that asserts a change or a state
   // of the tab ("did you split the taxi 3 ways?", "chase owes me nothing now right?")
-  if (aboutTab && isQuestionAsk(input.ask) && assertsTabChange(input.ask, input.logged, names))
+  // round 3 (A): never a planning question ("should we cancel dinner?" → "yeah")
+  if (
+    aboutTab &&
+    isQuestionAsk(input.ask) &&
+    !PLAN_Q.test(norm(commandText(input.ask, { dropEmoji: true }))) &&
+    assertsTabChange(input.ask, input.logged, names)
+  )
     if (isBareAffirmative(input.reply, names)) return looseLedgerAsk(input.ask) ?? 'other';
   // SC-70: read on the reply. After an ask about the tab, a reply that is only a completion
   // ("done ✅ all sorted", "it's handled", "✅"; a lone 👍 only after "thanks for sorting the
   // taxi") is a claim, whatever the wording of the ask. Round 1 (C5): the plain line, since the
   // reply said nothing about what it did.
+  const t = norm(commandText(input.ask, { dropEmoji: true }));
   if (
-    aboutTab &&
+    // round 3 (F): a minor or age-refused asker's thank-you for a change to a logged expense
+    // ("thanks for sorting the taxi to the airport") counts too
+    (aboutTab ||
+      (input.keptOff === true &&
+        THANKS_LEAD.test(t) &&
+        ING_VERB.test(t) &&
+        namedLogged(t, input.logged) !== undefined)) &&
     isBareCompletion(
       input.reply,
       names,
@@ -920,6 +963,10 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
     return 'other';
   return undefined;
 }
+
+/** Round 3 (A): a planning question ("should we…", "can we…", "is it a mistake to…"). */
+const PLAN_Q =
+  /^(?:should|shall|can|could|would|will|wanna|want\s+to|do\s+we\s+(?:need|want))\b|\bmistake\s+to\b/u;
 
 /** Round 2 (M1): the ask (a question) names a change or a state of the tab. */
 function assertsTabChange(
