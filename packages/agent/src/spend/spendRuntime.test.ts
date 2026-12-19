@@ -17,7 +17,7 @@ import type { TurnResult } from '../loop.js';
 import type { TranscriptMessage } from '@trav/adapters';
 import type { HarnessOptions } from '../runtime.testkit.js';
 import { harness, RAZZMATAZZ_ASK } from '../runtime.testkit.js';
-import { putOpenAsk } from '../prefs/store.js';
+import { getOpenAsk, putOpenAsk } from '../prefs/store.js';
 import type { SpendAlertEvent, SpendPeople, SpendReader } from './index.js';
 import { SPEND_IN_GROUP_TEXT, SPEND_NOT_FOR_YOU_TEXT } from './index.js';
 import { fakeReader, record } from './spend.testkit.js';
@@ -228,13 +228,23 @@ describe('T-244: an operator in two chats', () => {
     expect(h.model.completions).toHaveLength(0);
   });
 
-  it('the same DM from a non-operator still asks which chat', async () => {
+  // T-367 changed this one: it asked "which chat?" because a non-operator's "spend" was a
+  // possible preferences answer in both chats. It is no answer now, so there is nothing to
+  // route: the not-for-you line (the same in every chat, no numbers), both questions still open.
+  it('the same DM from a non-operator: the not-for-you line, no "which chat?" (T-367)', async () => {
     const h = build(fakeReader(), {
       spendPeople: { operators: ['mem_crowley'], leads: [] },
       onboarding: true,
     });
     twoChats(h);
-    expect((await h.dm('h_dean', 'spend')).note).toBe('route:which_group');
+    const spend = await h.dm('h_dean', 'spend');
+    expect(spend.note).toBe('spend:not_for_you');
+    expect(texts(spend.outbound)).toEqual([SPEND_NOT_FOR_YOU_TEXT]);
+    const s = h.runtime.stores.group;
+    for (const id of ['mem_dean', 'mem_dean_lisbon'])
+      expect(getOpenAsk(h.runtime.stores, s.members.get(id as never)!)?.status).toBe('open');
+    // any other line that could answer either chat's question still asks which chat
+    expect((await h.dm('h_dean', 'yes')).note).toBe('route:which_group');
   });
 });
 

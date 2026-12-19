@@ -220,6 +220,41 @@ export function mayChangeLedger(
 }
 
 /**
+ * T-370 (QA Q48): nobody in the group may change an existing ledger entry by
+ * age: no active member who is not a guest passes `mayChangeLedger`. Read-only;
+ * it never changes who may (T-343, D-092). False in a group that is not
+ * age-restricted (everyone may).
+ */
+export function noLedgerAdult(group: Group, members: readonly Member[], now: IsoDateTime): boolean {
+  return !activeMembers(members).some(
+    (m) => m.role !== 'guest' && mayChangeLedger(group, members, m, now),
+  );
+}
+
+/**
+ * T-370: a lead's typed "everyone's 18+" (`allAdultsConfirmed`) would let the
+ * members change the ledger: not family mode (there it never counts), nobody
+ * still in Trav's setup DM (the attestation can't cover them; T-345), and an
+ * active lead (a lead or a guardian, as the settings flow's `isLead`) who is
+ * not a minor to type it. Otherwise only whoever runs Trav
+ * can fix it (birth dates or `allAdults` in the groups file).
+ */
+export function leadCanConfirmAdults(
+  group: Group,
+  members: readonly Member[],
+  now: IsoDateTime,
+): boolean {
+  if (isFamilyMode(group, members, now)) return false;
+  // T-370 r1: Trav has heard someone here may be under 18 (T-304's caution flag): never point
+  // at the lead's attestation then, only at birth dates from whoever runs Trav
+  if (group.settings.profileAgeCaution === true) return false;
+  if (members.some((m) => isOnboardingPending(m))) return false;
+  return activeMembers(members).some(
+    (m) => (m.role === 'lead' || m.role === 'guardian') && !isMinor(m, now),
+  );
+}
+
+/**
  * Does this audience include a minor? Fails closed: an id that is not a known
  * member of the group counts as a possible minor, because we cannot verify it.
  */

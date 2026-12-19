@@ -46,6 +46,7 @@ import type {
   AuditEventId,
   BookingProposal,
   Clock,
+  ContentTag,
   Expense,
   Group,
   GroupId,
@@ -110,6 +111,7 @@ import {
   approvalCounts,
   nearMissKind,
   nearMissReply,
+  onCardReply,
   type NearMissKind,
 } from './approval/whitelist.js';
 import {
@@ -173,6 +175,7 @@ import {
 } from './context/groupContext.js';
 import { createChatExpenseFlow } from './ingest/chatExpense.js';
 import {
+  CORRECTION_ANSWER_HINT_TEXT,
   CORRECTION_NEW_FALLBACK_TEXT,
   CORRECTION_QUESTION_TTL_MS,
   correctionByLine,
@@ -238,7 +241,11 @@ import {
 } from './model/client.js';
 import type { OutboundSendOptions, SendOutcome } from './outbound/send.js';
 import { voiceViolations } from './render/lint.js'; // T-274 r2
-import { checkFamilyDrafts, FAMILY_CHECK_TIMEOUT_MS } from './outbound/familyCheck.js';
+import {
+  checkFamilyDrafts,
+  checkFamilyDraftsRan,
+  FAMILY_CHECK_TIMEOUT_MS,
+} from './outbound/familyCheck.js';
 import type { FamilyVerdict } from './outbound/familyCheck.js';
 import { composeWrapped } from './recaps/wrapped.js';
 import { composeMorningAfter, nextMorningAfterJob, RECAP_STALE_MS } from './recaps/morningAfter.js';
@@ -269,6 +276,8 @@ import {
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
+  MAPS_DIRECTIONS_BASE, // T-314 item 6
+  MAPS_SEARCH_BASE, // T-314 item 6
   askVenueNames, // T-311
   droppedNameForms, // SC-25
   familyBlockedDestination,
@@ -276,18 +285,28 @@ import {
   namesNightlifeVenue,
   placeMessagesWithPlaces,
   placeNameRestore,
+  readsAsNightOut, // T-364
   screenPlaceKinds,
+  strongNightWording, // T-364
   stripPlaceMarkers,
 } from './places/maps.js';
 import {
-  followUpWithoutPlace, // T-311
+  followUpKind, // T-311, T-314
   namesDroppedPlace, // SC-25
   namesAdultsOnlyStay,
+  plainWordFor, // T-364
   shortVenueFormIn, // T-324
   withoutBenignPlaces, // T-320
   type DroppedNameContext,
 } from './places/restrictedVenues.js';
 import { benignPlaceNamesOf, screenBenignNamesOf } from './places/ownStays.js'; // T-320
+import {
+  keptSentenceRisky,
+  salvageAskAllowed,
+  salvageProse,
+  type SalvageResult,
+} from './places/salvage.js'; // T-364
+import { openerOnly } from './places/leftovers.js'; // T-294, T-365
 import { fareTableFor } from './rides/fares.js'; // SC-25 r2: the fare zones are areas
 // T-243: tickets and prices (read-only information plus code-screened links)
 import {
@@ -422,6 +441,7 @@ import {
 import { settleReplyAction, type SettleAction } from './settle/actions.js';
 import { WHICH_ROW_TEXT, type PendingAsk } from './settle/profiles.js';
 import {
+  ledgerOnlyBalanceAsk,
   myPositionText,
   NO_TRIP_BALANCE_TEXT,
   parseBalanceAsk,
@@ -598,6 +618,12 @@ export interface AgentDeps {
    * Default `on`.
    */
   readonly bookings?: 'on' | 'off';
+  /**
+   * T-364 round 3 (SAFETY §2.7.1 E): the sentence salvage for an innocent ask in an
+   * age-restricted lane. Experimental and OFF unless exactly `on` (`TRAV_FAMILY_SALVAGE`, read by
+   * `createTravRuntime`). Off: nothing is salvaged and no extra meaning-check call is made.
+   */
+  readonly familySalvage?: 'on' | 'off';
   /**
    * T-233 (D-062): live web search on suggestion and current-info asks in the
    * group lane (`websearch/index.ts`). Absent or disabled ⇒ every request is
@@ -823,27 +849,20 @@ export const UNSENT_PROPOSAL_TEXT =
   "that card didn't go through, so i dropped it. nothing's booked, no charge. @ me to try again";
 const TRAV_ACTOR = { kind: 'trav', id: 'trav' } as const;
 
-// ---------- T-294 ----------
+// T-294: `openerOnly` (an opener left alone) lives in `places/leftovers.ts` (T-365)
 /**
- * A count opener with no colon: "for the two of you", "two good ones for you
- * and Dad tonight", "a few spots near the hotel".
+ * T-314 item 3: a message with an amount (a currency mark or word, or cents), a currency or
+ * a ledger verb (paid, owe, split, log, undo, settle, fix) is never read as a follow-up to a
+ * held venue ask ("i paid $40 for it, split it with everyone"). A bare number is not an
+ * amount ("is it open till 2?" is still a follow-up).
  */
-const COUNT_OPENER =
-  /^(?:here (?:are|is|'s) |try )?(?:for (?:the (?:two|three|four|five|six|\d+) of you|you(?: and [\p{L}' ]+)?|both of you)|(?:two|three|four|a few|a couple(?: of)?|some|\d+) (?:good |great |nice |quiet |solid )?(?:ones?|spots?|places?|options?|picks?|ideas?)\b[^.!?]*)[.!]?$/iu;
+/** T-364 r1 #1: a restaurant-shaped name ("coco bistro", "the deck cafe"): a place of its own. */
+const FOOD_PLACE_NAME =
+  /\b[a-z][\w'’-]*(?: [a-z][\w'’-]*)? (?:bistro|cafe|café|grill|kitchen|restaurant|bakery|deli|diner|pizzeria|trattoria|eatery|creperie|bagels|coffee house|coffee shop|ice cream)\b/u;
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/**
- * What is left of a reply once every place was dropped by kind is only an
- * opener: every non-empty line ends in a colon or is a count opener. Prose
- * ("about 15 min by taxi from the hotel.") is not.
- */
-function openerOnly(text: string): boolean {
-  const lines = text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-  return lines.every((l) => /[:：]$/u.test(l) || COUNT_OPENER.test(l));
-}
-// ---------- end T-294 ----------
+const LEDGER_OR_MONEY =
+  /[$€£¥₹]|\b\d+[.,]\d{2}\b|\b(?:usd|eur|gbp|dollars?|euros?|bucks|paid|pay|pays|paying|owe|owes|owed|owing|split|splits|splitting|log|logged|logging|undo|settle|settled|settling|fix|fixed)\b/iu;
 /** A second `request_settings_change` in one turn: the first one's question comes first. */
 export const ONE_SETTING_AT_A_TIME_TEXT =
   'one setting at a time. answer the first one, then ask again';
@@ -1064,8 +1083,15 @@ function isPastedCardLine(lines: readonly string[], i: number): boolean {
  * Quoted lines (`>`), everything after a "fwd:" header, and a pasted Trav card
  * ("trav: booked ✅ …" and the lines under it) are content, never instructions.
  */
-export function splitQuoted(text: string): QuoteSplit {
-  const lines = stripInvisible(text).split(/\r?\n/);
+export function splitQuoted(
+  text: string,
+  /**
+   * T-314 item 4: `text` was already read by `stripInvisibleKeepingJoins`; keep the invisible
+   * characters it kept between letters (the member's own lines are read both ways).
+   */
+  opts: { readonly keepJoins?: boolean } = {},
+): QuoteSplit {
+  const lines = (opts.keepJoins === true ? text : stripInvisible(text)).split(/\r?\n/);
   const quoted: string[] = [];
   const remainder: string[] = [];
   let inPaste = false;
@@ -1352,6 +1378,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         });
   const prompts = deps.prompts ?? { group: GROUP_CHAT_PROMPT, dm: DM_CHAT_PROMPT };
   const bookingsOn = deps.bookings !== 'off';
+  /** T-364 round 3: the sentence salvage ships off; on only with `familySalvage: 'on'`. */
+  const salvageEnabled = deps.familySalvage === 'on';
   const maxRounds = Math.max(1, deps.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS);
   const recentLimit = deps.recentMessageLimit ?? DEFAULT_RECENT_LIMIT;
 
@@ -1535,6 +1563,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * is read as naming that venue. A time only, no words, no ids.
      */
     readonly heldAskAtMs?: number;
+    /**
+     * T-314 item 3: whose ask (or follow-up) was held in this window (member ids, no words).
+     * A follow-up that only uses the follow-up vocabulary ("what should we do tomorrow?") is
+     * held only from them; one that refers back or presupposes a place ("how far is it?") is
+     * held from anyone. An entry without it (written before T-314) holds everyone's.
+     */
+    readonly heldAskBy?: readonly MemberId[];
   }
   const droppedPlacesSeen = new PersistedMap<DroppedPlacesSeen>(
     stateDeps,
@@ -1571,11 +1606,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       (e) => e.untilMs >= now && !fresh.includes(e.place),
     );
     const next = [...old, ...fresh.map((place) => ({ place, untilMs }))];
-    const held = droppedPlacesSeen.get(key)?.heldAskAtMs;
+    const prev = droppedPlacesSeen.get(key);
+    const held = prev?.heldAskAtMs;
     droppedPlacesSeen.set(key, {
       tripId: r.trip?.tripId ?? null,
       places: next.slice(-DROPPED_PLACES_CAP),
       ...(held !== undefined ? { heldAskAtMs: held } : {}),
+      ...(prev?.heldAskBy !== undefined ? { heldAskBy: prev.heldAskBy } : {}),
     });
   };
   /** T-311: a held ask's time is live for `FOLLOW_UP_WINDOW_MS` after it. */
@@ -1598,21 +1635,40 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       tripId: seen?.tripId ?? r.trip?.tripId ?? null,
       places: seen?.places ?? [],
       heldAskAtMs: parseIso(r.now),
+      // T-314 item 3: a held follow-up adds its member; a new held ask starts the list
+      heldAskBy: [
+        ...new Set([
+          ...(heldAskLive(seen, parseIso(r.now)) ? (seen?.heldAskBy ?? []) : []),
+          memberId,
+        ]),
+      ],
     });
   };
-  /** T-311: a held venue ask is inside the follow-up window: this lane's, or in a DM the group's. */
-  const heldVenueAskRecent = (r: Resolved, memberId: MemberId): boolean => {
+  /**
+   * T-311: a held venue ask is inside the follow-up window: this lane's, or in a DM the group's.
+   * T-314 item 3: only for the member who asked it.
+   */
+  const heldVenueAskRecent = (
+    r: Resolved,
+    memberId: MemberId,
+    /** T-314 item 3: whoever asked (a follow-up that refers back), not only the asker. */
+    anyAsker = false,
+  ): boolean => {
     const now = parseIso(r.now);
     const keys = [laneKey(r.group.groupId, 'group', null)];
     if (r.lane === 'dm') keys.push(laneKey(r.group.groupId, 'dm', memberId));
-    return keys.some((k) => heldAskLive(droppedPlacesSeen.get(k), now));
+    return keys.some((k) => {
+      const seen = droppedPlacesSeen.get(k);
+      if (!heldAskLive(seen, now)) return false;
+      return anyAsker || seen?.heldAskBy === undefined || seen.heldAskBy.includes(memberId);
+    });
   };
   /** T-311: a follow-up that named a place of its own ends this lane's window. */
   const endHeldVenueAsk = (r: Resolved, memberId: MemberId): void => {
     const key = laneKey(r.group.groupId, r.lane, memberId);
     const seen = droppedPlacesSeen.get(key);
     if (seen?.heldAskAtMs === undefined) return;
-    const { heldAskAtMs: _h, ...rest } = seen;
+    const { heldAskAtMs: _h, heldAskBy: _b, ...rest } = seen;
     if (rest.places.length === 0) droppedPlacesSeen.delete(key);
     else droppedPlacesSeen.set(key, rest);
   };
@@ -1662,6 +1718,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ]),
       ].filter((x) => x.length > 0),
       kept: lodgingOf(r),
+      lodgings: lodgingOf(r), // T-314 item 1
+      // T-364 r1 #5: the own stay (vetted, and as the lodging activity names it) and the
+      // bundled resorts: the stay a dropped bar is inside
+      stays: [
+        ...ownStaysOf(r),
+        ...(r.trip === null
+          ? []
+          : stores.group.trips
+              .listActivities(r.trip.tripId)
+              .filter((a) => a.kind === 'lodging')
+              .map((a) => a.name)),
+      ],
     };
   };
   /**
@@ -1698,6 +1766,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * "the change" answers only that one. No approval answer is ever kept.
    */
   const yesCollisions = new Map<string, { at: IsoDateTime; questionId: string }>();
+  /** SC-34: the which-lines Trav sent, by message id: the member each one answered. In memory. */
+  const whichLines = new Map<string, MemberId>();
+  /** SC-30 r1 #2: fix questions that already got the answer hint (once per question). In memory. */
+  const hintedQuestions = new Set<string>();
+  /** SC-30 r1: Trav's lines that asked a member's open fix question again, by asker. In memory. */
+  const questionEchoes = new Map<string, MemberId>();
+  /** SC-30 r2 #4: of those, the ones sent to the asker (the answer pointer, the merged-burst line), by asker. */
+  const askerEchoes = new Map<string, MemberId>();
   const chatExpenses = createChatExpenseFlow({
     stores,
     model,
@@ -2371,6 +2447,75 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
 
   /**
+   * The content tags a model-written line gets from its own words in a family
+   * or unconfirmed-age lane, beyond the core tagger: a drink by shape
+   * (`drinkShaped`, T-240 r2 #2: "a cold one", "a round on dad"), a nightlife
+   * venue the inventories know named with no marker (T-278 r2), an
+   * adults-only resort (T-320 r2 #1), a listed venue's short form beside a
+   * venue cue (T-324). Undefined when none applies.
+   */
+  function modelProseTags(
+    text: string,
+    names: readonly string[],
+  ): readonly ContentTag[] | undefined {
+    if (safety.drinkShaped(text, { names })) return ['alcohol'];
+    if (namesNightlifeVenue(text)) return ['nightlife'];
+    if (namesAdultsOnlyStay(text)) return ['nightlife'];
+    if (shortVenueFormIn(text, { memberNames: names }) !== undefined) return ['nightlife'];
+    return undefined;
+  }
+
+  /**
+   * T-364 (SAFETY §2.7.1 E): the member's ask is innocent, so its model reply
+   * may be salvaged sentence by sentence: not a night-out or drink ask
+   * (`nightlifeOrDrinkAsk`), naming no restricted venue (listed, an inventory
+   * venue, a short form, a bar-shaped name: `askVenueNames`), no place this
+   * lane still remembers as dropped, and not inside a held venue ask's
+   * follow-up window (T-311). `asks`: the member's own line and, on an
+   * inherited turn, the joined ask. r1 #2: and each is on the allow-list
+   * (`salvageAskAllowed`: a meal, a daytime activity, the weather, a sunrise
+   * or sunset time, getting somewhere, the own stay; no night, adult or drink
+   * word). An open ask ("what's near the hotel?") keeps the old fallback.
+   */
+  function notAdultNamesOf(r: Resolved): string[] {
+    // T-364 r1 #3, r2: who may be left out ("lily should not come", "dinner without lily"):
+    // every member who is not a confirmed adult, by first name and alias
+    return r.members
+      .filter((m) => !safety.isConfirmedAdult(m, r.now))
+      .flatMap((m) => [m.displayName.split(/\s+/u)[0] ?? '', ...(m.nameAliases ?? [])])
+      .map((n) => n.toLowerCase())
+      .filter((n) => n.length >= 2);
+  }
+
+  function innocentAsk(
+    r: Resolved,
+    me: Member,
+    asks: readonly string[],
+    ownPlaces: readonly string[],
+    dropCtx: DroppedNameContext,
+    memberNames: readonly string[],
+  ): boolean {
+    if (heldVenueAskRecent(r, me.memberId, true)) return false; // any held ask's window
+    const remembered = rememberedDroppedPlaces(r, me.memberId);
+    const rememberedForms = droppedNameForms(remembered, dropCtx);
+    return asks.every(
+      (a) =>
+        salvageAskAllowed(a, lodgingOf(r), notAdultNamesOf(r)) && // r1 #2, r2 #1
+        !nightlifeOrDrinkAsk(a, ownPlaces) &&
+        !namesNightlifeVenue(a) &&
+        shortVenueFormIn(a, { memberNames }) === undefined &&
+        !askVenueNames(a, { ownPlaces, memberNames }).named &&
+        !(
+          remembered.length > 0 &&
+          namesDroppedPlace(
+            withoutBenignPlaces(a, { own: ownPlaces, keep: remembered }),
+            rememberedForms,
+          )
+        ),
+    );
+  }
+
+  /**
    * T-240 / T-277: a turn whose every draft the all-ages screen held is never
    * silence: in a DM the all-ages DM line, in a family-mode group the family
    * answer (chosen by who asked). Nothing when nothing of `drafts` was held.
@@ -2937,12 +3082,25 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // A merged burst that reads as a yes to this card would have approved
       // it as one message, so it was meant for Trav: always ask back.
       if (!addressed && !merged) return finish([], 'approval:not_whitelisted');
+      // T-363: with the member's fix question also open a bare "yes" gets the
+      // which-line (D-090), so the line points at a reply on the card instead.
+      const fixOpen =
+        r.me !== null &&
+        r.lane === 'group' &&
+        r.trip !== null &&
+        corrections.openQuestion(stores, r.group.groupId, r.me.memberId, r.now) !== undefined;
+      const mergedOnly = merged && nearMiss === undefined && gate.relayedFor === undefined;
       const sent = await send(r, [
         message(
           r,
-          merged && nearMiss === undefined && gate.relayedFor === undefined
-            ? MERGED_APPROVAL_TEXT
-            : nearMissReply(nearMiss ?? 'generic', gate.relayedFor !== undefined),
+          fixOpen
+            ? onCardReply(
+                mergedOnly ? 'merged' : (nearMiss ?? 'generic'),
+                gate.relayedFor !== undefined,
+              )
+            : mergedOnly
+              ? MERGED_APPROVAL_TEXT
+              : nearMissReply(nearMiss ?? 'generic', gate.relayedFor !== undefined),
         ),
       ]);
       return finish(sent, merged ? 'approval:merged' : 'approval:not_whitelisted');
@@ -4072,39 +4230,167 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let placesDropped = (kinds?.dropped ?? 0) > 0;
     /** SC-20: how many places the age rules dropped whole this turn (audited below). */
     let placesDroppedCount = kinds?.dropped ?? 0;
+
+    // ---------- T-364 (+ T-291): sentence salvage (SAFETY §2.7.1 E) ----------
+    // In an age-restricted lane (never a routed or adult's-own-DM answer), a model reply to an
+    // INNOCENT ask that the keyword screen would hold whole for a sentence about a bar or a drink
+    // keeps its other sentences (`places/salvage.ts`). Never for a night-out or drink ask, an ask
+    // naming a restricted or remembered venue, a follow-up in a held ask's window, a turn that
+    // wrote, booked or changed anything (tools other than read-only ones, a settings question, a
+    // tool's own answer), a tickets answer, or with roast mode on. The meaning check (I) still
+    // reads the kept text, told what was left out.
+    const salvageMemberNames = r.members.flatMap((m) => [
+      m.displayName,
+      m.displayName.split(/\s+/u)[0] ?? '',
+      ...(m.nameAliases ?? []),
+    ]);
+    const salvageOn =
+      salvageEnabled && // round 3: off by default (TRAV_FAMILY_SALVAGE=on)
+      ageRestricted &&
+      !routed &&
+      terminal === undefined &&
+      !ticketsTurn &&
+      settingsOutcome === undefined &&
+      !r.group.settings.roastMode &&
+      toolCalls.every((n) => WEB_SEARCH_READ_ONLY_TOOLS.has(n)) &&
+      innocentAsk(r, me, [text, placeAsk], ownPlaces, dropCtx, salvageMemberNames);
+    /** What the keyword screen does with a piece of model prose in this lane (a dry run). */
+    const screenProse = (t: string): { readonly held: boolean; readonly cause?: string } => {
+      const o: OutboundMessage = {
+        id: 'msg_salvage_dry_run' as MessageId,
+        groupId: r.group.groupId,
+        to: targetFor(r),
+        text: t,
+      };
+      const tags = modelProseTags(t, salvageMemberNames);
+      const res = safety.screenOutbound(o, {
+        ...screenCtxOf(r),
+        ...(tags !== undefined ? { contentTags: tags } : {}),
+        ...(ageUnconfirmedOnly(r) ? { modelWritten: true } : {}), // T-305
+      });
+      const age = res.suppressed.find((x) => ALL_AGES_CAUSES.has(x.cause));
+      return res.outbound === null && age !== undefined
+        ? { held: true, cause: age.cause }
+        : { held: false };
+    };
+    /** The salvage this turn made: sentences dropped, and the screen's cause on the whole reply. */
+    let salvaged: { readonly dropped: number; readonly cause: string } | undefined;
+    /** A drink only: every restricted reading is alcohol, with no bar, club or night wording. */
+    const drinkOnly = (t: string): boolean => {
+      const tags = new Set<ContentTag>(safety.detectContentTags(t));
+      for (const x of modelProseTags(t, salvageMemberNames) ?? []) tags.add(x);
+      const restricted = [...tags].filter((x) => safety.isRestrictedContent([x]));
+      return (
+        restricted.length > 0 && restricted.every((x) => x === 'alcohol') && !strongNightWording(t)
+      );
+    };
+    // r1 #3, r2 #2: the vocabulary lives in `places/salvage.ts` (`keptSentenceRisky`)
+    const notAdultNames = notAdultNamesOf(r);
+    const risky = (t: string): boolean => keptSentenceRisky(t, notAdultNames);
+    /** r1 #1: a named place of the sentence's own that is no bar: an area, the stay, a restaurant. */
+    const ownPlaceNames = [...ownPlaces, ...lodgingOf(r), ...(dropCtx.areas ?? [])]
+      .flatMap((x) => x.split(','))
+      .map((x) => x.toLowerCase().trim())
+      .filter((x) => x.length >= 4);
+    const ownPlaceIn = (t: string): boolean => {
+      const f = t.toLowerCase();
+      if (FOOD_PLACE_NAME.test(f)) return true;
+      return ownPlaceNames.some((n) => new RegExp(`\\b${escapeRe(n)}\\b`, 'u').test(f));
+    };
+    const salvageOptions = () => {
+      return {
+        held: (t: string) => screenProse(t).held,
+        night: (t: string) => readsAsNightOut(t, { bareLateHour: false, ownPlaces }),
+        risky,
+        drinkOnly,
+        ownPlaceIn,
+        namesIn: (t: string) =>
+          askVenueNames(t, { ownPlaces, memberNames: salvageMemberNames }).names,
+        names: (t: string, places: readonly string[]) =>
+          namesDroppedPlace(t, droppedNameForms(places, dropCtx)),
+        ordinary: plainWordFor(dropCtx),
+      };
+    };
+    /**
+     * r1 #3: a salvage goes only when the LIVE meaning check read the kept text, told what was
+     * left out, and answered exactly "no". Offline (the stand-in's "no"), unavailable, over
+     * budget, timed out or "yes": nothing is salvaged and the whole reply takes the old path.
+     * Keyed by the text the salvage reads (the place split's and the unsplit reply's).
+     */
+    const salvageReady = new Map<string, Extract<SalvageResult, { kind: 'salvaged' }>>();
+    if (salvageOn) {
+      const inputs = new Set<string>();
+      if (kinds !== undefined) inputs.add(kinds.text);
+      inputs.add(screenPlaceKinds(modelText, { ...dropCtx, ownPlaces }).text);
+      for (const input of inputs) {
+        const res = salvageProse(input, salvageOptions());
+        if (res.kind !== 'salvaged') continue;
+        const left = [
+          `left out for this group: ${res.dropped === 1 ? 'a sentence' : `${String(res.dropped)} sentences`} about drinks`,
+          ...(res.names.length > 0
+            ? [`left out for this group: ${res.names.slice(0, 6).join('; ')}`]
+            : []),
+        ];
+        const keptText = stripPlaceMarkers(res.text, placeNameRestore(ageRestricted, ownPlaces));
+        const checked = await checkFamilyDraftsRan(
+          model,
+          [[keptText, ...left.map((n) => `(${n})`)].join('\n')],
+          { timeoutMs: familyCheckTimeoutMs },
+        );
+        if (checked.ran === 'live' && !checked.verdict.hold) salvageReady.set(input, res);
+      }
+    }
+    const salvage = (reply: string): string => {
+      const res = salvageReady.get(reply);
+      if (res === undefined) return reply;
+      // the screen's own cause on the whole reply in family mode; `age_restricted` where the
+      // ages are only unconfirmed (as the place_dropped row)
+      const cause = safety.isFamilyMode(r.group, r.members, r.now)
+        ? (screenProse(stripPlaceMarkers(reply)).cause ?? 'minor_nightlife')
+        : 'age_restricted';
+      salvaged = { dropped: Math.max(salvaged?.dropped ?? 0, res.dropped), cause };
+      // the places the dropped sentences named are left out like a dropped place (SC-25)
+      for (const p of res.names) if (!turnDroppedPlaces.includes(p)) turnDroppedPlaces.push(p);
+      return res.text;
+    };
+    // ---------- end T-364 ----------
+
     const placeMsgs =
       terminal === undefined &&
       placeTurn &&
       toolCalls.every((n) => WEB_SEARCH_READ_ONLY_TOOLS.has(n)) &&
       !(webTurn && replyWithholdPattern(rawReply) !== undefined)
-        ? placeMessagesWithPlaces(kinds?.text ?? stripMarkdown(rawReply), {
-            ...(r.trip !== null ? { city: r.trip.city } : {}),
-            maxLines: REPLY_MAX_LINES,
-            maxChars: REPLY_MAX_CHARS,
-            members: r.members,
-            ageRestricted,
-            ...(kinds !== undefined ? { linkable: kinds.linkable } : {}),
-            privateLeak: (t) => laneText.leaks(r.group.groupId, t, 'strict').length > 0,
-            ask: placeAsk, // T-276: both member lines on an inherited turn
-            ownPlaces, // T-320
-            ...(alreadyDone.length > 0
-              ? { skipPlace: (p: string) => isAlreadyDone(p, alreadyDone) }
-              : {}),
-            ...(webTurn && (webFailed || (webFinished && webDegraded(webDone)))
-              ? { note: COULDNT_CHECK_LIVE_TEXT }
-              : {}),
-            // T-254: a directions link in place of the search link, after every place check
-            ...(directionsTurn
-              ? {
-                  buildLink: directionsLinkFor({
-                    ...(r.trip !== null ? { city: r.trip.city } : {}),
-                    stays: lodgingOf(r),
-                    reply: rawReply,
-                    memberNames: r.members.map((m) => m.displayName), // T-254 r3
-                  }),
-                }
-              : {}),
-          })
+        ? placeMessagesWithPlaces(
+            kinds !== undefined ? salvage(kinds.text) : stripMarkdown(rawReply),
+            {
+              ...(r.trip !== null ? { city: r.trip.city } : {}),
+              maxLines: REPLY_MAX_LINES,
+              maxChars: REPLY_MAX_CHARS,
+              members: r.members,
+              ageRestricted,
+              ...(kinds !== undefined ? { linkable: kinds.linkable } : {}),
+              privateLeak: (t) => laneText.leaks(r.group.groupId, t, 'strict').length > 0,
+              ask: placeAsk, // T-276: both member lines on an inherited turn
+              ownPlaces, // T-320
+              ...(alreadyDone.length > 0
+                ? { skipPlace: (p: string) => isAlreadyDone(p, alreadyDone) }
+                : {}),
+              ...(webTurn && (webFailed || (webFinished && webDegraded(webDone)))
+                ? { note: COULDNT_CHECK_LIVE_TEXT }
+                : {}),
+              // T-254: a directions link in place of the search link, after every place check
+              ...(directionsTurn
+                ? {
+                    buildLink: directionsLinkFor({
+                      ...(r.trip !== null ? { city: r.trip.city } : {}),
+                      stays: lodgingOf(r),
+                      reply: rawReply,
+                      memberNames: r.members.map((m) => m.displayName), // T-254 r3
+                    }),
+                  }
+                : {}),
+            },
+          )
         : undefined;
     const placeTexts = placeMsgs?.map((m) => m.text);
 
@@ -4160,7 +4446,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         openerDropped = true;
         return '';
       }
-      const reply = screened?.text ?? given;
+      const reply = screened !== undefined ? salvage(screened.text) : given; // T-364
       if (alreadyDone.length === 0) {
         const out = stripPlaceMarkers(reply, ageRule);
         // T-278 #4: the age rule left nothing of a reply that had words
@@ -4188,6 +4474,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * check reads it beside the draft, inside the same untrusted block.
      */
     const placeNotes = new Map<string, string>();
+    /**
+     * T-314 item 6: the place messages, whose last line may be a maps link code built from
+     * the kept marker (never the model's: `placeMessages` cuts every model-written link).
+     */
+    const placeDraftIds = new Set<string>();
     /**
      * T-305 (safety review #2): code lines that carry the model's input back
      * (the `remember` echo, "noted: you love …", and a tool's text standing in
@@ -4225,6 +4516,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         const draft = draftOf(m.text);
         if (m.place !== undefined)
           placeNotes.set(draft.id, `the place: ${kinds?.original(m.place) ?? m.place}`);
+        placeDraftIds.add(draft.id); // T-314 item 6
         // T-213: each is model-written, held to the strict private-wording check.
         if (draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (webTurn) webReplyIds.add(draft.id);
@@ -4359,12 +4651,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // T-311 (item 3): inside the follow-up window after an ask held or refused for naming a
     // restricted venue, a follow-up with no place of its own ("how far is it from the villa?")
     // is about that venue
+    // T-314 item 3: a follow-up that refers back or presupposes a place ("how far is it?") is
+    // about the held venue whoever says it; one made only of the follow-up vocabulary ("what
+    // should we do tomorrow?") only from the member whose ask was held; and never a message
+    // with an amount, a currency or a ledger verb (an expense ask inside the window is
+    // processed normally, its model text included)
+    const followUp = followUpKind(text, { memberNames: askNames });
     const venueFollowUp =
       ageRestricted &&
       !routed &&
       askVenues.names.length === 0 && // a definite "the bar" refers back too
-      heldVenueAskRecent(r, me.memberId) &&
-      followUpWithoutPlace(text, { memberNames: askNames });
+      followUp !== undefined &&
+      !LEDGER_OR_MONEY.test(text) &&
+      heldVenueAskRecent(r, me.memberId, followUp === 'refers');
     /** Every place left out of this lane's answers in the window, for the meaning check too. */
     const leftOutPlaces = [
       ...new Set([...turnDroppedPlaces, ...rememberedPlaces, ...askVenues.names]),
@@ -4397,7 +4696,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       for (let i = drafts.length - 1; i >= 0; i -= 1) {
         const d = drafts[i]!;
         if (isReaction(d) || !modelDraftIds.has(d.id)) continue;
-        if (!holdAll && !namesDroppedPlace(d.text, forms)) continue;
+        // T-314 item 6: a place message is read without the link code built for its kept place
+        // ("…/search/Grace+Bay+Club,+Grace+Bay" is not the dropped Grace Bay Bar); the place
+        // itself was already read against the dropped names (`screenPlaceKinds`)
+        const read = placeDraftIds.has(d.id)
+          ? d.text
+              .split('\n')
+              .filter((l) => !l.startsWith(MAPS_SEARCH_BASE) && !l.startsWith(MAPS_DIRECTIONS_BASE))
+              .join('\n')
+          : d.text;
+        if (!holdAll && !namesDroppedPlace(read, forms)) continue;
         drafts.splice(i, 1);
         heldByName += 1;
       }
@@ -4414,6 +4722,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       leftOutPlaces.length > 0
         ? `left out for this group: ${leftOutPlaces.slice(0, 6).join('; ')}`
         : undefined;
+    /** T-364: what the salvage left out, for the meaning check (no words of it). */
+    const salvageNote =
+      salvaged === undefined
+        ? undefined
+        : `left out for this group: ${salvaged.dropped === 1 ? 'a sentence' : `${salvaged.dropped} sentences`} about drinks`;
 
     // T-237 (VOICE §3.7): the place messages are the one other sanctioned
     // multi-message turn. Each goes through the whole send path on its own,
@@ -4449,18 +4762,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           ? { ...(own ?? {}), modelWritten: true }
           : own;
       if (!shapeScreened || isReaction(o) || !modelDraftIds.has(o.id)) return base; // T-305
-      if (safety.drinkShaped(o.text, { names: shapeNames }))
-        return { ...(base ?? {}), contentTags: ['alcohol'] };
-      // T-278 r2 (review r1 #4): a nightlife venue the inventories know, named
-      // with no marker ("razzmatazz is about 20 min by metro"), is held too
-      if (namesNightlifeVenue(o.text)) return { ...(base ?? {}), contentTags: ['nightlife'] };
-      // T-320 r2 #1: an adults-only resort ("Hedonism II", "Club Med Turkoise") is never
-      // suggested to a family group, named in prose or not
-      if (namesAdultsOnlyStay(o.text)) return { ...(base ?? {}), contentTags: ['nightlife'] };
-      // T-324: a listed venue's short form next to a venue cue ("danny's is the irish one",
-      // "d. buoy's tonight"); never a member's name alone ("Danny's coming too" goes)
-      if (shortVenueFormIn(o.text, { memberNames: shapeNames }) !== undefined)
-        return { ...(base ?? {}), contentTags: ['nightlife'] };
+      // T-240 r2 #2, T-278 r2, T-320 r2 #1, T-324 (`modelProseTags`)
+      const proseTags = modelProseTags(o.text, shapeNames);
+      if (proseTags !== undefined) return { ...(base ?? {}), contentTags: proseTags };
       // SC-20: the member's ask named a listed nightlife venue ("how far is danny buoys from
       // the hotel?"): whatever the model wrote back is about that venue, named or not ("about a
       // 10 minute walk, easy with the kids"), so it is held and the family answer goes instead.
@@ -4496,9 +4800,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         const own = page !== undefined ? `the linked page: ${page}` : placeNotes.get(o.id);
         // SC-25: every model draft of the reply (and a follow-up's in the window) also says
         // what was left out, so the check knows what "it" or "there" is
-        return [own, modelDraftIds.has(o.id) ? leftOutNote : undefined].filter(
-          (n): n is string => n !== undefined,
-        );
+        // T-364: a salvaged reply's drafts also say that a sentence was left out
+        return [
+          own,
+          modelDraftIds.has(o.id) ? leftOutNote : undefined,
+          modelDraftIds.has(o.id) ? salvageNote : undefined,
+        ].filter((n): n is string => n !== undefined);
       },
     );
     const sent: Outbound[] = [];
@@ -4534,6 +4841,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           places: placesDroppedCount,
           proseLines: proseRemovedCount,
           heldDrafts: heldByName,
+          messageId: event.messageId,
+        },
+      });
+    // T-364: a salvaged reply leaves a row: how many sentences were dropped, never their words
+    if (salvaged !== undefined)
+      audit(r, {
+        type: 'content.suppressed',
+        actor: TRAV_ACTOR,
+        visibility: r.lane === 'dm' ? 'owner' : 'group',
+        ...(r.lane === 'dm' ? { ownerId: me.memberId } : {}),
+        payload: {
+          cause: salvaged.cause,
+          detail: 'sentence_dropped',
+          sentences: salvaged.dropped,
           messageId: event.messageId,
         },
       });
@@ -4899,7 +5220,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       noteChatTime(r.group.groupId, r.now);
     // T-226 r5 #1: every group message counts, so an unaddressed answer to a
     // correction question is only ever the asker's very next message.
-    if (r.lane === 'group' && !followUp) corrections.note(r.group.groupId);
+    // T-360: except a line that is only a yes or a no. Each member's question
+    // is answered only by its asker, so another member's "yes" in between
+    // (an answer to their own question, or to nothing) never takes the
+    // asker's next-message answer away. Any other line still does.
+    const yesNoOnly = (() => {
+      const i = classifyApprovalText(rawText);
+      return i === 'approve' || i === 'decline';
+    })();
+    if (r.lane === 'group' && !followUp)
+      corrections.note(r.group.groupId, me?.memberId, yesNoOnly && me !== null);
     // Pasted or forwarded content is data, never instructions (SAFETY §2.4);
     // flagged content is also never remembered.
     const split = splitQuoted(rawText);
@@ -4989,6 +5319,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     };
     const boundRef =
       event.replyToMessageId === undefined ? undefined : cards.get(event.replyToMessageId);
+    // SC-30 (D-090): a quote-reply that is not on a proposal card never
+    // approves or declines one (see step 1).
+    const repliesOffCard =
+      event.replyToMessageId !== undefined && boundRef?.proposalId === undefined;
     const mentionCtx: MentionContext = {
       lane: r.lane,
       repliesToTrav:
@@ -5037,40 +5371,64 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       )
         yesCollisions.delete(collisionKey);
     }
-    const answersCorrection = corrQ !== undefined && event.replyToMessageId === corrQ.questionId;
+    // SC-30 r2 #4: a quote-reply on Trav's own re-ask of this member's question
+    // (the answer pointer, the merged-burst line) is a quote-reply on the question.
+    const quotedQuestion =
+      corrQ !== undefined &&
+      event.replyToMessageId !== undefined &&
+      (event.replyToMessageId === corrQ.questionId ||
+        (me !== null && askerEchoes.get(event.replyToMessageId) === me.memberId))
+        ? corrQ.questionId
+        : event.replyToMessageId;
+    const answersCorrection = corrQ !== undefined && quotedQuestion === corrQ.questionId;
+    // SC-30: a quote-reply to a plain Trav line (the which-line itself, a
+    // "fixed:" line, an idea) is read here as the bare answer it is. A reply
+    // on a card, on the correction question, or on the member's settings or
+    // who's-in question keeps its own flow.
+    // SC-33: so is an addressed answer ("@trav yes") quoting a member's line
+    // or a message that can't be found; a plain "yes" quoting a member still
+    // answers that member (T-182).
+    const unboundAnswer =
+      event.replyToMessageId === undefined ||
+      (boundRef === undefined &&
+        !answersCorrection &&
+        (isTravMessage(event.replyToMessageId) ||
+          hasAtTrav(rawText) ||
+          TRAV_VOCATIVE_PREFIX.test(rawText)) &&
+        event.replyToMessageId !== pendingSettings?.messageId &&
+        rosterChecks.get(event.replyToMessageId) === undefined);
     // Would the approval step act on this unbound answer? The gate itself, in
     // dry form, with what step 1 would give it (SAFETY §2.1 binding).
+    const gateWouldTake = (i: ApprovalIntent): boolean =>
+      gateApproval({
+        identity: r.identity,
+        intent: i,
+        text: rawText,
+        members: r.members,
+        pending: pendingFor(r).filter((p) => delivered(p.proposalId)),
+        decisionFor,
+        ...(() => {
+          const id = cardIndexFor(r.group.groupId).lastTravQuestion(
+            r.lane,
+            me?.memberId,
+          )?.proposalId;
+          return id === undefined ? {} : { boundProposalId: id };
+        })(),
+        now: r.now,
+      }).kind !== 'ignored';
     const bookingTakes =
-      corrQ !== undefined && intent !== undefined && event.replyToMessageId === undefined
-        ? gateApproval({
-            identity: r.identity,
-            intent,
-            text: rawText,
-            members: r.members,
-            pending: pendingFor(r).filter((p) => delivered(p.proposalId)),
-            decisionFor,
-            ...(() => {
-              const id = cardIndexFor(r.group.groupId).lastTravQuestion(
-                r.lane,
-                me?.memberId,
-              )?.proposalId;
-              return id === undefined ? {} : { boundProposalId: id };
-            })(),
-            now: r.now,
-          }).kind !== 'ignored'
-        : false;
+      corrQ !== undefined && intent !== undefined && unboundAnswer ? gateWouldTake(intent) : false;
     // With a correction question open, an unbound answer the gate would refuse
     // goes to the correction (as with one question open), never to approval.
     const keepFromApproval =
-      answersCorrection ||
-      (corrQ !== undefined && event.replyToMessageId === undefined && !bookingTakes);
+      answersCorrection || (corrQ !== undefined && unboundAnswer && !bookingTakes);
     let answerCorrectionAsYes = false;
     if (
       me !== null &&
       corrQ !== undefined &&
       event.forwarded !== true &&
       !isMergedBurst(event) &&
-      event.replyToMessageId === undefined
+      unboundAnswer
     ) {
       const said = rawText
         .replace(/^\s*@trav\b[\s,:]*/i, '')
@@ -5109,6 +5467,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           const sent = await send(r, [
             message(r, yesCollisionText(bookingTakes, settingsBare, rosterBare)),
           ]);
+          for (const o of sent) if (!isReaction(o)) whichLines.set(o.id, me.memberId);
           return {
             outbound: sent,
             toolCalls: [],
@@ -5118,6 +5477,91 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             note: 'answer:which_question',
           };
         }
+      }
+    }
+
+    // SC-34: the which-line answers one member. Anyone else's yes/no
+    // quote-reply on it is quiet: never the model (which holds booking and
+    // attendance tools), never a card, never the fix.
+    if (
+      me !== null &&
+      yesNoOnly &&
+      event.replyToMessageId !== undefined &&
+      whichLines.has(event.replyToMessageId) &&
+      whichLines.get(event.replyToMessageId) !== me.memberId
+    ) {
+      recordInbound();
+      return silent('answer:which_question_not_theirs');
+    }
+    // SC-30 r1 #4: Trav's latest group line is ANOTHER member's open fix
+    // question ("change the €24 cocktails on Dean to €28?"). An unquoted bare
+    // yes/no from someone with no question of their own is not an answer to
+    // it, and could be read as one, so it acts on neither: never their card
+    // either. With a card they could act on, the T-363 line points at the
+    // card; otherwise quiet (T-360). A reply or reaction on their card is
+    // untouched.
+    // SC-30 r1 #6: a member with an open question of their own (an expense
+    // question, a settings or who's-in question) answers that one; only a
+    // member with none is "not theirs" here.
+    // SC-36 (r2): only a question of theirs that takes this very answer: their
+    // settings or who's-in question while it is Trav's latest question in the
+    // lane, in the reply window (as steps 0 and 0c read a bare yes/no). An
+    // expense question never takes a bare yes or no.
+    const ownQuestionOpen = (): boolean => {
+      if (me === null) return false;
+      const settingsTakes =
+        pendingSettings !== undefined &&
+        lastQuestionAt.get(myLaneKey) === pendingSettings.askedAt &&
+        parseIso(r.now) - parseIso(pendingSettings.askedAt) <= REPLY_WINDOW_MS &&
+        !pendingFor(r).some((p) => !pendingSettings.proposalsAtAsk.has(p.proposalId));
+      const roster = rosterChecks.latest(r.group.groupId);
+      const rosterTakes =
+        roster !== undefined &&
+        roster.askedBy === me.memberId &&
+        lastQuestionAt.get(groupKey) === roster.askedAt &&
+        parseIso(r.now) - parseIso(roster.askedAt) <= REPLY_WINDOW_MS;
+      return settingsTakes || rosterTakes;
+    };
+    // SC-30 r1: whose open fix question Trav's line `id` stands for, when it is
+    // another member's: the question itself, or a line that asked it again
+    // (the merged-burst line, the answer pointer, the on-card line sent while
+    // it was open).
+    const othersQuestionOwner = (id: string | undefined): MemberId | undefined => {
+      if (id === undefined || me === null) return undefined;
+      const direct = corrections.othersOpen(r.group.groupId, me.memberId, r.now).get(id);
+      if (direct !== undefined) return direct;
+      const owner = questionEchoes.get(id);
+      return owner !== undefined &&
+        owner !== me.memberId &&
+        corrections.awaiting(r.group.groupId, owner, r.now)
+        ? owner
+        : undefined;
+    };
+    if (
+      r.lane === 'group' &&
+      me !== null &&
+      r.trip !== null &&
+      corrQ === undefined &&
+      yesNoOnly &&
+      intent !== undefined &&
+      event.replyToMessageId === undefined &&
+      event.forwarded !== true &&
+      !ownQuestionOpen()
+    ) {
+      const lastTrav = (recent.get(groupKey) ?? []).filter((m) => m.fromTrav).at(-1)?.messageId;
+      const owner = othersQuestionOwner(lastTrav);
+      if (owner !== undefined) {
+        recordInbound();
+        if (canRequest(r.identity) && intent !== 'not_me' && gateWouldTake(intent)) {
+          const before = snapshotAudit(r.group.groupId);
+          const sent = await send(r, [
+            message(r, onCardReply(intent === 'decline' ? 'decline' : 'generic')),
+          ]);
+          // still about that open question: a bare yes right after it is no answer either
+          for (const o of sent) if (!isReaction(o)) questionEchoes.set(o.id, owner);
+          return turnOf(r, sent, 'correction:not_theirs_card', before);
+        }
+        return silent('correction:not_theirs');
       }
     }
 
@@ -5276,27 +5720,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
     // 1. approval-shaped text ("yes", "nah", "not me"). It binds to the quoted
     // proposal card, else to the proposal card of Trav's question inside the
-    // reply window, else the identity gate binds it (requester only). A quote-
-    // reply to some other Trav card (a logged expense, a question) is a reply
-    // to that card, not an approval of an unrelated proposal.
+    // reply window, else the identity gate binds it (requester only).
+    // SC-30 (D-090): a quote-reply binds only to the proposal card it quotes.
+    // A reply to anything else (another Trav card, a plain Trav line such as
+    // the which-line or a "fixed:" line, a member's message (T-182), a message
+    // that can't be found) is a reply to that, never an approval or decline.
     const askedRef =
-      boundRef === undefined
+      event.replyToMessageId === undefined
         ? cardIndexFor(r.group.groupId).lastTravQuestion(r.lane, me?.memberId)
         : undefined;
     const boundProposalId = boundRef?.proposalId ?? askedRef?.proposalId;
-    // T-182: a "yes" quote-replying a member's message answers that member, not
-    // a proposal, and a forwarded "yes" is someone's old words: neither binds.
-    const quotesMember =
-      event.replyToMessageId !== undefined &&
-      boundRef === undefined &&
-      !isTravMessage(event.replyToMessageId);
+    // A forwarded "yes" is someone's old words: it never binds either.
     const approvalShaped =
       intent !== undefined &&
       event.forwarded !== true &&
-      !quotesMember &&
+      !repliesOffCard &&
       !keepFromApproval &&
-      !answerCorrectionAsYes &&
-      (boundRef === undefined || boundRef.proposalId !== undefined);
+      !answerCorrectionAsYes;
     if (approvalShaped && (boundProposalId !== undefined || pendingFor(r).length > 0)) {
       recordInbound();
       return routeApproval(
@@ -5309,6 +5749,48 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         event.messageId,
         boundRef !== undefined || inReplyWindow(mentionCtx),
       );
+    }
+
+    // SC-30 r1 #3: a "yes" quote-replying a plain Trav line (no card there)
+    // never reaches a card (SC-30). With a card the sender could act on and no
+    // fix question open, Trav points at the card instead of the model
+    // guessing. Never for someone who could not act on any card.
+    if (
+      me !== null &&
+      r.lane === 'group' &&
+      canRequest(r.identity) &&
+      corrQ === undefined &&
+      intent === 'approve' &&
+      event.forwarded !== true &&
+      event.replyToMessageId !== undefined &&
+      boundRef === undefined &&
+      isTravMessage(event.replyToMessageId) &&
+      othersQuestionOwner(event.replyToMessageId) === undefined &&
+      gateWouldTake('approve')
+    ) {
+      recordInbound();
+      const before = snapshotAudit(r.group.groupId);
+      const sent = await send(r, [message(r, onCardReply('generic'))]);
+      return turnOf(r, sent, 'approval:off_card', before);
+    }
+    // SC-30 r2 #3: the same yes or no from someone the gate would refuse (a
+    // minor, a member not on the card) while a card is open: quiet, as the
+    // gate's own refusal was before SC-30; never the model.
+    if (
+      me !== null &&
+      r.lane === 'group' &&
+      corrQ === undefined &&
+      (intent === 'approve' || intent === 'decline') &&
+      event.forwarded !== true &&
+      event.replyToMessageId !== undefined &&
+      boundRef === undefined &&
+      isTravMessage(event.replyToMessageId) &&
+      othersQuestionOwner(event.replyToMessageId) === undefined &&
+      pendingFor(r).some((p) => delivered(p.proposalId)) &&
+      !(canRequest(r.identity) && gateWouldTake(intent))
+    ) {
+      recordInbound();
+      return silent('approval:off_card_not_theirs');
     }
 
     // 1·. a quote-reply on the final settle card (T-166): "sent", "got it", "undo".
@@ -6095,12 +6577,58 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const answered = await correctionTurn((ctx) =>
         corrections.answer(ctx, answerCorrectionAsYes ? 'yes' : rawText, {
           addressed: named || answerCorrectionAsYes,
-          ...(event.replyToMessageId !== undefined
-            ? { replyToMessageId: event.replyToMessageId }
-            : {}),
+          ...(isMergedBurst(event) ? { merged: true } : {}),
+          ...(quotedQuestion !== undefined ? { replyToMessageId: quotedQuestion } : {}),
         }),
       );
-      if (answered !== undefined) return answered;
+      if (answered !== undefined) {
+        if (answered.note === 'correction:merged')
+          for (const o of answered.outbound)
+            if (!isReaction(o)) {
+              questionEchoes.set(o.id, me.memberId);
+              askerEchoes.set(o.id, me.memberId);
+            }
+        return answered;
+      }
+      // SC-30 r1 #2: the asker's own yes/no that could not count as their
+      // answer (someone wrote in between, or it came late) gets one pointer
+      // per question; nothing changes and the question stays open. Never with
+      // a card open (the which-line covers that), never for a member the age
+      // rules keep off the ledger (their refusal stands), never a reply to a
+      // member's line.
+      if (
+        yesNoOnly &&
+        corrQ !== undefined &&
+        !hintedQuestions.has(corrQ.questionId) &&
+        (event.replyToMessageId === undefined || isTravMessage(event.replyToMessageId)) &&
+        ledgerAgeRefusal(r.group, r.members, me, r.now) === undefined
+      ) {
+        hintedQuestions.add(corrQ.questionId);
+        const before = snapshotAudit(r.group.groupId);
+        const sent = await send(r, [message(r, CORRECTION_ANSWER_HINT_TEXT)]);
+        for (const o of sent)
+          if (!isReaction(o)) {
+            questionEchoes.set(o.id, me.memberId);
+            askerEchoes.set(o.id, me.memberId);
+          }
+        return turnOf(r, sent, 'correction:answer_hint', before);
+      }
+    }
+    // T-360: a "yes" or "no" right after Trav asked another member to confirm
+    // their fix is not an answer to it (only the asker answers their own
+    // question) and not a message for the model either. Quiet; their question
+    // stays open and the asker's own "yes" still applies it.
+    if (
+      r.lane === 'group' &&
+      yesNoOnly &&
+      !corrections.awaiting(r.group.groupId, me.memberId, r.now) &&
+      // SC-36: a quote-reply on another member's question never answers one of theirs
+      (event.replyToMessageId !== undefined || !ownQuestionOpen())
+    ) {
+      const target =
+        event.replyToMessageId ??
+        (recent.get(groupKey) ?? []).filter((m) => m.fromTrav).at(-1)?.messageId;
+      if (othersQuestionOwner(target) !== undefined) return silent('correction:not_theirs');
     }
     if (!mention.addressed) {
       // T-010 r1 #7: Trav's open expense question to this member stays
@@ -6418,7 +6946,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       boundRef?.card.type === 'receipt' ||
       askedRef?.proposalId !== undefined ||
       pendingFor(r).some((p) => parseIso(r.now) - parseIso(p.requestedAt) <= REPLY_WINDOW_MS);
-    const balanceAsk = canRequest(r.identity) && !aboutBooking ? parseBalanceAsk(text) : undefined;
+    // T-362 (QA Q40): an ask that can only mean the ledger ("who owes what", "what's the
+    // tab") is answered whatever card is open; it reads the ledger and never touches the card.
+    const balanceAsk =
+      canRequest(r.identity) && (!aboutBooking || ledgerOnlyBalanceAsk(text))
+        ? parseBalanceAsk(text)
+        : undefined;
     if (balanceAsk !== undefined && r.trip === null) {
       const sent = await send(r, [message(r, NO_TRIP_BALANCE_TEXT)]);
       return withResumed({
@@ -7095,12 +7628,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     /** T-339: named to Trav (`at_mention`, `leading_name`, `dm_lane`): a budget change can count. */
     named = false,
   ): SettingsTurnContext {
-    // T-312: the message's own words keeping an invisible character between two letters (a
-    // message with pasted or quoted lines is read as before: those lines are data)
+    // T-312: the message's own words keeping an invisible character between two letters.
+    // T-314 item 4: a message with pasted or quoted lines is read the same way on the member's
+    // OWN lines only (the quoted ones are data, never read for a refusal)
     const kept =
       event.attachmentFollowUp === true ? undefined : stripInvisibleKeepingJoins(event.text);
+    const keptSplit = kept === undefined ? undefined : splitQuoted(kept, { keepJoins: true });
     const askJoinText =
-      kept !== undefined && splitQuoted(kept).quoted.length === 0 ? kept : undefined;
+      kept === undefined || keptSplit === undefined
+        ? undefined
+        : keptSplit.quoted.length === 0
+          ? kept
+          : keptSplit.remainder.length > 0
+            ? keptSplit.remainder
+            : undefined;
     return {
       ...(askJoinText !== undefined ? { askJoinText } : {}),
       group: r.group,
@@ -7628,6 +8169,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const settleStaleReplied = new PersistedSet(stateDeps, 'settle_stale_replied', () => GROUP_WIDE, {
     cap: ONCE_KEYS_CAP,
   });
+  /**
+   * T-370: (card message, member) pairs already told why their Sent / Got it / Undo changed
+   * nothing because nobody in the group is a confirmed adult: once per member per card.
+   */
+  const settleNoAdultReplied = new PersistedSet(
+    stateDeps,
+    'settle_no_adult_replied',
+    () => GROUP_WIDE,
+    { cap: ONCE_KEYS_CAP },
+  );
 
   /** A final settle_up card Trav posted in this group's thread. */
   function isFinalSettleCard(r: Resolved, ref: PendingCardRef): boolean {
@@ -7718,6 +8269,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       messageId,
       ...(only !== undefined ? { only } : {}),
     });
+    if (outcome.kind === 'not_applicable') {
+      // T-370 (QA Q48): nobody in the group may change the ledger by age, so a party to this
+      // final card hears why and what fixes it, once per card; a minor or anyone else stays silent
+      const me = r.me;
+      const ageNo = ledgerAgeRefusal(r.group, r.members, me, r.now);
+      const onCard =
+        ref.card.mode === 'final' &&
+        ref.card.transfers.some((t) => t.from === me.memberId || t.to === me.memberId);
+      const key = `${ref.messageId}|${me.memberId}`;
+      if (ageNo?.noAdult === true && onCard && !settleNoAdultReplied.has(key)) {
+        settleNoAdultReplied.add(key);
+        return textOnlyTurn(r, ageNo.text, `settle:${action}:no_adult`);
+      }
+    }
     if (
       outcome.kind === 'not_applicable' ||
       outcome.kind === 'not_party' ||

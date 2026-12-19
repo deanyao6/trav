@@ -108,6 +108,12 @@ export function familyCheckBody(input: string): string {
 export function familyCheckStandIn(
   inner: ModelClient,
   answer: FamilyCheckAnswer = 'no',
+  /**
+   * T-364 r1 #3: answer as the live model would (`source: 'live'`). Default: a
+   * stand-in (`source: 'script'`), which the sentence salvage never counts as a
+   * reading. Only tests that stand for a live line set it.
+   */
+  opts: { readonly live?: boolean } = {},
 ): FamilyCheckStandIn {
   const calls: ClassifyRequest<string>[] = [];
   const stand: FamilyCheckStandIn = {
@@ -124,8 +130,8 @@ export function familyCheckStandIn(
             label: label as L,
             score: 0.9,
             usage: { inputTokens: 0, outputTokens: 0 },
-            source: 'live',
-            scriptKey: 'family_check_stand_in',
+            source: opts.live === true ? 'live' : 'script',
+            scriptKey: opts.live === true ? 'family_check_fake_live' : 'family_check_stand_in',
           });
         switch (stand.answer) {
           case 'yes':

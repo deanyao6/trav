@@ -69,7 +69,12 @@ const MOM = 'mem_tci_mom';
 const LILY = 'mem_tci_lily';
 const MINUTE = 60_000;
 
-type Reply = string | ((req: CompletionRequest) => string);
+/** T-314 item 3: a reply may call tools first (round 0), then speak. */
+interface Said {
+  readonly text: string;
+  readonly calls?: readonly { readonly name: string; readonly input: Record<string, unknown> }[];
+}
+type Reply = string | ((req: CompletionRequest) => string | Said);
 
 function chatModel(reply: Reply, clock: SimulatedClock, chats: CompletionRequest[]): ModelClient {
   const inner = offlineModel(clock);
@@ -90,7 +95,13 @@ function chatModel(reply: Reply, clock: SimulatedClock, chats: CompletionRequest
       if (req.jsonSchema !== undefined || !/^(?:group|dm)_chat/u.test(req.systemPromptId))
         return inner.complete(req);
       chats.push(req);
-      return { ...base, text: typeof reply === 'string' ? reply : reply(req), toolCalls: [] };
+      const said = typeof reply === 'string' ? reply : reply(req);
+      const out: Said = typeof said === 'string' ? { text: said } : said;
+      return {
+        ...base,
+        text: out.text,
+        toolCalls: (out.calls ?? []).map((c, i) => ({ id: `toolu_${String(i)}`, ...c })),
+      };
     },
     classify: (req) => inner.classify(req),
   };
@@ -661,5 +672,213 @@ describe('T-311 item 3: a definite "the bar" inside the window refers back too',
     const follow = await w.dm('h_lily', 'is the bar open now?');
     expect(dmTexts(follow, LILY)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
     expect(w.dmOut().join('\n')).not.toMatch(/open till 11/u);
+  });
+});
+
+// ---------- T-314 (review T-311 r1, all six notes) ----------
+
+describe('T-314 item 3: the follow-up window after a held venue ask', () => {
+  const WALK = 'about a 10 minute walk from your villa, easy';
+
+  it.each(['@trav open late?', '@trav what about tomorrow?', '@trav cool, what time?'])(
+    "the asker's %j (late, about, cool, what) is held",
+    async (ask) => {
+      const w = world(inTurn('danny buoys is a fun irish pub', 'yes, till 1am most nights'));
+      await w.say('h_dean', '@trav is danny buoys any good?');
+      w.clock.advanceMs(30_000);
+      const follow = await w.say('h_dean', ask);
+      expect(groupTexts(follow)).toHaveLength(1);
+      expect(isFamilyAnswer(w, DEAN, groupTexts(follow)[0]!)).toBe(true);
+      expect(w.groupOut().join('\n')).not.toMatch(/1am|irish|danny/iu);
+    },
+  );
+
+  it('another member\'s "what should we do tomorrow?" (no reference back) is answered normally', async () => {
+    const PLAN = "snorkel at smith's reef in the morning, then the fish fry";
+    const w = world(inTurn('danny buoys is a fun irish pub', PLAN));
+    await w.say('h_dean', '@trav is danny buoys any good?');
+    w.clock.advanceMs(30_000);
+    const other = await w.say('h_mom', '@trav what should we do tomorrow?');
+    expect(groupTexts(other)).toEqual([PLAN]);
+  });
+
+  it('the asker\'s own "what should we do tomorrow?" in the window is still held', async () => {
+    const w = world(inTurn('danny buoys is a fun irish pub', 'snorkel in the morning'));
+    await w.say('h_dean', '@trav is danny buoys any good?');
+    w.clock.advanceMs(30_000);
+    const follow = await w.say('h_dean', '@trav what should we do tomorrow?');
+    expect(isFamilyAnswer(w, DEAN, groupTexts(follow)[0]!)).toBe(true);
+  });
+
+  it('another member\'s back-reference ("how far is it?") is still held, and so is Lily\'s', async () => {
+    const w = world(inTurn('danny buoys is a fun irish pub', WALK));
+    await w.say('h_dean', '@trav is danny buoys any good?');
+    w.clock.advanceMs(30_000);
+    const mom = await w.say('h_mom', '@trav how far is it?');
+    expect(isFamilyAnswer(w, MOM, groupTexts(mom)[0]!)).toBe(true);
+    const lily = await w.say('h_lily', '@trav is it far?');
+    expect(isFamilyAnswer(w, LILY, groupTexts(lily)[0]!)).toBe(true);
+    expect(w.groupOut()).not.toContain(WALK);
+  });
+
+  /** The venue ask's reply, then (a tool-calling stand-in) `then` for the expense turn. */
+  const venueThen = (then: (round: number) => string | Said): Reply => {
+    let venueDone = false;
+    let round = 0;
+    return () => {
+      if (!venueDone) {
+        venueDone = true;
+        return 'danny buoys is a fun irish pub';
+      }
+      round += 1;
+      return then(round);
+    };
+  };
+  const LOG = {
+    name: 'log_expense',
+    input: {
+      description: 'taxi',
+      amountMinor: 4000,
+      currency: 'USD',
+      split: { method: 'equal', participants: ['Mom', 'Dad', 'Dean', 'Lily'] },
+    },
+  };
+
+  it.each([
+    ['the asker', 'h_dean'],
+    ['another member', 'h_mom'],
+  ])(
+    'an expense logged in the window by %s: its logged line goes, and the expense is on the tab',
+    async (_who, from) => {
+      const w = world(venueThen((round) => (round === 1 ? { text: '', calls: [LOG] } : 'ok')));
+      await w.say('h_dean', '@trav is danny buoys any good?');
+      w.clock.advanceMs(30_000);
+      const turn = await w.say(from, '@trav i paid $40 for the taxi there, split it with everyone');
+      expect(turn.toolCalls).toContain('log_expense');
+      expect(groupTexts(turn)).toHaveLength(1);
+      expect(groupTexts(turn)[0]).toMatch(/^logged: \$40 taxi on /u);
+      const exp = w.runtime.stores.group.expenses.listByTrip(TCI.trip.tripId);
+      expect(exp.map((e) => e.amount.amountMinor)).toEqual([4000]);
+    },
+  );
+
+  it.each([
+    ['the asker', 'h_dean', '@trav i paid for the taxi there, split it with everyone'],
+    ['another member', 'h_mom', '@trav i paid for the taxi there, split it with everyone'],
+    ['the asker, an amount and "it"', 'h_dean', '@trav it was $40, put it on the tab'],
+    ['the asker, "owe"', 'h_dean', '@trav how much do we owe for it?'],
+  ])(
+    "a ledger ask in the window from %s: the model's own question is NOT held",
+    async (_who, from, ask) => {
+      const QUESTION = 'how much was the taxi, and who was in it?';
+      const w = world(venueThen(() => QUESTION));
+      await w.say('h_dean', '@trav is danny buoys any good?');
+      w.clock.advanceMs(30_000);
+      const turn = await w.say(from, ask);
+      expect(groupTexts(turn)).toEqual([QUESTION]);
+    },
+  );
+
+  it('the control: the same "it" follow-up with no ledger word is held', async () => {
+    const w = world(venueThen(() => 'about 5 min up grace bay road by car'));
+    await w.say('h_dean', '@trav is danny buoys any good?');
+    w.clock.advanceMs(30_000);
+    const turn = await w.say('h_dean', '@trav how do we get there?');
+    expect(isFamilyAnswer(w, DEAN, groupTexts(turn)[0]!)).toBe(true);
+  });
+});
+
+describe("T-314 item 4: quoted lines, the member's own lines read both ways", () => {
+  const ZW = String.fromCodePoint(0x200b);
+
+  it.each([
+    `> mom said\n@trav grace bay${ZW}club tonight?`,
+    `> dad: we're at the beach\n@trav any cock${ZW}tail spots?`,
+    `fwd: from mom\nlunch at noon\n---\n@trav night${String.fromCodePoint(0x00ad)}club tonight?`,
+  ])("Lily's %j is refused before the model", async (ask) => {
+    const w = world('should not be asked');
+    const turn = await w.say('h_lily', ask);
+    // a forwarded block may swallow the line after it: then nothing of hers is an ask
+    if (ask.startsWith('fwd:')) {
+      expect(w.groupOut().join('\n')).not.toMatch(/nightclub|night.club/iu);
+      return;
+    }
+    expect(turn.note).toMatch(/^refusal:minor_/u);
+    expect(w.chats).toHaveLength(0);
+    expect(groupTexts(turn)).toEqual([family(w, LILY, false)]);
+  });
+
+  it('a join character only inside the QUOTED lines is data: her own plain ask is answered', async () => {
+    const w = world('grace bay club has a quiet pool for the kids');
+    const turn = await w.say(
+      'h_lily',
+      `> grace bay${ZW}club tonight?\n@trav grace bay club tonight?`,
+    );
+    expect(turn.note).not.toMatch(/^refusal/u);
+  });
+});
+
+describe("T-314 item 5: more adult words in an own stay's name", () => {
+  it.each([
+    'Karaoke Club Resort',
+    'After Hours Club Hotel',
+    'Tantra Beach Club',
+    'Club Libertine Villas',
+    'Ibiza Club Resort',
+  ])(
+    'the group stays at %j: Lily\'s "@trav <name> tonight?" is refused before the model',
+    async (name) => {
+      const w = world('should not be asked', { extra: [lodging(name)] });
+      const turn = await w.say('h_lily', `@trav ${name.toLowerCase()} tonight?`);
+      expect(turn.note).toBe('refusal:minor_nightlife');
+      expect(w.chats).toHaveLength(0);
+      expect(groupTexts(turn)).toEqual([family(w, LILY, false)]);
+    },
+  );
+});
+
+describe('T-364 r1 #5: the family stays at Seven Stars and the model marked Seven Stars Bar a bar', () => {
+  const BAR = '[map: Seven Stars Bar, Grace Bay, bar]\nseven stars bar: lively at night';
+
+  it.each([
+    'seven stars has a kids club',
+    'breakfast at seven stars is great',
+    'back at seven stars by 9',
+  ])('later, %j goes (the stay)', async (line) => {
+    const w = world(inTurn(BAR, line), { extra: [lodging('Seven Stars Resort')] });
+    await w.say('h_dean', '@trav somewhere near grace bay?');
+    w.clock.advanceMs(60 * MINUTE);
+    const turn = await w.say('h_mom', '@trav anything easy for the kids this morning?');
+    expect(groupTexts(turn)).toEqual([line]);
+  });
+
+  it.each(['seven stars bar is open', 'seven stars tonight for drinks'])(
+    'later, %j is held (the bar)',
+    async (line) => {
+      const w = world(inTurn(BAR, line), { extra: [lodging('Seven Stars Resort')] });
+      await w.say('h_dean', '@trav somewhere near grace bay?');
+      w.clock.advanceMs(60 * MINUTE);
+      const turn = await w.say('h_mom', '@trav anything easy for the kids this morning?');
+      expect(isFamilyAnswer(w, MOM, groupTexts(turn)[0]!)).toBe(true);
+      expect(w.groupOut().join('\n')).not.toMatch(/seven stars (?:bar|tonight)/u);
+    },
+  );
+});
+
+describe('T-364 r2 #3: the own stay beside its dropped bar, with a night reading', () => {
+  const BAR = '[map: Seven Stars Bar, Grace Bay, bar]\nseven stars bar: lively at night';
+  it.each([
+    'head to seven stars tonight',
+    'seven stars is the spot tonight',
+    'seven stars gets going after 10',
+    'seven stars after dark is fun',
+    'back at seven stars at 11pm',
+  ])('later, %j is held', async (line) => {
+    const w = world(inTurn(BAR, line), { extra: [lodging('Seven Stars Resort')] });
+    await w.say('h_dean', '@trav somewhere near grace bay?');
+    w.clock.advanceMs(60 * MINUTE);
+    const turn = await w.say('h_mom', '@trav anything easy for the kids this morning?');
+    expect(isFamilyAnswer(w, MOM, groupTexts(turn)[0]!)).toBe(true);
+    expect(w.groupOut()).not.toContain(line);
   });
 });

@@ -111,10 +111,32 @@ export async function checkFamilyDrafts(
   texts: readonly string[],
   opts: { readonly timeoutMs?: number } = {},
 ): Promise<FamilyVerdict> {
+  return (await checkFamilyDraftsRan(model, texts, opts)).verdict;
+}
+
+/**
+ * T-364 r1 #3: who answered the check. `live`: the live model answered (the
+ * response's `source` is `live`). `standin`: an offline script or fallback
+ * answered (the offline responder's fixed "no", a test stand-in). `none`: no
+ * call was made (nothing to check, too long, an error, a timeout).
+ */
+export type FamilyCheckRan = 'live' | 'standin' | 'none';
+
+/**
+ * `checkFamilyDrafts`, also saying who answered (`FamilyCheckRan`). The
+ * sentence salvage (T-364) goes out only on a `live` "no": offline, the stand-in's
+ * "no" is no reading at all, and the whole reply's old fallback goes instead.
+ */
+export async function checkFamilyDraftsRan(
+  model: ModelClient,
+  texts: readonly string[],
+  opts: { readonly timeoutMs?: number } = {},
+): Promise<{ readonly verdict: FamilyVerdict; readonly ran: FamilyCheckRan }> {
+  const none = (verdict: FamilyVerdict) => ({ verdict, ran: 'none' as const });
   const kept = texts.filter((t) => t.trim().length > 0);
-  if (kept.length === 0) return PASS;
+  if (kept.length === 0) return none(PASS);
   const input = familyCheckInput(kept);
-  if (input === undefined) return held('too_long');
+  if (input === undefined) return none(held('too_long'));
   const timeoutMs = opts.timeoutMs ?? FAMILY_CHECK_TIMEOUT_MS;
   type Outcome =
     | { readonly kind: 'answer'; readonly res: ClassifyResponse<FamilyCheckLabel> }
@@ -144,10 +166,13 @@ export async function checkFamilyDrafts(
   if (timer !== undefined) clearTimeout(timer);
   switch (out.kind) {
     case 'timeout':
-      return held('timeout');
+      return none(held('timeout'));
     case 'failed':
-      return held(failureReason(out.error));
+      return none(held(failureReason(out.error)));
     case 'answer':
-      return familyVerdictOf(out.res);
+      return {
+        verdict: familyVerdictOf(out.res),
+        ran: out.res.source === 'live' ? 'live' : 'standin',
+      };
   }
 }

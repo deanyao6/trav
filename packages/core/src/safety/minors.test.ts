@@ -14,7 +14,9 @@ import {
   isMinor,
   isRestrictedContent,
   isRestrictedText,
+  leadCanConfirmAdults,
   mayChangeLedger,
+  noLedgerAdult,
   restrictedContentAllowed,
 } from './index.js';
 import { TravError } from '../errors.js';
@@ -517,5 +519,74 @@ describe('T-343 mayChangeLedger: who may change or undo an existing ledger entry
 
   it('a known minor never, even where nothing else is restricted', () => {
     expect(mayChangeLedger(group({ allAdultsConfirmed: true }), [kid], kid, NOW)).toBe(false);
+  });
+});
+
+describe('T-370 noLedgerAdult / leadCanConfirmAdults (read-only; who may is T-343)', () => {
+  const adult = member({ memberId: 'a', displayName: 'Ann', birthDate: '1980-01-01' });
+  const kid = member({ memberId: 'k', displayName: 'Kit', birthDate: '2012-01-20' });
+  const lead = member({ memberId: 'l', displayName: 'Lee', role: 'lead' });
+  const unknown = member({ memberId: 'u', displayName: 'Uma' });
+  const guestAdult = member({
+    memberId: 'g',
+    displayName: 'Gus',
+    role: 'guest',
+    birthDate: '1980-01-01',
+  });
+  const goneAdult = member({
+    memberId: 'x',
+    displayName: 'Xan',
+    birthDate: '1980-01-01',
+    active: false,
+  });
+  const newcomer = {
+    ...member({ memberId: 'n', displayName: 'Nia' }),
+    onboarding: 'pending' as const,
+  };
+
+  it('zero confirmed adults: nobody may; one confirmed adult or allAdults: someone may', () => {
+    expect(noLedgerAdult(group(), [lead, unknown], NOW)).toBe(true);
+    expect(noLedgerAdult(group(), [lead, unknown, adult], NOW)).toBe(false);
+    expect(noLedgerAdult(group({ allAdultsConfirmed: true }), [lead, unknown], NOW)).toBe(false);
+    // not age-restricted at all
+    expect(noLedgerAdult(group(), [adult], NOW)).toBe(false);
+  });
+
+  it('a guest or an inactive confirmed adult does not count', () => {
+    expect(noLedgerAdult(group(), [lead, unknown, guestAdult], NOW)).toBe(true);
+    expect(noLedgerAdult(group(), [lead, unknown, goneAdult], NOW)).toBe(true);
+  });
+
+  it('family mode with no confirmed adult: nobody may, and allAdults does not help', () => {
+    expect(noLedgerAdult(group(), [lead, kid], NOW)).toBe(true);
+    expect(noLedgerAdult(group({ allAdultsConfirmed: true }), [lead, kid], NOW)).toBe(true);
+    expect(noLedgerAdult(group(), [adult, kid], NOW)).toBe(false);
+  });
+
+  it('a lead\'s "everyone\'s 18+" helps only outside family mode, with no newcomer, with a lead', () => {
+    expect(leadCanConfirmAdults(group(), [lead, unknown], NOW)).toBe(true);
+    // T-370 r1: the T-304 caution flag (someone here may be under 18): never the lead's way
+    expect(leadCanConfirmAdults(group({ profileAgeCaution: true }), [lead, unknown], NOW)).toBe(
+      false,
+    );
+    expect(leadCanConfirmAdults(group(), [unknown], NOW)).toBe(false);
+    expect(leadCanConfirmAdults(group(), [lead, kid], NOW)).toBe(false);
+    expect(leadCanConfirmAdults(group({ familyModeForced: true }), [lead, unknown], NOW)).toBe(
+      false,
+    );
+    expect(leadCanConfirmAdults(group(), [lead, unknown, newcomer], NOW)).toBe(false);
+    const minorLead = member({
+      memberId: 'm',
+      displayName: 'Max',
+      role: 'lead',
+      ageBand: 'under18',
+    });
+    expect(leadCanConfirmAdults(group(), [minorLead, unknown], NOW)).toBe(false);
+  });
+
+  it('the predicates never change mayChangeLedger', () => {
+    const ms = [lead, unknown];
+    expect(mayChangeLedger(group(), ms, lead, NOW)).toBe(false);
+    expect(mayChangeLedger(group({ allAdultsConfirmed: true }), ms, lead, NOW)).toBe(true);
   });
 });

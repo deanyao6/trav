@@ -1582,9 +1582,13 @@ describe('T-294 controls: the same reply where a minor or an unconfirmed age can
 
 describe('T-294 r2: prose left after a dropped place still goes; an opener alone never does, tools or not', () => {
   /** The reviewer's repro: prose, then a bar the age rules drop. */
+  // T-365: the prose has a subject of its own; a subjectless "about 15 min by taxi from the
+  // hotel." now goes with the dropped place (STUB_THEN_BAR below gets the fallback)
   const PROSE_THEN_BAR =
+    'the airport is about 15 min by taxi from the hotel.\n[map: Danny Buoys, Grace Bay, bar]\ndanny buoys: rum punch on the way back';
+  const PROSE = 'the airport is about 15 min by taxi from the hotel.';
+  const STUB_THEN_BAR =
     'about 15 min by taxi from the hotel.\n[map: Danny Buoys, Grace Bay, bar]\ndanny buoys: rum punch on the way back';
-  const PROSE = 'about 15 min by taxi from the hotel.';
   const FOUR_OPTIONS =
     'for the four of you: sunset cruise tomorrow 5:30pm, or Thursday fish fry thu jun 25 5:30pm';
   const THREE_OPTIONS =
@@ -1621,6 +1625,23 @@ describe('T-294 r2: prose left after a dropped place still goes; an opener alone
     const u = world({ fx: unconfirmed(), reply: PROSE_THEN_BAR });
     expect(groupTexts(await u.say('h_mom', '@trav how far is the airport?'))).toEqual([PROSE]);
     noLeak([...w.groupOut(), ...w.dmOut('h_lily'), ...u.groupOut()]);
+  });
+
+  it("(a) T-365: a stub with no subject goes with the dropped bar: the fallback, in the group, Lily's DM and an unconfirmed group", async () => {
+    const w = world({ reply: STUB_THEN_BAR });
+    expect(groupTexts(await w.say('h_mom', '@trav how far is the airport?'))).toEqual([
+      FOUR_OPTIONS,
+    ]);
+    expect(dmTexts(await w.dm('h_lily', 'how far is the airport?'), LILY)).toEqual([
+      ALL_AGES_DM_MINOR_TEXT,
+    ]);
+    const u = world({ fx: unconfirmed(), reply: STUB_THEN_BAR });
+    expect(groupTexts(await u.say('h_mom', '@trav how far is the airport?'))).toEqual([
+      THREE_OPTIONS,
+    ]);
+    const all = [...w.groupOut(), ...w.dmOut('h_lily'), ...u.groupOut()];
+    noLeak(all);
+    for (const t of all) expect(t).not.toMatch(/15 min by taxi/u);
   });
 
   it('(b) after read tools: the prose goes; an opener alone gets the fallback, never "nothing to add"', async () => {

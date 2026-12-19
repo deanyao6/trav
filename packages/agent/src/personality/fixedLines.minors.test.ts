@@ -43,6 +43,7 @@ import * as profileMod from '../profile/index.js'; // T-304
 import { spendAlertText, spendAnswerText } from '../spend/index.js'; // T-244
 import { CITY_RIDES, cityRideFor } from '../rides/index.js'; // T-274
 import { factsOnlyMorning, plainMorningHeader } from '../recaps/morningIdeas.js'; // T-299
+import { onCardReply } from '../approval/whitelist.js'; // SC-30
 
 interface GroupFixture {
   readonly group: Group;
@@ -95,6 +96,13 @@ const NO_MINOR_ONLY = new Set([
   // family-mode branches come first (settings/flow.ts roastMode and the age answer,
   // core groupRoastBlock orders age_hint after minor_in_group and family_mode).
   'ROAST_HINT_TEXT',
+  // T-370: the "nobody is a confirmed adult" lines that point at a lead's "everyone's 18+":
+  // only where `leadCanConfirmAdults` (never family mode, so no minor is known); the family
+  // forms (`NO_ADULT_TAB_SETUP_TEXT`, `NO_ADULT_BUDGET_SETUP_TEXT`) are swept as usual
+  'NO_ADULT_TAB_LEAD_TEXT',
+  'NO_ADULT_TAB_YOU_TEXT',
+  'NO_ADULT_BUDGET_LEAD_TEXT',
+  'NO_ADULT_BUDGET_YOU_TEXT',
 ]);
 
 /**
@@ -511,6 +519,9 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       'settings/text.ts:BUDGET_AGE_UNCONFIRMED_TEXT', // T-339
       'settings/text.ts:BUDGET_TYPED_TEXT', // T-339
       'settings/text.ts:budgetNameMeText', // T-339 r1 #2
+      'settings/text.ts:NO_ADULT_TAB_SETUP_TEXT', // T-370
+      'settings/text.ts:NO_ADULT_BUDGET_SETUP_TEXT', // T-370
+      'settings/text.ts:BUDGET_AGE_UNCONFIRMED_SETUP_TEXT', // T-370
     ])
       expect(names).toContain(n);
   });
@@ -538,6 +549,17 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
   it('T-339 r1 #2: the budget name-me line, with real inputs, is never held', () => {
     for (const words of ['budget 2000', 'budget 100 a day', 'budget 1500.50', 'no budget'])
       expect(held(settingsText.budgetNameMeText(words)), words).toEqual([]);
+  });
+
+  it('SC-30: the on-card lines (onCardReply, not named like a builder) are never held', () => {
+    const seen = new Set<string>();
+    for (const kind of ['generic', 'not_me', 'decline', 'merged'] as const)
+      for (const forOthers of [false, true]) {
+        const t = onCardReply(kind, forOthers);
+        seen.add(t);
+        expect(held(t), `${kind} ${forOthers}`).toEqual([]);
+      }
+    expect(seen.size).toBe(4);
   });
 
   it('T-274: every Lisbon and Barcelona ride line, as a family group gets it, is never held', () => {
@@ -587,7 +609,7 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
     expect(SWEPT.notCalled).toEqual(NOT_CALLED);
   });
 
-  it('the no-minor-only lines are exactly those four, so nothing else is skipped', () => {
+  it('the no-minor-only lines are exactly those, so nothing else is skipped', () => {
     const named = Object.keys(settingsText).filter((n) => NO_MINOR_ONLY.has(n));
     expect(new Set(named)).toEqual(NO_MINOR_ONLY);
   });

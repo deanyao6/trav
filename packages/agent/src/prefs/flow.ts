@@ -40,6 +40,7 @@ import {
 import { rosterMembers } from '../roster/index.js';
 import { parseBalanceAsk } from '../balances/ask.js';
 import { parseMorningCommand } from '../recaps/morningCommand.js';
+import { parseSpendAsk } from '../spend/ask.js';
 import { commandText, findMember, parseSettingsCommand } from '../settings/parse.js';
 import { blendIsEmpty, blendPrefs, publicPart, soleSource } from './blend.js';
 import type { Blend } from './blend.js';
@@ -203,11 +204,18 @@ export function isOwnCommand(text: string, ctx?: OwnCommandContext): boolean {
   return parseBalanceAsk(text) !== undefined;
 }
 
-/** Not an answer to the prefs question: a question, a payment-apps answer, an empty line, a command. */
+/**
+ * Not an answer to the prefs question: a question, a payment-apps answer, an empty line, a command.
+ * T-367 (QA Q45): a spend ask ("spend", "spend check", "your budget": T-244's forms) is about
+ * running Trav, never a trip taste, whoever sends it. The operator's never reaches here (T-322);
+ * anyone else's gets what they get with no question open (the not-for-you line for "spend"), and
+ * the question stays open.
+ */
 export function isNotAnAnswer(text: string, ctx?: OwnCommandContext): boolean {
   const t = plain(text);
   if (t.length === 0) return true;
   if (isOwnCommand(text, ctx)) return true;
+  if (parseSpendAsk(text) !== undefined) return true;
   if (t.endsWith('?') || QUESTION_START.test(t)) return true;
   // An ask or a payment is the rest of the turn's, never swallowed as a taste.
   if (REQUEST_START.test(t) || MONEY.test(t)) return true;

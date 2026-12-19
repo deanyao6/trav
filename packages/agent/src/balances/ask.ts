@@ -91,6 +91,32 @@ export function parseBalanceAsk(text: string): BalanceAskKind | undefined {
   return undefined;
 }
 
+/**
+ * T-362 (QA Q40): balance asks that may be a booking's price next to an open
+ * proposal or a receipt card: every personal ask ("what do i owe", "what's my
+ * balance": the ticket share, r2 #1) and the bare totals ("what's the total",
+ * "what's the damage", "how much in total", T-236). Only the model reads those
+ * from the proposal. Every other balance ask ("who owes what", "settle up",
+ * "what's the tab", "how much have we spent", "who's paid for what") can only
+ * mean the ledger, so it is answered whatever card is open.
+ */
+const MAYBE_BOOKING_PRICE: readonly RegExp[] = [
+  /^how much (?:so far|in total|total|altogether)(?: (?:so far))?$/,
+  /^(?:what(?:'s| is|s) )?(?:the |our )?total(?: (?:so far|spent|spend|right now|now))?$/,
+  /^what(?:'s| is|s) the damage(?: (?:so far|now|right now))?$/,
+];
+
+/**
+ * T-362: a balance ask that can only be about the group ledger, never a
+ * booking's price. False for anything that is not a balance ask.
+ */
+export function ledgerOnlyBalanceAsk(text: string): boolean {
+  const kind = parseBalanceAsk(text);
+  if (kind === undefined || kind === 'mine') return false;
+  const t = normalize(text);
+  return !MAYBE_BOOKING_PRICE.some((re) => re.test(t));
+}
+
 function normalize(text: string): string {
   let t = text.toLowerCase().replace(/[‘’ʼ]/g, "'").replace(/\s+/g, ' ').trim();
   // Leading address: "@trav", "trav,", "hey trav", "yo @trav:".
@@ -165,7 +191,9 @@ export function myPositionText(input: MyPositionInput): string {
       return dm.to === me.memberId
         ? dm.text
         : `can't split yet, ${name(dm.to)} has one question to answer first`;
-    if (b.needsGuardian.minors.some((id) => members.find((m) => m.memberId === id)?.ageSelfAttested))
+    if (
+      b.needsGuardian.minors.some((id) => members.find((m) => m.memberId === id)?.ageSelfAttested)
+    )
       return "can't split yet, one share still needs sorting";
     const minors = joinNames(b.needsGuardian.minors.map(name), 'and');
     const leads = joinNames(b.needsGuardian.askMemberIds.map(name), 'or');

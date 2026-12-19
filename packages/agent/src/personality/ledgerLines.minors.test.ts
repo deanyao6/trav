@@ -53,6 +53,7 @@ import { renderLastAction } from '../render/lastAction.js';
 import { renderExpenseLogged } from '../render/expenseConfirm.js';
 import { renderExpenseLoggedText } from '../tools/ledger.js';
 import type { RenderContext } from '../render/common.js';
+import * as ST from '../settings/text.js'; // T-370
 
 interface GroupFixture {
   readonly group: Group;
@@ -313,5 +314,37 @@ describe('T-343: the ledger refusals by age are sent, to the group and to the me
       expect((out.outbound as OutboundMessage).text, text).toBe(text);
       expect(safety.isRestrictedText(text)).toBe(false);
     }
+  });
+
+  it('T-370: the setup forms go out as written in family mode and unconfirmed; the lead forms in the unconfirmed group', async () => {
+    const unconfirmedGroup = {
+      ...TCI.group,
+      settings: { ...TCI.group.settings, familyModeForced: false, allAdultsConfirmed: false },
+    };
+    const viaUnconfirmed = async (text: string) => {
+      const { deps } = world();
+      const out = await sendOutbound(textMessage(text), {
+        ...deps,
+        group: unconfirmedGroup,
+        members: unconfirmedMembers,
+      });
+      return out.sent === null ? undefined : (out.outbound as OutboundMessage).text;
+    };
+    for (const text of [ST.NO_ADULT_TAB_SETUP_TEXT, ST.NO_ADULT_BUDGET_SETUP_TEXT]) {
+      expect(await delivered(textMessage(text)), text).toBe(text);
+      expect(
+        await delivered({ ...textMessage(text), to: { kind: 'member', memberId: LILY } }),
+        text,
+      ).toBe(text);
+      expect(await viaUnconfirmed(text), text).toBe(text);
+      expect(text).not.toMatch(/18/u);
+    }
+    for (const text of [
+      ST.NO_ADULT_TAB_LEAD_TEXT,
+      ST.NO_ADULT_TAB_YOU_TEXT,
+      ST.NO_ADULT_BUDGET_LEAD_TEXT,
+      ST.NO_ADULT_BUDGET_YOU_TEXT,
+    ])
+      expect(await viaUnconfirmed(text), text).toBe(text);
   });
 });

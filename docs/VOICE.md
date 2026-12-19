@@ -341,6 +341,12 @@ Variants (`packages/agent/src/render/receiptRead.ts`): a low-confidence read add
 
 Card: `expense_confirm` with `status: "logged"` for chat text (A, B) and for the line after a receipt 👍; `status: "pending"` for the "read it" card. Notes: the arrow `→ €16.80 each` reads left to right. Rounding remainders go to the payer, silently. Trav never comments on the amount here (that's recap territory). The description is the noun the sender used, cleaned ("waters", "taxi"), never a chunk of their sentence ("2 waters in here"), and it never starts with a number that runs into the amount ("€28 2 waters").
 
+**Answering Trav's fix question** (`change the €24 cocktails on Dean to €28? "yes" and i'll do it`, D-090). Only the member it asked answers it. Lines that name nothing and change nothing:
+- `ok, left it as is`: their "no" (bare as the next message, "@trav no", or a reply on the question). The question closes (SC-30 r1 #5).
+- `not changed yet. reply on my question, or say "@trav yes" or "@trav no"`: their bare yes or no that can't count as the answer, because someone wrote in between or it came late. Once per question, then quiet, with or without a booking card open (when they could act on the card the which-line says it instead); a reply on this line counts as a reply on the question (SC-30 r2). Never to a member the age rules keep off the ledger (SC-30 r1 #2).
+- `nothing changed on the tab yet. send your answer as its own message`: a merged burst that reads as an answer (SC-31). Their next line counts as the answer again.
+- Anyone else's "yes" or "no" while that question is Trav's latest line, or on the which-line meant for someone else, gets nothing (T-360, SC-34). If they have a booking card they could act on, they get `not booked. 👍 the card or reply "yes" on it to book it` (or the "no" form, §6.2) and nothing moves (SC-30 r1 #4).
+
 ### 4.5 "looks shared?" (card transaction / email receipt, private DM)
 
 **Trigger:** a card transaction or email receipt arrived for a member, and the classifier says shared with confidence ≥ threshold. Always a DM to the owner. Batched (§2).
@@ -582,7 +588,20 @@ Card: none (text only). Notes: no emoji. "just saying" / "no action needed" are 
 (a minor)
 > budget changes need a confirmed age, so i left it as is. a lead can make the change
 
-(a member whose age isn't confirmed; no age words, the line can reach a family group)
+(a member whose age isn't confirmed, where a lead is a confirmed adult; no age words, the line can reach a family group)
+> budget changes need a confirmed age, so i left it as is. whoever set me up can add birth dates
+
+(T-370: the same, where someone is a confirmed adult but no lead is, so "a lead can" would be false)
+
+**Nobody on the trip is a confirmed adult (T-370, SAFETY §2.7.1).** No birth dates, no `allAdults`, nobody self-attested: nobody can change the tab or the budget, so the refusal says why and what fixes it, never an age, a birth date or a name. Where a lead's typed "everyone's 18+" would count (not family mode, nobody still in Trav's setup DM, a lead in the chat), it points there; a lead hears it as their own step:
+> nobody on the trip is a confirmed adult yet, so i can't change the tab. if everyone's 18+, a lead can tell me "@trav everyone's 18+"
+
+> nobody on the trip is a confirmed adult yet, so i can't change the tab. if everyone's 18+, tell me "@trav everyone's 18+"
+
+Otherwise (family mode, a newcomer in setup, no lead, or the chat's under-18 caution flag, T-370 r1) only whoever runs Trav can fix it, and the line carries no "18+" (the family screen holds that token):
+> nobody on the trip is a confirmed adult yet, so i can't change the tab. whoever set me up can add birth dates
+
+The budget forms swap the middle for "so i left the budget as is". The tab line answers a fix, refund, delete, `@trav undo` or a reply "undo" (every time: each is an ask); on the settle card, Sent, Got it and Undo (tap, 👍/👎, or a "sent" reply) get it once per member per card and are silent after that. A bare "undo" and a 👎 on an expense card stay silent, a known minor keeps "an adult on the trip can change that", and where someone is a confirmed adult the T-343 line "a confirmed adult on the trip can change that" is unchanged. The attestation itself has to be typed by the lead: a forwarded "@trav everyone's 18+", or one the relay joined to another message, changes nothing and gets the existing `that one has to come from a lead, typed like this: '@trav everyone's 18+'` (T-370 r1).
 > nothing changed. send the budget change yourself, on its own
 
 (forwarded, or joined to another message by the relay)
@@ -995,7 +1014,7 @@ With web search off the last line is `web search is off`. Offline, a fourth line
 > heads up: my model budget on this machine is used up ($45.50 of $45, estimated)
 > i'm on fixed replies until it's raised. DM me "spend" any time
 
-Card: none. Notes: code-written, no model call and no web search. Every number comes from the spend guard's own record (`.trav/spend.json`) and the chats' search counters, in US dollars through `formatMoney` (whole dollars drop the cents), and always says it is an estimate and machine-wide. Rounding never flatters: spent rounds **up** to the cent, left rounds **down**, and the percentage rounds down (a total of $44.004 of $45 is `$44.01` spent and `$0.99 of $45 left`). "Today" and "since this trip began" are in the trip's time zone. Spend numbers never go to a group, to anyone but an operator, or to a log line. With nobody flagged (T-307), "operator" means a lead who is a confirmed adult as above; a lead of unknown age, a minor, a guest, an inactive or departed member, a forwarded line or a merged burst gets `what i cost to run goes to whoever set me up, so i keep it with them` and no numbers, and if no lead qualifies nobody gets the numbers or the budget DMs. If the spend file can't be read: `can't read my spend count right now, so no numbers. @ me again in a minute`. The 80% and 100% DMs go to every distinct operator address once (with nobody flagged, the first lead in groups-file order who is a confirmed adult: a birth date 18 or more years ago, or none in an `"allAdults": true` group; T-307), once per level per spend file and budget, whichever chat's turn crossed the line; never in a group. If the claims file (`.trav/spend-alerts.json`) is damaged, no budget DM goes out (never a repeat): the server logs one warning and `pnpm server:doctor` WARNs.
+Card: none. Notes: code-written, no model call and no web search. Every number comes from the spend guard's own record (`.trav/spend.json`) and the chats' search counters, in US dollars through `formatMoney` (whole dollars drop the cents), and always says it is an estimate and machine-wide. Rounding never flatters: spent rounds **up** to the cent, left rounds **down**, and the percentage rounds down (a total of $44.004 of $45 is `$44.01` spent and `$0.99 of $45 left`). "Today" and "since this trip began" are in the trip's time zone. Spend numbers never go to a group, to anyone but an operator, or to a log line. With nobody flagged (T-307), "operator" means a lead who is a confirmed adult as above; a lead of unknown age, a minor, a guest, an inactive or departed member, a forwarded line or a merged burst gets `what i cost to run goes to whoever set me up, so i keep it with them` and no numbers, and if no lead qualifies nobody gets the numbers or the budget DMs. If the spend file can't be read: `can't read my spend count right now, so no numbers. @ me again in a minute`. The 80% and 100% DMs go to every distinct operator address once (with nobody flagged, the first lead in groups-file order who is a confirmed adult: a birth date 18 or more years ago, or none in an `"allAdults": true` group; T-307), once per level per spend file and budget, whichever chat's turn crossed the line; never in a group. If the claims file (`.trav/spend-alerts.json`) is damaged, no budget DM goes out (never a repeat): the server logs one warning and `pnpm server:doctor` WARNs. A spend ask in a DM is never an answer to an open trip-preferences question, from anyone (T-322 for the operator, T-367 for everyone else): it gets exactly what it gets with no question open (the numbers for an operator, the not-for-you line above for anyone else's bare "spend"), nothing is saved as a preference, and the question stays open for the next line.
 
 ### 4.20 What Trav knows about the group (T-304, D-088)
 
@@ -1226,6 +1245,7 @@ Trav never spends without an approval event that passes `ApprovalPolicy`. The po
   - `not booked. reply "no" to drop it, or "yes" to book it` (a no: "i don't approve", "don't do it")
   - A change to who's going ("book me too", "book it for henry too", "without chase", "only me") is never answered with these lines: it goes on to the roster and proposal flows.
   - `not booked. everyone approves for themselves: 👍 the card or reply "yes"` (an approval said for others)
+  - While the member's own fix question is also open (T-363), a bare "yes" gets the which-line (D-090), so these lines point at the card instead: `not booked. 👍 the card or reply "yes" on it to book it`, `not booked. reply "not me" on the card to drop out, or "yes" on it to book it`, `not booked. reply "no" on the card to drop it, or "yes" on it to book it`, `not booked. everyone approves for themselves: 👍 the card or reply "yes" on it`. A merged burst that reads as a yes gets the first of these too, never "send "yes" on its own". The first line also answers a "yes" quote-replying a plain Trav line (not the card) from someone who could act on a card, with no fix question open (SC-30 r1 #3).
 
 - The approval must come from a member in `policy.requiresApprovalFrom`. A 👍 from anyone else is **ignored silently** (no "you can't approve this" message; the proposal just stays pending). Exception: if the only 👍s are from non-approvers after 5 minutes, Trav posts once: "need a 👍 from @Dean on this one".
 - Default policy (T-168, D-044): an explicit, unambiguous ask (D-042) for tickets or an "other" purchase, at or under the group's auto-buy cap (default €500), is bought with no tap; a pick on the options card is its own approval. Everything else is **one tap** at least: the requester approves if they're charged and the purchase is refundable and under the caps; otherwise a lead.
