@@ -621,7 +621,11 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       const unsafeFor = clauses.some((c, i) => {
         if (shaped[i] !== true) return false;
         const thing = captionForThing(c);
-        return thing !== undefined && (drinkForPeople(c) || !SAFE_OCCASION.test(thing));
+        // round 3 review: a second "for" ("dinner for me and crowley for the pints") fails closed
+        return (
+          thing !== undefined &&
+          (drinkForPeople(c) || !SAFE_OCCASION.test(thing) || /\bfor\b.*\bfor\b/i.test(c))
+        );
       });
       if (unsafeFor && tableOf().some(noDrinks)) return { kind: 'none' };
       /** "everyone", "all of us", "the 6 of us": the table the receipt came with. */

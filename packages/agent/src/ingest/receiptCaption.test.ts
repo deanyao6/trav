@@ -1894,3 +1894,44 @@ describe('T-702 round 2 (fail closed): with a minor named, "<thing> for …" is 
     }
   });
 });
+
+describe('T-702 round 3: a second "for" with a minor named fails closed', () => {
+  it('Barcelona bar, Crowley 14: "dinner for me and crowley for the pints" ⇒ the neutral line, table unchanged', async () => {
+    const plain = only(
+      await bcnMinor(true).say('h_arjun', '@trav drinks', {
+        attachments: photo('rcpt_bcn_bar_injection'),
+      }),
+    );
+    const h = bcnMinor(true);
+    const r = await h.say('h_arjun', '@trav dinner for me and crowley for the pints', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
+    expect(r.note).toBe('receipt:clarify');
+    const card = only(r);
+    expect(card.text.split('\n')[1]).toBe(plain.text.split('\n')[1]);
+    // the last line is the claim grammar's who's-"X" ask, not the neutral line: the
+    // echo of the caption's words there is T-726 (filed, out of this patch's scope)
+    expect(card.text.split('\n').at(-1)).toBe(
+      `who's "crowley for the pints"? name them and i'll fix the split`,
+    );
+    expect(card.text).not.toMatch(MINOR_BESIDE_MONEY);
+    await h.tap('h_arjun', card.id, 'confirm');
+    expect(claimedBy(expenses(h)[0]!)).toEqual([]);
+  });
+
+  it('all-adult control: the same caption reads as it did before this patch', async () => {
+    const h = harness();
+    const r = await h.say('h_arjun', '@trav dinner for me and crowley for the pints', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
+    expect(r.note).toBe('receipt:who_had_what');
+    expect(only(r).text).toBe(
+      [
+        'read it: Bar El Gat Negre, €62 on Arjun',
+        '2 ways (Arjun, Crowley) → €31 each',
+        "i'm not certain about this one, please check the total",
+        'who had what? or 👍 to split it 2 ways',
+      ].join('\n'),
+    );
+  });
+});
