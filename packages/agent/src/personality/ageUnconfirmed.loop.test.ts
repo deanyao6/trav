@@ -940,3 +940,13 @@ describe('T-500 r2: a held answer leaves the direct-answer credit for its fallba
     expect(w.paced!.stats().ratioLimit).toBe(0);
   });
 });
+
+describe('T-505 r3: "your" is not "you\'re"', () => {
+  it('ages unconfirmed: Chase "@trav how many photos do i have" gets the model\'s line unchanged', async () => {
+    const line = 'your 25 photos are in the album';
+    const w = world({ fx: BCN_U, reply: line });
+    const turn = await w.say('h_chase', '@trav how many photos do i have');
+    expect(groupTexts(turn)).toEqual([line]);
+    expect(causes(w)).not.toContain('age_claim_echo');
+  });
+});

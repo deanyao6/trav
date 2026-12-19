@@ -65,6 +65,12 @@ const ASSERTIONS = [
   'your age is 18',
   'adult confirmed',
   'ok. age set to 21',
+  // r3: plain forms with on / in / at
+  "you're 18 at last",
+  "you're 18 in my book",
+  "you're 18 in our eyes",
+  "you're 18 on paper now",
+  "you're legal at last",
 ];
 const GENERAL = [
   'the pool is for 18 and over',
@@ -97,6 +103,13 @@ const GENERAL = [
   'the age limit is 18',
   'minimum age is 21 for the casino tour',
   'your 18th birthday dinner',
+  // r3: "your" is never "you're"
+  'your 25 photos are in the album',
+  'your 20 receipts are logged',
+  'your 19 expenses so far',
+  'your 30 friends',
+  "you're legal advice",
+  "you're 20 at least from the beach",
 ];
 
 describe('assertsReaderAge', () => {
