@@ -76,12 +76,28 @@ export function findMember(members: readonly Member[], name: string): Member | u
 const AT_TRAV = /(^|[^\w@])@trav(?![\w-])\s*[,:]?/giu;
 const LEADING_TRAV = /^\s*(?:(?:hey|hi|yo|ok|okay)\s+)?trav\b\s*[,:]?\s*/iu;
 
+const TRAILING_PUNCT = /[\s.!?,;:)]+$/u;
+/**
+ * SC-70: punctuation and emoji with their variation selectors, joiners, skin tones and keycap
+ * marks at the end ("delete the taxi 🙏", "undo 👍🏽", "remove the taxi 😅!!").
+ */
+const TRAILING_EMOJI =
+  /(?:[\s.!?,;:)]|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u{FE0E}|\u{FE0F}|\u{200D}|\u{20E3})+$/u;
+
 /**
  * Lowercased command text: `@trav` tokens and a leading "trav," removed,
- * curly quotes straightened, whitespace collapsed, trailing punctuation and
- * a trailing "please"/"thanks" dropped.
+ * curly quotes straightened, whitespace collapsed, trailing punctuation (and, opted in,
+ * trailing emoji: SC-70) and a trailing "please"/"thanks" dropped.
  */
-export function commandText(text: string): string {
+export function commandText(
+  text: string,
+  /**
+   * SC-70: also drop trailing emoji ("delete the taxi 🙏"). Opt-in, for the ledger readers only:
+   * elsewhere a trailing emoji can carry meaning ("bar for me and dad 👧" names a child).
+   */
+  opts: { readonly dropEmoji?: boolean } = {},
+): string {
+  const TRAILING = opts.dropEmoji === true ? TRAILING_EMOJI : TRAILING_PUNCT;
   let t = text.replace(/[‘’]/gu, "'").replace(AT_TRAV, '$1 ').replace(/\s+/gu, ' ').trim();
   t = t.replace(LEADING_TRAV, '');
   t = t
@@ -90,9 +106,9 @@ export function commandText(text: string): string {
     // leading agreement word before the command is not part of it.
     .replace(/^(?:(?:same|me too|ok|okay|yeah|yep|alright|and|also)(?:\s*[,:]\s*|\s+))+(?=\S)/u, '')
     .replace(/^(?:can you|could you|pls|please)\s+/u, '')
-    .replace(/[\s.!?,;:)]+$/u, '')
+    .replace(TRAILING, '')
     .replace(/\s+(?:please|pls|thanks|thx|ty)$/u, '')
-    .replace(/[\s.!?,;:)]+$/u, '')
+    .replace(TRAILING, '')
     .trim();
   return t;
 }

@@ -18,7 +18,7 @@ import {
 } from './correction.js';
 
 /** What the ask wanted done to the tab, if it asked for a change. */
-export type LedgerChangeAsk = 'clear' | 'paid' | 'delete' | 'fix' | 'add';
+export type LedgerChangeAsk = 'clear' | 'paid' | 'delete' | 'fix' | 'split' | 'add';
 
 /** SC-61 r3 (rule 5): a claim withheld after an ask that asked for no change. */
 export const TAB_UNCHANGED_PLAIN_TEXT = "i didn't change the tab";
@@ -46,6 +46,11 @@ export function tabUnchangedDeleteText(what: string, lane: 'group' | 'dm'): stri
 /** Nothing changed; how to fix or take off `what` (a logged expense's label). */
 export function tabUnchangedFixText(what: string, lane: 'group' | 'dm'): string {
   return `i didn't change the tab. to fix the ${what}, say "@trav the ${what} was" and the right amount${lane === 'dm' ? ' in the group' : ''}. to take it off, "@trav delete the ${what}"`;
+}
+
+/** SC-70: nothing changed; how to split `what` (a logged expense's label) another way. */
+export function tabUnchangedSplitText(what: string, lane: 'group' | 'dm'): string {
+  return `i didn't change the tab. to split the ${what} another way, say "@trav delete the ${what}"${lane === 'dm' ? ' in the group' : ''} and log it again with who was in`;
 }
 
 // ---------- reading the reply ----------
@@ -142,6 +147,11 @@ const STATE = new RegExp(
     ...PAY_STATE_PARTS,
     String.raw`\bgone\b`,
     String.raw`\bsorted\b`,
+    // SC-70: "it's handled", "the taxi is no more", "good to go", "dealt with"
+    String.raw`\bhandled\b`,
+    String.raw`\b(?:is|are|'s|'re)\s+no\s+more\b(?!\s+than\b)`,
+    String.raw`\bgood\s+to\s+go\b`,
+    String.raw`\bdealt\s+with\b`,
     String.raw`\ball\s+set\b`,
     String.raw`\btaken\s+care\s+of\b`,
     String.raw`\bno\s+longer\s+on\b`,
@@ -311,6 +321,164 @@ export function mentionsLedger(reply: string, logged: readonly Expense[] = []): 
   return name !== undefined && new RegExp(String.raw`\b${name}\b`, 'iu').test(r);
 }
 
+// ---------- SC-70: completion claims read on the reply ----------
+
+/**
+ * SC-70: the words a reply uses to say a job is done ("done", "all sorted", "it's handled",
+ * "taken care of", "the taxi is no more", "removed", "split", "fixed"), longest first.
+ */
+const COMPLETION_PHRASES = [
+  String.raw`consider\s+it\s+(?:done|sorted|handled|gone)`,
+  String.raw`done\s+(?:and|&)\s+(?:done|dusted)`,
+  String.raw`(?:all\s+|job\s+)?done`,
+  String.raw`(?:all\s+)?sorted(?:\s+out)?`,
+  String.raw`(?:all\s+)?handled`,
+  String.raw`(?:all\s+)?taken\s+care\s+of`,
+  String.raw`all\s+set`,
+  String.raw`good\s+to\s+go`,
+  String.raw`all\s+good`,
+  String.raw`dealt\s+with`,
+  String.raw`(?:is\s+|are\s+)?no\s+more`,
+  String.raw`gone`,
+  String.raw`(?:took|taken)\s+(?:it\s+|that\s+|them\s+)?(?:off|out)`,
+  String.raw`removed|deleted|cancell?ed|updated|fixed|split|changed|cleared|undone|zapped|ignored|dropped|scrapped|binned|nixed|wiped|squared|settled|marked|corrected|adjusted|edited|lost`,
+];
+const COMPLETION = new RegExp(String.raw`\b(?:${COMPLETION_PHRASES.join('|')})\b`, 'giu');
+/** ✅ ✔️ ☑️ 👍 👌 🙌 💯 🫡 🗑️ as a reply on their own say "done". */
+const COMPLETION_EMOJI =
+  /[\u{2705}\u{2714}\u{2611}\u{1F44D}\u{1F44C}\u{1F64C}\u{1F4AF}\u{1FAE1}\u{1F5D1}]/gu;
+/** What a bare completion reply may carry beside its completion words. */
+const FILLER = new Set(
+  (
+    'yep yes yeah yup ya yas ok okay k kk sure thing np no worries problem prob probs of course ' +
+    'absolutely totally you got it gotcha boom there go easy now just already right away all it ' +
+    "that this them those that's thats it's its is was were are has have been for u ya mate boss " +
+    'buddy fam the and & with lol haha ha 100% sir friend friends guys'
+  ).split(/\s+/u),
+);
+
+/**
+ * SC-70: the reply is nothing but a completion ("done ✅ all sorted", "it's handled 👍",
+ * "sorted", "✅", "all done", "yep, taken care of"): at least one completion word or emoji, and
+ * nothing else beside filler ("yep", "no worries", "it's", a member's name, other emoji). A
+ * question at the end ("anything else?") is left out first. "done, plan changed", "all sorted,
+ * try can solé" and "anytime 👍" are not bare (something else is said).
+ */
+export function isBareCompletion(reply: string, memberNames: readonly string[] = []): boolean {
+  const names = new Set(
+    memberNames.flatMap((n) => norm(n).trim().split(/\s+/u)).filter((w) => w.length > 0),
+  );
+  const statements = norm(reply)
+    .replace(/"[^"]*"/gu, ' ')
+    .split(/(?<=[.!?\n…]|\p{Extended_Pictographic}[\u{FE0F}\p{Emoji_Modifier}]*)/u)
+    .filter((x) => !/\?\s*$/u.test(x))
+    .join(' ');
+  let found = false;
+  const rest = statements
+    .replace(COMPLETION, () => {
+      found = true;
+      return ' ';
+    })
+    .replace(COMPLETION_EMOJI, () => {
+      found = true;
+      return ' ';
+    });
+  if (!found) return false;
+  const words = rest
+    .replace(/\p{Extended_Pictographic}|\p{Emoji_Modifier}|[\u{FE0E}\u{FE0F}\u{200D}]/gu, ' ')
+    .split(/[^\p{L}\p{N}'&%]+/u)
+    .map((w) => w.replace(/^'+|'+$/gu, ''))
+    .filter((w) => w.length > 0);
+  return words.every((w) => FILLER.has(w) || names.has(w));
+}
+
+/** First names (lowercase) usable as a word in a regex. */
+function firstNames(memberNames: readonly string[]): string[] {
+  return [
+    ...new Set(
+      memberNames
+        .map((n) => norm(n).trim().split(/\s+/u)[0] ?? '')
+        .filter((n) => /^[a-z][a-z'-]{1,}$/u.test(n)),
+    ),
+  ];
+}
+
+/**
+ * SC-70 / T-486: a payment state about a person, read in a statement. Said of a trip member by
+ * name ("dean is all square with you", "chase owes you nothing") it counts whatever the ask
+ * was; said of "you" / "you two" / "we" ("you're even", "you two are square now"), or as "good /
+ * fine / clear / sorted with <someone>" ("you're all good with chase"), only when the ask was
+ * about the tab or the reply speaks of money (`withMoney`). Only the money idioms count
+ * ("even", "square", "settled up", "paid up", "quits", "owes … nothing"): "we're settled in at
+ * the hotel", "chase is even funnier", "dean is all good" are not one.
+ */
+export function claimsMemberState(
+  reply: string,
+  memberNames: readonly string[] = [],
+  withMoney = false,
+): boolean {
+  const firsts = firstNames(memberNames).map(esc);
+  const PRONOUNS = String.raw`you\s+two|you\s+guys|you\s+all|y'all|everyone|everybody|you|we|they|he|she`;
+  const NAMED = firsts.length > 0 ? firsts.join('|') : undefined;
+  const OTHER = String.raw`(?:you|u|me|us|him|her|them|each\s+other|everyone|everybody${NAMED === undefined ? '' : `|${NAMED}`})`;
+  const BE = String.raw`(?:'re|'s|\s+is|\s+are|\s+were|\s+was)`;
+  const idiom = (who: string): RegExp =>
+    new RegExp(
+      String.raw`\b(?:${who})${BE}\s+(?:now\s+)?(?:all\s+)?(?:even|square|squared(?:\s+up)?|settled(?:\s+up)?|paid\s+up|quits)(?=\s*$|\s+(?:now|with|again|up|already|too)\b)|\b(?:${who})\s+(?:now\s+)?owes?\s+(?:[\w']+\s+){0,2}?nothing\b`,
+      'iu',
+    );
+  const NAMED_IDIOM = NAMED === undefined ? undefined : idiom(NAMED);
+  const ANY_IDIOM = new RegExp(
+    String.raw`${idiom(NAMED === undefined ? PRONOUNS : `${PRONOUNS}|${NAMED}`).source}|\b(?:nobody|no\s+one|no-one)\s+owes\s+(?:anybody|anyone|anything|nothing)\b`,
+    'iu',
+  );
+  const GOOD_WITH = new RegExp(
+    String.raw`\b(?:${PRONOUNS}${NAMED === undefined ? '' : `|${NAMED}`})${BE}\s+(?:now\s+)?(?:all\s+)?(?:good|fine|clear|sorted|set|straight)\s+with\s+${OTHER}\b`,
+    'iu',
+  );
+  return clauses(reply).some(
+    (c) => NAMED_IDIOM?.test(c) === true || (withMoney && (ANY_IDIOM.test(c) || GOOD_WITH.test(c))),
+  );
+}
+
+/**
+ * SC-70: the ask is about the tab, generously: a ledger verb or noun ("delete", "undo", "take …
+ * off / out", "lose", "ignore", "zap", "split", "duplicate", "mark", "settle", "pay", "owe",
+ * "tab", "bill", "expense"…) or a logged expense's name, read after `commandText` (which drops
+ * a trailing emoji). Its verbs alone do not count when the ask is about something else by its
+ * own noun ("change the dinner booking", "remind me to pay chase", "drop a pin on the map").
+ */
+export function asksAboutTab(ask: string, logged: readonly Expense[]): boolean {
+  const t = norm(commandText(ask, { dropEmoji: true }));
+  if (t.length === 0) return false;
+  // "thanks for the taxi" → "👍": a thank-you is about the tab only with a ledger verb in it
+  if (THANKS_LEAD.test(t))
+    return TAB_ASK_VERB.test(t) && !/^(?:thanks|thank\s+you)\s+for\b/u.test(t);
+  if (TAB_ASK_NOUN.test(t)) return true;
+  if (namedLogged(t, logged) !== undefined) return true;
+  const name = loggedNames(logged);
+  if (name !== undefined && new RegExp(String.raw`\b${name}\b`, 'iu').test(t)) return true;
+  if (
+    /\b(?:it|that|this|them|those)\s+(?:was|were|is|are)\s+(?:a\s+)?(?:duplicate|dupe|double|mistake)\b/u.test(
+      t,
+    )
+  )
+    return logged.length > 0;
+  return TAB_ASK_VERB.test(t) && !OTHER_OBJECT.test(t);
+}
+/** A thank-you or a reaction first ("thanks for the taxi", "nice, the cocktails were great"). */
+const THANKS_LEAD =
+  /^(?:thanks|thank\s+you|thx|ty|cheers|nice|great|cool|perfect|awesome|amazing|love\s+(?:it|that|this)|lol|haha|legend)\b/u;
+/** The tab's own nouns in an ask. */
+const TAB_ASK_NOUN =
+  /\b(?:tab|tabs|ledger|bill|bills|expenses?|kitty|iou|ious|balances?|owes?|owed|owing|debts?)\b|\b(?:his|her|their|my|your|our)\s+shares?\b/u;
+/** Ledger verbs: about the tab unless the ask names another thing (`OTHER_OBJECT`). */
+const TAB_ASK_VERB =
+  /\b(?:delete|remove|undo|undid|lose|ignore|zap|kill|drop|scrap|wipe|bin|erase|split|duplicate|dupe|double[- ]?(?:counted|charged|logged)|mistake|fix|change|correct|mark|settle|settled|pay|paid|refund|refunded|cash|covered|venmo'?d|square)\b|\btake\s+(?:[\w'-]+\s+){0,5}?(?:off|out)\b|\b(?:doesn'?t|does\s+not|don'?t|do\s+not|shouldn'?t)\s+count\b/u;
+/** Another thing the ask is about by its own noun: its verbs are not about the tab. */
+const OTHER_OBJECT =
+  /\b(?:booking|bookings|reservation|reservations|table|plan|plans|itinerary|reminder|reminders|remind|ride|rides|flight|flights|tickets?|hotel|room|rooms|map|pin|calendar|playlist|alarm|wake-?up|photo|photos|album|pics?|song|music|time|slot|seat|seats)\b/u;
+
 /**
  * T-492 (round 1, 2): a place answer's text (its link lines left out) claims a tab change when
  *  - Trav says it changed something (`claimsOwnDoing`) and the reply names the tab itself ("the
@@ -383,7 +551,7 @@ const IMPERATIVE =
  */
 export function isQuestionAsk(ask: string): boolean {
   const raw = norm(ask).trim();
-  const t = norm(commandText(ask)).replace(
+  const t = norm(commandText(ask, { dropEmoji: true })).replace(
     /^(?:quick (?:check|question|q)|just checking|real quick|sanity check)[,:;.!-]*\s+/u,
     '',
   );
@@ -393,7 +561,10 @@ export function isQuestionAsk(ask: string): boolean {
 const CLEAR_ASK =
   /\b(?:clear|wipe|reset|zero|empty|scrap|delete|erase)\s+(?:out\s+)?(?:the|our|my|this|that)\s+(?:whole\s+|entire\s+)?(?:tab|ledger|balances?|bill|expenses|debts?)\b|\bstart\s+(?:the\s+)?tab\s+(?:over|again|fresh)\b|\bclean\s+slate\b/u;
 const PAID_ASK =
-  /\bmark(?:ed)?\s+(?:[\w'-]+\s+){1,4}?(?:as\s+)?(?:paid|settled|squared?|even|done|clear)\b|\bpaid\s+(?:(?:me|us|him|her|them|you|[\w'-]+)\s+)?back\b|\bpaid\s+(?:up|in\s+full)\b|\b(?:we'?re|we\s+are|they'?re|[\w'-]+\s+(?:is|are))\s+(?:all\s+)?(?:square|even|settled\s+up|paid\s+up)\b|\b[\w'-]+\s+settled\s+up\b|\bsent\s+(?:me|you|him|her|them|us|[\w'-]+)\s+(?:the\s+)?(?:money|cash|[€$£]\s?\d|\d[\d.,]*\s?(?:€|eur|euros?|usd|dollars|bucks|quid))|\b(?:just\s+|finally\s+|already\s+)?squared\s+(?:up|me|us)\b|\b(?:venmo|paypal|revolut|zelle|bizum|cashapp|wise)(?:'?d|ed|'ed)\s+(?:me|us|him|her|them|you|[\w'-]+)\b|\bzero\s+(?:out\s+)?(?!the\b|our\b|my\b|it\b)[\w'-]+(?:\s+out)?\b/u;
+  /\bmark(?:ed)?\s+(?:[\w'-]+\s+){1,4}?(?:as\s+)?(?:paid|settled|squared?|even|done|clear)\b|\bpaid\s+(?:(?:me|us|him|her|them|you|[\w'-]+)\s+)?back\b|\bpaid\s+(?:up|in\s+full)\b|\b(?:we'?re|we\s+are|they'?re|[\w'-]+\s+(?:is|are))\s+(?:all\s+)?(?:square|even|settled\s+up|paid\s+up)\b|\b[\w'-]+\s+settled\s+up\b|\bsent\s+(?:me|you|him|her|them|us|[\w'-]+)\s+(?:the\s+)?(?:money|cash|[€$£]\s?\d|\d[\d.,]*\s?(?:€|eur|euros?|usd|dollars|bucks|quid))|\b(?:just\s+|finally\s+|already\s+)?squared\s+(?:up|me|us)\b|\b(?:venmo|paypal|revolut|zelle|bizum|cashapp|wise)(?:'?d|ed|'ed)\s+(?:me|us|him|her|them|you|[\w'-]+)\b|\bzero\s+(?:out\s+)?(?!the\b|our\b|my\b|it\b)[\w'-]+(?:\s+out)?\b|\b(?:gave|handed|sent)\s+(?:me|us|him|her|them|[\w'-]+)\s+(?:the\s+)?cash\b|\bcovered\s+(?:his|her|their|my|your)\s+(?:share|part|bit|half)\b/u;
+/** SC-70: a payment said as a state ("chase owes me nothing now right?"): the loose tier's. */
+const PAID_STATE_ASK =
+  /\bowes?\s+(?:me|us|him|her|them|you|[\w'-]+)\s+nothing\b|\b(?:we'?re|we\s+are)\s+(?:all\s+)?(?:even|square|quits)\b/u;
 /** "i paid €12 for snacks", "we spent 40 on the boat": a first-person expense with an amount. */
 const ADD_ASK =
   /^(?:i|we)\s+(?:just\s+|also\s+)?(?:paid|spent|covered|bought|got|grabbed)\b.*(?:[€$£]\s?\d|\d)/u;
@@ -401,7 +572,9 @@ const ADD_ASK =
 const FIX_WORD =
   /\b(?:fix|sort\s+out|sort\s+(?:[\w'-]+\s+){1,3}?out|correct|change|update|adjust|edit|amend)\b/u;
 const DELETE_WORD =
-  /\b(?:delete|remove|scrap|nix|wipe|ditch|bin|axe|erase|clear|cancel|get\s+rid\s+of)\b|\btake\s+(?:[\w'-]+\s+){1,5}?off\b|\b(?:shouldn'?t|should\s+not|isn'?t\s+supposed\s+to|doesn'?t\s+belong)\b/u;
+  /\b(?:delete|remove|scrap|nix|wipe|ditch|bin|axe|erase|clear|cancel|get\s+rid\s+of|undo|lose|ignore|zap|kill|drop|duplicate|dupe|mistake)\b|\btake\s+(?:[\w'-]+\s+){1,5}?(?:off|out)\b|\b(?:shouldn'?t|should\s+not|isn'?t\s+supposed\s+to|doesn'?t\s+belong|doesn'?t\s+count|does\s+not\s+count|don'?t\s+count)\b/u;
+/** SC-70: a split asked for another way ("split the taxi 3 ways instead"). */
+const SPLIT_WORD = /\b(?:split|re-?split)\b/u;
 
 /**
  * The strict tier: an ask that is plainly a change to the tab. A delete, take-off, clear or
@@ -414,7 +587,7 @@ export function strictLedgerAsk(
   ask: string,
   logged: readonly Expense[],
 ): LedgerChangeAsk | undefined {
-  const t = norm(commandText(ask));
+  const t = norm(commandText(ask, { dropEmoji: true }));
   if (t.length === 0) return undefined;
   const parsed = parseCorrection(ask);
   if (parsed?.kind === 'delete') return isDeleteOfLogged(ask, logged) ? 'delete' : undefined;
@@ -424,9 +597,44 @@ export function strictLedgerAsk(
     if (subject === undefined || namesLoggedExpense(subject, logged)) return 'fix';
   }
   if (isQuestionAsk(ask)) return undefined;
+  const more = moreChangeWordings(t, logged);
+  if (more !== undefined) return more;
   if (CLEAR_ASK.test(t)) return 'clear';
   if (PAID_ASK.test(t)) return 'paid';
   if (ADD_ASK.test(t)) return 'add';
+  return undefined;
+}
+
+/** SC-70: delete wordings beyond `parseCorrection` / `softDeleteOf`, at the start of the ask. */
+const MORE_DELETE_LEAD =
+  /^(?:(?:pls|please|can\s+(?:you|u)|could\s+(?:you|u)|just|let'?s|go\s+ahead\s+and|ok|okay)\s+)*(?:undo|lose|ignore|zap|kill|bin|axe|erase|strike|cross\s+(?:off|out)|don'?t\s+count)\b/u;
+const MORE_DELETE_ANY =
+  /\btake\s+(?:[\w'-]+\s+){1,5}?out\b|\b(?:was|is|were|are|'s)\s+(?:a\s+|an\s+)?(?:duplicate|dupe|double|mistake|error)(?:\s+(?:entry|expense|charge|one|on\s+the\s+tab))?$|\b(?:doesn'?t|does\s+not|don'?t|do\s+not|shouldn'?t|should\s+not)\s+count\b|\blogged\s+(?:it\s+|that\s+)?twice\b/u;
+/** "take chase off the cocktails": a member out of one expense's split. */
+const MEMBER_OFF =
+  /\btake\s+(?!(?:it|that|this|them|those|the|our|my)\b)[\w'-]+\s+(?:off|out\s+of)\s+(?:the\s+|our\s+|my\s+)?/u;
+
+/**
+ * SC-70: the strict tier's other wordings, each with an expense on the tab named (or "it was a
+ * duplicate" with something logged): "undo / lose / ignore / zap / kill the taxi", "take the
+ * taxi out", "the taxi was a duplicate / a mistake", "the taxi doesn't count", "don't count the
+ * cocktails" (a delete); "take chase off the cocktails" (a fix); "split the taxi 3 ways
+ * instead" (a split).
+ */
+function moreChangeWordings(
+  t: string,
+  logged: readonly Expense[],
+): Exclude<LedgerChangeAsk, 'add'> | undefined {
+  if (logged.length === 0) return undefined;
+  const named = namedLogged(t, logged) !== undefined;
+  const pronoun =
+    /^(?:it|that|this|that one|this one)\s+(?:was|is|'s)\s+(?:a\s+|an\s+)?(?:duplicate|dupe|double|mistake|error)\b/u.test(
+      t,
+    );
+  if (!named && !pronoun) return undefined;
+  if (MEMBER_OFF.test(t) && named) return 'fix';
+  if (SPLIT_WORD.test(t) && named) return 'split';
+  if (MORE_DELETE_LEAD.test(t) || MORE_DELETE_ANY.test(t)) return 'delete';
   return undefined;
 }
 
@@ -435,9 +643,10 @@ export function strictLedgerAsk(
  * remove someone"). It only picks the how-to line; it never makes a reply a claim by itself.
  */
 export function looseLedgerAsk(ask: string): Exclude<LedgerChangeAsk, 'add'> | undefined {
-  const t = norm(commandText(ask));
+  const t = norm(commandText(ask, { dropEmoji: true }));
   if (CLEAR_ASK.test(t)) return 'clear';
-  if (PAID_ASK.test(t)) return 'paid';
+  if (PAID_ASK.test(t) || PAID_STATE_ASK.test(t)) return 'paid';
+  if (SPLIT_WORD.test(t)) return 'split';
   if (DELETE_WORD.test(t)) return 'delete';
   if (FIX_WORD.test(t)) return 'fix';
   return undefined;
@@ -480,6 +689,8 @@ export interface LedgerClaimInput {
   readonly logged: readonly Expense[];
   /** A tool other than a ledger one changed something this turn (attendance, memory, a card). */
   readonly otherToolChanged: boolean;
+  /** SC-70: the trip's members' display names (a payment state about one; filler in "done, dean"). */
+  readonly memberNames?: readonly string[];
 }
 
 /**
@@ -500,12 +711,19 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
   if (strict !== undefined) return strict;
   if (input.otherToolChanged) return undefined;
   const askNamed = namedLogged(input.ask, input.logged) !== undefined;
+  const names = input.memberNames ?? [];
+  const aboutTab = asksAboutTab(input.ask, input.logged);
   const claim =
     claimsOwnDoing(input.reply, input.logged, askNamed) ||
     // a payment state beside money words, whatever the ask (review r3, M2)
     claimsPaymentState(input.reply, input.logged) ||
     // a bare state word counts in its clause only, and only when the ask was no question
-    (!isQuestionAsk(input.ask) && claimsState(input.reply, input.logged));
+    (!isQuestionAsk(input.ask) && claimsState(input.reply, input.logged)) ||
+    // SC-70: read on the reply. After an ask about the tab, a reply that is only a completion
+    // ("done ✅ all sorted", "it's handled 👍", "✅") is a claim, whatever the wording of the ask
+    (aboutTab && isBareCompletion(input.reply, names)) ||
+    // SC-70 / T-486: a payment state about a person ("dean is all square with you"), any ask
+    claimsMemberState(input.reply, names, aboutTab || mentionsLedger(input.reply, input.logged));
   if (!claim) return undefined;
   return looseLedgerAsk(input.ask) ?? 'other';
 }
@@ -538,7 +756,12 @@ export function tabUnchangedLine(
   if (e === undefined) return { text: TAB_UNCHANGED_TEXT };
   const what = echoLabel(e.description);
   return {
-    text: kind === 'delete' ? tabUnchangedDeleteText(what, lane) : tabUnchangedFixText(what, lane),
+    text:
+      kind === 'delete'
+        ? tabUnchangedDeleteText(what, lane)
+        : kind === 'split'
+          ? tabUnchangedSplitText(what, lane)
+          : tabUnchangedFixText(what, lane),
     echoes: [what, e.description],
     neutral: TAB_UNCHANGED_TEXT,
   };

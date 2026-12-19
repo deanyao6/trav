@@ -213,11 +213,14 @@ import {
   tabUnchangedLine,
 } from './ingest/ledgerClaim.js'; // SC-61
 import {
+  type ExpenseStatusAsk,
   type ExpenseStatusLine,
   expenseStatusLine,
   parseExpenseStatusAsk,
   parseExpenseStatusClause, // T-491
   quotedExpenseStatusLine,
+  RECENT_CHANGE_STATUS_MS, // T-510
+  recentChangeStatusLine, // T-510
 } from './ingest/ledgerStatus.js'; // SC-61 r3
 import { parseExpenseText } from './ingest/expenseText.js'; // SC-51
 import { foreignOriginal } from './render/expenseConfirm.js';
@@ -5084,7 +5087,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           quotedId === undefined && !unbound
             ? keptOff
               ? { text: mineBalanceText(r, me, event) }
-              : expenseStatusLine(statusAsk, allExp, r.members)
+              : statusLineFor(r, statusAsk, allExp)
             : quotedExpenses.length > 0
               ? keptOff
                 ? { text: mineBalanceText(r, me, event) }
@@ -5130,6 +5133,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 ask: text,
                 logged,
                 otherToolChanged,
+                memberNames: r.members.map((m) => m.displayName), // SC-70
               });
       if (kind !== undefined) {
         // a new expense is anyone's to log (the restate line); changes keep the age rule.
@@ -7734,18 +7738,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       event.replyToMessageId === undefined
     ) {
       const all = stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true });
-      const status = parseExpenseStatusAsk(
-        text,
-        all,
-        r.members.map((m) => m.displayName.toLowerCase()),
-      );
+      const names = r.members.map((m) => m.displayName.toLowerCase());
+      // T-510: right after a change, "it" in "did you fix it?" / "is it gone?" is that change
+      const status =
+        parseExpenseStatusAsk(text, all, names) ??
+        (recentlyChanged(r) === undefined
+          ? undefined
+          : ((s) => (s?.subject === undefined ? s : undefined))(
+              parseExpenseStatusAsk(text, all, names, true),
+            ));
       if (status !== undefined) {
         if (
           safety.isMinor(me, r.now) ||
           ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined
         )
           return withResumed(await balanceTurn(r, me, event, 'mine'));
-        const line = expenseStatusLine(status, all, r.members);
+        const line = statusLineFor(r, status, all);
         const statusBefore = snapshotAudit(r.group.groupId);
         const sent = await send(r, [
           recordMessage(r, line.text, line.echoes, undefined, line.neutral),
@@ -8808,6 +8816,37 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       modelSources: [],
       note: out.note,
     };
+  }
+
+  /**
+   * T-510: the expense the group's latest ledger change was about, if that change took one off,
+   * fixed it or put it back (a new log is not one), is recent (`RECENT_CHANGE_STATUS_MS`) and is
+   * on this trip: what "it" is in "did you take it off?".
+   */
+  function recentlyChanged(r: Resolved): Expense | undefined {
+    if (r.trip === null) return undefined;
+    const last = latestLedgerChange(stores, r.group.groupId);
+    if (
+      last === undefined ||
+      (last.type !== 'ledger.entry_deleted' && last.type !== 'ledger.entry_edited') ||
+      parseIso(r.now) - parseIso(last.ts) > RECENT_CHANGE_STATUS_MS
+    )
+      return undefined;
+    const id = last.payload['expenseId'];
+    const e = typeof id === 'string' ? stores.group.expenses.get(id) : undefined;
+    return e?.tripId === r.trip.tripId ? e : undefined;
+  }
+
+  /** T-510: the status line for an ask, "it" read as the latest change while it is recent. */
+  function statusLineFor(
+    r: Resolved,
+    ask: ExpenseStatusAsk,
+    all: readonly Expense[],
+  ): ExpenseStatusLine {
+    const recentOne = ask.subject === undefined ? recentlyChanged(r) : undefined;
+    return recentOne !== undefined
+      ? recentChangeStatusLine(ask.mode, recentOne, r.members)
+      : expenseStatusLine(ask, all, r.members);
   }
 
   /**

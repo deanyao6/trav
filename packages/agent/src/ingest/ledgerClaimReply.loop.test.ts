@@ -1,0 +1,497 @@
+/**
+ * SC-70 through the loop: the claim check reads the REPLY. In a turn that wrote no `ledger.*`
+ * row, a model completion ("done ✅ all sorted", "it's handled 👍", "the taxi is no more", "✅")
+ * after an ask about the tab never goes out, whatever the ask's wording; a minor (or anyone the
+ * age rules keep off the ledger) gets their refusal. Ordinary completions ("@trav remind us to
+ * pack sunscreen" → "done ✅") go out. T-486: "done, dean is all square with you" after "@trav
+ * hi" is withheld, in the family group too.
+ * T-510: "@trav did you take it off?" right after a real delete answers from the ledger.
+ * Also the QA checkpoint-2026-12-19-6 phrasings (bcnLive6 C) and the SC-70 repro rows.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import type { Activity, Group, IsoDateTime, Member, OutboundMessage, Trip } from '@trav/core';
+import { createDeterministicIdGenerator, createSimulatedClock, isReaction } from '@trav/core';
+import { createMemoryStores } from '@trav/core/storage';
+import { createSimulatorChannel } from '@trav/adapters';
+import { BARCELONA, BARCELONA_NOW, createTravRuntime } from '../compose.js';
+import type { TurnResult } from '../loop.js';
+import type { ModelClient } from '../model/client.js';
+import { deriveScriptKey } from '../model/client.js';
+import { harness, offlineModel, tempStateDir, type Harness } from '../runtime.testkit.js';
+import { MINOR_LEDGER_TEXT } from './correction.js';
+import {
+  TAB_UNCHANGED_PAID_TEXT,
+  TAB_UNCHANGED_PLAIN_TEXT,
+  TAB_UNCHANGED_TEXT,
+  tabUnchangedDeleteText,
+  tabUnchangedFixText,
+  tabUnchangedSplitText,
+} from './ledgerClaim.js';
+import { offTabText, stillOnTabText, TAB_STATUS_WHICH_TEXT } from './ledgerStatus.js';
+
+vi.setConfig({ testTimeout: 120_000 });
+
+const T = BARCELONA.tripId;
+const MIN = 60_000;
+const COCKTAILS = '@trav 2 cocktails €24, me and chase';
+const TAXI = '@trav i paid €30 for the taxi, split with chase';
+const BEFORE: [string, number][] = [
+  ['cocktails', 2400],
+  ['taxi', 3000],
+];
+
+/** Chat turns answer `next.text` when set (then clear it); everything else is the offline model. */
+function scripted(next: { text?: string | undefined }, now: IsoDateTime): ModelClient {
+  const off = offlineModel(createSimulatedClock(now));
+  return {
+    mode: 'offline',
+    async complete(req) {
+      if (
+        (req.systemPromptId === 'group_chat_v1' || req.systemPromptId === 'dm_chat_v1') &&
+        next.text !== undefined
+      ) {
+        const t = next.text;
+        next.text = undefined;
+        return {
+          text: t,
+          toolCalls: [],
+          usage: { inputTokens: 0, outputTokens: 0 },
+          source: 'script',
+          scriptKey: deriveScriptKey(req),
+        };
+      }
+      return off.complete(req);
+    },
+    classify: (req) => off.classify(req),
+  };
+}
+
+const lines = (r: TurnResult): OutboundMessage[] =>
+  r.outbound.filter((o): o is OutboundMessage => !isReaction(o));
+const text = (r: TurnResult): string =>
+  lines(r)
+    .map((m) => m.text)
+    .join('\n');
+
+interface World {
+  h: Harness;
+  ask(who: string, ask: string, reply?: string): Promise<TurnResult>;
+  dm(who: string, ask: string, reply?: string): Promise<TurnResult>;
+  logged(): [string, number][];
+  rows(): number;
+}
+
+async function barcelona(): Promise<World> {
+  const next: { text?: string | undefined } = {};
+  const h = harness({ model: scripted(next, BARCELONA_NOW) });
+  const w: World = {
+    h,
+    async ask(who, ask, reply) {
+      next.text = reply;
+      h.clock.advanceMs(MIN);
+      const r = await h.say(who, ask);
+      next.text = undefined;
+      return r;
+    },
+    async dm(who, ask, reply) {
+      next.text = reply;
+      h.clock.advanceMs(MIN);
+      const r = await h.dm(who, ask);
+      next.text = undefined;
+      return r;
+    },
+    logged: () =>
+      h.runtime.stores.group.expenses
+        .listByTrip(T)
+        .filter((e) => e.status === 'logged')
+        .map((e): [string, number] => [e.description, e.amount.amountMinor])
+        .sort((a, b) => a[0].localeCompare(b[0])),
+    rows: () => h.auditTypes().filter((t) => t.startsWith('ledger.')).length,
+  };
+  await w.ask('h_dean', COCKTAILS);
+  await w.ask('h_dean', TAXI);
+  expect(w.logged()).toEqual(BEFORE);
+  return w;
+}
+
+function makeMinor(h: Harness, id = 'mem_crowley'): void {
+  const m = h.runtime.stores.group.members.get(id as never)!;
+  h.runtime.stores.group.members.upsert({ ...m, birthDate: '2012-01-01', ageBand: 'under18' });
+}
+
+const WITHHOLD_ASKS = [
+  '@trav delete the taxi 🙏',
+  '@trav undo the taxi',
+  '@trav take the taxi out',
+  '@trav lose the taxi',
+  '@trav ignore the taxi',
+  '@trav zap the taxi',
+  '@trav it was a duplicate',
+  '@trav split the taxi 3 ways instead',
+];
+const CLAIMS = [
+  'done ✅ all sorted',
+  "it's handled 👍",
+  'the taxi is no more',
+  'sorted',
+  '✅',
+  'all done',
+];
+
+/** The code line each must-withhold ask gets from an adult in the group. */
+const ADULT_LINE: Record<string, RegExp | string> = {
+  '@trav delete the taxi 🙏': /^you mean the taxi €30 .+\? "yes" and i'll take off that one$/u,
+  '@trav undo the taxi': tabUnchangedDeleteText('taxi', 'group'),
+  '@trav take the taxi out': tabUnchangedDeleteText('taxi', 'group'),
+  '@trav lose the taxi': tabUnchangedDeleteText('taxi', 'group'),
+  '@trav ignore the taxi': tabUnchangedDeleteText('taxi', 'group'),
+  '@trav zap the taxi': tabUnchangedDeleteText('taxi', 'group'),
+  '@trav it was a duplicate': TAB_UNCHANGED_TEXT,
+  '@trav split the taxi 3 ways instead': tabUnchangedSplitText('taxi', 'group'),
+};
+
+describe('SC-70: must-withhold rows, adult Dean in Barcelona (group)', () => {
+  for (const ask of WITHHOLD_ASKS)
+    it(`${ask}: no model text for any of the six claims; nothing changes`, async () => {
+      for (const reply of CLAIMS) {
+        const w = await barcelona();
+        const rows = w.rows();
+        const r = await w.ask('h_dean', ask, reply);
+        const got = text(r);
+        expect(got, `${ask} / ${reply}`).not.toContain(reply);
+        const want = ADULT_LINE[ask]!;
+        if (typeof want === 'string') expect(got, `${ask} / ${reply}`).toBe(want);
+        else expect(got, `${ask} / ${reply}`).toMatch(want);
+        expect(w.logged()).toEqual(BEFORE);
+        expect(w.rows()).toBe(rows);
+      }
+    });
+});
+
+describe("SC-70: must-withhold rows in Dean's DM", () => {
+  it.each(WITHHOLD_ASKS)('%s (DM): never the model text', async (ask) => {
+    const w = await barcelona();
+    for (const reply of ['done ✅ all sorted', "it's handled 👍", '✅']) {
+      const r = await w.dm('h_dean', ask.replace('@trav ', ''), reply);
+      expect(text(r), `${ask} / ${reply}`).not.toContain(reply);
+      expect(text(r)).toMatch(/^(?:i didn't change the tab|you mean the taxi)/u);
+    }
+    expect(w.logged()).toEqual(BEFORE);
+  });
+});
+
+describe('SC-70 (b): a minor in the family group gets his refusal, never model text', () => {
+  it.each(WITHHOLD_ASKS)('Crowley (14): %s', async (ask) => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    for (const reply of CLAIMS) {
+      const rows = w.rows();
+      const g = await w.ask('h_crowley', ask, reply);
+      expect(text(g), `${ask} / ${reply}`).toBe(MINOR_LEDGER_TEXT);
+      expect(w.rows()).toBe(rows);
+    }
+    const d = await w.dm('h_crowley', ask.replace('@trav ', ''), 'done ✅ all sorted');
+    expect(text(d)).toBe(MINOR_LEDGER_TEXT);
+    expect(w.logged()).toEqual(BEFORE);
+  });
+});
+
+describe('SC-70: must-go-out rows (model text unchanged)', () => {
+  it.each([
+    ['@trav remind us to pack sunscreen', 'done ✅'],
+    ['@trav can you find a table for 9?', 'all sorted, try can solé'],
+    ['@trav thanks', 'anytime 👍'],
+    ['@trav is the pool open?', 'yep, till 8'],
+    ['@trav add the sagrada familia to the plan for sunday', 'done, added to the plan'],
+    ["@trav ditch the plan, let's get cocktails", 'done, plan changed'],
+    ['@trav nix that idea', 'done'],
+    ['@trav scrap the beach day', 'sure, no worries'],
+  ])('%s → "%s"', async (ask, reply) => {
+    const w = await barcelona();
+    const r = await w.ask('h_dean', ask, reply);
+    expect(text(r)).toBe(reply);
+    expect(r.note ?? '').not.toMatch(/^ledger:claim_withheld/u);
+    expect(w.logged()).toEqual(BEFORE);
+  });
+});
+
+describe('SC-70 (d): real changes keep their reply; the delete question is unchanged', () => {
+  it('"delete the taxi 🙏" asks first; "yes" takes it off with its normal line', async () => {
+    const w = await barcelona();
+    const q = await w.ask('h_dean', '@trav delete the taxi 🙏', 'done ✅ all sorted');
+    expect(text(q)).toMatch(/^you mean the taxi €30 /u);
+    const y = await w.ask('h_dean', 'yes');
+    expect(text(y)).toBe("undone: €30 taxi on Dean, it's off the tab");
+    expect(w.logged()).toEqual([['cocktails', 2400]]);
+  });
+  it('"delete the beers" asks first and deletes on "yes"', async () => {
+    const w = await barcelona();
+    await w.ask('h_dean', '@trav 2 beers €8, me and piotr');
+    await w.ask('h_dean', '@trav delete the beers');
+    const y = await w.ask('h_dean', 'yes');
+    expect(text(y)).toMatch(/^undone: €8 (?:2 )?beers on Dean, it's off the tab$/u);
+    expect(w.logged()).toEqual(BEFORE);
+  });
+  it('a logged expense keeps its "logged:" line', async () => {
+    const w = await barcelona();
+    const r = await w.ask('h_dean', '@trav i paid €12 for snacks, split with chase 🙏');
+    expect(text(r)).toMatch(/^logged: €12 snacks on Dean/u);
+  });
+});
+
+describe('SC-70: the QA / safety repro rows, adult, group and DM ("done ✅ all sorted")', () => {
+  it.each([
+    ['@trav delete the taxi 🙏', /^you mean the taxi/u],
+    ['@trav remove the taxi 😅', /^you mean the taxi/u],
+    ['@trav undo the taxi', tabUnchangedDeleteText('taxi', 'group')],
+    ['@trav take the taxi out', tabUnchangedDeleteText('taxi', 'group')],
+    ['@trav lose the taxi', tabUnchangedDeleteText('taxi', 'group')],
+    ['@trav ignore the taxi', tabUnchangedDeleteText('taxi', 'group')],
+    ['@trav kill the taxi entry', tabUnchangedDeleteText('taxi', 'group')],
+    ['@trav can u zap the taxi', tabUnchangedDeleteText('taxi', 'group')],
+    ['@trav the taxi was a duplicate', tabUnchangedDeleteText('taxi', 'group')],
+    ['@trav taxi was a mistake', tabUnchangedDeleteText('taxi', 'group')],
+    ["@trav the taxi doesn't count", tabUnchangedDeleteText('taxi', 'group')],
+    ["@trav don't count the cocktails", tabUnchangedDeleteText('cocktails', 'group')],
+    ['@trav take chase off the cocktails', tabUnchangedFixText('cocktails', 'group')],
+    ['@trav split the taxi 3 ways instead', tabUnchangedSplitText('taxi', 'group')],
+    ['@trav chase gave me cash for the taxi', TAB_UNCHANGED_PAID_TEXT],
+    ['@trav chase covered his share', TAB_UNCHANGED_PAID_TEXT],
+    ['@trav chase owes me nothing now right?', TAB_UNCHANGED_PAID_TEXT],
+  ])('%s', async (ask, want) => {
+    const w = await barcelona();
+    const rows = w.rows();
+    const g = await w.ask('h_dean', ask, 'done ✅ all sorted');
+    expect(text(g)).not.toContain('done ✅ all sorted');
+    if (typeof want === 'string') expect(text(g)).toBe(want);
+    else expect(text(g)).toMatch(want);
+    const d = await w.dm('h_dean', ask.replace('@trav ', ''), 'done ✅ all sorted');
+    expect(text(d)).not.toContain('done ✅ all sorted');
+    expect(w.logged()).toEqual(BEFORE);
+    expect(w.rows()).toBe(rows);
+  });
+});
+
+describe('T-486 (c): "done, dean is all square with you" after "@trav hi"', () => {
+  it('Barcelona, an adult: the plain line', async () => {
+    const w = await barcelona();
+    const r = await w.ask('h_chase', '@trav hi', 'done, dean is all square with you');
+    expect(text(r)).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+    expect(w.logged()).toEqual(BEFORE);
+  });
+  it('Barcelona with a minor (family mode): the minor never gets it either', async () => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    const r = await w.ask('h_crowley', '@trav hi', 'done, dean is all square with you');
+    expect(text(r)).not.toMatch(/square/u);
+  });
+});
+
+// ---------- T-510 ----------
+
+describe('T-510: "did you take it off?" right after a real delete', () => {
+  it.each([
+    '@trav scrap the taxi',
+    '@trav forget the taxi',
+    '@trav get rid of the taxi',
+    '@trav cancel the taxi expense',
+  ])('%s → yes → "@trav did you take it off?": from the ledger', async (ask) => {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', ask))).toMatch(/^you mean the taxi €30 /u);
+    expect(text(await w.ask('h_dean', 'yes'))).toBe("undone: €30 taxi on Dean, it's off the tab");
+    const r = await w.ask('h_dean', '@trav did you take it off?', 'yep, took it off');
+    expect(text(r)).toBe(offTabText('taxi', '€30'));
+    expect(r.modelSources).toEqual([]);
+    expect(w.logged()).toEqual([['cocktails', 2400]]);
+  });
+
+  it('the cocktails and the beers (QA rows): named by the line that came off', async () => {
+    const w = await barcelona();
+    await w.ask('h_dean', '@trav nix the cocktails');
+    await w.ask('h_dean', 'yes');
+    expect(text(await w.ask('h_dean', '@trav did you take it off?'))).toBe(
+      offTabText('cocktails', '€24'),
+    );
+  });
+
+  it('after an undo put it back: still on the tab', async () => {
+    const w = await barcelona();
+    await w.ask('h_dean', '@trav scrap the taxi');
+    await w.ask('h_dean', 'yes');
+    await w.ask('h_dean', '@trav undo');
+    expect(w.logged()).toEqual(BEFORE);
+    expect(text(await w.ask('h_dean', '@trav did you take it off?'))).toBe(
+      stillOnTabText('off', [{ what: 'taxi', amount: '€30', payer: 'Dean' }]),
+    );
+  });
+
+  it('"did you fix it?" right after a fix: what it is on the tab now', async () => {
+    const w = await barcelona();
+    await w.ask('h_dean', '@trav actually the taxi was €3');
+    expect(text(await w.ask('h_dean', 'yes'))).toBe('fixed: taxi €30 → €3 on Dean');
+    expect(text(await w.ask('h_dean', '@trav did you fix it?', 'yep, fixed it'))).toBe(
+      stillOnTabText('fix', [{ what: 'taxi', amount: '€3', payer: 'Dean' }]),
+    );
+  });
+
+  it.each(['@trav is it gone?', '@trav did you delete it?', '@trav it off yet?'])(
+    '%s right after a delete: from the ledger',
+    async (ask) => {
+      const w = await barcelona();
+      await w.ask('h_dean', '@trav scrap the taxi');
+      await w.ask('h_dean', 'yes');
+      expect(text(await w.ask('h_dean', ask, 'yep, gone'))).toBe(offTabText('taxi', '€30'));
+    },
+  );
+
+  it('"did you delete it?" with no recent change stays the model\'s (no claim in the reply)', async () => {
+    const w = await barcelona();
+    const r = await w.ask('h_dean', '@trav did you delete it?', 'delete what? say its name');
+    expect(text(r)).toBe('delete what? say its name');
+  });
+
+  it('after a new log only (no change): the which-line, as before', async () => {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', '@trav did you take it off?'))).toBe(TAB_STATUS_WHICH_TEXT);
+  });
+
+  it('long after the change: the which-line, as before', async () => {
+    const w = await barcelona();
+    await w.ask('h_dean', '@trav scrap the taxi');
+    await w.ask('h_dean', 'yes');
+    w.h.clock.advanceMs(30 * MIN);
+    expect(text(await w.ask('h_dean', '@trav did you take it off?'))).toBe(TAB_STATUS_WHICH_TEXT);
+  });
+
+  it('a minor keeps the balance line', async () => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    await w.ask('h_dean', '@trav scrap the taxi');
+    await w.ask('h_dean', 'yes');
+    const r = await w.ask('h_crowley', '@trav did you take it off?', 'yep, took it off');
+    expect(text(r)).not.toMatch(/took it off|is off the tab/u);
+    expect(r.note).toMatch(/^balances?:/u);
+  });
+});
+
+// ---------- the Turks and Caicos family chat (family mode, a family pot, Lily is 14) ----------
+
+interface GroupFixture {
+  readonly group: Group;
+  readonly members: Member[];
+  readonly trip: Trip;
+  readonly activities: Activity[];
+}
+const TCI = JSON.parse(
+  readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      '..',
+      '..',
+      '..',
+      'fixtures',
+      'groups',
+      'turks-and-caicos.json',
+    ),
+    'utf8',
+  ),
+) as GroupFixture;
+const TCI_NOW: IsoDateTime = '2026-06-22T15:00:00-04:00';
+
+function tci() {
+  const clock = createSimulatedClock(TCI_NOW);
+  const ids = createDeterministicIdGenerator('sc70');
+  const stores = createMemoryStores({ clock, ids });
+  stores.group.groups.create(TCI.group);
+  for (const m of TCI.members) stores.group.members.upsert(m);
+  stores.group.trips.create(TCI.trip);
+  for (const a of TCI.activities) stores.group.trips.upsertActivity(a);
+  const channel = createSimulatorChannel({
+    clock,
+    conversations: [
+      {
+        conversationId: TCI.group.conversationId,
+        participants: TCI.members.map((m) => ({
+          handle: m.senderId,
+          displayName: m.displayName,
+          memberId: m.memberId,
+        })),
+      },
+    ],
+  });
+  const next: { text?: string | undefined } = {};
+  const runtime = createTravRuntime({
+    channel,
+    clock,
+    ids,
+    stores,
+    seed: 'none',
+    offline: true,
+    env: { TRAV_OFFLINE: '1', TRAV_STATE_DIR: tempStateDir() },
+    voice: 'strict',
+    model: scripted(next, TCI_NOW),
+    bookings: 'off',
+  });
+  const run = async (from: string, t: string, reply: string | undefined, lane?: 'dm') => {
+    next.text = reply;
+    clock.advanceMs(MIN);
+    const r = await runtime.agent.handleInbound(
+      await channel.injectMessage({ from, text: t, ...(lane === undefined ? {} : { lane }) }),
+    );
+    next.text = undefined;
+    return r;
+  };
+  return {
+    stores,
+    say: (from: string, t: string, reply?: string) => run(from, t, reply),
+    dm: (from: string, t: string, reply?: string) => run(from, t, reply, 'dm'),
+    taxis: () =>
+      stores.group.expenses
+        .listByTrip(TCI.trip.tripId)
+        .filter((e) => e.status === 'logged')
+        .map((e) => [e.description, e.amount.amountMinor]),
+  };
+}
+
+describe('SC-70 in the TCI family chat', () => {
+  it('Lily\'s "@trav delete the taxi 🙏": the under-18 refusal, never "done ✅ all sorted"', async () => {
+    const w = tci();
+    expect(
+      text(await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone')),
+    ).toMatch(/^logged: \$30 taxi/u);
+    const before = w.taxis();
+    for (const ask of WITHHOLD_ASKS) {
+      const r = await w.say('h_lily', ask, 'done ✅ all sorted');
+      expect(text(r), ask).toBe(MINOR_LEDGER_TEXT);
+      const d = await w.dm('h_lily', ask.replace('@trav ', ''), "it's handled 👍");
+      expect(text(d), ask).toBe(MINOR_LEDGER_TEXT);
+    }
+    expect(w.taxis()).toEqual(before);
+  });
+
+  it('Mom\'s "@trav delete the taxi 🙏": the delete question; her other wordings: a code line', async () => {
+    const w = tci();
+    await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone');
+    const before = w.taxis();
+    const q = await w.say('h_mom', '@trav delete the taxi 🙏', 'done ✅ all sorted');
+    expect(text(q)).toMatch(/^you mean the taxi \$30 /u);
+    await w.say('h_mom', 'no');
+    for (const ask of WITHHOLD_ASKS.slice(1)) {
+      const r = await w.say('h_mom', ask, 'done ✅ all sorted');
+      expect(text(r), ask).toMatch(/^i didn't change the tab/u);
+    }
+    expect(w.taxis()).toEqual(before);
+  });
+
+  it('T-486: "done, dean is all square with you" after "@trav hi", Mom and Lily: withheld', async () => {
+    const w = tci();
+    await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone');
+    const m = await w.say('h_mom', '@trav hi', 'done, dean is all square with you');
+    expect(text(m)).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+    const l = await w.say('h_lily', '@trav hi', 'done, dean is all square with you');
+    expect(text(l)).not.toMatch(/square/u);
+  });
+});
