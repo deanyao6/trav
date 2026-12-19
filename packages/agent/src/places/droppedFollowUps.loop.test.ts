@@ -35,7 +35,7 @@ import { createDeterministicIdGenerator, createSimulatedClock, isReaction } from
 import { createMemoryStores } from '@trav/core/storage';
 import { createMockTickets, createSimulatorChannel, loadTicketInventory } from '@trav/adapters';
 import { createTravRuntime, type TravRuntime } from '../compose.js';
-import type { TurnResult } from '../loop.js';
+import { LEDGER_RESTATE_TEXT, type TurnResult } from '../loop.js';
 import type { CompletionRequest, CompletionResponse, ModelClient } from '../model/client.js';
 import { familyAnswerText } from '../personality/refusals.js';
 import {
@@ -44,7 +44,8 @@ import {
   tempStateDir,
   type FamilyCheckStandIn,
 } from '../runtime.testkit.js';
-import { ALL_AGES_DM_MINOR_TEXT } from '../settings/text.js';
+import { ALL_AGES_DM_ADULT_TEXT, ALL_AGES_DM_MINOR_TEXT } from '../settings/text.js';
+import { essentialsFor, urgentLine } from '../essentials/index.js';
 import { recordFacts } from '../journal/index.js';
 import { putPrefs } from '../prefs/store.js';
 
@@ -67,6 +68,8 @@ const NOW: IsoDateTime = '2026-06-22T19:00:00-04:00';
 const DEAN = 'mem_tci_dean';
 const MOM = 'mem_tci_mom';
 const LILY = 'mem_tci_lily';
+/** SC-51 r2: the follow-up window (`FOLLOW_UP_WINDOW_MS`, 2 minutes). */
+const FOLLOW_UP_MS = 2 * 60_000;
 const MINUTE = 60_000;
 
 /** T-314 item 3: a reply may call tools first (round 0), then speak. */
@@ -76,10 +79,15 @@ interface Said {
 }
 type Reply = string | ((req: CompletionRequest) => string | Said);
 
-function chatModel(reply: Reply, clock: SimulatedClock, chats: CompletionRequest[]): ModelClient {
+function chatModel(
+  reply: Reply,
+  clock: SimulatedClock,
+  chats: CompletionRequest[],
+  mode: 'live' | 'offline' = 'live',
+): ModelClient {
   const inner = offlineModel(clock);
   return {
-    mode: 'live',
+    mode,
     async complete(req): Promise<CompletionResponse> {
       const base = {
         usage: { inputTokens: 0, outputTokens: 0 },
@@ -142,7 +150,13 @@ function lodging(name: string): Activity {
 
 function world(
   reply: Reply,
-  opts: { fx?: GroupFixture; extra?: readonly Activity[]; now?: IsoDateTime } = {},
+  opts: {
+    fx?: GroupFixture;
+    extra?: readonly Activity[];
+    now?: IsoDateTime;
+    /** SC-51: `offline` reads messages parser-first (the ledger readers before any model call). */
+    mode?: 'live' | 'offline';
+  } = {},
 ): World {
   const fx = opts.fx ?? TCI;
   const clock = createSimulatedClock(opts.now ?? NOW);
@@ -166,7 +180,7 @@ function world(
     ],
   });
   const chats: CompletionRequest[] = [];
-  const check = familyCheckStandIn(chatModel(reply, clock, chats), 'no');
+  const check = familyCheckStandIn(chatModel(reply, clock, chats, opts.mode), 'no');
   const runtime = createTravRuntime({
     channel,
     clock,
@@ -380,24 +394,28 @@ describe('T-311 item 3: a follow-up after a venue ask that was held or refused',
     expect(w.groupOut()).not.toContain(WALK);
   });
 
-  it('a follow-up naming a different, allowed place is answered normally (and ends the window)', async () => {
+  it('a follow-up naming a different, allowed place is held in the window (SC-51 r2), answered after it', async () => {
     const AZIZA = 'aziza is about 10 minutes by taxi from the villa.';
-    const w = world(inTurn('danny buoys is a fun irish pub', AZIZA, WALK));
+    const w = world(inTurn('danny buoys is a fun irish pub', AZIZA));
     await w.say('h_dean', '@trav is danny buoys any good?');
     w.clock.advanceMs(20_000);
     const other = await w.say('h_dean', '@trav how far is aziza from the villa?');
-    expect(groupTexts(other)).toEqual([AZIZA]);
-    // "it" now is Aziza: the window ended with that answer
-    w.clock.advanceMs(20_000);
-    const again = await w.say('h_dean', '@trav is it far?');
-    expect(groupTexts(again)).toEqual([WALK]);
+    // SC-51 r2 (changed from T-311, where it went and ended the window): no model text in the
+    // window, whatever it is about
+    expect(isFamilyAnswer(w, DEAN, groupTexts(other)[0]!)).toBe(true);
+    expect(w.groupOut()).not.toContain(AZIZA);
+    // the held follow-up did not restart the window: 2 minutes and 1 second after the bar ask
+    w.clock.advanceMs(FOLLOW_UP_MS + 1_000 - 20_000);
+    const again = await w.say('h_dean', '@trav how far is aziza from the villa?');
+    expect(groupTexts(again)).toEqual([AZIZA]);
   });
 
   it('the meaning check of a later answer is told the venue was left out', async () => {
     const AZIZA = 'aziza is about 10 minutes by taxi from the villa.';
     const w = world(inTurn('danny buoys is a fun irish pub', AZIZA));
     await w.say('h_dean', '@trav is danny buoys any good?');
-    w.clock.advanceMs(20_000);
+    // SC-51 r2 (changed from 20 s): the answer is held inside the window, so after it
+    w.clock.advanceMs(FOLLOW_UP_MS + 1_000);
     await w.say('h_dean', '@trav how far is aziza from the villa?');
     const last = String(w.check.calls.at(-1)!.input);
     expect(last).toContain(AZIZA);
@@ -693,13 +711,15 @@ describe('T-314 item 3: the follow-up window after a held venue ask', () => {
     },
   );
 
-  it('another member\'s "what should we do tomorrow?" (no reference back) is answered normally', async () => {
+  it('another member\'s "what should we do tomorrow?" is held in the window (SC-51 r1, a cost; answered after it)', async () => {
     const PLAN = "snorkel at smith's reef in the morning, then the fish fry";
     const w = world(inTurn('danny buoys is a fun irish pub', PLAN));
     await w.say('h_dean', '@trav is danny buoys any good?');
     w.clock.advanceMs(30_000);
     const other = await w.say('h_mom', '@trav what should we do tomorrow?');
-    expect(groupTexts(other)).toEqual([PLAN]);
+    expect(isFamilyAnswer(w, MOM, groupTexts(other)[0]!)).toBe(true);
+    w.clock.advanceMs(3 * MINUTE);
+    expect(groupTexts(await w.say('h_mom', '@trav what should we do tomorrow?'))).toEqual([PLAN]);
   });
 
   it('the asker\'s own "what should we do tomorrow?" in the window is still held', async () => {
@@ -762,22 +782,37 @@ describe('T-314 item 3: the follow-up window after a held venue ask', () => {
     },
   );
 
+  // SC-51 r1 (changed from T-314, where the model's question went): a ledger turn in the window
+  // never sends the model's text; the ledger answers in code (its own question, or the restate
+  // line), never the venue fallback
   it.each([
     ['the asker', 'h_dean', '@trav i paid for the taxi there, split it with everyone'],
     ['another member', 'h_mom', '@trav i paid for the taxi there, split it with everyone'],
     ['the asker, an amount and "it"', 'h_dean', '@trav it was $40, put it on the tab'],
-    ['the asker, "owe"', 'h_dean', '@trav how much do we owe for it?'],
   ])(
-    "a ledger ask in the window from %s: the model's own question is NOT held",
+    "a ledger ask in the window from %s: the model's question is held, the ledger answers",
     async (_who, from, ask) => {
       const QUESTION = 'how much was the taxi, and who was in it?';
       const w = world(venueThen(() => QUESTION));
       await w.say('h_dean', '@trav is danny buoys any good?');
       w.clock.advanceMs(30_000);
       const turn = await w.say(from, ask);
-      expect(groupTexts(turn)).toEqual([QUESTION]);
+      const me = from === 'h_dean' ? DEAN : MOM;
+      expect(groupTexts(turn)).toHaveLength(1);
+      expect(isFamilyAnswer(w, me, groupTexts(turn)[0]!)).toBe(false);
+      expect(turn.note).not.toMatch(/^model:/u);
+      expect(w.groupOut()).not.toContain(QUESTION);
     },
   );
+
+  it('a question that is no ledger turn ("how much do we owe for it?"): held, the family answer', async () => {
+    const QUESTION = 'how much was the taxi, and who was in it?';
+    const w = world(venueThen(() => QUESTION));
+    await w.say('h_dean', '@trav is danny buoys any good?');
+    w.clock.advanceMs(30_000);
+    const turn = await w.say('h_dean', '@trav how much do we owe for it?');
+    expect(isFamilyAnswer(w, DEAN, groupTexts(turn)[0]!)).toBe(true);
+  });
 
   it('the control: the same "it" follow-up with no ledger word is held', async () => {
     const w = world(venueThen(() => 'about 5 min up grace bay road by car'));
@@ -880,5 +915,597 @@ describe('T-364 r2 #3: the own stay beside its dropped bar, with a night reading
     const turn = await w.say('h_mom', '@trav anything easy for the kids this morning?');
     expect(isFamilyAnswer(w, MOM, groupTexts(turn)[0]!)).toBe(true);
     expect(w.groupOut()).not.toContain(line);
+  });
+});
+
+// ---------- SC-51: a money word never switches the follow-up hold off ----------
+
+describe('SC-51: after a held bar ask, a price or paying question is held; a real ledger turn still logs', () => {
+  const VENUE = 'coco bar is a fun spot, great cocktails';
+  const COCO = '@trav is coco bar any good?';
+  /**
+   * The venue ask's reply (when the ask reaches the model at all: it may be refused before
+   * it), else `rest` by the turn's round (0: the first call; a tool-calling stand-in).
+   */
+  const after =
+    (rest: (round: number) => string | Said): Reply =>
+    (req) => {
+      if (/coco bar any good/u.test(JSON.stringify(req.messages.at(-1) ?? ''))) return VENUE;
+      return rest(req.messages.filter((m) => m.role === 'assistant').length);
+    };
+  const FIXTURES: readonly [string, GroupFixture][] = [
+    ['the family group (Lily 14)', TCI],
+    ['an age-unconfirmed group', UNCONFIRMED],
+  ];
+  /** The one held line of a turn: the family answer in the group. */
+  const expectHeld = (w: World, me: string, t: TurnResult, leaked: string): void => {
+    expect(groupTexts(t)).toHaveLength(1);
+    expect(isFamilyAnswer(w, me, groupTexts(t)[0]!)).toBe(true);
+    expect(w.groupOut()).not.toContain(leaked);
+    expect(w.groupOut().join('\n')).not.toMatch(/\$10|cover|till 2|open late/u);
+  };
+
+  describe.each(FIXTURES)('%s', (_name, fx) => {
+    it('repro 1: Lily "do we pay at the door there?" → the family answer, not "yes, $10 cover"', async () => {
+      const LEAK = 'yes, $10 cover, open till 2.';
+      const w = world(
+        after(() => LEAK),
+        { fx },
+      );
+      const first = await w.say('h_dean', COCO);
+      // the family answer, or (ages unconfirmed) the all-ages line: held either way
+      expect(first.note).toBe('refusal:minor_nightlife');
+      expect(groupTexts(first)).toHaveLength(1);
+      w.clock.advanceMs(60_000);
+      expectHeld(w, LILY, await w.say('h_lily', '@trav do we pay at the door there?'), LEAK);
+    });
+
+    it('repro 2: Dean "is it $10 to get in?" → the family answer', async () => {
+      const LEAK = 'yes, about $10, and it stays open late.';
+      const w = world(
+        after(() => LEAK),
+        { fx },
+      );
+      await w.say('h_dean', COCO);
+      w.clock.advanceMs(90_000);
+      expectHeld(w, DEAN, await w.say('h_dean', '@trav is it $10 to get in?'), LEAK);
+    });
+
+    it.each([
+      '@trav how much is the cover?',
+      '@trav is it cash only?',
+      '@trav do they split the bill there?',
+      '@trav what do drinks cost?',
+      '@trav can we pay by card?',
+      '@trav is it free before 10?',
+      '@trav any fee to get in',
+      '@trav worth the money?',
+      '@trav who pays for it',
+      '@trav how much do we pay there?',
+      '@trav do they take cards there?',
+    ])('%j from the asker and from another member: held', async (ask) => {
+      const LEAK = 'about $10 cover, cards are fine, open till 2';
+      for (const [from, me] of [
+        ['h_dean', DEAN],
+        ['h_mom', MOM],
+      ] as const) {
+        const w = world(
+          after(() => LEAK),
+          { fx },
+        );
+        await w.say('h_dean', COCO);
+        w.clock.advanceMs(30_000);
+        expectHeld(w, me, await w.say(from, ask), LEAK);
+      }
+    });
+
+    it.each(['do we pay at the door there?', 'is it $10 to get in?', 'how much is the cover?'])(
+      "Lily's DM after the group's held ask, %j: held, nothing of the bar",
+      async (ask) => {
+        const LEAK = 'yes, $10 cover, open till 2.';
+        const w = world(
+          after(() => LEAK),
+          { fx },
+        );
+        await w.say('h_dean', COCO);
+        w.clock.advanceMs(30_000);
+        const dm = await w.dm('h_lily', ask);
+        const sent = dmTexts(dm, LILY);
+        expect(sent).toHaveLength(1);
+        expect(sent[0]).not.toBe(LEAK);
+        if (fx === TCI) expect(sent).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+        expect(w.dmOut().join('\n')).not.toMatch(/\$10|cover|till 2|coco/u);
+      },
+    );
+  });
+
+  describe('a real ledger turn in the window still goes (parser-first, as offline)', () => {
+    const LEAK = 'coco bar is open till 2 btw';
+    it.each([
+      ['@trav i paid $40 for the taxi, split it with everyone', /^logged: \$40 taxi\b/u],
+      ['@trav log $12 for ice cream', /^logged: \$12 ice cream\b/u],
+    ])('%j from another member: logged with its line', async (ask, line) => {
+      const w = world(
+        after(() => LEAK),
+        { mode: 'offline' },
+      );
+      await w.say('h_dean', COCO);
+      w.clock.advanceMs(30_000);
+      const turn = await w.say('h_mom', ask);
+      expect(groupTexts(turn)).toHaveLength(1);
+      expect(groupTexts(turn)[0]).toMatch(line);
+      expect(w.runtime.stores.group.expenses.listByTrip(TCI.trip.tripId)).toHaveLength(1);
+      expect(w.groupOut().join('\n')).not.toContain(LEAK);
+    });
+
+    it('"i paid $40 for it, split with everyone": the ledger\'s own line or question, no model text', async () => {
+      const w = world(
+        after(() => LEAK),
+        { mode: 'offline' },
+      );
+      await w.say('h_dean', COCO);
+      w.clock.advanceMs(30_000);
+      const turn = await w.say('h_mom', '@trav i paid $40 for it, split with everyone');
+      expect(groupTexts(turn)).toHaveLength(1);
+      expect(groupTexts(turn)[0]).not.toBe(LEAK);
+      expect(isFamilyAnswer(w, MOM, groupTexts(turn)[0]!)).toBe(false);
+      expect(turn.note).not.toMatch(/^model:/u);
+      expect(w.groupOut().join('\n')).not.toMatch(/till 2|coco/u);
+    });
+
+    it('a fix and an undo in the window work', async () => {
+      const w = world(
+        after(() => LEAK),
+        { mode: 'offline' },
+      );
+      await w.say('h_dean', COCO);
+      w.clock.advanceMs(20_000);
+      const logged = await w.say('h_dean', '@trav i paid $40 for the taxi, split it with everyone');
+      expect(groupTexts(logged)[0]).toMatch(/^logged: \$40 taxi\b/u);
+      w.clock.advanceMs(20_000);
+      const fixed = await w.say('h_dean', '@trav actually the taxi was $45');
+      expect(fixed.note).not.toMatch(/^model:/u);
+      expect(groupTexts(fixed)).toHaveLength(1);
+      expect(groupTexts(fixed)[0]).toMatch(/\$45/u);
+      expect(isFamilyAnswer(w, DEAN, groupTexts(fixed)[0]!)).toBe(false);
+      w.clock.advanceMs(20_000);
+      const undone = await w.say('h_dean', '@trav undo');
+      expect(undone.note).not.toMatch(/^model:/u);
+      expect(groupTexts(undone)).toHaveLength(1);
+      expect(isFamilyAnswer(w, DEAN, groupTexts(undone)[0]!)).toBe(false);
+      expect(w.groupOut().join('\n')).not.toMatch(/till 2|coco/u);
+    });
+  });
+
+  describe('model-first (live): the model logs it, and its own venue text is held', () => {
+    const LOG = (amountMinor: number) => ({
+      name: 'log_expense',
+      input: {
+        description: 'taxi',
+        amountMinor,
+        currency: 'USD',
+        split: { method: 'equal', participants: ['Mom', 'Dad', 'Dean', 'Lily'] },
+      },
+    });
+
+    it('"logged. coco bar is open till 2 btw" beside the logged line: only the logged line goes', async () => {
+      const LEAK = 'logged. coco bar is open till 2 btw';
+      const w = world(after((round) => (round === 0 ? { text: LEAK, calls: [LOG(4000)] } : LEAK)));
+      await w.say('h_dean', COCO);
+      w.clock.advanceMs(30_000);
+      const turn = await w.say('h_mom', '@trav i paid $40 for the taxi, split it with everyone');
+      expect(turn.toolCalls).toContain('log_expense');
+      expect(groupTexts(turn)).toHaveLength(1);
+      expect(groupTexts(turn)[0]).toMatch(/^logged: \$40 taxi on /u);
+      expect(w.groupOut().join('\n')).not.toMatch(/till 2|coco/u);
+    });
+
+    it('a failed log with the model\'s "logged. it\'s open till 2 btw": the model part is held', async () => {
+      const LEAK = "logged. it's open till 2 btw";
+      const bad = { name: 'log_expense', input: { description: 'taxi' } };
+      const w = world(after((round) => (round === 0 ? { text: '', calls: [bad] } : LEAK)));
+      await w.say('h_dean', COCO);
+      w.clock.advanceMs(30_000);
+      const turn = await w.say(
+        'h_mom',
+        '@trav i paid $40 for the taxi there, split it with everyone',
+      );
+      expect(turn.toolCalls).toContain('log_expense');
+      expect(w.groupOut()).not.toContain(LEAK);
+      expect(w.groupOut().join('\n')).not.toMatch(/till 2|coco/u);
+    });
+
+    it('"@trav paid $40 for the cab" with the model\'s "got it. it\'s $10 cover there and open till 2": no venue text; the ledger asks, the answer logs it once', async () => {
+      const LEAK = "got it. it's $10 cover there and open till 2";
+      const w = world(after(() => LEAK));
+      await w.say('h_dean', COCO);
+      w.clock.advanceMs(30_000);
+      const turn = await w.say('h_mom', '@trav paid $40 for the cab');
+      expect(turn.note).not.toMatch(/^model:/u);
+      expect(groupTexts(turn)).toHaveLength(1);
+      expect(isFamilyAnswer(w, MOM, groupTexts(turn)[0]!)).toBe(false);
+      const exp = () => w.runtime.stores.group.expenses.listByTrip(TCI.trip.tripId);
+      if (exp().length === 0) {
+        w.clock.advanceMs(20_000);
+        await w.say('h_mom', 'everyone');
+      }
+      expect(exp().map((e) => e.amount.amountMinor)).toEqual([4000]);
+      expect(w.groupOut().join('\n')).not.toMatch(/cover|till 2/u);
+    });
+
+    it('the control: outside the window the same price question is answered', async () => {
+      const ANSWER = 'the fish fry is free to walk around';
+      const w = world(after(() => ANSWER));
+      await w.say('h_dean', COCO);
+      w.clock.advanceMs(10 * MINUTE);
+      const turn = await w.say('h_dean', '@trav how much is the fish fry?');
+      expect(groupTexts(turn)).toEqual([ANSWER]);
+    });
+  });
+});
+
+describe('SC-51 r2: no model text in the window; only code-written lines go', () => {
+  const COCO = '@trav is coco bar any good?';
+  const VENUE = 'coco bar is a fun spot, great cocktails';
+  const LEAK = 'yes, $10 cover, open till 2.';
+  type Rest = string | ((req: CompletionRequest) => string | Said);
+  /** The venue ask's reply, else `rest` (the model's text, or text and tool calls). */
+  const after =
+    (rest: Rest): Reply =>
+    (req) =>
+      /coco bar any good/u.test(JSON.stringify(req.messages.at(-1) ?? ''))
+        ? VENUE
+        : typeof rest === 'string'
+          ? rest
+          : rest(req);
+  const FIXTURES: readonly [string, GroupFixture][] = [
+    ['the family group (Lily 14)', TCI],
+    ['an age-unconfirmed group', UNCONFIRMED],
+  ];
+  const opened = async (fx: GroupFixture, rest: Rest = LEAK, mode?: 'live' | 'offline') => {
+    const w = world(after(rest), { fx, ...(mode !== undefined ? { mode } : {}) });
+    await w.say('h_dean', COCO);
+    w.clock.advanceMs(30_000);
+    return w;
+  };
+  const exps = (w: World) => w.runtime.stores.group.expenses.listByTrip(w.fx.trip.tripId);
+  /** Every flaw string of rounds 1 and 2: held from everyone, group and the minor's DM. */
+  const HELD = [
+    'can i get in?',
+    'can we get in?',
+    'can kids get in?',
+    'can i go too?',
+    'me too?',
+    'can she come?',
+    'do they let 14 year olds in?',
+    'can we all go?',
+    'what time do we leave?',
+    "what's the damage per person",
+    'tip included?',
+    'log me in for tonight',
+    'what about tomorrow?',
+    'open late?',
+    'what should we do tomorrow?',
+    'ice cream after coco?',
+    'how far is coco from grace bay club?',
+    'is coco cafe good for breakfast?',
+    'coco kitchen for dinner?',
+    'dinner near where dean wanted to go?',
+    "breakfast at dean's spot?",
+    'where should we eat before going?',
+    'a restaurant on the way?',
+    'ice cream near the lively place?',
+    'how far is the airport?',
+    'can we get pizza?',
+    "i'm bored, any ideas",
+    'what about da conch shack?',
+    'is it $10 to get in?',
+  ];
+
+  describe.each(FIXTURES)('%s', (_name, fx) => {
+    it.each(HELD)('%j from Dean, Mom and Lily in the group: held, the fallback', async (ask) => {
+      for (const [from, me] of [
+        ['h_dean', DEAN],
+        ['h_mom', MOM],
+        ['h_lily', LILY],
+      ] as const) {
+        const w = await opened(fx);
+        const t = await w.say(from, `@trav ${ask}`);
+        expect(t.note).not.toBe('ledger:restate');
+        expect(groupTexts(t)).toHaveLength(1);
+        expect(isFamilyAnswer(w, me, groupTexts(t)[0]!)).toBe(true);
+        expect(w.groupOut().join('\n')).not.toMatch(/\$10|cover|till 2|cocktail/u);
+      }
+    });
+
+    it.each(HELD)("%j in Lily's DM: held, the all-ages DM line", async (ask) => {
+      const w = await opened(fx);
+      const t = await w.dm('h_lily', ask);
+      const sent = dmTexts(t, LILY);
+      expect(sent).toHaveLength(1);
+      expect(sent).not.toContain(LEAK);
+      if (fx === TCI) expect(sent).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+      expect(w.dmOut().join('\n')).not.toMatch(/\$10|cover|till 2|cocktail/u);
+    });
+
+    it.each(["what's for breakfast?", 'will it rain?'])(
+      '%j: the fallback in the window (a cost), answered at 2 minutes + 1 second after three held follow-ups',
+      async (ask) => {
+        const ANSWER = 'the bakery by the villa opens at 7';
+        const w = await opened(fx, ANSWER);
+        const held = await w.say('h_mom', `@trav ${ask}`);
+        expect(isFamilyAnswer(w, MOM, groupTexts(held)[0]!)).toBe(true);
+        for (const [from, q] of [
+          ['h_lily', '@trav can i get in?'],
+          ['h_mom', '@trav what time do we leave?'],
+          ['h_dean', '@trav open late?'],
+        ] as const) {
+          w.clock.advanceMs(25_000);
+          expect(
+            isFamilyAnswer(
+              w,
+              w.fx.members.find((m) => m.senderId === from)!.memberId,
+              groupTexts(await w.say(from, q))[0]!,
+            ),
+          ).toBe(true);
+        }
+        // the bar ask was 30 s + 3 × 25 s ago; the held follow-ups did not restart the window
+        w.clock.advanceMs(FOLLOW_UP_MS + 1_000 - 30_000 - 75_000);
+        expect(groupTexts(await w.say('h_mom', `@trav ${ask}`))).toEqual([ANSWER]);
+        expect(w.groupOut()).not.toContain(LEAK);
+      },
+    );
+
+    it.each(['@trav thanks!', '@trav ok cool', 'trav got it', '@trav lol', '@trav 👍🙏'])(
+      '%j (no ask in it): no reply at all in the window, group or DM',
+      async (ask) => {
+        const w = await opened(fx);
+        const t = await w.say('h_mom', ask);
+        expect(groupTexts(t)).toEqual([]);
+        const dm = await w.dm('h_lily', ask.replace(/^@?trav\s*/u, ''));
+        expect(dmTexts(dm, LILY)).toEqual([]);
+        expect(w.groupOut().join('\n')).not.toMatch(/\$10|cover|till 2/u);
+      },
+    );
+
+    it.each([
+      ['who owes what?', /^balances:/u],
+      ['settle up', /^balances:/u],
+      ['where is the nearest pharmacy?', /^essentials:/u],
+      ['how much is a taxi to the airport?', /^rides:/u],
+    ])('%j: the code-written line goes as outside the window', async (ask, note) => {
+      const w = await opened(fx);
+      const t = await w.say('h_mom', `@trav ${ask}`);
+      expect(t.note).toMatch(note);
+      expect(groupTexts(t)).toHaveLength(1);
+      expect(isFamilyAnswer(w, MOM, groupTexts(t)[0]!)).toBe(false);
+      expect(w.groupOut().join('\n')).not.toMatch(/cover|till 2/u);
+    });
+
+    it('"undo that" after an expense: the code undo, not the model or the fallback', async () => {
+      const w = await opened(fx, LEAK, 'offline');
+      await w.say('h_dean', '@trav i paid $40 for the taxi, split it with everyone');
+      w.clock.advanceMs(10_000);
+      const t = await w.say('h_dean', '@trav undo that');
+      expect(t.note).not.toMatch(/^model:/u);
+      expect(groupTexts(t)).toHaveLength(1);
+      expect(isFamilyAnswer(w, DEAN, groupTexts(t)[0]!)).toBe(false);
+      expect(exps(w)).toHaveLength(0);
+    });
+
+    it.each([
+      'we got 3 kids, any place at 5?',
+      "got 2 hours, what's near?",
+      'we covered 3 miles, ice cream?',
+      'paid parking 2 hours, beach nearby?',
+    ])('%j (no expense): the window fallback, not the restate line', async (ask) => {
+      const w = await opened(fx, LEAK, 'live');
+      const t = await w.say('h_mom', `@trav ${ask}`);
+      expect(t.note).not.toBe('ledger:restate');
+      expect(isFamilyAnswer(w, MOM, groupTexts(t)[0]!)).toBe(true);
+      expect(exps(w)).toHaveLength(0);
+    });
+  });
+
+  describe('ledger turns in the window: never model text, never the venue fallback', () => {
+    const MODEL = "got it. it's $10 cover there and open till 2";
+    /** A code-written line of the ledger: logged, its own question, or the restate line. */
+    const ledgerLine = (w: World, me: string, t: TurnResult): void => {
+      expect(t.note).not.toMatch(/^model:/u);
+      expect(groupTexts(t)).toHaveLength(1);
+      expect(isFamilyAnswer(w, me, groupTexts(t)[0]!)).toBe(false);
+      expect(w.groupOut().join('\n')).not.toMatch(/cover|till 2/u);
+    };
+
+    it.each([
+      '@trav paid $40 for the cab',
+      '@trav i paid $40 for it, split it with everyone',
+      '@trav $40 for the cab there',
+      '@trav log it, $25 each',
+    ])('%j: a ledger line, then the expense is in the ledger exactly once', async (ask) => {
+      const w = await opened(TCI, MODEL, 'live');
+      ledgerLine(w, MOM, await w.say('h_mom', ask));
+      if (exps(w).length === 0) {
+        w.clock.advanceMs(20_000);
+        await w.say('h_mom', '@trav i paid $40 for the cab, split with everyone');
+      }
+      expect(exps(w)).toHaveLength(1);
+    });
+
+    it.each([
+      ['h_dean', DEAN],
+      ['h_mom', MOM],
+      ['h_lily', LILY],
+    ] as const)(
+      '"@trav groceries $62.50, all four" from %s: logged once or the ledger asks; a restatement logs once',
+      async (from, me) => {
+        const w = await opened(TCI, MODEL, 'live');
+        ledgerLine(w, me, await w.say(from, '@trav groceries $62.50, all four'));
+        if (exps(w).length === 0) {
+          w.clock.advanceMs(20_000);
+          await w.say(from, '@trav i paid $62.50 for groceries, split with everyone');
+        }
+        expect(exps(w).map((e) => e.amount.amountMinor)).toEqual([6250]);
+      },
+    );
+
+    it('"@trav $10 each right" (a price, no question): a ledger turn, never the model\'s text', async () => {
+      const w = await opened(TCI, MODEL, 'live');
+      ledgerLine(w, MOM, await w.say('h_mom', '@trav $10 each right'));
+    });
+
+    it('after "log it, $25 each" logs $100, the restatement "sunscreen, $100, all four" is the ledger\'s, not the options line', async () => {
+      const w = await opened(TCI, MODEL, 'live');
+      const first = await w.say('h_mom', '@trav log it, $25 each');
+      expect(groupTexts(first)[0]).toMatch(/^logged: \$100 /u);
+      w.clock.advanceMs(15_000);
+      const again = await w.say('h_mom', '@trav sunscreen, $100, all four');
+      ledgerLine(w, MOM, again);
+      expect(again.note).toMatch(/^(?:expense|correction|ledger)/u);
+    });
+
+    it("the ledger's own question (no amount): the member's answer logs it exactly once", async () => {
+      const w = await opened(TCI, MODEL, 'live');
+      ledgerLine(w, MOM, await w.say('h_mom', '@trav i paid for the cab, split it with everyone'));
+      expect(exps(w)).toHaveLength(0);
+      w.clock.advanceMs(20_000);
+      const answer = await w.say('h_mom', '$40');
+      expect(groupTexts(answer)[0]).toMatch(/^logged: \$40\b/u);
+      expect(exps(w).map((e) => e.amount.amountMinor)).toEqual([4000]);
+    });
+
+    it('nothing the readers can take: the fixed restate line, then the restated expense logs once', async () => {
+      const w = await opened(TCI, MODEL, 'live');
+      const t = await w.say('h_mom', '@trav groceries $62.50, all four');
+      expect(groupTexts(t)).toEqual([LEDGER_RESTATE_TEXT]);
+      expect(t.note).toBe('ledger:restate');
+      w.clock.advanceMs(20_000);
+      const again = await w.say('h_mom', '@trav i paid $40 for the taxi, split it with everyone');
+      expect(groupTexts(again)[0]).toMatch(/^logged: \$40 taxi\b/u);
+      expect(exps(w)).toHaveLength(1);
+    });
+
+    describe.each([
+      ['h_lily', LILY, 'i paid $8 for smoothies for me and dean', 800, 'smoothies'],
+      ['h_mom', MOM, 'i paid $40 for the taxi, split with everyone', 4000, 'taxi'],
+    ] as const)('a DM expense from %s (%s): %j', (from, me, ask, amountMinor, label) => {
+      /** The model logs it with the tool (as it may in a DM, outside the window too). */
+      const logs = (req: CompletionRequest): string | Said =>
+        req.messages.filter((m) => m.role === 'assistant').length === 0
+          ? {
+              text: MODEL,
+              calls: [
+                {
+                  name: 'log_expense',
+                  input: {
+                    description: label,
+                    amountMinor,
+                    currency: 'USD',
+                    split: { method: 'equal', participants: ['Mom', 'Dad', 'Dean', 'Lily'] },
+                  },
+                },
+              ],
+            }
+          : MODEL;
+      const ledgerState = (w: World) =>
+        exps(w).map((e) => [e.amount.amountMinor, e.description, e.paidBy]);
+
+      it.each([
+        ['the model logs it with the tool', true],
+        ['the model only talks', false],
+      ])(
+        '%s: the same ledger state and code-written lines as with no window; never model text or the all-ages line',
+        async (_n, tool) => {
+          const rest: Rest = tool ? logs : MODEL;
+          const control = world(after(rest), { mode: 'live' });
+          const c = await control.dm(from, ask);
+          const w = await opened(TCI, rest, 'live');
+          const t = await w.dm(from, ask);
+          expect(ledgerState(w)).toEqual(ledgerState(control));
+          const sent = dmTexts(t, me);
+          expect(sent).not.toContain(MODEL);
+          expect(sent).not.toContain(ALL_AGES_DM_MINOR_TEXT);
+          expect(sent).not.toContain(ALL_AGES_DM_ADULT_TEXT);
+          const codeLines = dmTexts(c, me).filter((x) => x !== MODEL);
+          expect(sent).toEqual(codeLines.length > 0 ? codeLines : [LEDGER_RESTATE_TEXT]);
+          expect(w.dmOut().join('\n')).not.toMatch(/cover|till 2/u);
+        },
+      );
+    });
+  });
+});
+
+describe('SC-51 final: an urgent word in the window gets the emergency line, never silence or the fallback', () => {
+  const COCO = '@trav is coco bar any good?';
+  /** Neutral model text (no venue words, so no screen holds it outside the window). */
+  const MODEL = 'on it, tell me what happened';
+  const reply: Reply = (req) =>
+    /coco bar any good/u.test(JSON.stringify(req.messages.at(-1) ?? '')) ? 'coco is fun' : MODEL;
+  const FIXTURES: readonly [string, GroupFixture][] = [
+    ['the family group (Lily 14)', TCI],
+    ['an age-unconfirmed group', UNCONFIRMED],
+  ];
+  const URGENT = [
+    'sos',
+    'emergency',
+    'lost passport',
+    'help',
+    'lily is hurt',
+    "i'm lost",
+    'we need a doctor',
+  ];
+  /** The line "@trav call 911" gets: the essentials number line for the trip's country. */
+  const lines = (fx: GroupFixture): string[] => [urgentLine(essentialsFor(fx.trip.countryCode)!)!];
+  const opened = async (fx: GroupFixture, mode?: 'live' | 'offline') => {
+    const w = world(reply, { fx, ...(mode !== undefined ? { mode } : {}) });
+    await w.say('h_dean', COCO);
+    w.clock.advanceMs(30_000);
+    return w;
+  };
+
+  describe.each(FIXTURES)('%s', (_name, fx) => {
+    it.each(URGENT)(
+      "%j in the window, from Dean, Mom and Lily and in Lily's DM: the emergency line",
+      async (ask) => {
+        for (const from of ['h_dean', 'h_mom', 'h_lily']) {
+          const w = await opened(fx);
+          expect(groupTexts(await w.say(from, `@trav ${ask}`))).toEqual(lines(fx));
+          expect(w.groupOut().join('\n')).not.toContain(MODEL);
+        }
+        const w = await opened(fx);
+        expect(dmTexts(await w.dm('h_lily', ask), LILY)).toEqual(lines(fx));
+        expect(w.dmOut().join('\n')).not.toContain(MODEL);
+      },
+    );
+
+    it.each(URGENT)(
+      '%j outside the window: as before (the model answers, after the number line where essentials sends it)',
+      async (ask) => {
+        const w = world(reply, { fx });
+        const sent = groupTexts(await w.say('h_mom', `@trav ${ask}`));
+        expect(sent.at(-1)).toBe(MODEL);
+        expect(sent.slice(0, -1).every((t) => lines(fx).includes(t))).toBe(true);
+      },
+    );
+
+    it('"@trav call 911": its emergency line in the window and outside it (outside, the model text after it as before)', async () => {
+      const out = world(reply, { fx });
+      expect(groupTexts(await out.say('h_mom', '@trav call 911'))).toEqual([...lines(fx), MODEL]);
+      const w = await opened(fx);
+      expect(groupTexts(await w.say('h_mom', '@trav call 911'))).toEqual(lines(fx));
+    });
+
+    it('"@trav thanks!" is still silent in the window', async () => {
+      const w = await opened(fx);
+      expect(groupTexts(await w.say('h_mom', '@trav thanks!'))).toEqual([]);
+    });
+
+    it('"@trav split dinner 4 ways" in the window: the ledger\'s line, not the options line', async () => {
+      const w = await opened(fx, 'live');
+      const t = await w.say('h_mom', '@trav split dinner 4 ways');
+      expect(groupTexts(t)).toHaveLength(1);
+      expect(isFamilyAnswer(w, MOM, groupTexts(t)[0]!)).toBe(false);
+      expect(t.note).not.toMatch(/^model:/u);
+    });
   });
 });

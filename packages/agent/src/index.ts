@@ -46,6 +46,8 @@ export * from './approval/whitelist.js';
 export * from './booking/autoBuy.js';
 // T-227 (D-058): the bookings switch.
 export * from './booking/disabled.js';
+// T-364 round 3, SC-52: the experimental family sentence salvage switch (the server doctor).
+export { familySalvageFromEnv } from './places/salvage.js';
 export { BOOKINGS_OFF_TEXT, BOOKINGS_OFF_CARD_TEXT, SUGGEST_OFF_TEXT } from './approval/text.js';
 export { venueIndexFrom, type VenueIndex } from './booking/request.js';
 export * from './tiers/index.js';
