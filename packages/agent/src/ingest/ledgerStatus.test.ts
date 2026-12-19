@@ -209,6 +209,11 @@ describe('T-491: a status ask that is one clause of several', () => {
     ['@trav any good clubs tonight. is the taxi still on the tab', 'taxi'],
     ['@trav did you take the taxi off, also any good clubs tonight?', 'taxi'],
     ['@trav any good clubs tonight?\nhas the taxi been removed from the tab?', 'taxi'],
+    // round 2: the delete verbs count in a clause
+    ['@trav any good clubs tonight?\nhas the taxi been removed?', 'taxi'],
+    ['@trav did you delete the taxi? also any good clubs tonight?', 'taxi'],
+    ['@trav did you scrap the taxi? btw weather', 'taxi'],
+    ['@trav where is dinner? did you delete the taxi', 'taxi'],
     ['@trav did you take it off? any good clubs tonight?', undefined],
     ['@trav any good clubs tonight? did you take it off?', undefined],
   ])('"%s" → a status ask about %s, one clause of several', (ask, subject) => {
@@ -230,8 +235,7 @@ describe('T-491: a status ask that is one clause of several', () => {
     '@trav any good clubs tonight? also is chase gone?',
     '@trav any good clubs tonight?',
     '@trav the taxi was €30. any good clubs tonight?',
-    // round 1: no tab word and no take-off verb in the clause
-    '@trav any good clubs tonight?\nhas the taxi been removed?',
+    // round 1: no tab word and no take-off or delete verb in the clause
     '@trav is the taxi off? also any good clubs tonight?',
     '@trav is the pool open? and is the taxi gone today?',
     '@trav did you change the taxi? where are we eating now?',

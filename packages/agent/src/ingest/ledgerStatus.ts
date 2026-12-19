@@ -156,7 +156,9 @@ export function askClauses(ask: string): string[] {
 }
 
 const CLAUSE_TAB = /\b(?:tab|ledger|bill|list|expenses)\b/u;
-const CLAUSE_TAKE = /\b(?:take|took|taken|knock|knocked)\b/u;
+// round 2: the delete verbs too ("did you delete the taxi? also…"); never a logged name alone
+const CLAUSE_TAKE =
+  /\b(?:take|took|taken|knock|knocked|remov\w*|delet\w*|scrap\w*|wipe[sd]?|nix\w*|ditch\w*|drop\w*|clear\w*|rid)\b/u;
 
 /**
  * T-491: the ask as a whole, else the first of its clauses (`askClauses`) that is a status

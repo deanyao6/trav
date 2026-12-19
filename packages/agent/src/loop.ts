@@ -5119,7 +5119,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
               // logged expense named, never the payment or state readers
               otherToolChanged
               ? undefined
-              : placeReplyClaims(claimed.text, text, logged)
+              : placeReplyClaims(
+                  claimed.text,
+                  text,
+                  logged,
+                  r.members.map((m) => m.displayName),
+                )
             : claimsLedgerChange({
                 reply: claimed.text,
                 ask: text,

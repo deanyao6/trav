@@ -79,7 +79,7 @@ const DENIAL_LEAD = new RegExp(
  * add it back since i deleted it?"), so neither is left out (T-488 notes the cost).
  */
 const REMOVAL_ANYWHERE =
-  /\b(?:remov\w*|delet\w*|gone|wiped|wipe|cleared|scrapped|nixed|ditched|dropped|zeroed|taken\s+(?:care\s+of|off)|took\b|handled|sorted|anymore|no\s+longer|since\s+i\b|off\s+(?:the|your|our)\s+tab|nothing'?s\s+on\s+(?:the|your|our)\s+tab\s+(?:now|anymore)|undone|cancell?ed|voided|refunded|fixed|settled|squared?|(?<!\bnot\s)even\b|paid|covered|already\s+done|not\s+there\s+now|(?:it|that|they)(?:'s|\s+is|'re|\s+are)\s+(?:now\s+)?off\b|back\b|restore|re-?add|again\b|refund\b)/iu;
+  /\b(?:remov\w*|delet\w*|gone|wiped|wipe|cleared|scrapped|nixed|ditched|dropped|zeroed|taken\s+(?:care\s+of|off)|took\b|handled|sorted|anymore|no\s+longer|since\s+i\b|off\s+(?:the|your|our)\s+tab|nothing'?s\s+on\s+(?:the|your|our)\s+tab\s+(?:now|anymore)|undone|cancell?ed|voided|refunded|fixed|settled|squared?|(?<!(?:\bnot|n't)\s)even\b|paid|covered|already\s+done|not\s+there\s+now|(?:it|that|they)(?:'s|\s+is|'re|\s+are)\s+(?:now\s+)?off\b|(?<!\b(?:got|get|getting|check|come|be)\s)back\b|restore|re-?add|(?<!\btry\s)again\b|refund\b)/iu;
 
 /**
  * review r3 (safety): the allow-list for a model reply to an unnamed quote-reply status ask
@@ -111,7 +111,7 @@ const LEDGER_WORD = new RegExp(
   'iu',
 );
 /** Verbs a reply uses to say it changed something. */
-const CHANGE_VERB = String.raw`(?:removed|deleted|scrapped|nixed|wiped|cleared|zeroed|reset|fixed|changed|updated|edited|corrected|adjusted|amended|marked|settled|squared|cancell?ed|undone|logged|added|recorded|noted|got\s+rid\s+of)`;
+const CHANGE_VERB = String.raw`(?:removed|deleted|scrapped|nixed|wiped|cleared|zeroed|reset|fixed(?!\s+(?:price|menu|rate|fee))|changed|updated|edited|corrected|adjusted|amended|marked|settled|squared|cancell?ed|undone|logged|added|recorded|noted|got\s+rid\s+of)`;
 
 /**
  * A balance-state line: "chase owes you nothing", "you two are even", "balance is zero",
@@ -187,6 +187,10 @@ const FUTURE =
 const AHEAD =
   /\b(?:tomorrow|tonight|later|next|upcoming|this\s+(?:morning|afternoon|evening|weekend)|on\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day|for\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day|at\s+\d|book(?:ing|ed)?|reservation|ride|pick-?up|flight|need\s+to)\b/u;
 
+/** "marked as paid", "chase is marked paid", "zeroed", "at €0 now": a payment Trav recorded. */
+const MARKED_PAID =
+  /\bmarked\s+(?:[\w'-]+\s+){0,3}?(?:as\s+)?(?:paid|settled|square|even|clear)\b|\bzeroed\b|\bat\s+[€$£]\s?0(?:[.,]00)?\b(?!\s*[.,]?\d)/u;
+
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
 /** A logged expense's whole name, as a regex alternative ("2 cocktails" → "2 cocktails?"). */
@@ -218,7 +222,7 @@ export function claimsOwnDoing(
   const ART = String.raw`(?:(?:the|our|your|that|this|my)\s+)?`;
   const NAME = name === undefined ? undefined : String.raw`(?:[€$£]?\d[\d.,]*\s+)?${name}\b`;
   // after a verb, a logged name ends the clause or is taken off / set to an amount
-  const OBJ = String.raw`${ART}(?:${TAB_NOUN}\b${NAME === undefined ? '' : String.raw`|${NAME}(?=\s*$|\s+(?:off|from|on|(?:to|is|now)\s+[€$£]\d))`})`;
+  const OBJ = String.raw`${ART}(?:${TAB_NOUN}\b${NAME === undefined ? '' : String.raw`|${NAME}(?=\s*$|\s+(?:off|from|on|for\s+(?:you|u)\b|btw\b|(?:to|is|now)\s+[€$£]\d))`})`;
   const SUBJ = String.raw`${ART}(?:${TAB_NOUN}\b${NAME === undefined ? '' : `|${NAME}`})`;
   const VERB_OBJ = new RegExp(
     String.raw`\b${CHANGE_VERB}\b(?:\s+(?:it|that|them|this|those|from|off|of|on|to|out|down))*\s+${OBJ}`,
@@ -250,9 +254,6 @@ export function claimsOwnDoing(
           'iu',
         );
   const TOOK_IT_OFF = /\b(?:took|taken|knocked)\s+(?:it|that|them|those)\s+off\b/u;
-  // "marked as paid", "chase is marked paid", "zeroed", "at €0 now": a payment Trav recorded
-  const MARKED_PAID =
-    /\bmarked\s+(?:[\w'-]+\s+){0,3}?(?:as\s+)?(?:paid|settled|square|even|clear)\b|\bzeroed\b|\bat\s+[€$£]\s?0(?:[.,]00)?\b(?!\s*[.,]?\d)/u;
   const AHEAD_VERB = /\b(?:cancell?ed|booked|off)\b/u;
   return clauses(reply).some((c) => {
     const hit =
@@ -304,25 +305,52 @@ export function mentionsLedger(reply: string, logged: readonly Expense[] = []): 
 }
 
 /**
- * T-492 (round 1): a place answer's text (its link lines left out) claims a tab change only
- * when Trav says it changed something (`claimsOwnDoing`) and the reply names the tab itself
- * ("the tab", "your ledger", "our kitty"; never "the bar tab" or "the bill") or a logged
- * expense's whole name. The payment and state readers never run on a place answer: "entry is
- * even cheaper", "water's clear till noon, paid sunbeds" are about the place.
+ * T-492 (round 1, 2): a place answer's text (its link lines left out) claims a tab change when
+ *  - Trav says it changed something (`claimsOwnDoing`) and the reply names the tab itself ("the
+ *    tab", "your ledger", "our kitty"; never "the bar tab" or "the bill") or a logged expense's
+ *    whole name;
+ *  - Trav says it recorded a payment ("marked chase as paid", "zeroed", "at €0 now");
+ *  - or a payment state (`PAY_STATE`: "owes … nothing", "even", "all square", "settled up")
+ *    stands in a sentence (not a question) that names a trip member (first name) or "you two" /
+ *    "you guys" ("chase owes you nothing now", "…, and chase paid you back, all square", "chase
+ *    settled up with you, you two are even"). The sentence, not the clause: "chase paid you
+ *    back, all square" puts the name and the state in two clauses.
+ * The state reader never runs on a place answer: "entry is even cheaper", "water's clear till
+ * noon, paid sunbeds" are about the place.
  */
 export function placeReplyClaims(
   reply: string,
   ask: string,
   logged: readonly Expense[],
+  /** The trip's members' display names. */
+  memberNames: readonly string[] = [],
 ): Exclude<LedgerChangeAsk, 'add'> | 'other' | undefined {
+  const kind = (): Exclude<LedgerChangeAsk, 'add'> | 'other' => looseLedgerAsk(ask) ?? 'other';
   const askNamed = namedLogged(ask, logged) !== undefined;
-  if (!claimsOwnDoing(reply, logged, askNamed)) return undefined;
   const r = norm(reply);
-  const name = loggedNames(logged);
-  const namesTab =
-    /\b(?:the|our|your|my)\s+(?:tab|ledger|kitty)\b/u.test(r) ||
-    (name !== undefined && new RegExp(String.raw`\b${name}\b`, 'iu').test(r));
-  return namesTab ? (looseLedgerAsk(ask) ?? 'other') : undefined;
+  if (claimsOwnDoing(reply, logged, askNamed)) {
+    const name = loggedNames(logged);
+    const namesTab =
+      /\b(?:the|our|your|my)\s+(?:tab|ledger|kitty)\b/u.test(r) ||
+      (name !== undefined && new RegExp(String.raw`\b${name}\b`, 'iu').test(r));
+    if (namesTab) return kind();
+  }
+  if (clauses(reply).some((c) => MARKED_PAID.test(c))) return kind();
+  const firsts = [
+    ...new Set(
+      memberNames
+        .map((n) => norm(n).trim().split(/\s+/u)[0] ?? '')
+        .filter((n) => /^[a-z][a-z'-]{1,}$/u.test(n)),
+    ),
+  ];
+  const WHO = new RegExp(
+    String.raw`\b(?:you\s+two|you\s+guys${firsts.length > 0 ? `|${firsts.map(esc).join('|')}` : ''})\b`,
+    'u',
+  );
+  const sentences = readable(reply)
+    .split(/(?<=[.!?\n…])/u)
+    .filter((x) => !/\?\s*$/u.test(x));
+  return sentences.some((x) => PAY_STATE.test(x) && WHO.test(x)) ? kind() : undefined;
 }
 
 // ---------- reading the ask ----------

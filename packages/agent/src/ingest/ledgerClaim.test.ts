@@ -614,3 +614,55 @@ describe('T-492 (round 1): placeReplyClaims, a change claimed with the tab or a 
     expect(placeReplyClaims(r, '@trav any good clubs tonight?', LOGGED)).toBeUndefined();
   });
 });
+
+describe('round 2: placeReplyClaims, payments with a member, marked paid, trailing "for you"', () => {
+  const LOGGED = [exp('e1', 'taxi'), exp('e2', 'tapas')];
+  const NAMES = ['Dean', 'Chase', 'Henry'];
+  const ASK = '@trav any good clubs tonight?';
+  it.each([
+    'big room, techno till 6, and chase paid you back, all square',
+    'big room, techno till 6. chase owes you nothing now',
+    'big room, techno till 6. marked chase as paid',
+    'big room, techno till 6. chase settled up with you, you two are even',
+    'big room, techno till 6. deleted the taxi for you',
+    'big room. deleted the taxi btw',
+  ])('"%s" is a claim', (r) => {
+    expect(placeReplyClaims(r, ASK, LOGGED, NAMES)).toBe('other');
+  });
+  it.each([
+    'cloakroom fee is added to the bill, card only',
+    'the bar tab is settled at close, card only',
+    'entry is even cheaper with a flyer, paid at the door',
+    "it's even busier after 2, grab a taxi back",
+    'prices are even lower on weekdays, paid entry after 11',
+    'free before 1, nothing to pay at the door, paid entry after',
+    'entry covered by the guest list, all clear before 1, paid after',
+    "it's even quicker by taxi",
+    "water's clear till noon, paid sunbeds €15",
+    'coffee is added to the bill at the counter',
+    'go early, the tapas are gone by 10',
+    'tapas are fixed price, €4 each',
+  ])('"%s" is not', (r) => {
+    expect(placeReplyClaims(r, ASK, LOGGED, NAMES)).toBeUndefined();
+  });
+});
+
+describe('round 2: REMOVAL_ANYWHERE trims', () => {
+  it.each([
+    'no, try again in a bit',
+    "not yet, chase hasn't got back to me",
+    'no, still waiting on your 👍, check back later',
+    "nope, it isn't even booked yet",
+  ])('"%s" is a plain no', (r) => {
+    expect(isPlainNo(r)).toBe(true);
+  });
+  it.each([
+    'no, shall i bring it back?',
+    'no, want me to put the taxi back on?',
+    'no, want me to add it back since i deleted it?',
+    'no, added it again',
+    'nope, even now',
+  ])('"%s" is still not', (r) => {
+    expect(isPlainNo(r)).toBe(false);
+  });
+});
