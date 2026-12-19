@@ -142,7 +142,30 @@ describe('T-500: the opening burst never holds a ledger line', () => {
     expect(w.group().filter((t) => t.startsWith('logged: €8 beers'))).toHaveLength(1);
   });
 
-  it('under a strict ratio the tab, "what do i owe" and undo still answer at once; model text waits', async () => {
+  it('r1: a plain question after the burst gets its answer in its own turn (the direct answer uses the headroom)', async () => {
+    const w = world();
+    await w.say('Dean', '@trav 2 cocktails €24, me and chase');
+    await w.say('Dean', '@trav i paid €30 for the taxi, split with chase');
+    expect(w.paced.stats()).toMatchObject({ sentInRatioWindow: 10, ratioLimit: 10 });
+    const t3 = await w.say('Dean', '@trav where should we eat tonight?');
+    expect(groupTexts(t3)).toEqual([expect.stringMatching(/^dinner ideas for tonight:/)]);
+    expect(w.paced.queue()).toEqual([]);
+    // Its own turn only: the next line is answered by itself, once.
+    const t4 = await w.say('Chase', '@trav whats the tab');
+    expect(groupTexts(t4)).toEqual([expect.stringMatching(/^running tab/)]);
+    expect(w.group().filter((t) => t.startsWith('dinner ideas'))).toHaveLength(1);
+  });
+
+  it('r1: an unaddressed chat line gets no answer credit, and scheduled sends never do', async () => {
+    const w = world();
+    await w.say('Dean', '@trav 2 cocktails €24, me and chase');
+    await w.say('Dean', '@trav i paid €30 for the taxi, split with chase');
+    // nothing addressed to Trav: nothing to answer, nothing sent
+    const t = await w.say('Henry', 'anyone up for the beach later');
+    expect(t).toEqual([]);
+  });
+
+  it('under a strict ratio the tab, "what do i owe", undo and a direct answer still go out at once', async () => {
     // One send per member line: every turn after the burst is over the ratio.
     const w = world({ maxSendToReceiveRatio: 1 });
     await w.say('Dean', '@trav 2 cocktails €24, me and chase');
@@ -159,17 +182,13 @@ describe('T-500: the opening burst never holds a ledger line', () => {
     expect(groupTexts(await w.say('Dean', 'undo'))).toEqual([
       "undone: €8 beers on Dean, it's off the tab",
     ]);
-    // A chat answer is not a ledger line: the ratio holds it.
-    expect(groupTexts(await w.say('Chase', '@trav where should we eat tonight?'))).toEqual([]);
+    // r1: the chat answer to Chase's addressed question is the turn's direct answer: it
+    // uses the headroom too (one per member message), and goes out once.
+    expect(groupTexts(await w.say('Chase', '@trav where should we eat tonight?'))).toEqual([
+      expect.stringMatching(/^dinner ideas for tonight:/),
+    ]);
     const s = w.paced.stats();
     expect(s.sentInRatioWindow).toBeGreaterThan(s.ratioLimit);
-    expect(w.paced.queue().some((q) => q.lane === 'group' && !q.record)).toBe(true);
-    // Members keep talking; the held answer goes out once there is room, once.
-    for (const who of ['Henry', 'Arjun', 'Crowley', 'Piotr', 'Henry', 'Arjun'] as const) {
-      await w.say(who, 'ok');
-    }
-    expect(w.group().filter((t) => t.startsWith('dinner ideas'))).toHaveLength(0);
-    for (let i = 0; i < 6; i++) await w.say('Crowley', 'lol');
     expect(w.group().filter((t) => t.startsWith('dinner ideas'))).toHaveLength(1);
     const ids = w.outbound().map((m) => m.messageId);
     expect(new Set(ids).size).toBe(ids.length);

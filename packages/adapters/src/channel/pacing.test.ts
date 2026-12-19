@@ -866,4 +866,103 @@ describe('T-500: ledger and safety lines are never held by the send-to-receive r
   it('rejects a bad headroom', () => {
     expect(() => setup({ recordHeadroom: -1 })).toThrow(/recordHeadroom/);
   });
+
+  it('r1: one direct answer per received member message uses the headroom; a second line of that turn waits', async () => {
+    const { sim, ch, outbound } = setup();
+    for (let i = 0; i < 10; i++) {
+      await ch.sendDirect('h_dean', dmMsg('mem_dean', `onboarding ${String(i)}`));
+    }
+    const ev = await sim.injectMessage({ from: 'h_dean', text: '@trav where should we eat?' });
+    // one receive: limit still 10, the ratio is full
+    const lines = [1, 2, 3].map((n) =>
+      groupMsg(`model line ${String(n)}`, { answersInbound: ev.messageId }),
+    );
+    for (const l of lines) await ch.sendGroup(BCN_CONVERSATION, l);
+    expect(outbound().map((e) => e.text)).toContain('model line 1');
+    expect(outbound().map((e) => e.text)).not.toContain('model line 2');
+    expect(outbound().map((e) => e.text)).not.toContain('model line 3');
+    expect(ch.queue().map((q) => q.record)).toEqual([false, false]);
+  });
+
+  it('r1: an answer to a message the line never received, a proactive one, or an options card gets no credit', async () => {
+    const { sim, ch, outbound } = setup({ ratioAllowance: 0, maxSendToReceiveRatio: 0 });
+    const ev = await sim.injectMessage({ from: 'h_dean', text: 'hi' });
+    await ch.sendGroup(BCN_CONVERSATION, groupMsg('a', { answersInbound: 'never_received' }));
+    await ch.sendGroup(
+      BCN_CONVERSATION,
+      groupMsg('b', { answersInbound: ev.messageId, proactive: true }),
+    );
+    await ch.sendGroup(
+      BCN_CONVERSATION,
+      groupMsg('c', {
+        answersInbound: ev.messageId,
+        card: { ...proposalCard(), type: 'options' } as unknown as RichCard,
+      }),
+    );
+    expect(outbound()).toEqual([]);
+  });
+
+  it('r1: a runaway of model text with no inbound stays capped; 100 answers need 100 inbounds', async () => {
+    const { sim, ch, outbound } = setup({
+      ratioAllowance: 0,
+      maxSendToReceiveRatio: 0,
+      recordHeadroom: 1000,
+      maxQueue: 1000,
+    });
+    for (let i = 0; i < 100; i++) {
+      await ch.sendGroup(BCN_CONVERSATION, groupMsg(`runaway ${String(i)}`));
+    }
+    // answers naming ids that were never received
+    for (let i = 0; i < 100; i++) {
+      await ch.sendGroup(
+        BCN_CONVERSATION,
+        groupMsg(`fake answer ${String(i)}`, { answersInbound: `sim_fake_${String(i)}` }),
+      );
+    }
+    expect(outbound()).toEqual([]);
+    for (let i = 0; i < 100; i++) {
+      const ev = await sim.injectMessage({ from: HANDLES[i % HANDLES.length]!, text: `q ${i}` });
+      await ch.sendGroup(
+        BCN_CONVERSATION,
+        groupMsg(`answer ${String(i)}`, { answersInbound: ev.messageId }),
+      );
+      await ch.sendGroup(
+        BCN_CONVERSATION,
+        groupMsg(`again ${String(i)}`, { answersInbound: ev.messageId }),
+      );
+    }
+    const texts = outbound().map((e) => e.text);
+    expect(texts.filter((t) => t.startsWith('answer '))).toHaveLength(100);
+    expect(texts.filter((t) => !t.startsWith('answer '))).toEqual([]);
+  });
+
+  it('r1: at the default headroom, a queued approval prompt still goes out before the reply to the message that freed it', async () => {
+    const { sim, ch, outbound } = setup();
+    // Fill the ratio (10) and the record headroom (10).
+    for (let i = 0; i < 10; i++) {
+      await ch.sendDirect('h_dean', dmMsg('mem_dean', `onboarding ${String(i)}`));
+    }
+    for (let i = 0; i < 10; i++) {
+      await ch.sendGroup(BCN_CONVERSATION, ledgerLine(`logged: ${String(i)}`));
+    }
+    expect(ch.stats().sentInRatioWindow).toBe(20);
+    const prompt = approval();
+    expect(await ch.sendGroup(BCN_CONVERSATION, prompt)).toMatchObject({
+      value: { queued: true },
+    });
+    const stop = ch.onEvent(async () => {
+      await ch.sendGroup(BCN_CONVERSATION, groupMsg('answer'));
+    });
+    // receives 1 to 3 keep the limit at 10 (+10 headroom = 20); the 4th makes it 12 (22)
+    for (let i = 0; i < 7; i++) await sim.injectMessage({ from: 'h_chase', text: `m${i}` });
+    stop();
+    const ids = outbound().map((e) => e.messageId);
+    expect(ids).toContain(prompt.id);
+    // the prompt went out before any answer Trav gave to the message that freed it
+    expect(
+      outbound()
+        .slice(20)
+        .map((e) => e.text)[0],
+    ).toBe(PROPOSAL_TEXT);
+  });
 });

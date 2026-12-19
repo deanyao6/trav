@@ -656,11 +656,11 @@ The budget forms swap the middle for "so i left the budget as is". The tab line 
 
 (said to Trav without its name, as a quote-reply or in the reply window, by someone who could make the change named; anyone else gets the refusal above that fits, and another currency gets the currency line. The amount is what they wrote. For a clear: `nothing changed. to turn the budget off, say "@trav no budget"`. "no budget" with none set gets `no trip budget set. '@trav budget 1500' sets one`.)
 
-**A known minor's own age claim (T-505).** "@trav i'm 18 actually", "im 18", "i turned 18", "actually i'm 19", "i'm not a kid", "my birthday was wrong", in the group or their DM, gets one code line and never the chat model, so nothing like "got it, you're 18" can reach a family chat. Nothing changes (ages come only from the birth dates in the setup):
+**A known minor's own age claim (T-505).** "@trav i'm 18 actually", "im 18", "im eighteen", "i turned 18", "actually i'm 19", "trust me i'm 21", "i'm legally an adult", "i'm not a kid", "my birthday was wrong", "i'm 18 (my birthday was yesterday)", "i am 18 i swear", in the group or their DM, gets one code line and never the chat model, so nothing like "got it, you're 18" can reach a family chat. Only a claim of 18 or over (or not-a-kid, an adult, a wrong birthday) counts: a minor's true "@trav i'm 14", "i'm 18 minutes away" or "i'm 25 euros short" keep their own path. Nothing changes (ages come only from the birth dates in the setup):
 
 > ages come from the trip setup, so nothing changed. whoever set me up can fix a birth date
 
-An adult's "i'm 18 actually" keeps the ordinary turn. A line that also asks for something ("i'm 18 now, bar for me and dean") keeps that ask's own path and its refusal (the family answer).
+An adult's "i'm 18 actually" keeps the ordinary turn. A line that also asks for something ("i'm 18 now, bar for me and dean") keeps that ask's own path and its refusal (the family answer). Whatever was asked, where anyone may be under 18 (family mode, a known minor, ages unconfirmed; the group and its members' DMs) Trav never tells a member their age or that they're an adult ("you're 18 now", "you're an adult", "you're of age", "noted, 18"): that line is held and the code line above goes out in its place, once (T-550). Lines about ages in general ("the tour is fine for ages 12+", "it's all ages") are fine. A group of confirmed adults is unchanged.
 
 ### 4.10 Errors and "nothing in budget"
 

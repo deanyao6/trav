@@ -95,6 +95,7 @@ import type {
   DayWeather,
   WeatherAdapter,
 } from '@trav/adapters';
+import { pacingRecord } from '@trav/adapters'; // T-500 r1
 import type {
   ApprovalEvent,
   ApprovalHandler,
@@ -158,6 +159,7 @@ import {
   whichOptionText,
   type RosterCheck,
 } from './booking/rosterCheck.js';
+import { AsyncLocalStorage } from 'node:async_hooks'; // T-500 r1
 import { createHash } from 'node:crypto';
 import {
   GROUP_WIDE,
@@ -2833,6 +2835,38 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   // ---------- end T-277 ----------
 
+  /** T-500 r1: the member message this turn answers (set around `handleInbound`). */
+  const turnInbound = new AsyncLocalStorage<{ readonly event: InboundEvent; answered: boolean }>();
+
+  /**
+   * T-500 r1: the turn's one direct answer (the first non-record message to the
+   * same chat as the member's addressed message) carries `answersInbound`, so
+   * the pacing lets it use the record headroom. From the turn's structure only,
+   * never from content; scheduled jobs run outside a turn and never get it.
+   */
+  function markTurnAnswer(r: Resolved, drafts: readonly Outbound[]): readonly Outbound[] {
+    const turn = turnInbound.getStore();
+    if (turn === undefined || turn.answered) return drafts;
+    const ev = turn.event;
+    if (ev.type !== 'message') return drafts;
+    if (r.lane === 'group' && !addressedText(ev, ev.text)) return drafts;
+    const i = drafts.findIndex(
+      (d) =>
+        !isReaction(d) &&
+        d.proactive !== true &&
+        d.card?.type !== 'options' &&
+        !pacingRecord(d) &&
+        (r.lane === 'group'
+          ? d.to.kind === 'group'
+          : d.to.kind === 'member' && d.to.memberId === r.me?.memberId),
+    );
+    if (i < 0) return drafts;
+    turn.answered = true;
+    return drafts.map((d, j) =>
+      j === i ? { ...(d as OutboundMessage), answersInbound: ev.messageId } : d,
+    );
+  }
+
   async function sendPlain(
     r: Resolved,
     drafts: readonly Outbound[],
@@ -2845,7 +2879,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const base = optionsFor?.(o);
       return { ...(base ?? {}), benignPlaceNames };
     };
-    const outcomes = await deps.sendTurn(drafts, { ...sendCtx(r), optionsFor: withBenign });
+    const outcomes = await deps.sendTurn(markTurnAnswer(r, drafts), {
+      ...sendCtx(r),
+      optionsFor: withBenign,
+    });
     const sent: Outbound[] = [];
     for (const o of outcomes) {
       if (o.suppressed || o.sent === null) continue;
@@ -11438,8 +11475,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
   // ---- end T-244 ----
 
+  const handleInboundTurn = anchored(notices.around(withSpendAlert(handleInbound)));
   return {
-    handleInbound: anchored(notices.around(withSpendAlert(handleInbound))),
+    // T-500 r1: the turn's inbound, for `markTurnAnswer`
+    handleInbound: (event) =>
+      turnInbound.run({ event, answered: false }, () => handleInboundTurn(event)),
     runScheduled: anchored(notices.around(withSpendAlert(runScheduled))),
     intakeDocument: anchored(notices.around(intakeDocument)),
     importCardTransactions: anchored(notices.around(importCardTransactions)),

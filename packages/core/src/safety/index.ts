@@ -63,6 +63,7 @@ export {
   MAX_ROAST_LINES_PER_MESSAGE,
   MEANING_HOLD_REASONS,
   ROAST_AUDIT_CAUSES,
+  assertsReaderAge,
   cardTexts,
   ledgerEchoRisky,
   ledgerRecordNeutralText,

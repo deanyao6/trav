@@ -55,6 +55,13 @@ export interface OutboundMessage {
    * Never set on model-written text.
    */
   readonly ledgerLine?: true;
+  /**
+   * T-500 r1: set by the agent loop (never from model text or content) on the
+   * one non-record message of a turn that answers a member's addressed message
+   * (`MessageId` of that inbound), in the same chat. The pacing lets one such
+   * answer per inbound use the record headroom (`pacing.ts`).
+   */
+  readonly answersInbound?: MessageId;
   readonly id: MessageId;
   readonly groupId: GroupId;
   readonly to: OutboundTarget;

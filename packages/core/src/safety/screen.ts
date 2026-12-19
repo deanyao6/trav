@@ -170,7 +170,9 @@ export type SuppressionCause =
   | 'roast_line_limit'
   | 'roast_unlocatable'
   | 'dm_only_card_in_group'
-  | 'private_card_in_group';
+  | 'private_card_in_group'
+  // T-505 r1: text telling a member their age or that they are an adult, where anyone may be under 18
+  | 'age_claim_echo';
 
 /** SAFETY §2.2 `roast.suppressed` payload `cause` (the agent adds `classifier_blocked`). */
 export type RoastSuppressedAuditCause =
@@ -199,6 +201,7 @@ export type ContentSuppressedAuditCause =
   | 'adult_audience_not_named'
   | 'dm_only_card_in_group'
   | 'private_card_in_group'
+  | 'age_claim_echo'
   // Written by the agent send path (`packages/agent/src/outbound/send.ts`), not the screen.
   | 'private_card_wrong_recipient'
   | 'no_dm_handle'
@@ -230,6 +233,7 @@ export const CONTENT_AUDIT_CAUSES: readonly ContentSuppressedAuditCause[] = [
   'adult_audience_not_named',
   'dm_only_card_in_group',
   'private_card_in_group',
+  'age_claim_echo',
   'private_card_wrong_recipient',
   'no_dm_handle',
   'no_dm_lane',
@@ -1181,6 +1185,39 @@ function screenContent(
   return draft;
 }
 
+/** Not followed by a unit, an ordinal ending or a count noun ("20 minutes", "18th", "25 euros", "20€"). */
+const NOT_A_UNIT = String.raw`\b(?![.,]\d)(?!\s*(?:minutes?|mins?|hours?|hrs?|km|kms|miles?|euros?|dollars?|bucks|quid|pounds?|[%€$£]|th\b|st\b|nd\b|rd\b|people|of\b|percent|seconds?|secs?|days?|weeks?|months?|meters?|metres?|m\b|feet|ft\b))`;
+
+/**
+ * T-505 r1: words telling the reader their age or that they are an adult ("you're
+ * 18", "you are 18 now", "you're an adult", "you're of age", "noted, 18", "since
+ * you're 18", "i'll treat you as an adult"). Not a rule about ages in general:
+ * "the pool is for 18 and over", "ages 12+", "it's all ages" are not this.
+ */
+const AGE_ASSERTION = new RegExp(
+  [
+    String.raw`\byou(?:'re|’re| are|re|r)\s+(?:(?:now|officially|actually|legally|definitely|basically|technically|an?)\s+)*(?:(?:1[89]|[2-9]\d|eighteen|nineteen|twenty(?:[- ]?(?:one|two|three|four|five|six|seven|eight|nine))?|thirty|forty|fifty)${NOT_A_UNIT}|adult\b|an adult|a grown ?up|grown up|of age|legal\b|old enough|over (?:18|eighteen)|18\+)`,
+    String.raw`\btreat(?:ing)? you (?:as|like) an adult\b`,
+    String.raw`\bnoted[,:]?\s+(?:you're\s+)?(?:1[89]|[2-9]\d|eighteen|nineteen|twenty)${NOT_A_UNIT}`,
+  ].join('|'),
+  'iu',
+);
+
+/** T-505 r1: does the screen read this draft for an age assertion? Family mode, a known minor, or ages unconfirmed. */
+function ageClaimScreened(draft: OutboundMessage, ctx: ScreenContext): boolean {
+  if (draft.ledgerRecord !== undefined) return false;
+  return (
+    isFamilyMode(ctx.group, ctx.members, ctx.now) ||
+    groupHasMinor(ctx.members, ctx.now) ||
+    groupAgeUnconfirmed(ctx.group, ctx.members, ctx.now)
+  );
+}
+
+/** T-505 r1: exported for tests. */
+export function assertsReaderAge(text: string): boolean {
+  return AGE_ASSERTION.test(text.replace(/[‘’]/gu, "'"));
+}
+
 /** Runs on EVERY Trav message before it is sent (SAFETY F1). */
 export function screenOutbound(draft: Outbound, ctx: ScreenContext): ScreenResult {
   if (isReaction(draft)) return { outbound: draft, suppressed: [] };
@@ -1201,6 +1238,17 @@ export function screenOutbound(draft: Outbound, ctx: ScreenContext): ScreenResul
   // 2. Roast lines, Wrapped awards and stats.
   const afterRoast = screenRoast(draft, ctx, suppressed);
   if (afterRoast === null) return { outbound: null, suppressed: dedupe(suppressed) };
+
+  // 2b. T-505 r1: no line telling a member their age or that they are an adult where anyone
+  // may be under 18 (the agent send path sends its fixed age line instead, once a turn).
+  if (ageClaimScreened(afterRoast as OutboundMessage, ctx)) {
+    const m = afterRoast as OutboundMessage;
+    const texts = [m.text, ...(m.card ? cardTexts(m.card) : [])];
+    if (texts.some((t) => assertsReaderAge(t))) {
+      suppressed.push(suppression('age_claim_echo', draft.id));
+      return { outbound: null, suppressed: dedupe(suppressed) };
+    }
+  }
 
   // 3. Restricted content.
   const afterContent = screenContent(afterRoast, ctx, suppressed);

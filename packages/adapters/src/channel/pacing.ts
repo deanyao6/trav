@@ -25,7 +25,12 @@
  *   ratio limit. Otherwise a group's opening burst (six preferences DMs and the
  *   payment-app asks) used up the allowance and the third expense's "logged:"
  *   line waited for another member to write. Model text and proactive
- *   messages stay under the ratio;
+ *   messages stay under the ratio, with one exception (T-500 r1): the turn's
+ *   direct answer to a member's addressed message (`answersInbound`, set by
+ *   the agent loop from the turn, never from content) uses the headroom like
+ *   a record, at most once per inbound message this channel received. A
+ *   record (or that answer) can go out ahead of model text the ratio queued
+ *   earlier, even from the same turn;
  * - **tapback over text**: a group reply that carries no information ("got
  *   it", "done", "👍") goes out as a 👍 tapback on the message it answers when
  *   the channel has reactions.
@@ -365,6 +370,9 @@ export function withOutboundPacing(
   let sends: number[] = [];
   let receives: number[] = [];
   const seenInbound = boundedSet<string>(PACING_MEMORY_LIMIT);
+  /** T-500 r1: member message ids received, and those an answer has already used. */
+  const receivedIds = boundedSet<string>(PACING_MEMORY_LIMIT);
+  const answeredIds = boundedSet<string>(PACING_MEMORY_LIMIT);
   const queued: Pending[] = [];
   const failed: PacingFailure[] = [];
   // What went out, by id: a resend gets the same answer and never reaches the wire again.
@@ -637,7 +645,17 @@ export function withOutboundPacing(
     if (after !== undefined) return after;
 
     const priority = pacingPriority(message);
-    const record = pacingRecord(message);
+    // T-500 r1: one direct answer per received member message counts as a record.
+    const answers = message.answersInbound;
+    const answer =
+      !pacingRecord(message) &&
+      answers !== undefined &&
+      message.proactive !== true &&
+      message.card?.type !== 'options' &&
+      receivedIds.has(answers) &&
+      !answeredIds.has(answers);
+    if (answer) answeredIds.add(answers);
+    const record = pacingRecord(message) || answer;
     // T-500: a record waits only behind queued records of its class or above
     // (they keep their order); never behind model text or proactive DMs the
     // ratio holds.
@@ -694,7 +712,10 @@ export function withOutboundPacing(
   }
 
   channel.onEvent(async (event) => {
-    if (rememberInbound(event)) receives.push(clock.nowMs());
+    if (rememberInbound(event)) {
+      receives.push(clock.nowMs());
+      if (event.type === 'message') receivedIds.add(event.messageId);
+    }
     // Capacity may be back: what waited goes out before Trav answers this one.
     await drain();
     for (const handler of [...handlers]) await handler(event);
