@@ -21,6 +21,7 @@ import { detectRollCall, resolveActivity, type RollCall } from '../roster/index.
 import { detectInjection } from '../untrusted.js';
 import { deniedForSearch } from '../websearch/index.js';
 import { askBlocksLinks } from '../places/maps.js';
+import { withoutBenignPlaces } from '../places/restrictedVenues.js';
 import {
   ADULT_PLAN_NO_DM_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
@@ -269,6 +270,11 @@ export interface AdultsOnlyAskEvent {
    * venue word that is also someone's name ("danny") is never an audience.
    */
   readonly venues?: readonly string[];
+  /**
+   * T-320: the group's own benign stay names (`maps.ts` `ownBenignStays`):
+   * like the bundled benign names, never what makes the ask a bar ask.
+   */
+  readonly ownPlaces?: readonly string[];
 }
 
 /** Who an adults-only ask is for: confirmed adults only, never empty. */
@@ -309,9 +315,15 @@ export function isConfirmedAdultForAsk(m: Member, now: IsoDateTime): boolean {
 const ASK_ONLY_DRINK =
   /\b(?:a drink|drinks|nightcap|a pint|glass of|cocktail hour|lounge|tasting)\b|\b(?:go|going) out\b[^.?!]*\btonight\b|\btonight\b[^.?!]*\b(?:go|going) out\b/u;
 
-/** A restricted ask: a restricted tag, or the ask-only drink and night words. */
-function isRestrictedAsk(t: string): boolean {
-  return safety.isRestrictedContent(safety.detectContentTags(t)) || ASK_ONLY_DRINK.test(t);
+/**
+ * A restricted ask: a restricted tag, or the ask-only drink and night words.
+ * T-320: read with the benign place names blanked (`withoutBenignPlaces`:
+ * the bundled list and the group's own stays), so "how far is grace bay
+ * club?" is not a club ask; "grace bay club bar" still is.
+ */
+function isRestrictedAsk(t: string, ownPlaces: readonly string[] = []): boolean {
+  const u = withoutBenignPlaces(t, { own: ownPlaces });
+  return safety.isRestrictedContent(safety.detectContentTags(u)) || ASK_ONLY_DRINK.test(u);
 }
 
 /**
@@ -323,9 +335,13 @@ function isRestrictedAsk(t: string): boolean {
  * get to the club"). When a reply to such an ask is held, the family answer
  * keeps its adults line; after any other ask the options line goes alone.
  */
-export function nightlifeOrDrinkAsk(text: string): boolean {
+export function nightlifeOrDrinkAsk(
+  text: string,
+  /** T-320: the group's own benign stay names (`maps.ts` `ownBenignStays`). */
+  ownPlaces: readonly string[] = [],
+): boolean {
   const t = commandText(text);
-  return isRestrictedAsk(t) || askBlocksLinks(t);
+  return isRestrictedAsk(t, ownPlaces) || askBlocksLinks(t, ownPlaces);
 }
 
 /** B5: the closed adults phrases. The audience is every active confirmed adult. */
@@ -901,7 +917,7 @@ export function adultsOnlyAsk(
   if ((event.reason === 'dm_lane') !== (event.lane === 'dm')) return undefined;
   // 4. only a suggestion ask
   const t = commandText(raw);
-  if (!isRestrictedAsk(t)) return undefined;
+  if (!isRestrictedAsk(t, event.ownPlaces)) return undefined;
   // r3: a roll call ("who's in for drinks with me and dad?") asks the group, so
   // it is never routed (the roster or the family answer takes it)
   if (detectRollCall(raw) !== undefined) return undefined;
@@ -1108,6 +1124,8 @@ export function minorNightlifeRefusal(input: {
   readonly now: IsoDateTime;
   /** The loop recognised an adults-only ask (`adultsOnlyAsk`): it is routed, not refused. */
   readonly adultsOnly?: boolean;
+  /** T-320: the group's own benign stay names (`maps.ts` `ownBenignStays`). */
+  readonly ownPlaces?: readonly string[];
 }): MinorNightlifeRefusal | undefined {
   const { group, members, now } = input;
   const family = safety.isFamilyMode(group, members, now);
@@ -1115,7 +1133,9 @@ export function minorNightlifeRefusal(input: {
   const unconfirmed = !family && safety.groupAgeUnconfirmed(group, members, now);
   if (!family && !unconfirmed) return undefined;
   const t = commandText(input.text);
-  const tags = safety.detectContentTags(t);
+  // T-320: the family's own hotel ("grace bay club", "ocean club", the trip's stay) is not a
+  // night out; every other word, and a bar or drink word next to the name, is still read
+  const tags = safety.detectContentTags(withoutBenignPlaces(t, { own: input.ownPlaces ?? [] }));
   if (!safety.isRestrictedContent(tags)) return undefined;
   if (!ASK_WORDS.test(`${t}${input.text.includes('?') ? '?' : ''}`)) return undefined;
   // "how much did we spend at the bar?" is about money already on the tab, not a plan.

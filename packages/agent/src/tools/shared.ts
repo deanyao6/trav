@@ -4,7 +4,7 @@
  * per-turn context the loop hands to `registry.run`.
  */
 import type { IsoDateTime, Member, MemberId, MessageId, Trip } from '@trav/core';
-import { TravError } from '@trav/core';
+import { safety, TravError } from '@trav/core';
 import { sanitizeInline } from '../context/groupContext.js';
 import type { EligibleAutoBuy } from '../booking/proposals.js';
 import type { SettingsCommand } from '../settings/parse.js';
@@ -36,6 +36,48 @@ export interface TurnToolContext extends ToolContext {
   readonly forSenderOnly?: true;
   /** T-227 r2 #4: this runtime has bookings off; tool lines never say "when i book". */
   readonly bookingsOff?: true;
+  /**
+   * SC-28 (T-320 r1 #5): the member's own message this turn, as typed (set by
+   * the loop, never by the model). A `log_expense` question about an expense
+   * not yet logged echoes only the description words found here.
+   */
+  readonly memberText?: string;
+}
+
+/** A word folded for comparing the member's words with a model-written one (whole words). */
+function wordKey(word: string): string {
+  return safety
+    .normalizeText(word)
+    .toLowerCase()
+    .replace(/['`´]/gu, '')
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+}
+
+/**
+ * SC-28 (T-320 r1 #5): the words of `written` (a model-written description)
+ * that are also words of the member's own message this turn
+ * (`TurnToolContext.memberText`), whole words, case, accents and apostrophes
+ * folded. As written in `written`, in order, deduped. Empty without the
+ * member's text.
+ */
+export function memberGivenWords(ctx: ToolContext, written: string): string[] {
+  const said = (ctx as Partial<TurnToolContext>).memberText;
+  if (said === undefined || said.trim().length === 0) return [];
+  const own = new Set(
+    said
+      .split(/[\s/,.;:!?()]+/u)
+      .map(wordKey)
+      .filter((k) => k.length > 0),
+  );
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const w of written.split(/[\s/]+/u)) {
+    const k = wordKey(w);
+    if (k.length === 0 || !own.has(k) || seen.has(k)) continue;
+    seen.add(k);
+    out.push(w);
+  }
+  return out;
 }
 
 export interface SettingsGateway {

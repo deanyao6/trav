@@ -607,7 +607,11 @@ describe('SC-20 r2 flaw 1: resorts and restaurants with a club or bar word in th
       '[map: Grace Bay Club, Grace Bay, hotel] about 15 minutes by taxi from the airport',
     );
     const turn = await w.say('h_dean', '@trav how far is our hotel from the airport?');
-    expect(groupTexts(turn)).toEqual(['about 15 minutes by taxi from the airport']);
+    // T-320 (changed expectation): a benign resort marked hotel (a family-safe kind) now gets
+    // its directions link; before T-320 the night-out read saw "club" and sent the text alone
+    expect(groupTexts(turn)).toEqual([
+      `about 15 minutes by taxi from the airport\n${MAPS_DIRECTIONS_BASE}?api=1&destination=Grace+Bay+Club,+Grace+Bay,+Providenciales&travelmode=driving`,
+    ]);
     expect(w.groupOut().join('\n')).not.toMatch(/^for the four of you/mu);
     expect(suppressedRows(w)).toEqual([]);
   });
