@@ -1167,15 +1167,19 @@ describe('T-226 r4: fixing the family tab over the relay (Lisbon, one pot)', () 
     await first.close();
 
     const second = boot(w, 'b', { demo: false, groups: [FAMILY] });
-    expect(await lines(second, DEAN_F, '@trav delete the dinner')).toEqual([
-      "undone: €40 dinner on Dean, it's off the tab · €62 so far",
-    ]);
-    expect(await lines(second, DEAN_F, '@trav delete the museum')).toEqual([
-      "undone: €37 museum on Dean, it's off the tab · €25 so far",
-    ]);
-    expect(await lines(second, DEAN_F, '@trav delete the fado tickets')).toEqual([
+    // T-380 r2 #3: each delete is confirmed first; the "yes" takes it off (MACMINI step 11)
+    const confirmDelete = async (what: string, undone: string): Promise<void> => {
+      const q = await lines(second, DEAN_F, `@trav delete the ${what}`);
+      expect(q).toHaveLength(1);
+      expect(q[0]).toMatch(/"yes" and i'll take off that one$/);
+      expect(await lines(second, DEAN_F, 'yes')).toEqual([undone]);
+    };
+    await confirmDelete('dinner', "undone: €40 dinner on Dean, it's off the tab · €62 so far");
+    await confirmDelete('museum', "undone: €37 museum on Dean, it's off the tab · €25 so far");
+    await confirmDelete(
+      'fado tickets',
       "undone: €25 fado tickets on Dean, it's off the tab · €0 so far",
-    ]);
+    );
     expect(tab(second)).toEqual({});
     const spent = (await lines(second, DAD_F, '@trav how much have we spent?')).join('\n');
     expect(spent).not.toMatch(/€[1-9]/);
@@ -1246,8 +1250,10 @@ describe('T-226 r4: fixing the family tab over the relay (Lisbon, one pot)', () 
     expect((await said(third, mock, thumbs)).map((s) => s.text)).toEqual([
       'put back: museum €12 on Dad · €12 so far',
     ]);
-    // a delete, a restart, then "@trav undo"
+    // a delete (confirmed first, T-380 r2 #3), a restart, then "@trav undo"
     await deliver(third, inGroup(mock, DEAN_F, '@trav delete the museum'));
+    expect(tab(third)).toEqual({ museum: 1200 });
+    await deliver(third, inGroup(mock, DEAN_F, 'yes'));
     expect(tab(third)).toEqual({});
     await third.close();
     const fourth = boot(w, 'd', { demo: false, groups: [FAMILY] });

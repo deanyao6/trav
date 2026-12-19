@@ -219,7 +219,11 @@ describe('T-236 S4: the model is out, the rules still keep the tab', () => {
       expect(groupText(await w.say(DEAN, '@trav actually the coffee was €8'))).toBe(
         'fixed: coffee €10 → €8 on Dean · €13 of €1,500 so far',
       );
-      expect(groupText(await w.say(DAD, '@trav delete the water'))).toBe(
+      // T-380 r2 #3: the delete is confirmed first, by rules, model or not
+      expect(groupText(await w.say(DAD, '@trav delete the water'))).toMatch(
+        /^you mean the water €5 on Dad, [^?]+\? "yes" and i'll take off that one$/,
+      );
+      expect(groupText(await w.say(DAD, 'yes'))).toBe(
         "undone: €5 water on Dad, it's off the tab · €8 of €1,500 so far",
       );
       await w.say(DAD, '@trav €3 for a pastel de nata');

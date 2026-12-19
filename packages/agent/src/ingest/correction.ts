@@ -1301,10 +1301,10 @@ export function createCorrectionFlow(): CorrectionFlow {
       if (intent.kind === 'delete') {
         // A delete naming no expense is someone else's command (r4 #5).
         if (picked.kind === 'none') return undefined;
-        // Only an exact name deletes outright; anything else is asked.
-        // T-380: on a friends trip a delete is always confirmed first ("yes" takes it off).
-        if (picked.kind === 'one' && picked.rank === 2 && !fxOnly)
-          return run(input, intent, picked.expense);
+        // T-380: a delete is always confirmed first ("yes" takes it off), on a
+        // friends trip and (r2 #3) in a family pot too, where an exact name used
+        // to delete at once. `ask` keeps the age checks (D-092) and only the
+        // asker's own "yes" answers it.
         return ask(input, intent, picked.kind === 'one' ? [picked.expense] : picked.expenses);
       }
       if (picked.kind === 'none') return say(CORRECTION_WHICH_TEXT, 'correction:which');

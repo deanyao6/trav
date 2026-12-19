@@ -443,10 +443,12 @@ import {
 import { settleReplyAction, type SettleAction } from './settle/actions.js';
 import { WHICH_ROW_TEXT, type PendingAsk } from './settle/profiles.js';
 import {
+  isShareAsk,
   ledgerOnlyBalanceAsk,
   myPositionText,
   NO_TRIP_BALANCE_TEXT,
   parseBalanceAsk,
+  tabTotalText,
   type BalanceAskKind,
 } from './balances/ask.js';
 import type { ToolRegistry } from './tools/registry.js';
@@ -7121,22 +7123,33 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
     }
     if (balanceAsk !== undefined) return withResumed(await balanceTurn(r, me, event, balanceAsk));
-    // T-385: a personal or total ask next to an open proposal card, which
-    // T-362 leaves to the booking (the ticket share, not the tab), says so in
-    // one code line instead of a miss: the asker's share or the total, and that
-    // it isn't on the tab yet. Never the ledger here, never the card moved.
+    // T-385 r2: a personal ask, a share ask or a bare total next to an open
+    // proposal card, which T-362 kept off the ledger because it might mean the
+    // ticket share: the ledger answer first, from the same balance path as with
+    // no card open (the asker's position, or the total so far), then one line on
+    // what the card would add ("plus €18 …": a leading "+" is a markdown bullet to
+    // the voice lint). Both, so neither is hidden. Never the card moved.
     const openCard =
       canRequest(r.identity) && r.trip !== null && r.lane === 'group' && boundRef === undefined
         ? pendingFor(r).find((p) => delivered(p.proposalId))
         : undefined;
-    if (openCard !== undefined && parseBalanceAsk(text) !== undefined) {
+    const besideKind = openCard !== undefined ? parseBalanceAsk(text) : undefined;
+    if (openCard !== undefined && (besideKind !== undefined || isShareAsk(text))) {
+      const total = besideKind === 'tab' || ledger.isFamilyPot(r.trip!);
       const share = openCard.payers.find((p) => p.memberId === me.memberId)?.shareMinor;
       const what = bookingHeadline(openCard);
-      const line =
-        share === undefined
-          ? `${what} is ${formatMoney(money(openCard.totalMinor, openCard.currency))} total if it's booked. it isn't on the tab yet`
-          : `your ${what} share is ${formatMoney(money(share, openCard.currency))} if it's booked. it isn't on the tab yet`;
-      return withResumed(await bookingsOffTurn(r, line, 'booking:share_ask'));
+      const fmtCard = (minor: number): string => formatMoney(money(minor, openCard.currency));
+      const line = total
+        ? `plus ${fmtCard(openCard.totalMinor)} for ${what} if it's booked`
+        : share === undefined
+          ? `${what} isn't on the tab yet, ${fmtCard(openCard.totalMinor)} total if it's booked`
+          : `plus ${fmtCard(share)} for ${what} if it's booked`;
+      return withResumed(
+        await balanceTurn(r, me, event, besideKind === 'tab' ? 'tab' : 'mine', {
+          line,
+          total,
+        }),
+      );
     }
 
     // 5d. place suggestions and Trav's one "fancy or casual tonight?" (T-167,
@@ -7499,6 +7512,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     me: Member,
     event: InboundMessage,
     ask: BalanceAskKind,
+    /**
+     * T-385 r2: the ask came next to an open proposal card. `line` (what the
+     * card would add) goes after the ledger answer in the same message;
+     * `total` answers a bare total ask with the total so far instead of the
+     * asker's position. Always a text answer, never a card.
+     */
+    beside?: { readonly line: string; readonly total: boolean },
   ): Promise<TurnResult> {
     const trip = r.trip!;
     const before = snapshotAudit(r.group.groupId);
@@ -7535,7 +7555,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       draft = card!;
       payerDms = dms;
       note = 'balances:settle_up';
-    } else if (r.lane === 'group' && ask === 'tab') {
+    } else if (r.lane === 'group' && ask === 'tab' && beside === undefined) {
       // "who's paid for what so far" (T-085): the running tab with the total.
       const [card, ...guardianDm] = renderSettleUpFor(ctx, 'running', rctx, { showTotal: true });
       draft = card;
@@ -7548,20 +7568,29 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const meIsMinor = safety.isMinor(me, r.now);
       const members = stores.group.members.listByGroup(r.group.groupId);
       const balances = balancesFor(ctx);
-      const text = myPositionText({
-        balances,
-        me,
-        members,
-        meIsMinor,
-        groupListHint: r.lane === 'dm' && ask !== 'mine',
-        lane: r.lane,
-      });
+      // T-385 r2: a bare total beside a card is the total so far (the number
+      // the running tab card shows), unless a guardian question comes first.
+      const text =
+        beside?.total === true && balances.needsGuardian === undefined
+          ? tabTotalText(balances)
+          : myPositionText({
+              balances,
+              me,
+              members,
+              meIsMinor,
+              groupListHint: r.lane === 'dm' && ask !== 'mine',
+              lane: r.lane,
+            });
       draft = message(r, text);
       // T-170 r2: in the group the line says a lead got the guardian question; send it.
       const guardianDm = balances.needsGuardian?.dm;
       if (r.lane === 'group' && !meIsMinor && guardianDm !== undefined)
         payerDms = guardianDmMessages(rctx, { group: text, dm: guardianDm });
       note = 'balances:mine';
+    }
+    if (beside !== undefined) {
+      draft = { ...draft, text: `${draft.text}\n${beside.line}` };
+      note = beside.total ? 'balances:total_beside_card' : 'balances:mine_beside_card';
     }
     const sent = await send(r, [draft, ...payerDms]);
     return {

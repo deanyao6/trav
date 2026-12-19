@@ -117,6 +117,32 @@ export function ledgerOnlyBalanceAsk(text: string): boolean {
   return !MAYBE_BOOKING_PRICE.some((re) => re.test(t));
 }
 
+/**
+ * T-385 r2: "what's my share" / "how much is my cut". Only asked next to an
+ * open proposal card (it is never a ledger ask on its own): the loop answers
+ * it like "what do i owe" there, plus the card's share line.
+ */
+const SHARE_ASK: readonly RegExp[] = [
+  /^what(?:'s| is) my (?:share|cut|part|bit)(?: (?:of it|of that|so far|now|then))?$/,
+  /^how much is my (?:share|cut|part|bit)(?: (?:of it|of that))?$/,
+  /^my (?:share|cut)$/,
+];
+
+/** T-385 r2: a share ask ("what's my share"), whatever the casing or address. */
+export function isShareAsk(text: string): boolean {
+  const t = normalize(text);
+  return t.length > 0 && t.length <= 80 && SHARE_ASK.some((re) => re.test(t));
+}
+
+/**
+ * The ledger's running total, the same words the personal answer ends on.
+ * T-385 r2: a bare total ask next to an open card gets this as text (the
+ * running tab card can't carry the card's line, VOICE §3.7 one message).
+ */
+export function tabTotalText(b: BalancesResult): string {
+  return `${formatMoney(money(b.totalSpentMinor, b.currency))} on the tab so far`;
+}
+
 function normalize(text: string): string {
   let t = text.toLowerCase().replace(/[‘’ʼ]/g, "'").replace(/\s+/g, ' ').trim();
   // Leading address: "@trav", "trav,", "hey trav", "yo @trav:".
@@ -205,7 +231,7 @@ export function myPositionText(input: MyPositionInput): string {
   }
   if (b.mode === 'family_tab') return b.text;
 
-  const total = `${fmt(b.totalSpentMinor)} on the tab so far`;
+  const total = tabTotalText(b);
   const owe = b.transfers.filter((t) => t.from === me.memberId);
   const owed = b.transfers.filter((t) => t.to === me.memberId);
   const lines: string[] = [];

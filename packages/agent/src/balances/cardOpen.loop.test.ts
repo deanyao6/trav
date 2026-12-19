@@ -3,8 +3,9 @@
  * offline miss line. A ledger-only balance ask is answered whatever is
  * pending, the same as with no card, and the card is never approved, declined
  * or changed by it. An ask that could be the booking's price ("what do i owe",
- * "what's my balance", "what's the total") next to an open card stays the
- * model's, as before (balances/ask.test.ts r2 #1).
+ * "what's my balance", "what's the total") next to an open card was the
+ * model's here; T-385 r2 answers it from the ledger first, then one line on
+ * what the card would add, so a real debt is never hidden behind the share.
  */
 import { describe, expect, it } from 'vitest';
 import type { OutboundMessage } from '@trav/core';
@@ -129,18 +130,28 @@ describe('T-362: ledger asks with a booking card open', () => {
     expect(h.tickets.purchaseCount()).toBe(0);
   });
 
-  it('an ask that may be the booking price stays off the ledger while the card is open (unchanged)', async () => {
-    for (const ask of [
-      '@trav what do i owe',
-      "@trav what's my balance",
-      "@trav what's the total",
-      "@trav what's the damage",
-    ]) {
+  // T-385 r2 (deliberate change; this test asserted "stays off the ledger"): an
+  // ask that may be the booking price gets the ledger answer and the card's line.
+  it('an ask that may be the booking price gets the ledger first, then the card line', async () => {
+    for (const ask of ['@trav what do i owe', "@trav what's my balance"]) {
       const open = await run({ card: true, asker: 'h_chase', ask });
-      expect(open.turn.note ?? '', ask).not.toMatch(/^balances:/u);
-      expect(open.h.pending(), ask).toHaveLength(1);
       const none = await run({ card: false, asker: 'h_chase', ask });
-      expect(none.turn.note, ask).toMatch(/^balances:/u);
+      expect(none.turn.note, ask).toBe('balances:mine');
+      expect(open.turn.note, ask).toBe('balances:mine_beside_card');
+      expect(texts(open.turn), ask).toEqual([
+        `${texts(none.turn)[0]!}\nplus €18 for razzmatazz if it's booked`,
+      ]);
+      expect(open.h.pending(), ask).toHaveLength(1);
+    }
+    for (const ask of ["@trav what's the total", "@trav what's the damage"]) {
+      const open = await run({ card: true, asker: 'h_chase', ask });
+      const none = await run({ card: false, asker: 'h_chase', ask });
+      expect(none.turn.note, ask).toBe('balances:tab');
+      expect(open.turn.note, ask).toBe('balances:total_beside_card');
+      expect(texts(open.turn), ask).toEqual([
+        "€84 on the tab so far\nplus €90 for razzmatazz if it's booked",
+      ]);
+      expect(open.h.pending(), ask).toHaveLength(1);
     }
   });
 });

@@ -555,8 +555,12 @@ describe('T-226: Lisbon, Dean and Dad, one family pot', () => {
     expect(textOf(await w.say(DEAN, '@trav it was €10'))).toBe(
       'which one? say it like "@trav the taxi was €40", or reply to its logged line',
     );
-    // delete by name
-    expect(textOf(await w.say(DEAN, '@trav delete the taxi'))).toBe(
+    // delete by name. // T-380 r2 #3: a family-pot delete is confirmed first; only the asker's "yes" takes it off
+    expect(textOf(await w.say(DEAN, '@trav delete the taxi'))).toMatch(
+      /^you mean the taxi €42 on Dean, [^?]+\? "yes" and i'll take off that one$/,
+    );
+    expect(logged()).toHaveLength(3);
+    expect(textOf(await w.say(DEAN, 'yes'))).toBe(
       "undone: €42 taxi on Dean, it's off the tab · €99 of €1,500 so far",
     );
     expect(logged()).toHaveLength(2);
@@ -725,8 +729,11 @@ describe('T-226 r4: the correction reader never puts a wrong number on the tab',
     // a second 👎 does nothing more
     expect(textOf(await w.react(DAD, lineOf(fix2).id, '👎'))).toBe('');
     expect(amounts(w)).toEqual({ museum: 1200 });
-    // a delete, then "@trav undo"
-    expect(textOf(await w.say(DEAN, '@trav delete the museum'))).toBe(
+    // a delete (confirmed first, T-380 r2 #3), then "@trav undo"
+    expect(textOf(await w.say(DEAN, '@trav delete the museum'))).toMatch(
+      /^you mean the museum €12 on Dad, [^?]+\? "yes" and i'll take off that one$/,
+    );
+    expect(textOf(await w.say(DEAN, 'yes'))).toBe(
       "undone: €12 museum on Dad, it's off the tab · €0 of €1,500 so far",
     );
     expect(textOf(await w.say(DEAN, '@trav undo'))).toBe(
