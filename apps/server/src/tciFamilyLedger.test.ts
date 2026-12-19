@@ -764,3 +764,35 @@ describe('T-336 r1: the family group (TCI, Kit is 13)', () => {
     w.runtime.close();
   });
 });
+
+describe('T-336 r2 #2: the family pot, a waiting "yes" after someone else changed it', () => {
+  it('Pat\'s "make it 8", then Sam\'s fix to $50: Pat\'s "yes" is asked again with $50, never "$50 → $8"', async () => {
+    const w = world();
+    await w.say('Pat', '@trav i paid $40 for lunch');
+    expect((await w.say('Pat', '@trav make it 8')).note).toBe('correction:confirm_amount');
+    expect(oneLine(await w.say('Sam', '@trav actually the lunch was $50'))).toBe(
+      'fixed: lunch $40 → $50 on Pat · $50 so far',
+    );
+    const yes = await w.say('Pat', '@trav yes');
+    expect(oneLine(yes)).not.toMatch(/^fixed:/);
+    expect(w.expenses()).toEqual([{ d: 'lunch', minor: 5000, status: 'logged' }]);
+    w.runtime.close();
+  });
+
+  it("Sam deletes the lunch: Pat's waiting yes changes nothing and never puts it back", async () => {
+    const w = world();
+    await w.say('Pat', '@trav i paid $40 for lunch');
+    await w.say('Pat', '@trav make it 8');
+    expect(oneLine(await w.say('Sam', '@trav delete the lunch'))).toMatch(
+      /^undone: \$40 lunch on Pat/,
+    );
+    const yes = await w.say('Pat', '@trav yes');
+    expect(
+      groupLines(yes)
+        .map((l) => l.text)
+        .join('\n'),
+    ).not.toMatch(/^fixed:/m);
+    expect(w.expenses()).toEqual([]); // still off the tab
+    w.runtime.close();
+  });
+});

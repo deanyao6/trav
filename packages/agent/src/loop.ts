@@ -173,6 +173,7 @@ import {
 import { createChatExpenseFlow } from './ingest/chatExpense.js';
 import {
   CORRECTION_NEW_FALLBACK_TEXT,
+  CORRECTION_QUESTION_TTL_MS,
   correctionByLine,
   correctionLineOf,
   createCorrectionFlow,
@@ -947,6 +948,21 @@ const EXPLICIT_UNDO = /^[\s(]*(?:@trav|(?:hey |ok |okay |yeah )?trav\s*[,:])/i;
 export const UNDO_WHICH_TEXT = 'which one? reply undo on the logged line you want gone';
 /** T-336: an "undo" after a line Trav didn't act on (a fix it didn't make). */
 export const UNDO_NOTHING_SINCE_TEXT = "i didn't change anything since.";
+
+/**
+ * T-336 r2 #1: one "yes" fit two open questions, so Trav did neither and asks.
+ * Only the booking and the tab change can be named back; the others need a
+ * reply on their line.
+ */
+export function yesCollisionText(booking: boolean, settings: boolean, roster: boolean): string {
+  const others = [
+    ...(booking ? ['the booking'] : []),
+    ...(settings ? ['the settings change'] : []),
+    ...(roster ? ["the who's-in list"] : []),
+  ];
+  const named = booking ? ', or say "the booking" or "the change"' : ', or say "the change"';
+  return `that could be ${others.join(', ')} or the change to the tab, so i did neither. reply on the one you mean${named}`;
+}
 /** T-336: an "undo" while Trav's expense or correction question is still open. */
 export const UNDO_NOTHING_YET_TEXT = "nothing's logged or changed for that one yet.";
 /** T-336: a line about money ("€28", "28 euros", "$50"): something an "undo" may be about. */
@@ -1481,6 +1497,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   /** Expense from chat text (T-010): parser first, one question when a money fact is missing. */
   // T-226 r4: family-pot corrections' open questions ("which taxi?").
   const corrections = createCorrectionFlow();
+  /**
+   * T-336 r2 #1: Trav asked "which one?" because a "yes" fit both a correction
+   * question and another yes-question (a booking card, a settings or who's-in
+   * question). Keyed by group|member; what the first answer said.
+   */
+  const yesCollisions = new Map<
+    string,
+    {
+      at: IsoDateTime;
+      intent: ApprovalIntent | undefined;
+      text: string;
+      proposalId: string | undefined;
+      /** The "yes" itself: naming the booking sends this message through approval, unchanged. */
+      event: InboundEvent;
+    }
+  >();
   const chatExpenses = createChatExpenseFlow({
     stores,
     model,
@@ -4599,9 +4631,109 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       me !== null ? settings.pendingQuestion(r.group.groupId, me.memberId) : undefined;
     const settingsIntent =
       pendingSettings?.fold === true ? (foldAnswerIntent(rawText) ?? intent) : intent;
+    // T-336 r2 #1 (D-090): a "yes" (or "no") that two open questions could
+    // take, the member's correction question ("change the €24 cocktails on
+    // Dean to €8?") and a booking card, a settings or a who's-in question,
+    // acts on neither: Trav asks which. A quote-reply (or a reaction) on one
+    // of them still answers that one, and the next answer may name it ("the
+    // booking", "the change", "the cocktails"). A correction answer never
+    // reaches approval, and an approval answer never changes the ledger.
+    const corrQ =
+      me !== null && r.lane === 'group' && r.trip !== null && canRequest(r.identity)
+        ? corrections.openQuestion(stores, r.group.groupId, me.memberId, r.now)
+        : undefined;
+    const answersCorrection = corrQ !== undefined && event.replyToMessageId === corrQ.questionId;
+    let answerCorrectionAsYes = false;
+    if (me !== null && corrQ !== undefined && event.forwarded !== true) {
+      const k = `${r.group.groupId}|${me.memberId}`;
+      const said = rawText
+        .replace(/^\s*@trav\b[\s,:]*/i, '')
+        .replace(/^\s*trav[,:]\s*/i, '')
+        .replace(/[.!?]+$/u, '')
+        .trim()
+        .toLowerCase();
+      const unnamed = said.replace(/^the\s+/, '');
+      const open = pendingFor(r);
+      const st = yesCollisions.get(k);
+      if (st !== undefined && parseIso(r.now) - parseIso(st.at) > CORRECTION_QUESTION_TTL_MS)
+        yesCollisions.delete(k);
+      const asked = yesCollisions.get(k);
+      if (asked !== undefined && event.replyToMessageId === undefined) {
+        if (
+          asked.intent !== undefined &&
+          open.length > 0 &&
+          /^(?:booking|tickets?|ticket card|card)$/.test(unnamed)
+        ) {
+          yesCollisions.delete(k);
+          recordInbound();
+          // the member's own "yes", now bound to the booking: the same gate,
+          // normalizer and approval policy as a reply on the card
+          return routeApproval(
+            r,
+            asked.event,
+            asked.intent,
+            asked.text,
+            'text',
+            asked.proposalId,
+            asked.event.type === 'message' ? asked.event.messageId : event.messageId,
+            true,
+          );
+        }
+        if (/^(?:change|fix|change to the tab)$/.test(unnamed) || corrQ.labels.includes(unnamed)) {
+          yesCollisions.delete(k);
+          answerCorrectionAsYes = true;
+        }
+      }
+      const yesNo =
+        intent === 'approve' ||
+        intent === 'decline' ||
+        settingsIntent === 'approve' ||
+        settingsIntent === 'decline' ||
+        isRosterConfirmText(rawText);
+      if (!answerCorrectionAsYes && yesNo && event.replyToMessageId === undefined) {
+        const settingsBare =
+          pendingSettings !== undefined &&
+          lastQuestionAt.get(myLaneKey) === pendingSettings.askedAt &&
+          parseIso(r.now) - parseIso(pendingSettings.askedAt) <= REPLY_WINDOW_MS;
+        const roster = rosterChecks.latest(r.group.groupId);
+        const rosterBare =
+          roster !== undefined &&
+          roster.askedBy === me.memberId &&
+          lastQuestionAt.get(groupKey) === roster.askedAt &&
+          parseIso(r.now) - parseIso(roster.askedAt) <= REPLY_WINDOW_MS;
+        if (open.length > 0 || settingsBare || rosterBare) {
+          const asked0 = cardIndexFor(r.group.groupId).lastTravQuestion(
+            r.lane,
+            me.memberId,
+          )?.proposalId;
+          yesCollisions.set(k, {
+            at: r.now,
+            intent,
+            text: rawText,
+            proposalId: asked0,
+            event,
+          });
+          recordInbound();
+          const sent = await send(r, [
+            message(r, yesCollisionText(open.length > 0, settingsBare, rosterBare)),
+          ]);
+          return {
+            outbound: sent,
+            toolCalls: [],
+            auditEventIds: [],
+            silent: sent.length === 0,
+            modelSources: [],
+            note: 'answer:which_question',
+          };
+        }
+      }
+    }
+
     if (
       me !== null &&
       canRequest(r.identity) &&
+      !answersCorrection &&
+      !answerCorrectionAsYes &&
       (settingsIntent === 'approve' || settingsIntent === 'decline')
     ) {
       const q = pendingSettings;
@@ -4770,6 +4902,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       intent !== undefined &&
       event.forwarded !== true &&
       !quotesMember &&
+      !answersCorrection &&
+      !answerCorrectionAsYes &&
       (boundRef === undefined || boundRef.proposalId !== undefined);
     if (approvalShaped && (boundProposalId !== undefined || pendingFor(r).length > 0)) {
       recordInbound();
@@ -4893,6 +5027,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         return silent('undo:forwarded');
       }
       const explicit = EXPLICIT_UNDO.test(rawText);
+      // T-336 r2 #2: an undo from this member drops their older correction question.
+      if (r.lane === 'group') corrections.clear(r.group.groupId, me.memberId);
       // T-336 safety #3: a minor never changes the ledger by an undo.
       if (r.lane === 'group' && canRequest(r.identity) && safety.isMinor(me, r.now)) {
         recordInbound();
@@ -5543,8 +5679,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if ((familyGate || fxGate) && corrections.awaiting(r.group.groupId, me.memberId, r.now)) {
       const named = mention.reason === 'at_mention' || mention.reason === 'leading_name';
       const answered = await correctionTurn((ctx) =>
-        corrections.answer(ctx, rawText, {
-          addressed: named,
+        corrections.answer(ctx, answerCorrectionAsYes ? 'yes' : rawText, {
+          addressed: named || answerCorrectionAsYes,
           ...(event.replyToMessageId !== undefined
             ? { replyToMessageId: event.replyToMessageId }
             : {}),
@@ -6716,6 +6852,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       { stores, trip: r.trip, members: r.members, me, now: r.now, messageId },
       fix,
     );
+    // T-336 r2 #2: no waiting "yes" about that expense stands after it moved
+    const fixed = fix.payload['expenseId'];
+    if (typeof fixed === 'string') corrections.forgetExpense(fixed);
+    corrections.clear(r.group.groupId, me.memberId);
     const text = out.kind === 'say' ? out.text : '';
     const sent = await send(r, [
       recordMessage(r, text, out.kind === 'say' ? out.echoes : undefined),
@@ -6997,7 +7137,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         undone,
         ledger.buildLedgerEntries(undone, { memberOrder: order, participantsUniverse: order }),
       );
+      corrections.forgetExpense(e.expenseId); // T-336 r2 #2
     }
+    corrections.clear(r.group.groupId, r.me.memberId);
     cards.delete(ref.messageId);
     for (const e of live) {
       audit(r, {

@@ -15,8 +15,8 @@ import type { AuditEvent, OutboundMessage } from '@trav/core';
 import { isReaction, ledger } from '@trav/core';
 import { BARCELONA } from '../compose.js';
 import type { TurnResult } from '../loop.js';
-import { UNDO_NOTHING_SINCE_TEXT, UNDO_NOTHING_YET_TEXT } from '../loop.js';
-import { harness, type Harness } from '../runtime.testkit.js';
+import { UNDO_NOTHING_SINCE_TEXT, UNDO_NOTHING_YET_TEXT, yesCollisionText } from '../loop.js';
+import { harness, RAZZMATAZZ_ASK, type Harness } from '../runtime.testkit.js';
 import { NOTHING_MORE_TO_UNDO_TEXT, notYoursText } from './correction.js';
 
 const T = BARCELONA.tripId;
@@ -618,5 +618,203 @@ describe('T-336 r1 probes', () => {
     expect(logged(h)).toEqual([['cocktails', 2800]]);
     expect(text(await say(h, 'h_dean', '@trav undo'))).toBe('put back: cocktails €24 on Dean');
     expect(nets(h)).toEqual({ dean: 1200, chase: -1200 });
+  });
+});
+
+describe('T-336 r2 #1: a "yes" that fits a booking card and a correction question does neither', () => {
+  const COLLIDE = yesCollisionText(true, false, false);
+  const bookingEvents = (h: Harness): string[] =>
+    h.auditTypes().filter((t) => t === 'approval.granted' || t.startsWith('booking.'));
+
+  async function bothOpen(cardFirst: boolean): Promise<{
+    h: Harness;
+    cardId: string;
+    confirm: OutboundMessage;
+  }> {
+    const h = harness();
+    let cardId = '';
+    const ask = async (): Promise<void> => {
+      const turn = await say(h, 'h_dean', RAZZMATAZZ_ASK);
+      const card = turn.outbound.find(
+        (o): o is OutboundMessage => !isReaction(o) && o.card?.type === 'booking_proposal',
+      );
+      expect(card).toBeDefined();
+      cardId = card!.id;
+    };
+    if (cardFirst) await ask();
+    expect((await say(h, 'h_dean', COCKTAILS)).note).toBe('expense:logged');
+    if (!cardFirst) await ask();
+    const fix = await say(h, 'h_dean', '@trav make it 8');
+    expect(fix.note).toBe('correction:confirm_amount');
+    return { h, cardId, confirm: lines(fix)[0]! };
+  }
+
+  it.each([
+    ['card older', true],
+    ['card newer', false],
+  ])('%s: "@trav yes" and a bare "yes" act on neither; Trav asks which', async (_, cardFirst) => {
+    const { h } = await bothOpen(cardFirst as boolean);
+    const before = bookingEvents(h).length;
+    const changes = ledgerChanges(h).length;
+    for (const t of ['@trav yes', 'yes', 'no']) {
+      const r = await say(h, 'h_dean', t);
+      expect(r.note, t).toBe('answer:which_question');
+      expect(text(r), t).toBe(COLLIDE);
+    }
+    expect(bookingEvents(h)).toHaveLength(before);
+    expect(h.audit().filter((e) => e.type === 'approval.granted')).toEqual([]);
+    expect(ledgerChanges(h)).toHaveLength(changes);
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+    expect(h.pending()).toHaveLength(1);
+  });
+
+  it('a quote-reply "yes" on the confirm line fixes the tab, and never books', async () => {
+    const { h, confirm } = await bothOpen(true);
+    const r = await say(h, 'h_dean', 'yes', { replyToMessageId: confirm.id });
+    expect(text(r)).toBe('fixed: cocktails €24 → €8 on Dean');
+    expect(bookingEvents(h)).toEqual([]);
+    expect(h.pending()).toHaveLength(1);
+  });
+
+  it('a quote-reply "yes" on the booking card goes through the approval policy, and never changes the tab', async () => {
+    const { h, cardId } = await bothOpen(false);
+    const r = await say(h, 'h_dean', 'yes', { replyToMessageId: cardId });
+    expect(r.note).toMatch(/^approval:/);
+    expect(h.auditTypes()).toContain('approval.granted');
+    expect(logged(h)).toEqual(expect.arrayContaining([['cocktails', 2400]]));
+    expect(ledgerChanges(h).filter((e) => e.type === 'ledger.entry_edited')).toEqual([]);
+  });
+
+  it('after the question, "the change" (or "the cocktails") fixes it; "the booking" approves it', async () => {
+    const { h } = await bothOpen(true);
+    await say(h, 'h_dean', '@trav yes');
+    expect(text(await say(h, 'h_dean', 'the cocktails'))).toBe('fixed: cocktails €24 → €8 on Dean');
+    expect(bookingEvents(h)).toEqual([]);
+
+    const h2 = (await bothOpen(true)).h;
+    await say(h2, 'h_dean', '@trav yes');
+    expect(text(await say(h2, 'h_dean', '@trav the change'))).toBe(
+      'fixed: cocktails €24 → €8 on Dean',
+    );
+
+    const h3 = (await bothOpen(true)).h;
+    await say(h3, 'h_dean', 'yes');
+    const b = await say(h3, 'h_dean', 'the booking');
+    expect(b.note).toMatch(/^approval:/);
+    expect(h3.auditTypes()).toContain('approval.granted');
+    expect(logged(h3)).toEqual(expect.arrayContaining([['cocktails', 2400]]));
+  });
+
+  it("another member's yes does neither (it is not their card or their question)", async () => {
+    const { h } = await bothOpen(true);
+    for (const t of ['yes', '@trav yes']) await say(h, 'h_chase', t);
+    expect(h.audit().filter((e) => e.type === 'approval.granted')).toEqual([]);
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+  });
+
+  it("a minor's yes does neither", async () => {
+    const { h } = await bothOpen(true);
+    const crowley = h.runtime.stores.group.members.get('mem_crowley')!;
+    h.runtime.stores.group.members.upsert({ ...crowley, birthDate: '2012-01-01' });
+    for (const t of ['yes', '@trav yes']) await say(h, 'h_crowley', t);
+    expect(h.audit().filter((e) => e.type === 'approval.granted')).toEqual([]);
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+  });
+
+  it('with only the correction question open, "@trav yes" fixes as before; with only the card, approval as before', async () => {
+    const { h } = await withCocktails();
+    await say(h, 'h_dean', '@trav make it 8');
+    expect(text(await say(h, 'h_dean', '@trav yes'))).toBe('fixed: cocktails €24 → €8 on Dean');
+    const h2 = harness();
+    await say(h2, 'h_dean', RAZZMATAZZ_ASK);
+    expect((await say(h2, 'h_dean', '@trav yes')).note).toMatch(/^approval:/);
+    expect(h2.auditTypes()).toContain('approval.granted');
+  });
+});
+
+describe('T-336 r2 #2: a waiting "yes" never applies to what the expense holds now', () => {
+  it("Dean's own later fix: the old question is dropped; a later yes changes nothing", async () => {
+    const { h } = await withCocktails();
+    expect((await say(h, 'h_dean', '@trav make it 8')).note).toBe('correction:confirm_amount');
+    expect(text(await say(h, 'h_dean', '@trav actually the cocktails were €30'))).toBe(
+      'fixed: cocktails €24 → €30 on Dean',
+    );
+    const yes = await say(h, 'h_dean', '@trav yes');
+    expect(text(yes)).not.toMatch(/^fixed:/);
+    expect(logged(h)).toEqual([['cocktails', 3000]]);
+  });
+
+  it('a fix of another expense from the same member drops the older question', async () => {
+    const { h } = await withCocktails();
+    await say(h, 'h_dean', '@trav i paid €5 for beer, me and chase');
+    await say(h, 'h_dean', '@trav the cocktails were 8');
+    expect(text(await say(h, 'h_dean', '@trav actually the beer was €6'))).toBe(
+      'fixed: beer €5 → €6 on Dean',
+    );
+    expect(text(await say(h, 'h_dean', '@trav yes'))).not.toMatch(/^fixed:/);
+    expect(logged(h)).toEqual([
+      ['cocktails', 2400],
+      ['beer', 600],
+    ]);
+  });
+
+  it('an undo from the same member drops the older question', async () => {
+    const { h } = await withCocktails();
+    await say(h, 'h_dean', '@trav i paid €5 for beer, me and chase');
+    await say(h, 'h_dean', '@trav the cocktails were 8');
+    await say(h, 'h_dean', '@trav undo');
+    expect(text(await say(h, 'h_dean', '@trav yes'))).not.toMatch(/^fixed:/);
+    expect(logged(h).find(([d]) => d === 'cocktails')).toEqual(['cocktails', 2400]);
+  });
+
+  it('changed by an undo of the expense itself: the yes is said to be stale, nothing changes', async () => {
+    const { h, card } = await withCocktails();
+    await say(h, 'h_dean', '@trav make it 8');
+    await say(h, 'h_dean', 'undo', { replyToMessageId: card.id });
+    expect(logged(h)).toEqual([]);
+    expect(text(await say(h, 'h_dean', '@trav yes'))).not.toMatch(/^fixed:/);
+    expect(logged(h)).toEqual([]);
+  });
+});
+
+describe('T-336 r2 #2: the version check behind the dropped questions', () => {
+  it('changed by a path outside the correction flow: "yes" asks again with the amount it holds now', async () => {
+    const { h } = await withCocktails();
+    await say(h, 'h_dean', '@trav make it 8');
+    const g = h.runtime.stores.group;
+    const e = g.expenses.listByTrip(T)[0]!;
+    const amount = { amountMinor: 3000, currency: 'EUR' };
+    const moved = { ...e, amount, paidBy: [{ memberId: 'mem_dean', amount }] };
+    const order = BARCELONA.members.map((m) => m.memberId);
+    g.expenses.replace(
+      moved,
+      ledger.buildLedgerEntries(moved, { memberOrder: order, participantsUniverse: order }),
+    );
+    const yes = await say(h, 'h_dean', '@trav yes');
+    expect(yes.note).toBe('correction:confirm_amount');
+    expect(text(yes)).toBe(`change the €30 cocktails on Dean to €8? "yes" and i'll do it`);
+    expect(logged(h)).toEqual([['cocktails', 3000]]);
+    expect(text(await say(h, 'h_dean', '@trav yes'))).toBe('fixed: cocktails €30 → €8 on Dean');
+  });
+});
+
+describe('T-336 r2 #3: what it would refuse is said, never asked first', () => {
+  it.each([
+    ['@trav actually it was €0', /^which one\?/],
+    ['@trav make it 0', /^which one\?/],
+    ['@trav actually the cocktails were 24', /is already €24$/],
+  ])('"%s" gets no "change … ?"', async (t, want) => {
+    const { h } = await withCocktails();
+    const r = await say(h, 'h_dean', t);
+    expect(r.note).not.toBe('correction:confirm_amount');
+    expect(text(r)).toMatch(want);
+    expect(logged(h)).toEqual([['cocktails', 2400]]);
+  });
+
+  it('a non-payer\'s "make it 0.5" is refused at once', async () => {
+    const h = harness();
+    await say(h, 'h_chase', '@trav Dean paid €40 for the taxi, split with everyone');
+    const r = await say(h, 'h_chase', '@trav make it 0.5');
+    expect(r.note).toBe('correction:under_unit');
   });
 });

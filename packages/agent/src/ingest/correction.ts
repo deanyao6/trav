@@ -418,6 +418,8 @@ type Pending = Asked &
         readonly kind: 'which';
         readonly intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>;
         readonly expenseIds: readonly string[];
+        /** T-336 r2 #2: each expense as it was when asked (`versionOf`). */
+        readonly versions: Readonly<Record<string, string>>;
         /** Set when "a new one" is also an answer ("change one of these, or a new one?"). */
         readonly orNew?: LogLater;
         /** Already asked again once after an answer that fit two. */
@@ -427,6 +429,8 @@ type Pending = Asked &
         readonly kind: 'change_or_new';
         readonly intent: Extract<CorrectionIntent, { kind: 'maybe' }>;
         readonly expenseId: string;
+        /** T-336 r2 #2: the expense as it was when asked (`versionOf`). */
+        readonly version: string;
         readonly orNew: LogLater;
       }
     | {
@@ -540,6 +544,39 @@ const ORDINAL: Readonly<Record<string, number>> = {
   'third one': 2,
 };
 
+/** T-336 r2 #1: an open correction question, as the loop sees it. */
+export interface OpenQuestion {
+  readonly questionId: string;
+  /** The expenses it is about, by name ("cocktails"). */
+  readonly labels: readonly string[];
+}
+
+/**
+ * T-336 r2 #2: an expense's state for a waiting question: its status, amount
+ * and the id of its last ledger event. A "yes" applies only if it is unchanged.
+ */
+export function versionOf(stores: Stores, e: Expense): string {
+  const last = stores.group.audit
+    .listByGroup(e.groupId, {
+      types: ['ledger.entry_created', 'ledger.entry_edited', 'ledger.entry_deleted'],
+    })
+    .filter((a) => a.payload['expenseId'] === e.expenseId)
+    .at(-1);
+  return `${e.status}|${e.amount.amountMinor}|${last?.id ?? ''}`;
+}
+
+function versionsOf(stores: Stores, list: readonly Expense[]): Record<string, string> {
+  return Object.fromEntries(list.map((e) => [e.expenseId, versionOf(stores, e)]));
+}
+
+/** The outcomes that changed the tab (a question about that expense no longer stands). */
+const CHANGED_NOTES: ReadonlySet<string> = new Set([
+  'correction:amount',
+  'correction:refund',
+  'correction:deleted',
+  'correction:refunded',
+]);
+
 export interface CorrectionFlow {
   /**
    * Every group message passes here first, from anyone (r5 #1): an
@@ -548,6 +585,20 @@ export interface CorrectionFlow {
   note(groupId: string): void;
   /** An open question to this member in this group. */
   awaiting(groupId: string, memberId: MemberId, now: IsoDateTime): boolean;
+  /**
+   * T-336 r2 #1: this member's open question, if any: Trav's line (a quote-reply
+   * to it answers it) and the expense words a member may name it by.
+   */
+  openQuestion(
+    stores: Stores,
+    groupId: string,
+    memberId: MemberId,
+    now: IsoDateTime,
+  ): OpenQuestion | undefined;
+  /** T-336 r2 #2: a new fix or undo from this member drops their older question. */
+  clear(groupId: string, memberId: MemberId): void;
+  /** T-336 r2 #2: the expense changed (an edit, delete or undo): no question about it stands. */
+  forgetExpense(expenseId: string): void;
   /**
    * The answer to an open question, or undefined (not an answer: the turn
    * carries on and the question stays open until it expires).
@@ -616,10 +667,16 @@ export function createCorrectionFlow(): CorrectionFlow {
     extra: { orNew?: LogLater; again?: boolean } = {},
   ): CorrectionOutcome {
     const shown = list.slice(0, 6);
+    // T-336 r2 #3: one expense that the change would only be refused for: said now, never asked.
+    if (shown.length === 1 && extra.orNew === undefined) {
+      const no = correctionRefusal(ctx, intent, shown[0]!);
+      if (no !== undefined) return no;
+    }
     pending.set(key(ctx.trip.groupId, ctx.me.memberId), {
       kind: 'which',
       intent,
       expenseIds: shown.map((e) => e.expenseId),
+      versions: versionsOf(ctx.stores, shown),
       ...asked(ctx),
       ...(extra.orNew !== undefined ? { orNew: extra.orNew } : {}),
       ...(extra.again === true ? { again: true } : {}),
@@ -667,6 +724,7 @@ export function createCorrectionFlow(): CorrectionFlow {
       kind: 'which',
       intent,
       expenseIds: [e.expenseId],
+      versions: versionsOf(ctx.stores, [e]),
       ...asked(ctx),
     });
     const payer = payerName(ctx.members, e.paidBy[0]?.memberId);
@@ -683,7 +741,40 @@ export function createCorrectionFlow(): CorrectionFlow {
     intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
     target: Expense,
   ): CorrectionOutcome {
-    return applyTo(ctx, intent, target);
+    const out = applyTo(ctx, intent, target);
+    if (CHANGED_NOTES.has(out.note)) forget(target.expenseId);
+    return out;
+  }
+
+  /** T-336 r2 #2: drop every open question about this expense (anyone's). */
+  function forget(expenseId: string): void {
+    for (const [k, p] of pending) {
+      const ids =
+        p.kind === 'which' ? p.expenseIds : p.kind === 'change_or_new' ? [p.expenseId] : [];
+      if (ids.includes(expenseId)) pending.delete(k);
+    }
+  }
+
+  /**
+   * T-336 r2 #2: the expense a waiting "yes" was about changed since it was
+   * asked: never applied to what it holds now. An amount fix is asked again
+   * with today's amount; anything else is said and left.
+   */
+  function changedSince(
+    ctx: CorrectionContext,
+    intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
+    e: Expense | undefined,
+  ): CorrectionOutcome {
+    if (e !== undefined && intent.kind === 'amount') {
+      const no = correctionRefusal(ctx, intent, e);
+      if (no !== undefined) return no;
+      try {
+        return confirmAmount(ctx, intent, e, parseDecimal(intent.amount, ctx.trip.currency));
+      } catch {
+        // fall through to the plain line
+      }
+    }
+    return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:changed_since');
   }
 
   const logNew = (l: LogLater): CorrectionOutcome => ({
@@ -732,6 +823,26 @@ export function createCorrectionFlow(): CorrectionFlow {
       return open(groupId, memberId, now) !== undefined;
     },
 
+    openQuestion(stores, groupId, memberId, now) {
+      const p = open(groupId, memberId, now);
+      if (p === undefined) return undefined;
+      const ids =
+        p.kind === 'which' ? p.expenseIds : p.kind === 'change_or_new' ? [p.expenseId] : [];
+      const labels = ids
+        .map((id) => stores.group.expenses.get(id))
+        .filter((e): e is Expense => e !== undefined)
+        .map(label);
+      return { questionId: p.questionId, labels };
+    },
+
+    clear(groupId, memberId) {
+      pending.delete(key(groupId, memberId));
+    },
+
+    forgetExpense(expenseId) {
+      forget(expenseId);
+    },
+
     answer(ctx, text, via) {
       const g = ctx.trip.groupId;
       const p = open(g, ctx.me.memberId, ctx.now);
@@ -769,6 +880,9 @@ export function createCorrectionFlow(): CorrectionFlow {
           const target = logged.find((e) => e.expenseId === p.expenseId);
           if (target === undefined) return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:gone');
           if (!mayCorrect(ctx, target, 'maybe')) return undefined; // T-261 r3
+          // T-336 r2 #2: changed since it was asked: never applied to what it holds now
+          if (versionOf(ctx.stores, target) !== p.version)
+            return changedSince(ctx, amountIntent(p.intent), target);
 
           return run(ctx, amountIntent(p.intent), target);
         }
@@ -787,11 +901,17 @@ export function createCorrectionFlow(): CorrectionFlow {
         .filter((e): e is Expense => e !== undefined && mayCorrect(ctx, e, p.intent.kind));
       const choose = (e: Expense): CorrectionOutcome => {
         done();
+        // T-336 r2 #2: changed since it was asked: never applied to what it holds now
+        if (versionOf(ctx.stores, e) !== p.versions[e.expenseId])
+          return changedSince(ctx, p.intent, e);
         return run(ctx, p.intent, e);
       };
       if (p.expenseIds.length === 1 && p.orNew === undefined && CHANGE.test(t)) {
         const only = candidates[0];
-        return only === undefined ? undefined : choose(only);
+        if (only !== undefined) return choose(only);
+        // taken off (or no longer theirs) since it was asked: said, nothing changes
+        done();
+        return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:changed_since');
       }
       const ord = ORDINAL[t];
       if (ord !== undefined) {
@@ -837,6 +957,8 @@ export function createCorrectionFlow(): CorrectionFlow {
 
     apply(input) {
       const { stores, trip, me, now, intent } = input;
+      // T-336 r2 #2: a new fix from this member replaces their older question
+      pending.delete(key(trip.groupId, me.memberId));
       // T-261: on a friends trip only an amount fix comes here (T-336: of any
       // expense the asker logged or paid; an unmarked "<thing> was N" only of
       // one converted at a reference rate); refunds and deletes keep the
@@ -908,6 +1030,7 @@ export function createCorrectionFlow(): CorrectionFlow {
           kind: 'change_or_new',
           intent,
           expenseId: e.expenseId,
+          version: versionOf(stores, e),
           orNew,
           ...asked(input),
         });
@@ -932,19 +1055,14 @@ export function createCorrectionFlow(): CorrectionFlow {
        */
       const go = (e: Expense, settled = true): CorrectionOutcome => {
         if (intent.kind !== 'amount') return run(input, intent, e);
+        // T-336 r2 #3: anything it would refuse (€0, another currency, under
+        // one unit for a non-payer, a booking, "already €N") is said now,
+        // never offered as "change … to …?" first
+        const no = correctionRefusal(input, intent, e);
+        if (no !== undefined) return no;
         if (not !== undefined && !wasAmount(e, not, trip)) return ask(input, intent, [e]);
-        if (intent.currency !== undefined && intent.currency !== trip.currency)
-          return run(input, intent, e); // "the tab's in EUR …"
-        let to: Money;
-        try {
-          to = parseDecimal(intent.amount, trip.currency);
-        } catch {
-          return run(input, intent, e);
-        }
+        const to = parseDecimal(intent.amount, trip.currency);
         const was = e.amount.amountMinor;
-        // a non-payer's fix under one whole unit is refused at once, never asked
-        if (to.amountMinor < 10 ** currencyExponent(trip.currency) && !isPayer(e, me.memberId))
-          return run(input, intent, e);
         const bare = intent.currency === undefined && not === undefined;
         const wild = to.amountMinor >= was * 10 || to.amountMinor * 10 <= was;
         if (bare || wild || !settled) return confirmAmount(input, intent, e, to);
@@ -1179,6 +1297,29 @@ function applyTo(
   intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
   target: Expense,
 ): CorrectionOutcome {
+  return applyCore(ctx, intent, target, false)!;
+}
+
+/**
+ * T-336 r2 #3: what `applyTo` would refuse or answer without changing
+ * anything (a booking, a zero, another currency, under one unit for a
+ * non-payer, "already €N", a split it can't rescale), so Trav never asks
+ * "change … to €0?" and then refuses. Undefined: it would change the tab.
+ */
+export function correctionRefusal(
+  ctx: CorrectionContext,
+  intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
+  target: Expense,
+): CorrectionOutcome | undefined {
+  return applyCore(ctx, intent, target, true);
+}
+
+function applyCore(
+  ctx: CorrectionContext,
+  intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
+  target: Expense,
+  dry: boolean,
+): CorrectionOutcome | undefined {
   const { stores, trip, members, me, now } = ctx;
   const sctx = splitCtx(members);
   // A booking's expense follows its receipt (refunds go through the booking).
@@ -1228,7 +1369,7 @@ function applyTo(
     );
   };
 
-  if (intent.kind === 'delete') return remove('deleted');
+  if (intent.kind === 'delete') return dry ? undefined : remove('deleted');
   if (intent.currency !== undefined && intent.currency !== trip.currency)
     return say(correctionCurrencyText(trip.currency), 'correction:currency');
   let given: Money;
@@ -1253,7 +1394,7 @@ function applyTo(
       );
     const low = tooLow(left);
     if (low !== undefined) return low;
-    if (left === 0) return remove('refunded');
+    if (left === 0) return dry ? undefined : remove('refunded');
     after = money(left, trip.currency);
   } else {
     after = given;
@@ -1286,6 +1427,7 @@ function applyTo(
         : target.split.method === 'itemized'
           ? { method: 'equal', participants: target.split.participants }
           : target.split;
+  if (dry) return undefined;
   const { original: _original, ...rest } = target;
   const updated: Expense = {
     ...rest,
