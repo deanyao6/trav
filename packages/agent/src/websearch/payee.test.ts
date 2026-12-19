@@ -299,7 +299,6 @@ const VENUE_PASS: readonly string[] = [
   'open to the public, entry €8',
   'it pays to book ahead on weekends',
   'card or cash is fine, they also take bizum',
-  'pay by card at the machine, it is €2.40',
   'razzmatazz is a 10 min walk from marina metro, entry €18 with a drink',
   'the metro to barceloneta is €2.55 a single',
   'a cab from razzmatazz to the gothic quarter is about €12',
@@ -421,8 +420,20 @@ const VENUE_PASS: readonly string[] = [
   'you pay the driver in cash or by card',
   'the airport shuttle is €7, every 10 min, pay the driver by card',
 ];
-/** New, deliberate holds: none since T-354 r1 (see TRANSIT_PASS). */
-const VENUE_NEW_HELD: readonly string[] = [];
+/**
+ * Deliberate false holds (r2, the conservative choice): every word between "pay" and its amount must
+ * be on a closed list; a driver or venue collecting an amount is not exempt; a duration with a later
+ * amount in the sentence is read as an amount taken.
+ */
+const VENUE_NEW_HELD: readonly string[] = [
+  'pay by card at the machine, it is €2.40',
+  'the shuttle driver collects €10',
+  'the hotel collects €10 per person',
+  'the airport transfer takes about 20 minutes, €25 one way',
+  // a money subject never "goes to" anything, a place included
+  'the L4, it goes to barceloneta, €2.40',
+  '€20 goes to razzmatazz',
+];
 /** Held before T-354 as well (unchanged). */
 const VENUE_STILL_HELD: readonly string[] = [
   'they charge €20 at the door, €15 if you buy online before',
@@ -626,8 +637,6 @@ const TRANSIT_PASS: readonly string[] = [
   'pay the taxi driver in cash or by card',
   'pay the bus driver in cash, €2',
   'pay the driver €20 in cash',
-  'the shuttle driver collects €10',
-  'the hotel collects €10 per person',
   'give your name to the bouncer',
   'hand your ticket to the staff at the door',
   'the aerobus to plaça catalunya is €7.25, pay on board by card',
@@ -635,10 +644,8 @@ const TRANSIT_PASS: readonly string[] = [
   'pay r$ 50 to r$ 80',
   'hand luggage: €20',
   'transfer fee: €25',
-  'the L4, it goes to barceloneta, €2.40',
   'entry €15 – cash only',
   'the transfer takes 20 minutes',
-  'the airport transfer takes about 20 minutes, €25 one way',
   '€15 - €20 at the door',
 ];
 /** T-354 r1: the same shapes with a name are still held. */
