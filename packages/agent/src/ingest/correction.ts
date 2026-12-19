@@ -61,6 +61,7 @@ import { echoLabel, sanitizeInline } from '../context/groupContext.js';
 import { potSoFar } from '../render/expenseConfirm.js';
 import { commandText } from '../settings/parse.js';
 import { normalizeDecimal } from './expenseText.js';
+import { noAdultTabRefusal } from './noAdult.js';
 
 interface AmountFields {
   readonly amount: string;
@@ -1247,6 +1248,8 @@ export interface LedgerAgeRefusal {
   readonly text: string;
   /** `minor` (T-336) or `age` (T-343). */
   readonly cause: 'minor' | 'age';
+  /** T-370: nobody in the group may change the ledger by age (the text says why and the fix). */
+  readonly noAdult?: true;
 }
 
 /**
@@ -1261,6 +1264,9 @@ export function ledgerAgeRefusal(
 ): LedgerAgeRefusal | undefined {
   if (safety.isMinor(me, now)) return { text: MINOR_LEDGER_TEXT, cause: 'minor' };
   if (group !== undefined && safety.mayChangeLedger(group, members, me, now)) return undefined;
+  // T-370: nobody in the group may: say why and what fixes it (`ingest/noAdult.ts`)
+  const nobody = group === undefined ? undefined : noAdultTabRefusal(group, members, me, now);
+  if (nobody !== undefined) return { text: nobody, cause: 'age', noAdult: true };
   return { text: AGE_UNCONFIRMED_LEDGER_TEXT, cause: 'age' };
 }
 

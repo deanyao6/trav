@@ -7634,6 +7634,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const settleStaleReplied = new PersistedSet(stateDeps, 'settle_stale_replied', () => GROUP_WIDE, {
     cap: ONCE_KEYS_CAP,
   });
+  /**
+   * T-370: (card message, member) pairs already told why their Sent / Got it / Undo changed
+   * nothing because nobody in the group is a confirmed adult: once per member per card.
+   */
+  const settleNoAdultReplied = new PersistedSet(
+    stateDeps,
+    'settle_no_adult_replied',
+    () => GROUP_WIDE,
+    { cap: ONCE_KEYS_CAP },
+  );
 
   /** A final settle_up card Trav posted in this group's thread. */
   function isFinalSettleCard(r: Resolved, ref: PendingCardRef): boolean {
@@ -7724,6 +7734,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       messageId,
       ...(only !== undefined ? { only } : {}),
     });
+    if (outcome.kind === 'not_applicable') {
+      // T-370 (QA Q48): nobody in the group may change the ledger by age, so a party to this
+      // final card hears why and what fixes it, once per card; a minor or anyone else stays silent
+      const me = r.me;
+      const ageNo = ledgerAgeRefusal(r.group, r.members, me, r.now);
+      const onCard =
+        ref.card.mode === 'final' &&
+        ref.card.transfers.some((t) => t.from === me.memberId || t.to === me.memberId);
+      const key = `${ref.messageId}|${me.memberId}`;
+      if (ageNo?.noAdult === true && onCard && !settleNoAdultReplied.has(key)) {
+        settleNoAdultReplied.add(key);
+        return textOnlyTurn(r, ageNo.text, `settle:${action}:no_adult`);
+      }
+    }
     if (
       outcome.kind === 'not_applicable' ||
       outcome.kind === 'not_party' ||

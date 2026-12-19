@@ -12,7 +12,13 @@ import { isReaction, safety } from '@trav/core';
 import { BARCELONA } from '../compose.js';
 import type { TurnResult } from '../loop.js';
 import { harness, type Harness } from '../runtime.testkit.js';
-import { AGE_UNCONFIRMED_LEDGER_TEXT } from './correction.js';
+import { AGE_UNCONFIRMED_LEDGER_TEXT, MINOR_LEDGER_TEXT } from './correction.js';
+import {
+  ADULTS_CONFIRMED_TEXT,
+  NO_ADULT_TAB_LEAD_TEXT,
+  NO_ADULT_TAB_SETUP_TEXT,
+  NO_ADULT_TAB_YOU_TEXT,
+} from '../settings/text.js';
 
 const T = BARCELONA.tripId;
 const G = BARCELONA.groupId;
@@ -100,20 +106,21 @@ describe('T-343: Barcelona with no birth dates (ages unconfirmed, a friends trip
 
     const fix = await say(h, 'h_dean', '@trav actually the cocktails were €28');
     expect(fix.note).toBe('correction:age');
-    expect(text(fix)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    // T-370: nobody here is a confirmed adult, so the line says why and the fix (Dean is a lead)
+    expect(text(fix)).toBe(NO_ADULT_TAB_YOU_TEXT);
     // ("@trav delete the cocktails" on a friends trip is not read by the correction reader for
     // anyone, D-090; it is checked in the differential test below)
     for (const t of ['@trav no, 28 not 24', '@trav make it 28', '@trav actually it was €28']) {
       const r = await say(h, 'h_dean', t);
       expect(r.note, t).toBe('correction:age');
-      expect(text(r), t).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+      expect(text(r), t).toBe(NO_ADULT_TAB_YOU_TEXT); // T-370
     }
     const undo = await say(h, 'h_dean', '@trav undo');
     expect(undo.note).toBe('undo:age');
-    expect(text(undo)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    expect(text(undo)).toBe(NO_ADULT_TAB_YOU_TEXT); // T-370
     const reply = await say(h, 'h_dean', 'undo', { replyToMessageId: card.id });
     expect(reply.note).toBe('undo:age');
-    expect(text(reply)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    expect(text(reply)).toBe(NO_ADULT_TAB_YOU_TEXT); // T-370
     const bare = await say(h, 'h_dean', 'undo');
     expect(bare.silent).toBe(true);
     expect(lines(bare)).toEqual([]);
@@ -365,5 +372,118 @@ describe('T-343 r1: a new expense that starts like a fix logs as on 7ce2848 (Bar
         CHANGE_ASKS.has(adult.note ?? '');
       expect(adultTargets, `${line}: the adult got ${String(adult.note)}`).toBe(true);
     }
+  });
+});
+
+describe('T-370: nobody is a confirmed adult: the refusal says why and what fixes it', () => {
+  const ASKS = ['@trav actually the cocktails were €28', '@trav make it 28', '@trav undo'];
+
+  function upsert(h: Harness, id: string, change: (m: Member) => Member): void {
+    const ms = h.runtime.stores.group.members;
+    ms.upsert(change(ms.get(id as MemberId)!));
+  }
+
+  it('zero confirmed adults: the lead hears "tell me", everyone else "a lead can tell me"; nothing changes', async () => {
+    const h = harness();
+    setAges(h, { strip: EVERYONE, allAdults: false });
+    await say(h, 'h_dean', COCKTAILS);
+    let before = h.audit().length;
+    for (const t of ASKS) {
+      expect(text(await say(h, 'h_dean', t)), t).toBe(NO_ADULT_TAB_YOU_TEXT);
+    }
+    expect(ledgerSince(h, before)).toEqual([]);
+    await say(h, 'h_chase', '@trav 2 beers €10, me and dean');
+    before = h.audit().length;
+    for (const t of ['@trav actually the beers were €12', '@trav undo']) {
+      expect(text(await say(h, 'h_chase', t)), t).toBe(NO_ADULT_TAB_LEAD_TEXT);
+    }
+    expect(ledgerSince(h, before)).toEqual([]);
+    expect(logged(h)).toEqual([
+      ['cocktails', 2400, 'logged'],
+      ['beers', 1000, 'logged'],
+    ]);
+    // the lines never name anyone or an age
+    for (const l of [NO_ADULT_TAB_YOU_TEXT, NO_ADULT_TAB_LEAD_TEXT, NO_ADULT_TAB_SETUP_TEXT]) {
+      expect(l).not.toMatch(/dean|chase|henry|piotr|arjun|crowley|minor|kid|under|\d{4}/iu);
+    }
+  });
+
+  it('the fix it names works: the lead\'s "@trav everyone\'s 18+", then the fix applies', async () => {
+    const h = harness();
+    setAges(h, { strip: EVERYONE, allAdults: false });
+    await say(h, 'h_dean', COCKTAILS);
+    expect(text(await say(h, 'h_dean', ASKS[0]!))).toBe(NO_ADULT_TAB_YOU_TEXT);
+    expect(text(await say(h, 'h_dean', "@trav everyone's 18+"))).toBe(ADULTS_CONFIRMED_TEXT);
+    expect(text(await say(h, 'h_dean', ASKS[0]!))).toBe('fixed: cocktails €24 → €28 on Dean');
+  });
+
+  it('one confirmed adult (Dean): Chase keeps the T-343 line, Dean changes it', async () => {
+    const h = harness();
+    setAges(h, { strip: EVERYONE.filter((id) => id !== 'mem_dean'), allAdults: false });
+    await say(h, 'h_chase', '@trav 2 beers €10, me and dean');
+    expect(text(await say(h, 'h_chase', '@trav actually the beers were €12'))).toBe(
+      AGE_UNCONFIRMED_LEDGER_TEXT,
+    );
+  });
+
+  it('allAdults with no birth dates: everyone changes as before', async () => {
+    const h = harness();
+    setAges(h, { strip: EVERYONE, allAdults: true });
+    await say(h, 'h_chase', '@trav 2 beers €10, me and dean');
+    expect(text(await say(h, 'h_chase', '@trav actually the beers were €12'))).toBe(
+      'fixed: beers €10 → €12 on Chase',
+    );
+  });
+
+  it('family mode (a known minor) with no confirmed adult: the minor keeps the minor line, the others the form with no "18+"', async () => {
+    const h = harness();
+    setAges(h, { strip: EVERYONE.filter((id) => id !== 'mem_piotr'), allAdults: false });
+    upsert(h, 'mem_piotr', (m) => ({
+      ...m,
+      birthDate: '2011-01-01',
+      ageBand: 'under18',
+      guardianMemberId: 'mem_chase' as MemberId,
+    }));
+    expect(state(h).family).toBe(true);
+    await say(h, 'h_dean', '@trav i paid €40 for lunch, split with everyone');
+    const kid = await say(h, 'h_piotr', '@trav actually the lunch was €44');
+    expect(kid.note).toBe('correction:minor');
+    expect(text(kid)).toBe(MINOR_LEDGER_TEXT);
+    for (const who of ['h_dean', 'h_chase']) {
+      const r = await say(h, who, '@trav undo');
+      expect(r.note, who).toBe('undo:age');
+      expect(text(r), who).toBe(NO_ADULT_TAB_SETUP_TEXT);
+      expect(text(r)).not.toMatch(/18|piotr/iu);
+    }
+    expect(logged(h)).toEqual([['lunch', 4000, 'logged']]);
+  });
+
+  it('family mode forced with no confirmed adult: allAdults does not count there, the setup form', async () => {
+    const h = harness();
+    setAges(h, { strip: EVERYONE, allAdults: true });
+    const g = h.runtime.stores.group.groups.get(G)!;
+    h.runtime.stores.group.groups.update({
+      ...g,
+      settings: { ...g.settings, familyModeForced: true },
+    });
+    await say(h, 'h_dean', COCKTAILS);
+    expect(text(await say(h, 'h_dean', ASKS[0]!))).toBe(NO_ADULT_TAB_SETUP_TEXT);
+  });
+
+  it('a newcomer still in setup: the lead\'s "everyone\'s 18+" is never offered (T-345), the setup form', async () => {
+    const h = harness();
+    setAges(h, { strip: EVERYONE, allAdults: false });
+    upsert(h, 'mem_henry', (m) => ({ ...m, onboarding: 'pending' }) as Member);
+    await say(h, 'h_dean', COCKTAILS);
+    expect(text(await say(h, 'h_dean', ASKS[0]!))).toBe(NO_ADULT_TAB_SETUP_TEXT);
+  });
+
+  it('a bare "undo" and a 👎 stay silent (T-343, unchanged)', async () => {
+    const h = harness();
+    setAges(h, { strip: EVERYONE, allAdults: false });
+    const log = await say(h, 'h_dean', COCKTAILS);
+    expect((await say(h, 'h_dean', 'undo')).silent).toBe(true);
+    h.clock.advanceMs(MIN);
+    expect(lines(await h.react('h_dean', lines(log)[0]!.id, '👎'))).toEqual([]);
   });
 });

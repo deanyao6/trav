@@ -95,6 +95,13 @@ const NO_MINOR_ONLY = new Set([
   // family-mode branches come first (settings/flow.ts roastMode and the age answer,
   // core groupRoastBlock orders age_hint after minor_in_group and family_mode).
   'ROAST_HINT_TEXT',
+  // T-370: the "nobody is a confirmed adult" lines that point at a lead's "everyone's 18+":
+  // only where `leadCanConfirmAdults` (never family mode, so no minor is known); the family
+  // forms (`NO_ADULT_TAB_SETUP_TEXT`, `NO_ADULT_BUDGET_SETUP_TEXT`) are swept as usual
+  'NO_ADULT_TAB_LEAD_TEXT',
+  'NO_ADULT_TAB_YOU_TEXT',
+  'NO_ADULT_BUDGET_LEAD_TEXT',
+  'NO_ADULT_BUDGET_YOU_TEXT',
 ]);
 
 /**
@@ -511,6 +518,9 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       'settings/text.ts:BUDGET_AGE_UNCONFIRMED_TEXT', // T-339
       'settings/text.ts:BUDGET_TYPED_TEXT', // T-339
       'settings/text.ts:budgetNameMeText', // T-339 r1 #2
+      'settings/text.ts:NO_ADULT_TAB_SETUP_TEXT', // T-370
+      'settings/text.ts:NO_ADULT_BUDGET_SETUP_TEXT', // T-370
+      'settings/text.ts:BUDGET_AGE_UNCONFIRMED_SETUP_TEXT', // T-370
     ])
       expect(names).toContain(n);
   });
@@ -587,7 +597,7 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
     expect(SWEPT.notCalled).toEqual(NOT_CALLED);
   });
 
-  it('the no-minor-only lines are exactly those four, so nothing else is skipped', () => {
+  it('the no-minor-only lines are exactly those, so nothing else is skipped', () => {
     const named = Object.keys(settingsText).filter((n) => NO_MINOR_ONLY.has(n));
     expect(new Set(named)).toEqual(NO_MINOR_ONLY);
   });

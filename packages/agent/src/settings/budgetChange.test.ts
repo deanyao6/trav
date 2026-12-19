@@ -165,7 +165,9 @@ describe('T-339: a minor or a member of unknown age never changes it', () => {
     for (const ask of ['@trav no budget', '@trav budget 900']) {
       const r = await h.say('h_dean', ask);
       expect(r.note).toBe('settings:budget:age_unconfirmed');
-      expect(texts(r)).toEqual([T.BUDGET_AGE_UNCONFIRMED_TEXT]);
+      // T-370 (was BUDGET_AGE_UNCONFIRMED_TEXT, "… a lead can make the change", said to the
+      // only lead, who can't): the others are confirmed adults, no lead is
+      expect(texts(r)).toEqual([T.BUDGET_AGE_UNCONFIRMED_SETUP_TEXT]);
     }
     expect(trip(h).budget).toEqual(SET);
     const dm = await h.dm('h_dean', 'no budget');
@@ -421,6 +423,106 @@ describe("T-339: someone else's words, a merged burst, or chat never change it",
     const h = await withBudget();
     const r = await h.say('h_crowley', '@trav budget');
     expect(r.note).toBe('settings:budget:show');
+    expect(trip(h).budget).toEqual(SET);
+  });
+});
+
+describe('T-370: the budget refusal says why and what fixes it, and never "a lead can" to no avail', () => {
+  const EVERYONE = BARCELONA.members.map((m) => m.memberId as string);
+
+  function strip(h: Harness, ids: readonly string[]): void {
+    for (const id of ids) edit(h, id, ageUnknown);
+  }
+
+  it.each([
+    ['the lead (Dean)', 'h_dean', T.NO_ADULT_BUDGET_YOU_TEXT],
+    ['a member (Chase)', 'h_chase', T.NO_ADULT_BUDGET_LEAD_TEXT],
+  ] as const)(
+    "zero confirmed adults, no allAdults: %s gets the line with the lead's fix",
+    async (_l, who, line) => {
+      const h = await withBudget();
+      strip(h, EVERYONE);
+      allAdults(h, false);
+      const audits = budgetChanges(h).length;
+      for (const ask of ['@trav budget 900', '@trav no budget']) {
+        const r = await h.say(who, ask);
+        expect(r.note).toBe('settings:budget:age_unconfirmed');
+        expect(texts(r)).toEqual([line]);
+      }
+      expect(trip(h).budget).toEqual(SET);
+      expect(budgetChanges(h)).toHaveLength(audits);
+    },
+  );
+
+  it("the fix it names works: the lead's \"@trav everyone's 18+\", then the lead's change applies", async () => {
+    const h = await withBudget();
+    strip(h, EVERYONE);
+    allAdults(h, false);
+    expect(texts(await h.say('h_dean', '@trav budget 900'))).toEqual([T.NO_ADULT_BUDGET_YOU_TEXT]);
+    expect(texts(await h.say('h_dean', "@trav everyone's 18+"))).toEqual([T.ADULTS_CONFIRMED_TEXT]);
+    expect((await h.say('h_dean', '@trav budget 900')).note).toBe('settings:budget:set');
+    expect(trip(h).budget).toEqual({ total: money(90000, 'EUR') });
+  });
+
+  it('one confirmed adult who is a lead: the old line, unchanged', async () => {
+    const h = await withBudget();
+    strip(
+      h,
+      EVERYONE.filter((id) => id !== 'mem_dean'),
+    );
+    allAdults(h, false);
+    const r = await h.say('h_chase', '@trav budget 900');
+    expect(r.note).toBe('settings:budget:age_unconfirmed');
+    expect(texts(r)).toEqual([T.BUDGET_AGE_UNCONFIRMED_TEXT]);
+  });
+
+  it('one confirmed adult who is not a lead: no "a lead can", the setup fix', async () => {
+    const h = await withBudget();
+    strip(
+      h,
+      EVERYONE.filter((id) => id !== 'mem_chase'),
+    );
+    allAdults(h, false);
+    for (const who of ['h_dean', 'h_piotr']) {
+      const r = await h.say(who, '@trav budget 900');
+      expect(texts(r), who).toEqual([T.BUDGET_AGE_UNCONFIRMED_SETUP_TEXT]);
+    }
+    expect(trip(h).budget).toEqual(SET);
+  });
+
+  it('allAdults: nobody unconfirmed, the lead sets it as before', async () => {
+    const h = await withBudget();
+    strip(h, EVERYONE);
+    allAdults(h, true);
+    expect((await h.say('h_dean', '@trav budget 900')).note).toBe('settings:budget:set');
+  });
+
+  it("allAdults with the profile's caution flag: no lead fix (it would not count), the setup line", async () => {
+    const h = await withBudget();
+    strip(h, EVERYONE);
+    allAdults(h, true);
+    saveGroupProfile(h.runtime.stores.group, BARCELONA.groupId, {
+      ...emptyGroupProfile(),
+      minorHint: true,
+    });
+    const r = await h.say('h_dean', '@trav budget 900');
+    expect(r.note).toBe('settings:budget:age_unconfirmed');
+    expect(texts(r)).toEqual([T.NO_ADULT_BUDGET_SETUP_TEXT]);
+  });
+
+  it('a known minor keeps the adults line; the others (unknown) get the family form with no "18+"', async () => {
+    const h = await withBudget();
+    strip(h, EVERYONE);
+    allAdults(h, false);
+    edit(h, 'mem_crowley', (m) => ({ ...m, birthDate: '2011-04-04', ageBand: 'under18' }));
+    const kid = await h.say('h_crowley', '@trav budget 900');
+    expect(kid.note).toBe('settings:budget:minor');
+    expect(texts(kid)).toEqual([T.MINOR_SETTINGS_TEXT]);
+    for (const who of ['h_dean', 'h_chase']) {
+      const r = await h.say(who, '@trav budget 900');
+      expect(texts(r), who).toEqual([T.NO_ADULT_BUDGET_SETUP_TEXT]);
+      expect(texts(r)[0]).not.toMatch(/18|crowley|minor|under/iu);
+    }
     expect(trip(h).budget).toEqual(SET);
   });
 });

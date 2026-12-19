@@ -24,7 +24,13 @@ import {
   safety,
 } from '@trav/core';
 import { createSimulatorChannel } from '@trav/adapters';
-import { AGE_UNCONFIRMED_LEDGER_TEXT, createTravRuntime, MINOR_LEDGER_TEXT } from '@trav/agent';
+import {
+  AGE_UNCONFIRMED_LEDGER_TEXT,
+  createTravRuntime,
+  MINOR_LEDGER_TEXT,
+  NO_ADULT_TAB_LEAD_TEXT,
+  NO_ADULT_TAB_YOU_TEXT,
+} from '@trav/agent';
 import type { TurnResult } from '@trav/agent';
 import { parseGroupsFile, provisionGroups } from './provision.js';
 
@@ -298,12 +304,14 @@ describe('T-343: TCI with no birth dates (no family mode: the ages are unconfirm
     expect((await w.say('Pat', '@trav 2 cocktails $24, me and dad')).note).toBe('expense:logged');
     const before = w.audit().length;
     for (const who of ['Pat', 'Sam', 'Robin', 'Kit']) {
+      // T-370: nobody here is a confirmed adult, so the line says why and the fix; Pat is the lead
+      const line = who === 'Pat' ? NO_ADULT_TAB_YOU_TEXT : NO_ADULT_TAB_LEAD_TEXT;
       const fix = await w.say(who, '@trav actually the cocktails were $28');
       expect(fix.note, who).toBe('correction:age');
-      expect(oneLine(fix), who).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+      expect(oneLine(fix), who).toBe(line);
       const undo = await w.say(who, '@trav undo');
       expect(undo.note, who).toBe('undo:age');
-      expect(oneLine(undo), who).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+      expect(oneLine(undo), who).toBe(line);
     }
     expect(w.expenses()).toEqual([{ d: 'cocktails', minor: 2400, status: 'logged' }]);
     expect(w.ledgerSince(before)).toEqual([]);
@@ -315,9 +323,15 @@ describe('T-343: TCI with no birth dates (no family mode: the ages are unconfirm
     const w = world(file());
     await w.say('Pat', '@trav i paid $40 for lunch');
     const r = await w.say('Sam', '@trav actually the lunch was $44');
-    expect(oneLine(r)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
-    expect(AGE_UNCONFIRMED_LEDGER_TEXT).not.toBe(MINOR_LEDGER_TEXT);
-    expect(AGE_UNCONFIRMED_LEDGER_TEXT).not.toMatch(/kid|child|minor|under 18|pat|sam|robin|kit/iu);
+    expect(oneLine(r)).toBe(NO_ADULT_TAB_LEAD_TEXT); // T-370 (was AGE_UNCONFIRMED_LEDGER_TEXT)
+    for (const line of [
+      AGE_UNCONFIRMED_LEDGER_TEXT,
+      NO_ADULT_TAB_LEAD_TEXT,
+      NO_ADULT_TAB_YOU_TEXT,
+    ]) {
+      expect(line).not.toBe(MINOR_LEDGER_TEXT);
+      expect(line).not.toMatch(/kid|child|minor|under 18|pat|sam|robin|kit/iu);
+    }
     w.runtime.close();
   });
 

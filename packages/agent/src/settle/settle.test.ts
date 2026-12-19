@@ -21,6 +21,11 @@ import type { TurnResult } from '../loop.js';
 import { harness, type Harness } from '../runtime.testkit.js';
 import { balancesFor } from '../tools/ledger.js';
 import { PROFILE_ASK_LINES } from './profiles.js';
+import {
+  NO_ADULT_TAB_LEAD_TEXT,
+  NO_ADULT_TAB_SETUP_TEXT,
+  NO_ADULT_TAB_YOU_TEXT,
+} from '../settings/text.js';
 
 const TRIP = BARCELONA.tripId;
 const GROUP = BARCELONA.groupId;
@@ -805,5 +810,124 @@ describe('T-343: in an age-restricted group only a confirmed adult marks Sent / 
     }
     expect((await h.tap('h_chase', id, 'sent')).note).toBe('settle:sent');
     expect((await h.tap('h_dean', id, 'got_it', 'mem_chase:mem_dean')).note).toBe('settle:got_it');
+  });
+});
+
+describe('T-370: nobody is a confirmed adult: Sent / Got it / Undo say why once per card', () => {
+  const EVERYONE = BARCELONA.members.map((m) => m.memberId as string);
+
+  /** Barcelona with `strip`'s birth dates removed and allAdults off. */
+  function ages(h: Harness, strip: readonly string[], allAdults = false): void {
+    const g = h.runtime.stores.group.groups.get(GROUP)!;
+    h.runtime.stores.group.groups.update({
+      ...g,
+      settings: { ...g.settings, allAdultsConfirmed: allAdults },
+    });
+    for (const m of h.runtime.stores.group.members.listByGroup(GROUP)) {
+      if (!strip.includes(m.memberId)) continue;
+      const { birthDate: _b, ...rest } = m;
+      h.runtime.stores.group.members.upsert({ ...rest, ageBand: 'unknown' } as Member);
+    }
+  }
+  const texts = (r: TurnResult) => groupMsgs(r).map((m) => m.text);
+
+  it('zero confirmed adults: the line once per member per card, then silent; nothing recorded', async () => {
+    const h = harness();
+    const { id } = await finalCard(h);
+    ages(h, EVERYONE);
+    const mark = h.audit().length;
+    const first = await h.react('h_chase', id, '👍');
+    expect(first.note).toBe('settle:sent:no_adult');
+    expect(texts(first)).toEqual([NO_ADULT_TAB_LEAD_TEXT]);
+    // the same member again, any way and any action: silent as before
+    expect(await h.tap('h_chase', id, 'sent')).toMatchObject({
+      silent: true,
+      note: 'settle:sent:not_applicable',
+    });
+    expect((await h.react('h_chase', id, '👎')).note).toBe('settle:undo:not_applicable');
+    const reply = await h.say('h_chase', 'sent', { replyToMessageId: id });
+    expect(reply).toMatchObject({ silent: true, note: 'settle:sent:not_applicable' });
+    // Dean (the lead, a payee) gets the lead's own form once
+    const dean = await h.tap('h_dean', id, 'got_it', 'mem_chase:mem_dean');
+    expect(dean.note).toBe('settle:got_it:no_adult');
+    expect(texts(dean)).toEqual([NO_ADULT_TAB_YOU_TEXT]);
+    expect((await h.tap('h_dean', id, 'got_it', 'mem_chase:mem_dean')).silent).toBe(true);
+    // a text "sent" quoting the card from someone new: the line once
+    const arjun = await h.say('h_arjun', 'sent', { replyToMessageId: id });
+    expect(arjun.note).toBe('settle:sent:no_adult');
+    expect(texts(arjun)).toEqual([NO_ADULT_TAB_LEAD_TEXT]);
+    expect(payments(h)).toEqual([]);
+    expect(netOf(h, 'mem_chase')).toBe(-2070);
+    const types = h
+      .audit()
+      .slice(mark)
+      .map((e) => e.type);
+    expect(types.filter((t) => t.startsWith('settlement.') || t.startsWith('ledger.'))).toEqual([]);
+  });
+
+  it('a new card: the line once more for it', async () => {
+    const h = harness();
+    const { id } = await finalCard(h);
+    ages(h, EVERYONE);
+    expect((await h.react('h_chase', id, '👍')).note).toBe('settle:sent:no_adult');
+    const again = await h.say('h_dean', '@trav settle now');
+    const next = settleCard(again).msg.id;
+    expect(next).not.toBe(id);
+    expect((await h.react('h_chase', next, '👍')).note).toBe('settle:sent:no_adult');
+    expect((await h.react('h_chase', next, '👍')).silent).toBe(true);
+  });
+
+  it("the fix it names works: after the lead's \"@trav everyone's 18+\", Chase's Sent records", async () => {
+    const h = harness();
+    const { id } = await finalCard(h);
+    ages(h, EVERYONE);
+    expect((await h.react('h_chase', id, '👍')).note).toBe('settle:sent:no_adult');
+    await h.say('h_dean', "@trav everyone's 18+");
+    expect((await h.react('h_chase', id, '👍')).note).toBe('settle:sent');
+    expect(payments(h)).toMatchObject([{ from: 'mem_chase', status: 'sent' }]);
+  });
+
+  it('one confirmed adult (Dean): Chase stays silent, as T-343', async () => {
+    const h = harness();
+    const { id } = await finalCard(h);
+    ages(
+      h,
+      EVERYONE.filter((m) => m !== 'mem_dean'),
+    );
+    expect(await h.react('h_chase', id, '👍')).toMatchObject({
+      silent: true,
+      note: 'settle:sent:not_applicable',
+    });
+  });
+
+  it('allAdults with no birth dates: Sent works', async () => {
+    const h = harness();
+    const { id } = await finalCard(h);
+    ages(h, EVERYONE, true);
+    expect((await h.react('h_chase', id, '👍')).note).toBe('settle:sent');
+  });
+
+  it('a known minor stays silent; the others get the form with no "18+" (family mode)', async () => {
+    const h = harness();
+    h.runtime.stores.group.members.upsert({
+      ...h.runtime.stores.group.members.get('mem_piotr')!,
+      birthDate: '2011-01-01',
+      ageBand: 'under18',
+      guardianMemberId: 'mem_chase',
+    });
+    const { id } = await finalCard(h);
+    ages(
+      h,
+      EVERYONE.filter((m) => m !== 'mem_piotr'),
+    );
+    expect(await h.react('h_piotr', id, '👍')).toMatchObject({
+      silent: true,
+      note: 'settle:sent:not_applicable',
+    });
+    const chase = await h.react('h_chase', id, '👍');
+    expect(chase.note).toBe('settle:sent:no_adult');
+    expect(texts(chase)).toEqual([NO_ADULT_TAB_SETUP_TEXT]);
+    expect(texts(chase)[0]).not.toMatch(/18|piotr|minor|under/iu);
+    expect(payments(h)).toEqual([]);
   });
 });

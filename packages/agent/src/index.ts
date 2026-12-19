@@ -94,3 +94,11 @@ export {
   MINOR_LEDGER_TEXT,
   parseCorrection,
 } from './ingest/correction.js';
+export {
+  NO_ADULT_BUDGET_LEAD_TEXT,
+  NO_ADULT_BUDGET_SETUP_TEXT,
+  NO_ADULT_BUDGET_YOU_TEXT,
+  NO_ADULT_TAB_LEAD_TEXT,
+  NO_ADULT_TAB_SETUP_TEXT,
+  NO_ADULT_TAB_YOU_TEXT,
+} from './settings/text.js';

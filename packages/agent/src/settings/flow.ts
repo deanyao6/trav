@@ -67,6 +67,7 @@ import { commandText, findMember, parseSettingsCommand } from './parse.js';
 import type { TurnSender } from '../loop.js';
 import { benignPlaceNamesOf } from '../places/ownStays.js'; // T-320
 import * as T from './text.js';
+import { noAdultRefusal } from '../ingest/noAdult.js'; // T-370
 
 /** How long Trav's "yes to confirm?" stays answerable by a reply to it. */
 export const SETTINGS_CONFIRM_TTL_MS = 15 * 60 * 1000;
@@ -962,10 +963,31 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
    * a person here as under 18) cancels the group confirmation: chat only
    * ever adds caution.
    */
-  function budgetAgeConfirmed(ctx: SettingsTurnContext): boolean {
-    if (safety.isMinor(ctx.me, ctx.now) || isOnboardingPending(ctx.me)) return false;
-    if (!safety.isAgeUnknown(ctx.me, ctx.now)) return true;
+  function budgetAgeConfirmed(ctx: SettingsTurnContext, m: Member = ctx.me): boolean {
+    if (safety.isMinor(m, ctx.now) || isOnboardingPending(m)) return false;
+    if (!safety.isAgeUnknown(m, ctx.now)) return true;
     return groupNow(ctx).settings.allAdultsConfirmed && ctx.ageCaution !== true;
+  }
+
+  /**
+   * T-370 (QA Q48): the refusal for a budget change from someone whose age
+   * isn't confirmed. "a lead can make the change" only where a lead can; when
+   * nobody in the chat passes `budgetAgeConfirmed`, the line says why and what
+   * fixes it (a lead's "everyone's 18+" where that counts, else whoever runs
+   * Trav). Read-only: who may change the budget is unchanged (T-339).
+   */
+  function budgetAgeRefusal(ctx: SettingsTurnContext): string {
+    const confirmed = ctx.members.filter(
+      (m) => m.active && m.leftAt === undefined && m.role !== 'guest' && budgetAgeConfirmed(ctx, m),
+    );
+    if (confirmed.length === 0) {
+      const leadFix =
+        ctx.ageCaution !== true && safety.leadCanConfirmAdults(groupNow(ctx), ctx.members, ctx.now);
+      return noAdultRefusal('budget', ctx.me, leadFix);
+    }
+    return confirmed.some(isLead)
+      ? T.BUDGET_AGE_UNCONFIRMED_TEXT
+      : T.BUDGET_AGE_UNCONFIRMED_SETUP_TEXT;
   }
 
   /**
@@ -996,7 +1018,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     if (safety.isMinor(ctx.me, ctx.now))
       return say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:budget:minor');
     if (!budgetAgeConfirmed(ctx))
-      return say(ctx, T.BUDGET_AGE_UNCONFIRMED_TEXT, 'settings:budget:age_unconfirmed');
+      return say(ctx, budgetAgeRefusal(ctx), 'settings:budget:age_unconfirmed');
     if (cmd.amount === null && trip.budget === undefined)
       return say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none');
     if ((cmd.amount === null || trip.budget !== undefined) && !isLead(ctx.me))

@@ -582,7 +582,20 @@ Card: none (text only). Notes: no emoji. "just saying" / "no action needed" are 
 (a minor)
 > budget changes need a confirmed age, so i left it as is. a lead can make the change
 
-(a member whose age isn't confirmed; no age words, the line can reach a family group)
+(a member whose age isn't confirmed, where a lead is a confirmed adult; no age words, the line can reach a family group)
+> budget changes need a confirmed age, so i left it as is. whoever set me up can add birth dates
+
+(T-370: the same, where someone is a confirmed adult but no lead is, so "a lead can" would be false)
+
+**Nobody on the trip is a confirmed adult (T-370, SAFETY §2.7.1).** No birth dates, no `allAdults`, nobody self-attested: nobody can change the tab or the budget, so the refusal says why and what fixes it, never an age, a birth date or a name. Where a lead's typed "everyone's 18+" would count (not family mode, nobody still in Trav's setup DM, a lead in the chat), it points there; a lead hears it as their own step:
+> nobody on the trip is a confirmed adult yet, so i can't change the tab. if everyone's 18+, a lead can tell me "@trav everyone's 18+"
+
+> nobody on the trip is a confirmed adult yet, so i can't change the tab. if everyone's 18+, tell me "@trav everyone's 18+"
+
+Otherwise (family mode, a newcomer in setup, no lead, or for the budget the chat's under-18 caution flag) only whoever runs Trav can fix it, and the line carries no "18+" (the family screen holds that token):
+> nobody on the trip is a confirmed adult yet, so i can't change the tab. whoever set me up can add birth dates
+
+The budget forms swap the middle for "so i left the budget as is". The tab line answers a fix, refund, delete, `@trav undo` or a reply "undo" (every time: each is an ask); on the settle card, Sent, Got it and Undo (tap, 👍/👎, or a "sent" reply) get it once per member per card and are silent after that. A bare "undo" and a 👎 on an expense card stay silent, a known minor keeps "an adult on the trip can change that", and where someone is a confirmed adult the T-343 line "a confirmed adult on the trip can change that" is unchanged.
 > nothing changed. send the budget change yourself, on its own
 
 (forwarded, or joined to another message by the relay)

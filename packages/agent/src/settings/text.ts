@@ -301,6 +301,37 @@ export const BUDGET_OFF_TEXT = "budget's off. i'll still keep the totals";
  */
 export const BUDGET_AGE_UNCONFIRMED_TEXT =
   'budget changes need a confirmed age, so i left it as is. a lead can make the change';
+/**
+ * T-370: a budget change from someone whose age isn't confirmed, where some
+ * member is a confirmed adult but no lead is: "a lead can make the change"
+ * would be false. Whoever runs Trav can add birth dates.
+ */
+export const BUDGET_AGE_UNCONFIRMED_SETUP_TEXT =
+  'budget changes need a confirmed age, so i left it as is. whoever set me up can add birth dates';
+
+/*
+ * T-370 (QA Q48): NOBODY in the group is a confirmed adult (`ingest/noAdult.ts` picks one).
+ * The `_LEAD_`/`_YOU_` lines point at a lead's "everyone's 18+" and are sent only where
+ * `safety.leadCanConfirmAdults` (never family mode, so no minor is known); the `_SETUP_`
+ * lines carry no "18+" and can reach a family group. No age, birth date or name.
+ */
+/** The tab, a lead could confirm, said to someone who is not a lead. */
+export const NO_ADULT_TAB_LEAD_TEXT =
+  "nobody on the trip is a confirmed adult yet, so i can't change the tab. if everyone's 18+, a lead can tell me \"@trav everyone's 18+\"";
+/** The tab, said to a lead who can confirm it themselves. */
+export const NO_ADULT_TAB_YOU_TEXT =
+  "nobody on the trip is a confirmed adult yet, so i can't change the tab. if everyone's 18+, tell me \"@trav everyone's 18+\"";
+/** The tab, only whoever runs Trav can fix it (no "18+": may reach a family group). */
+export const NO_ADULT_TAB_SETUP_TEXT =
+  "nobody on the trip is a confirmed adult yet, so i can't change the tab. whoever set me up can add birth dates";
+
+export const NO_ADULT_BUDGET_LEAD_TEXT =
+  'nobody on the trip is a confirmed adult yet, so i left the budget as is. if everyone\'s 18+, a lead can tell me "@trav everyone\'s 18+"';
+export const NO_ADULT_BUDGET_YOU_TEXT =
+  'nobody on the trip is a confirmed adult yet, so i left the budget as is. if everyone\'s 18+, tell me "@trav everyone\'s 18+"';
+export const NO_ADULT_BUDGET_SETUP_TEXT =
+  'nobody on the trip is a confirmed adult yet, so i left the budget as is. whoever set me up can add birth dates';
+
 /** T-339: a budget change that was forwarded or joined to another message. Nothing changed. */
 export const BUDGET_TYPED_TEXT = 'nothing changed. send the budget change yourself, on its own';
 /**
