@@ -5226,7 +5226,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         event.replyToMessageId !== undefined ||
         !isChangeCheckAsk(text)
           ? undefined
-          : recentChange(r);
+          : ((c) => {
+              // review r1 (2): only a change the turn just before made (its row at or after the
+              // lane's previous inbound message), never an older one ("delete the taxi" → "no" →
+              // "did that work?" is not about the dinner logged before)
+              if (c === undefined) return undefined;
+              const prev = (
+                recent.get(
+                  laneKey(r.group.groupId, r.lane, r.lane === 'dm' ? me.memberId : null),
+                ) ?? []
+              )
+                .filter((m) => !m.fromTrav && m.messageId !== event.messageId)
+                .at(-1);
+              return prev === undefined || parseIso(c.at ?? r.now) >= parseIso(prev.at)
+                ? c
+                : undefined;
+            })(recentChange(r));
       if (check !== undefined) {
         const keptOff =
           safety.isMinor(me, r.now) ||
@@ -9101,6 +9116,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const before = last.payload['before'];
     return {
       type: last.type,
+      at: last.ts,
       putBack: isRecord(before) && before['status'] === 'undone',
       revert: typeof last.payload['revertOf'] === 'string',
       expense: e,

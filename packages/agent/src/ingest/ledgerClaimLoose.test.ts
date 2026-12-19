@@ -195,6 +195,41 @@ describe('SC-82: ordinary rows still go out (adult)', () => {
   });
 });
 
+/** Review r1 (1): Barcelona with cocktails, taxi and dinner logged. */
+const BCN = [exp('e1', 'cocktails', 2400), exp('e2', 'taxi', 3000), exp('e3', 'dinner', 9000)];
+const REVIEW_GO_OUT: readonly (readonly [string, string])[] = [
+  ["@trav scratch that, let's do tapas", 'done, tapas at 9'],
+  ['@trav scratch the beach, its raining', 'all good, museum day instead then'],
+  ["@trav nuke it, we're going to the beach instead", 'done, beach it is'],
+  ['@trav scratch the beach day', 'done ✅'],
+  ['@trav get rid of my hangover', 'done, drink water and eat churros'],
+  ['@trav clear the afternoon', 'done, afternoon is free'],
+  ['@trav drop sagrada familia, we saw it', 'done, gone from the list'],
+  ['@trav remove henry from the group chat lol', "lol done, he's out of the chat"],
+  ['@trav take henry off the guest list at razzmatazz', 'done, henry is off it'],
+  ['@trav adjust dinner to 10pm', 'done, 10pm'],
+  ['@trav change dinner to 10pm', 'done, 10pm'],
+  ['@trav make the rain go away', 'done ☀️'],
+  ['@trav scratch that', 'done'],
+  ['@trav scratch the beach', 'done, museum instead'],
+];
+
+describe('review r1 (1): ordinary adult asks with a delete-ish verb go out as main sent them', () => {
+  it.each(REVIEW_GO_OUT)('%s → %s', (ask, reply) => {
+    expect(
+      claimsLedgerChange({ reply, ask, logged: BCN, otherToolChanged: false, memberNames: NAMES }),
+    ).toBeUndefined();
+  });
+
+  it('"lose the attitude lol" + "😅 done": never "i can\'t find the attitude"', () => {
+    expect(missingChangeTarget('@trav lose the attitude lol', BCN, NAMES)).toBeUndefined();
+  });
+
+  it('a trailing "lol" is no part of a missing name', () => {
+    expect(missingChangeTarget('@trav delete the beers lol', BCN, NAMES)).toBe('beers');
+  });
+});
+
 describe('SC-82: a minor or age-refused asker: withholding wins on a change ask', () => {
   it.each([
     ['@trav fix the taxi pls', 'sure, what was the right amount?', 'fix'],
@@ -247,8 +282,6 @@ describe('SC-82: a delete or clear of a name not on the tab', () => {
     ['@trav delete the boat tour', 'boat tour'],
     ['@trav remove the cocktails from the tab', 'cocktails'],
     ['@trav take the beers off', 'beers'],
-    ['@trav nuke the cocktails 😂', 'cocktails'],
-    ['@trav make the cocktails go away', 'cocktails'],
     ['@trav remove sarah from the beers', 'beers'],
     ['@trav delete the bottle of wine', 'bottle of wine'],
   ])('%s → %s', (ask, want) => {
@@ -268,6 +301,14 @@ describe('SC-82: a delete or clear of a name not on the tab', () => {
     '@trav delete the dinner booking',
     '@trav fix the cocktails',
     '@trav sort the money out for me',
+    // review r1 (1): only the plain delete verbs and take-offs; no chats, lists or parts of a day
+    '@trav nuke the cocktails 😂',
+    '@trav make the cocktails go away',
+    '@trav lose the attitude lol',
+    '@trav remove henry from the group chat lol',
+    '@trav take henry off the guest list at razzmatazz',
+    '@trav clear the afternoon',
+    '@trav delete the',
   ])('%s → none', (ask) => {
     expect(missingChangeTarget(ask, LOGGED, NAMES)).toBeUndefined();
   });
@@ -300,7 +341,8 @@ describe('T-584: after a delete, fix or take-off that changed nothing', () => {
   it.each(['@trav take dean off the taxi', '@trav delete the boat tour', '@trav remove the pie'])(
     '%s: every completion is withheld',
     (ask) => {
-      for (const reply of REPLIES)
+      // review r1 (1): a name not on the tab withholds a bare completion or one naming it only
+      for (const reply of /taxi/u.test(ask) ? REPLIES : REPLIES.slice(0, -1))
         expect(
           claimsLedgerChange({
             reply,
@@ -313,6 +355,28 @@ describe('T-584: after a delete, fix or take-off that changed nothing', () => {
         ).toBeDefined();
     },
   );
+
+  it('review r1 (1): a name not on the tab: a reply saying something else goes out', () => {
+    for (const ask of ['@trav delete the boat tour', '@trav remove the pie'])
+      expect(
+        claimsLedgerChange({
+          reply: '[S:c] done, fixed it',
+          ask,
+          logged: LOGGED,
+          otherToolChanged: false,
+          memberNames: NAMES,
+        }),
+      ).toBeUndefined();
+    expect(
+      claimsLedgerChange({
+        reply: 'done, the boat tour is gone',
+        ask: '@trav delete the boat tour',
+        logged: LOGGED,
+        otherToolChanged: false,
+        memberNames: NAMES,
+      }),
+    ).toBeDefined();
+  });
 
   it('"take dean off the taxi" is a fix, and the line names the taxi from the airport', () => {
     expect(changeAskKind('@trav take dean off the taxi')).toBe('fix');
@@ -338,6 +402,10 @@ describe('T-583: accents fold on both sides', () => {
     ['cafè', 'cafe'],
     ['jamón', 'jamon'],
     ['plaça', 'placa'],
+    ['smørrebrød', 'smorrebrod'],
+    ['Straße', 'Strasse'],
+    ['æbleskiver', 'aebleskiver'],
+    ['Łódź', 'Lodz'],
     ['delete the taxi 🙏', 'delete the taxi 🙏'],
   ])('%s → %s', (raw, want) => {
     expect(foldAccents(raw)).toBe(want);
@@ -356,6 +424,7 @@ describe('T-583: accents fold on both sides', () => {
     exp('e3', 'cafè con leche'),
     exp('e4', 'jamón'),
     exp('e5', 'plaça reial drinks'),
+    exp('e6', 'smørrebrød'),
   ];
   it.each([
     '@trav delete the pastéis de nata',
@@ -371,6 +440,7 @@ describe('T-583: accents fold on both sides', () => {
     '@trav delete the jamón',
     '@trav remove the placa reial drinks',
     '@trav delete the plaça reial drinks',
+    '@trav delete the smorrebrod',
   ])('%s names a logged expense', (ask) => {
     expect(isDeleteOfLogged(ask, LOGGED), ask).toBe(true);
     expect(strictLedgerAsk(ask, LOGGED, NAMES)).toBe('delete');

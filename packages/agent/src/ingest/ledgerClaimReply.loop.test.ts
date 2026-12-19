@@ -1112,7 +1112,7 @@ describe('SC-82: a delete or clear of a name not on the tab', () => {
     ['@trav can you clear the beers', 'done ✅ all sorted', 'beers'],
     ['@trav take chase off the beers', 'done ✅ all sorted', 'beers'],
     ['@trav delete the boat tour', 'done, fixed it', 'boat tour'],
-    ['@trav nuke the beers 😂', 'poof, gone', 'beers'],
+    ['@trav delete the beers lol', 'done ✅', 'beers'],
   ])("%s + %s → i can't find the %s", async (ask, reply, what) => {
     const w = await barcelona();
     expect(text(await w.ask('h_dean', ask, reply))).toBe(notFoundOnTabText(what));
@@ -1193,6 +1193,73 @@ describe('T-583: delete and fix readers fold accents', () => {
     await w.ask('h_dean', '@trav i paid €14 for pastéis de nata, split with chase');
     expect(text(await w.ask('h_dean', '@trav actually the pasteis were €16'))).toMatch(
       /^fixed: pastéis de nata €14 → €16 on Dean/u,
+    );
+  });
+});
+
+describe('review r1 (1): ordinary adult asks with a delete-ish verb go out (Barcelona, dinner logged)', () => {
+  it.each([
+    ["@trav scratch that, let's do tapas", 'done, tapas at 9'],
+    ['@trav scratch the beach, its raining', 'all good, museum day instead then'],
+    ["@trav nuke it, we're going to the beach instead", 'done, beach it is'],
+    ['@trav scratch the beach day', 'done, museum day it is'],
+    ['@trav get rid of my hangover', 'done, drink water and eat churros'],
+    ['@trav clear the afternoon', 'done, afternoon is free'],
+    ['@trav drop sagrada familia, we saw it', 'done, gone from the list'],
+    ['@trav remove henry from the group chat lol', "lol done, he's out of the chat"],
+    ['@trav take henry off the guest list at razzmatazz', 'done, henry is off it'],
+    ['@trav adjust dinner to 10pm', 'done, 10pm'],
+    ['@trav change dinner to 10pm', 'done, 10pm'],
+    ['@trav make the rain go away', 'done, sun is out'],
+    ['@trav scratch the beach', 'done, museum instead'],
+  ])('%s → %s', async (ask, reply) => {
+    const w = await barcelona();
+    await w.ask('h_dean', '@trav i paid €90 for dinner, split with everyone');
+    w.h.clock.advanceMs(10 * MIN);
+    expect(text(await w.ask('h_dean', ask, reply))).toBe(reply);
+  });
+
+  it('"lose the attitude lol" + "😅 done": never "i can\'t find the attitude"', async () => {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', '@trav lose the attitude lol', '😅 done'))).not.toMatch(
+      /can't find/u,
+    );
+  });
+});
+
+describe('review r1 (2): "did that work?" never answers from an older change', () => {
+  async function withDinner(): Promise<World> {
+    const w = await barcelona();
+    await w.ask('h_dean', '@trav i paid €90 for dinner, split with everyone');
+    return w;
+  }
+  it('"delete the taxi" → "no" → "did that work?": the model reply, through the claim check', async () => {
+    const w = await withDinner();
+    expect(text(await w.ask('h_dean', '@trav delete the taxi'))).toMatch(/^you mean the taxi/u);
+    await w.ask('h_dean', 'no');
+    const r = await w.ask('h_dean', '@trav did that work?', 'nope, nothing changed');
+    expect(text(r)).not.toMatch(/dinner/u);
+    expect(r.note).not.toBe('ledger:status:check');
+  });
+  it('"delete the boat" (nothing by that name) → "did that work?"', async () => {
+    const w = await withDinner();
+    await w.ask('h_dean', '@trav delete the boat', 'hmm, no boat on the tab');
+    const r = await w.ask('h_dean', '@trav did that work?', 'nope, nothing changed');
+    expect(text(r)).not.toMatch(/dinner/u);
+    expect(r.note).not.toBe('ledger:status:check');
+  });
+  it('"make the taxi just me and henry" (not understood) → "yes" → "did that work?"', async () => {
+    const w = await withDinner();
+    await w.ask('h_dean', '@trav make the taxi just me and henry', 'want it just you and henry?');
+    await w.ask('h_dean', 'yes');
+    const r = await w.ask('h_dean', '@trav did that work?', 'done ✅');
+    expect(text(r)).not.toMatch(/dinner €90/u);
+    expect(r.note).not.toBe('ledger:status:check');
+  });
+  it('the change itself, right before: still answered', async () => {
+    const w = await withDinner();
+    expect(text(await w.ask('h_dean', '@trav did that work?', 'yep'))).toBe(
+      'yes, the dinner €90 is on the tab',
     );
   });
 });

@@ -630,7 +630,7 @@ const TAB_ASK_NOUN =
   /\b(?:tab|tabs|ledger|bill|bills|expenses?|kitty|iou|ious|balances?|owes?|owed|owing|debts?)\b|\b(?:his|her|their|my|your|our)\s+shares?\b/u;
 /** Ledger verbs: about the tab unless the ask names another thing (`OTHER_OBJECT`). */
 const TAB_ASK_VERB =
-  /\b(?:delete|remove|undo|undid|lose|ignore|zap|kill|drop|scrap|wipe|bin|erase|clear(?=\s+(?:the|that|this|those|these|my|our|out|off|it|them)\b)|scratch|nuke|get\s+rid\s+of|adjust|amend|split(?!\s+up\b)|duplicate|dupe|double[- ]?(?:counted|charged|logged)|mistake|fix|change|correct|mark|settle|settled|pay|paid|refund|refunded|cash|covered|venmo'?d|square)\b|\btake\s+(?:[\w'-]+\s+){0,5}?(?:off|out)\b|\b(?:doesn'?t|does\s+not|don'?t|do\s+not|shouldn'?t)\s+count\b(?!\s+on\b)|\bmake\s+(?:[\w'-]+\s+){1,4}?(?:go\s+away|disappear|vanish)\b|\bshouldn'?t\s+be\s+(?:there|here|on)\b/u;
+  /\b(?:delete|remove|undo|undid|lose|ignore|zap|kill|drop|scrap|wipe|bin|erase|split(?!\s+up\b)|duplicate|dupe|double[- ]?(?:counted|charged|logged)|mistake|fix|change|correct|mark|settle|settled|pay|paid|refund|refunded|cash|covered|venmo'?d|square)\b|\btake\s+(?:[\w'-]+\s+){0,5}?(?:off|out)\b|\b(?:doesn'?t|does\s+not|don'?t|do\s+not|shouldn'?t)\s+count\b(?!\s+on\b)/u;
 /** Another thing the ask is about by its own noun: its verbs are not about the tab. */
 const OTHER_OBJECT =
   /\b(?:booking|bookings|reservation|reservations|table|plan|plans|itinerary|reminder|reminders|remind|ride|rides|flight|flights|tickets?|hotel|room|rooms|map|pin|calendar|playlist|alarm|wake-?up|photo|photos|album|pics?|song|music|time|slot|seat|seats)\b/u;
@@ -957,18 +957,37 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
   // A question from an adult ("how do i take the taxi off?") gets its answer as written.
   // Never when the ask names another thing by its own noun ("ditch the plan, let's get
   // cocktails" → "done, plan changed").
-  const change = OTHER_OBJECT.test(norm(commandText(input.ask, { dropEmoji: true })))
-    ? undefined
-    : changeAskKind(input.ask);
-  if (change !== undefined && aboutTab) {
-    const question = isQuestionAsk(input.ask);
-    // a minor's or age-refused asker's request naming the tab or a thing on it (or a thing not on
-    // it): the age line whatever the reply ("split the pizza with me" still reads the reply)
-    if (input.keptOff === true && !question && namesTabThing(input.ask, input.logged, names))
-      return change;
+  const tAsk = norm(commandText(input.ask, { dropEmoji: true }));
+  const change = OTHER_OBJECT.test(tAsk) ? undefined : changeAskKind(input.ask);
+  const question = isQuestionAsk(input.ask);
+  // review r1 (1): an adult's completion is read only when the ask names the tab or a logged
+  // expense ("scratch that, let's do tapas" → "done, tapas at 9" goes out), and never on a plan
+  // for a time ("change dinner to 10pm" → "done, 10pm")
+  const named = namesTab(input.ask, input.logged, names);
+  if (
+    change !== undefined &&
+    aboutTab &&
+    (input.keptOff === true || (named && !PLAN_TIME.test(tAsk)))
+  ) {
+    // a minor's or age-refused asker's request naming the tab or a thing on it: the age line
+    // whatever the reply ("split the pizza with me" still reads the reply)
+    if (input.keptOff === true && !question && named) return change;
     if ((input.keptOff === true || !question) && claimsCompletion(input.reply))
       // round 1 (C5): a bare "done" said nothing about what it did: the plain line, for an adult
       return input.keptOff !== true && isBareCompletion(input.reply, names) ? 'other' : change;
+  }
+  // review r1 (1): a delete, remove, clear, scrap, erase or wipe (or a take-off) of a name not on
+  // the tab ("can you clear the cocktails" with none logged): a bare completion, or one that
+  // names the thing, is withheld (the loop says it can't find it); a minor's always is
+  const missing = question ? undefined : missingChangeTarget(input.ask, input.logged, names);
+  if (missing !== undefined) {
+    if (input.keptOff === true) return change ?? 'delete';
+    if (
+      isBareCompletion(input.reply, names, thanksForChange(input.ask, input.logged)) ||
+      (claimsCompletion(input.reply) &&
+        new RegExp(String.raw`\b${esc(missing)}\b`, 'u').test(norm(input.reply)))
+    )
+      return 'other';
   }
   // round 2 (M1): a bare "yes" / "yep 👍" to a yes/no question that asserts a change or a state
   // of the tab ("did you split the taxi 3 ways?", "chase owes me nothing now right?")
@@ -1027,17 +1046,20 @@ export function changeAskKind(ask: string): Exclude<LedgerChangeAsk, 'add'> | un
   return undefined;
 }
 
-/**
- * SC-82: the ask names the tab ("the tab", "my share"), a logged expense, or a thing a delete
- * or take-off is about that is not on the tab ("clear the beers").
- */
-function namesTabThing(ask: string, logged: readonly Expense[], names: readonly string[]): boolean {
+/** SC-82: the ask names the tab ("the tab", "my share") or a logged expense. */
+function namesTab(ask: string, logged: readonly Expense[], names: readonly string[]): boolean {
   const t = norm(commandText(ask, { dropEmoji: true }));
   if (TAB_ASK_NOUN.test(t) || namedLogged(t, logged) !== undefined) return true;
   const name = loggedNames(logged);
   if (name !== undefined && new RegExp(String.raw`\b${name}\b`, 'iu').test(t)) return true;
-  return missingChangeTarget(ask, logged, names) !== undefined;
+  // "take dean off the taxi" with "taxi from the airport" logged
+  const subject = changeTarget(ask, names);
+  return subject !== undefined && expensesBySubject(logged, subject).length > 0;
 }
+
+/** Review r1 (1): a plan for a time ("change dinner to 10pm", "sort dinner for tonight"). */
+const PLAN_TIME =
+  /\b(?:tonight|tomorrow|today|this\s+(?:morning|afternoon|evening|weekend))\b|\b(?:to|at|for)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm|h)?\b(?!\s*(?:€|eur|euros?|usd|dollars|bucks|quid|pounds|gbp))|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/u;
 
 /**
  * SC-82: the reply opens with a denial or a plain no ("no, i can't change the tab from here",
@@ -1073,8 +1095,11 @@ export function claimsCompletion(reply: string): boolean {
 }
 
 /** What a change ask's object can never be: the tab, a pronoun, a person, a plan. */
+/** Review r1 (1): chats, lists and parts of a day are no expense ("the group chat", "the afternoon"). */
+const NOT_A_THING =
+  /\b(?:chat|group|guest\s+list|list|afternoon|morning|evening|night|day|plan|attitude|hangover|rain)\b/u;
 const NOT_A_TARGET =
-  /^(?:it|that|this|them|those|these|one|everything|all|anything|something|me|myself|us|you|him|her|tab|tabs|ledger|bill|kitty|pot|balance|balances|expenses?|list|debts?|ious?|money|cash)$/u;
+  /^(?:the|it|that|this|them|those|these|one|everything|all|anything|something|me|myself|us|you|him|her|tab|tabs|ledger|bill|kitty|pot|balance|balances|expenses?|list|debts?|ious?|money|cash)$/u;
 
 /**
  * SC-82: the thing a delete, clear or take-off ask names, when nothing logged goes by that
@@ -1107,20 +1132,18 @@ function changeTarget(ask: string, memberNames: readonly string[]): string | und
     // someone not in the member list ("remove sarah from the beers")
     /^(?:take|remove|drop)\s+(?!(?:it|that|this|them|those|the|our|my|your|a|an)\b)[\w'-]+\s+(?:off|out\s+of|from)\s+((?:the|that|this|our|my)\s+.+)$/u,
     new RegExp(String.raw`^take\s+(.+?)\s+(?:off|out)${OFF_TAB}$`, 'u'),
-    new RegExp(
-      String.raw`^(?:delete|remove|clear|scrap|nix|wipe|ditch|bin|axe|erase|zap|kill|lose|scratch|nuke|get\s+rid\s+of|cross\s+(?:off|out)|strike)\s+(.+?)${OFF_TAB}$`,
-      'u',
-    ),
-    MAKE_GO_AWAY,
-    SHOULDNT_BE_THERE,
+    // review r1 (1): the plain delete verbs only ("lose the attitude", "nuke it" are not)
+    new RegExp(String.raw`^(?:delete|remove|clear|scrap|erase|wipe)\s+(.+?)${OFF_TAB}$`, 'u'),
   ];
   for (const re of shapes) {
     const m = re.exec(t);
     if (m?.[1] === undefined) continue;
-    const subject = leadSubject(m[1]);
+    // review r1 (1): a trailing "lol" / "haha" is no part of the name
+    const subject = leadSubject(m[1].replace(/(?:\s+(?:lol|lmao|haha+|hehe|jk))+$/u, ''));
     if (!/^[a-z][a-z '&-]*$/u.test(subject) || subject.split(' ').length > 4) return undefined;
     if (/\s(?:from|off)\s/u.test(` ${subject} `)) return undefined;
-    if (NOT_A_TARGET.test(subject) || OTHER_OBJECT.test(subject)) return undefined;
+    if (NOT_A_TARGET.test(subject) || OTHER_OBJECT.test(subject) || NOT_A_THING.test(subject))
+      return undefined;
     if (people.some((p) => new RegExp(String.raw`^${p}\b`, 'u').test(subject))) return undefined;
     return subject;
   }

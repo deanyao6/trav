@@ -343,6 +343,8 @@ export function isChangeCheckAsk(ask: string): boolean {
 export interface RecentChange {
   /** The audit row's type (`ledger.entry_created` / `_deleted` / `_edited`). */
   readonly type: string;
+  /** When the change was written (the audit row's ts). */
+  readonly at?: string;
   /** An edit that put a deleted expense back (`before.status` was `undone`). */
   readonly putBack: boolean;
   /** An undo of an earlier change (`revertOf`): a fix put back reads "back to". */

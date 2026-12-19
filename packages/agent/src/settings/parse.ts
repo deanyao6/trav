@@ -87,14 +87,31 @@ const TRAILING_EMOJI =
 /**
  * T-583: an accent folded off its letter ("pastéis" → "pasteis", "plaça" → "placa", "jamón" →
  * "jamon"): the combining marks NFD splits off Latin letters, nothing else (an emoji's variation
- * selector is kept).
+ * selector is kept), and the few letters it does not split (`FOLD_LETTERS`).
  */
 export function foldAccents(s: string): string {
   return s
     .normalize('NFD')
     .replace(/[\u{0300}-\u{036F}]/gu, '')
-    .normalize('NFC');
+    .normalize('NFC')
+    .replace(/[ßøæœłđðØÆŒŁĐÐ]/gu, (c) => FOLD_LETTERS[c] ?? c);
 }
+/** Review r1: the letters NFD does not split ("smørrebrød" → "smorrebrod", "straße" → "strasse"). */
+const FOLD_LETTERS: Readonly<Record<string, string>> = {
+  ß: 'ss',
+  ø: 'o',
+  æ: 'ae',
+  œ: 'oe',
+  ł: 'l',
+  đ: 'd',
+  ð: 'd',
+  Ø: 'O',
+  Æ: 'AE',
+  Œ: 'OE',
+  Ł: 'L',
+  Đ: 'D',
+  Ð: 'D',
+};
 
 /**
  * Lowercased command text: `@trav` tokens and a leading "trav," removed,
