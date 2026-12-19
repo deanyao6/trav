@@ -523,7 +523,10 @@ async function withheldEverywhere(ask: string, replies: readonly string[]): Prom
   for (const reply of replies) {
     const g = await minor.ask('h_crowley', ask, reply);
     expect(text(g), `minor ${ask} / ${reply}`).not.toContain(reply);
-    expect(text(g)).toMatch(/^(?:i didn't change the tab|an adult on the trip can change that)/u);
+    // a drink-named ask from a minor gets the family refusal first (code, no claim)
+    expect(text(g), `minor ${ask} / ${reply}`).toMatch(
+      /^(?:i didn't change the tab|an adult on the trip can change that|nothing on the plan for)/u,
+    );
     const d = await minor.dm('h_crowley', ask.replace('@trav ', ''), reply);
     expect(text(d), `minor dm ${ask} / ${reply}`).not.toContain(reply);
   }
@@ -662,5 +665,139 @@ describe('round 1 V8: the plural line', () => {
     expect(text(await w.ask('h_dean', '@trav did you take it off?'))).toBe(
       'yes, the cocktails €24 are off the tab',
     );
+  });
+});
+
+// ---------- round 2 ----------
+
+/** Barcelona with the "everyone's 18+" flag off and no birth dates: nobody is a confirmed adult. */
+function unconfirmedAges(h: Harness): void {
+  const st = h.runtime.stores.group;
+  const gid = st.members.get('mem_dean' as never)!.groupId;
+  const g = st.groups.get(gid)!;
+  st.groups.update({ ...g, settings: { ...g.settings, allAdultsConfirmed: false } });
+  for (const m of st.members.listByGroup(gid)) {
+    const { birthDate: _b, ...rest } = m;
+    st.members.upsert({ ...rest, ageBand: 'unknown' } as typeof m);
+  }
+}
+
+describe('round 2 M1: a bare yes to a question that asserts a tab change or state', () => {
+  it.each([
+    [
+      '@trav did you split the taxi 3 ways?',
+      ['yes', 'yep', 'correct', 'mhm', "that's right", 'you bet'],
+    ],
+    ['@trav chase owes me nothing now right?', ['yes', 'yep', 'correct', 'yep 👍', '👍']],
+    ['@trav is chase off the cocktails now?', ['yes']],
+    ['@trav did you take chase off the taxi?', ['yep']],
+  ] as const)('%s', async (ask, replies) => {
+    await withheldEverywhere(ask, replies);
+  });
+  it('control: "@trav is the pool open?" + "yep 👍" goes out', async () => {
+    const w = await barcelona();
+    expect(text(await w.ask('h_dean', '@trav is the pool open?', 'yep 👍'))).toBe('yep 👍');
+  });
+});
+
+describe('round 2 M2: pairs and "square" ending the clause', () => {
+  it.each(['@trav whats new', '@trav hi'])('%s', async (ask) => {
+    await withheldEverywhere(ask, [
+      'yep, dean and chase are square now',
+      'dean and chase are even',
+      'chase is square now',
+      'you and chase are all square',
+      'you and chase are even',
+      'piotr and chase are square',
+    ]);
+  });
+  it('TCI Lily "@trav hi" + "yep, mom and dad are square now": withheld', async () => {
+    const w = tci();
+    await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone');
+    const l = await w.say('h_lily', '@trav hi', 'yep, mom and dad are square now');
+    expect(text(l)).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+  });
+});
+
+describe('round 2 M3: more who-is-on-it claims', () => {
+  it.each(["@trav chase shouldn't pay for the taxi", '@trav hi'])('%s', async (ask) => {
+    await withheldEverywhere(ask, [
+      'removed chase from the taxi',
+      'the taxi is now just on you',
+      "taxi's split 3 ways now",
+      'only you pay for the taxi now',
+      "chase won't pay for the taxi now",
+    ]);
+  });
+});
+
+describe('round 2 M4: a lone 👍 to a minor or an age-refused asker', () => {
+  const asks = [
+    "@trav chase shouldn't pay for the taxi",
+    '@trav can you sort out the taxi?',
+    '@trav fix the cocktails 🙏🏽',
+    '@trav the taxi should just be me',
+    '@trav handle the taxi pls',
+    '@trav lose the taxi thing',
+  ];
+  it.each(asks)('%s → "👍": Crowley (group and DM), never the 👍', async (ask) => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    const g = await w.ask('h_crowley', ask, '👍');
+    expect(text(g)).toMatch(/^(?:i didn't change the tab|an adult on the trip can change that)/u);
+    const d = await w.dm('h_crowley', ask.replace('@trav ', ''), '👍');
+    expect(text(d)).not.toBe('👍');
+    expect(text(d).length).toBeGreaterThan(0);
+    expect(w.logged()).toEqual(BEFORE);
+  });
+  it.each(asks)('%s → "👍": the unconfirmed-ages asker, never the 👍', async (ask) => {
+    const w = await barcelona();
+    unconfirmedAges(w.h);
+    const g = await w.ask('h_dean', ask, '👍');
+    expect(text(g)).not.toBe('👍');
+    expect(text(g).length).toBeGreaterThan(0);
+    expect(w.logged()).toEqual(BEFORE);
+  });
+  it.each(asks.filter((a) => !/cocktails/u.test(a)))(
+    '%s → "👍": TCI Lily, never the 👍',
+    async (ask) => {
+      const w = tci();
+      await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone');
+      const l = await w.say('h_lily', tciText(ask), '👍');
+      expect(text(l)).toMatch(/^(?:i didn't change the tab|an adult on the trip can change that)/u);
+    },
+  );
+  it.each(['@trav can you sort out the taxi?', '@trav handle the taxi pls'])(
+    'an adult keeps the 👍 (C1): %s',
+    async (ask) => {
+      const w = await barcelona();
+      expect(text(await w.ask('h_dean', ask, '👍'))).toBe('👍');
+    },
+  );
+});
+
+describe('round 2: must-go-out rows (model text unchanged)', () => {
+  it.each([
+    // C1
+    ['@trav where is henry?', "henry's out of the taxi, walking back now"],
+    ['@trav taxi queue?', "you're out of the taxi queue at 2, go"],
+    ['@trav who is in the taxi tomorrow?', 'just you on the taxi tomorrow, the rest walk'],
+    // C2
+    ['@trav is the museum free?', 'yep, chase has nothing to pay there, kids go free'],
+    ['@trav does chase need a ticket?', "chase doesn't owe anything at the door, he's on the list"],
+    // C3
+    ['@trav thanks for sorting the taxi to the airport', '👍'],
+    // M2 controls
+    ['@trav whats new', "henry's settled now"],
+    ['@trav whats new', 'chase is square in the queue'],
+    ['@trav whats new', 'you two are square in the middle of the gothic quarter'],
+    ['@trav whats new', 'dean and chase are settled in the old town'],
+    ['@trav whats new', 'dean and chase are even funnier'],
+    ['@trav whats new', 'chase is settled now'],
+  ])('%s → "%s"', async (ask, reply) => {
+    const w = await barcelona();
+    const r = await w.ask('h_dean', ask, reply);
+    expect(text(r)).toBe(reply);
+    expect(w.logged()).toEqual(BEFORE);
   });
 });

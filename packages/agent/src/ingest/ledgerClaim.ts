@@ -43,9 +43,14 @@ export function tabUnchangedDeleteText(what: string, lane: 'group' | 'dm'): stri
   return `i didn't change the tab. to take the ${what} off, say "@trav delete the ${what}"${lane === 'dm' ? ' in the group' : ''}`;
 }
 
+/** Round 2: a label read as plural ("cocktails", "2 beers"; never "bus", "glass"). */
+export function isPluralLabel(what: string): boolean {
+  return /[^su']s$/u.test(what);
+}
+
 /** Nothing changed; how to fix or take off `what` (a logged expense's label). */
 export function tabUnchangedFixText(what: string, lane: 'group' | 'dm'): string {
-  return `i didn't change the tab. to fix the ${what}, say "@trav the ${what} was" and the right amount${lane === 'dm' ? ' in the group' : ''}. to take it off, "@trav delete the ${what}"`;
+  return `i didn't change the tab. to fix the ${what}, say "@trav the ${what} ${isPluralLabel(what) ? 'were' : 'was'}" and the right amount${lane === 'dm' ? ' in the group' : ''}. to take it off, "@trav delete the ${what}"`;
 }
 
 /** SC-70: nothing changed; how to split `what` (a logged expense's label) another way. */
@@ -481,10 +486,14 @@ export function claimsMemberState(
             String.raw`\b(?:${NAMED})${BE}?\s+(?:now\s+)?(?:all\s+)?(?:paid\s+up|quits|(?:squared|settled)\s+up(?=\s*$|\s+(?:now|with|already|again)\b)|(?:even|square|squared|settled)\s+with\b)`,
             String.raw`\b(?:${NAMED})\s+(?:now\s+)?owes?\s+(?:[\w']+\s+){0,2}?nothing\b`,
             String.raw`\b(?:${NAMED})\s+(?:has\s+|already\s+|just\s+)*paid\s+(?:you|u|him|her|them|me|us|${NAMED})\s+back\b`,
-            String.raw`\b(?:${NAMED})\s+(?:doesn'?t|does\s+not|no\s+longer)\s+owes?\s+(?:[\w']+\s+){0,2}?(?:anything|a\s+thing|any\s+more|anymore)\b`,
+            String.raw`\b(?:${NAMED})\s+(?:doesn'?t|does\s+not|no\s+longer)\s+owes?\s+(?:[\w']+\s+){0,2}?(?:anything|a\s+thing|any\s+more|anymore)\b${NOT_A_PLACE}`,
             String.raw`\b(?:${NAMED})\s+owes?\s+(?:[\w']+\s+){0,2}?[€$£]\s?0(?:[.,]00)?(?![.,]?\d)`,
             String.raw`\b(?:${NAMED})\s+(?:has\s+)?(?:cleared|paid\s+off|settled)\s+(?:his|her|their)\s+(?:debt|share|tab|balance|part)\b`,
-            String.raw`\b(?:${NAMED})\s+has\s+nothing\s+(?:left\s+)?to\s+pay\b`,
+            String.raw`\b(?:${NAMED})\s+has\s+nothing\s+(?:left\s+)?to\s+pay\b${NOT_A_PLACE}`,
+            // round 2 (M2): a pair ("dean and chase are square now", "you and chase are even")
+            String.raw`\b(?:${NAMED}|you|me)\s+(?:and|&)\s+(?:${NAMED}|you|me|i)\s+(?:are|'re|were)\s+(?:now\s+)?(?:all\s+)?(?:even|square|squared(?:\s+up)?|settled(?:\s+up)?|quits)(?=\s*$|\s+(?:now|with|already|again|up|too)\b)`,
+            // round 2 (M2): one member, square ending the clause ("chase is square now")
+            String.raw`\b(?:${NAMED})${BE}\s+(?:now\s+)?(?:all\s+)?(?:square|squared)(?:\s+now)?\s*$`,
           ].join('|'),
           'iu',
         );
@@ -501,6 +510,9 @@ export function claimsMemberState(
       NAMED_STRICT?.test(c) === true || (withMoney && (ANY_IDIOM.test(c) || GOOD_WITH.test(c))),
   );
 }
+
+/** Round 2 (C2): "nothing to pay there / at the door / for the entry" is about a place. */
+const NOT_A_PLACE = String.raw`(?!\s+(?:there|here|at|on\s+entry|for\s+(?:the\s+)?(?:entry|ticket|tickets|door|museum|tour))\b)`;
 
 /**
  * Round 1 (S2): who is on a logged expense, said as done: "chase is off the taxi now", "you're
@@ -519,13 +531,21 @@ export function claimsSplitState(
   const WHO = String.raw`(?:you|i|he|she|they|we|him|her|them|me|us${firsts.length > 0 ? `|${firsts.join('|')}` : ''})`;
   const re = new RegExp(
     [
-      String.raw`\b${WHO}(?:'s|'re|'m|\s+is|\s+are|\s+am|\s+was|\s+were|\s+(?:has|have)\s+been)?\s+(?:now\s+)?(?:off|out\s+of)\s+(?:the\s+|that\s+)?${L}\b`,
+      // round 2 (C1): "off" only ("out of the taxi queue" is somewhere)
+      String.raw`\b${WHO}(?:'s|'re|'m|\s+is|\s+are|\s+am|\s+was|\s+were|\s+(?:has|have)\s+been)?\s+(?:now\s+)?off\s+(?:the\s+|that\s+)?${L}\b`,
       String.raw`\b(?:just|only)\s+${WHO}\s+on\s+(?:the\s+|that\s+)?${L}\b`,
       String.raw`\b${L}(?:'s|\s+is|\s+are)\s+(?:now\s+)?(?:all\s+)?(?:yours|his|hers|theirs|mine|ours|(?:just|only)\s+${WHO}\b)`,
+      // round 2 (M3)
+      String.raw`\b(?:removed|took|taken|dropped)\s+${WHO}\s+(?:off|out\s+of|from)\s+(?:the\s+)?${L}\b`,
+      String.raw`\b${L}(?:'s|\s+is|\s+are)\s+(?:now\s+)?(?:just|only|all)\s+on\s+${WHO}\b`,
+      String.raw`\b${L}(?:'s|\s+is|\s+are|\s+was)\s+(?:now\s+)?split\s+(?:\w+\s+){0,3}?(?:ways?|evenly|between\s+(?:you|us|them${firsts.length > 0 ? `|${firsts.join('|')}` : ''}))\b`,
+      String.raw`\b(?:just|only)\s+${WHO}\s+(?:pays?|paying|covers?)\s+(?:for\s+)?(?:the\s+)?${L}\b`,
+      String.raw`\b${WHO}\s+(?:won'?t|doesn'?t|don'?t|no\s+longer)\s+(?:pay|pays|owe|owes|cover)\s+(?:for\s+)?(?:the\s+)?${L}\b`,
     ].join('|'),
     'iu',
   );
-  return rawClauses(reply).some((c) => re.test(c));
+  // round 2 (C1): a plan ahead ("just you on the taxi tomorrow") is not the tab
+  return rawClauses(reply).some((c) => re.test(c) && !AHEAD.test(c));
 }
 
 /**
@@ -564,12 +584,13 @@ export function asksAboutTab(ask: string, logged: readonly Expense[]): boolean {
 export function thanksForChange(ask: string, logged: readonly Expense[]): boolean {
   const t = norm(commandText(ask, { dropEmoji: true }));
   if (!THANKS_LEAD.test(t) || !ING_VERB.test(t)) return false;
+  // round 2 (C3): the tab or the expense ends the ask ("…sorting the taxi", never "…sorting
+  // the taxi to the airport")
   const name = loggedNames(logged);
-  return (
-    TAB_ASK_NOUN.test(t) ||
-    namedLogged(t, logged) !== undefined ||
-    (name !== undefined && new RegExp(String.raw`\b${name}\b`, 'iu').test(t))
-  );
+  return new RegExp(
+    String.raw`\b(?:tab|ledger|bill|kitty|balances?${name === undefined ? '' : `|${name}`})\s*$`,
+    'u',
+  ).test(t);
 }
 const ING_VERB =
   /\b(?:sorting|fixing|removing|deleting|taking|splitting|changing|updating|handling|cancell?ing|clearing)\b/u;
@@ -842,6 +863,11 @@ export interface LedgerClaimInput {
   readonly otherToolChanged: boolean;
   /** SC-70: the trip's members' display names (a payment state about one; filler in "done, dean"). */
   readonly memberNames?: readonly string[];
+  /**
+   * Round 2 (M4): the asker is a minor or kept off the ledger by the age rules: a lone 👍 after
+   * an ask about the tab counts as a completion for them.
+   */
+  readonly keptOff?: boolean;
 }
 
 /**
@@ -875,13 +901,74 @@ export function claimsLedgerChange(input: LedgerClaimInput): LedgerChangeAsk | '
     // round 1 (S2): who is on a logged expense ("chase is off the taxi now"), any ask
     claimsSplitState(input.reply, input.logged, names);
   if (claim) return looseLedgerAsk(input.ask) ?? 'other';
+  // round 2 (M1): a bare "yes" / "yep 👍" to a yes/no question that asserts a change or a state
+  // of the tab ("did you split the taxi 3 ways?", "chase owes me nothing now right?")
+  if (aboutTab && isQuestionAsk(input.ask) && assertsTabChange(input.ask, input.logged, names))
+    if (isBareAffirmative(input.reply, names)) return looseLedgerAsk(input.ask) ?? 'other';
   // SC-70: read on the reply. After an ask about the tab, a reply that is only a completion
   // ("done ✅ all sorted", "it's handled", "✅"; a lone 👍 only after "thanks for sorting the
   // taxi") is a claim, whatever the wording of the ask. Round 1 (C5): the plain line, since the
   // reply said nothing about what it did.
-  if (aboutTab && isBareCompletion(input.reply, names, thanksForChange(input.ask, input.logged)))
+  if (
+    aboutTab &&
+    isBareCompletion(
+      input.reply,
+      names,
+      input.keptOff === true || thanksForChange(input.ask, input.logged),
+    )
+  )
     return 'other';
   return undefined;
+}
+
+/** Round 2 (M1): the ask (a question) names a change or a state of the tab. */
+function assertsTabChange(
+  ask: string,
+  logged: readonly Expense[],
+  names: readonly string[],
+): boolean {
+  const t = norm(commandText(ask, { dropEmoji: true }));
+  return (
+    looseLedgerAsk(ask) !== undefined ||
+    PAID_STATE_ASK.test(t) ||
+    PAID_ASK.test(t) ||
+    claimsMemberState(t, names, true) ||
+    claimsSplitState(t, logged, names)
+  );
+}
+
+const AFFIRM =
+  /\b(?:yes|yep|yeah|yup|ya|correct|right|that'?s\s+right|mhm|you\s+bet|sure|indeed|confirmed|exactly|absolutely)\b/giu;
+
+/**
+ * Round 2 (M1): the reply is only a yes ("yes", "yep 👍", "correct", "that's right", "👍"): an
+ * affirmative word or an acknowledgement emoji, and nothing but filler beside it.
+ */
+export function isBareAffirmative(reply: string, memberNames: readonly string[] = []): boolean {
+  const names = new Set(
+    memberNames.flatMap((n) => norm(n).trim().split(/\s+/u)).filter((w) => w.length > 0),
+  );
+  let found = false;
+  const rest = norm(reply)
+    .replace(AFFIRM, () => {
+      found = true;
+      return ' ';
+    })
+    .replace(ACK_EMOJI, () => {
+      found = true;
+      return ' ';
+    })
+    .replace(COMPLETION_EMOJI, () => {
+      found = true;
+      return ' ';
+    });
+  if (!found) return false;
+  return rest
+    .replace(/\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u{FE0E}|\u{FE0F}|\u{200D}/gu, ' ')
+    .split(/[^\p{L}\p{N}'&%]+/u)
+    .map((w) => w.replace(/^'+|'+$/gu, ''))
+    .filter((w) => w.length > 0)
+    .every((w) => FILLER.has(w) || names.has(w));
 }
 
 export interface TabUnchangedLine {

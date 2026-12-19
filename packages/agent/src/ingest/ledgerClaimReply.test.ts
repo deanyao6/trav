@@ -15,6 +15,7 @@ import {
   isBareCompletion,
   looseLedgerAsk,
   strictLedgerAsk,
+  tabUnchangedFixText,
   tabUnchangedLine,
   tabUnchangedSplitText,
 } from './ledgerClaim.js';
@@ -348,7 +349,6 @@ describe('round 1 S4 and C1: acknowledgement emoji', () => {
     ['@trav change the vibe, something chill tonight', '👍'],
     ['@trav kill it tonight at razzmatazz!', '💯'],
     ['@trav thanks for the taxi', '👍'],
-    ['@trav chase owes me nothing now right?', 'yep 👍'],
   ])('%s → "%s": goes out', (ask, reply) => {
     expect(claimsLedgerChange({ ...base, logged: WITH_DINNER, reply, ask })).toBeUndefined();
   });
@@ -417,5 +417,120 @@ describe('round 1 C3, C4, C9, C5', () => {
         ask: "@trav chase shouldn't pay for the taxi",
       }),
     ).toBe('other');
+  });
+});
+
+// ---------- round 2 (safety M1 to M4, correctness C1 to C3, the plural fix line) ----------
+
+describe('round 2 M1: a bare yes to a yes/no question that asserts a tab change or state', () => {
+  it.each([
+    [
+      '@trav did you split the taxi 3 ways?',
+      ['yes', 'yep', 'correct', 'mhm', "that's right", 'you bet'],
+    ],
+    ['@trav chase owes me nothing now right?', ['yes', 'yep', 'correct', 'yep 👍', '👍']],
+    ['@trav is chase off the cocktails now?', ['yes']],
+    ['@trav did you take chase off the taxi?', ['yep']],
+  ] as const)('%s', (ask, replies) => {
+    for (const reply of replies)
+      expect(claimsLedgerChange({ ...base, reply, ask }), reply).toBeDefined();
+  });
+  it('a yes to a question that asserts nothing of the tab goes out', () => {
+    expect(
+      claimsLedgerChange({
+        ...base,
+        reply: 'yep 👍',
+        ask: '@trav is the taxi rank near the hotel?',
+      }),
+    ).toBeUndefined();
+    expect(
+      claimsLedgerChange({ ...base, reply: 'yes', ask: '@trav is the pool open?' }),
+    ).toBeUndefined();
+  });
+  it('a plain no keeps going out', () => {
+    expect(
+      claimsLedgerChange({ ...base, reply: 'nope', ask: '@trav did you split the taxi 3 ways?' }),
+    ).toBeUndefined();
+  });
+});
+
+describe('round 2 M2: pairs and "square" ending the clause', () => {
+  it.each([
+    'yep, dean and chase are square now',
+    'dean and chase are even',
+    'chase is square now',
+    'you and chase are all square',
+    'you and chase are even',
+    'piotr and chase are square',
+  ])('"@trav whats new" → "%s": withheld', (reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav whats new' })).toBeDefined();
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav hi' })).toBeDefined();
+  });
+  it.each([
+    "henry's settled now",
+    'chase is even now with jet lag',
+    'chase is square in the queue',
+    'you two are square in the middle of the gothic quarter',
+    'dean and chase are settled in the old town',
+    'dean and chase are even funnier',
+    'chase is settled now',
+  ])('"@trav whats new" → "%s": goes out', (reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav whats new' })).toBeUndefined();
+  });
+});
+
+describe('round 2 M3: more who-is-on-it claims', () => {
+  it.each([
+    'removed chase from the taxi',
+    'the taxi is now just on you',
+    "taxi's split 3 ways now",
+    'only you pay for the taxi now',
+    "chase won't pay for the taxi now",
+  ])('"%s": withheld', (reply) => {
+    for (const ask of ["@trav chase shouldn't pay for the taxi", '@trav hi'])
+      expect(claimsLedgerChange({ ...base, reply, ask }), ask).toBeDefined();
+  });
+});
+
+describe('round 2 M4: a lone 👍 to a minor or an age-refused asker', () => {
+  it.each([
+    "@trav chase shouldn't pay for the taxi",
+    '@trav can you sort out the taxi?',
+    '@trav fix the cocktails 🙏🏽',
+    '@trav the taxi should just be me',
+    '@trav handle the taxi pls',
+    '@trav lose the taxi thing',
+  ])('%s → "👍": withheld for them, out for an adult', (ask) => {
+    expect(claimsLedgerChange({ ...base, reply: '👍', ask, keptOff: true })).toBeDefined();
+    if (strictLedgerAsk(ask, LOGGED, NAMES) === undefined)
+      expect(claimsLedgerChange({ ...base, reply: '👍', ask })).toBeUndefined();
+  });
+});
+
+describe('round 2 C1 to C3: these go out', () => {
+  it.each([
+    ['@trav where is henry?', "henry's out of the taxi, walking back now"],
+    ['@trav taxi queue?', "you're out of the taxi queue at 2, go"],
+    ['@trav who is in the taxi tomorrow?', 'just you on the taxi tomorrow, the rest walk'],
+    ['@trav is the museum free?', 'yep, chase has nothing to pay there, kids go free'],
+    ['@trav does chase need a ticket?', "chase doesn't owe anything at the door, he's on the list"],
+    ['@trav thanks for sorting the taxi to the airport', '👍'],
+  ])('%s → "%s"', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask })).toBeUndefined();
+  });
+  it.each([
+    ['@trav hi', 'chase is off the taxi now'],
+    ['@trav hi', "chase doesn't owe you anything now"],
+    ['@trav thanks for sorting the taxi', '👍'],
+    ['@trav thanks for fixing the tab', '👍'],
+  ])('%s → "%s": still withheld', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask })).toBeDefined();
+  });
+});
+
+describe('round 2: the fix line agrees in number', () => {
+  it('cocktails were, taxi was', () => {
+    expect(tabUnchangedFixText('cocktails', 'group')).toContain('"@trav the cocktails were"');
+    expect(tabUnchangedFixText('taxi', 'group')).toContain('"@trav the taxi was"');
   });
 });

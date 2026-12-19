@@ -14,6 +14,7 @@ import { formatMoney } from '@trav/core';
 import { echoLabel, sanitizeInline } from '../context/groupContext.js';
 import { commandText } from '../settings/parse.js';
 import { expensesBySubject } from './correction.js';
+import { isPluralLabel } from './ledgerClaim.js';
 
 export interface ExpenseStatusAsk {
   /** `off`: is it still on the tab; `fix`: what it is on the tab now. */
@@ -260,8 +261,7 @@ export const RECENT_CHANGE_STATUS_MS = 5 * 60 * 1000;
 /** T-510: "yes, the taxi €30 is off the tab". */
 export function offTabText(what: string, amount: string): string {
   // round 1 (V8): "the cocktails €24 are off the tab"
-  const plural = /[^su']s$/u.test(what);
-  return `yes, the ${what} ${amount} ${plural ? 'are' : 'is'} off the tab`;
+  return `yes, the ${what} ${amount} ${isPluralLabel(what) ? 'are' : 'is'} off the tab`;
 }
 
 /**

@@ -5134,6 +5134,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 logged,
                 otherToolChanged,
                 memberNames: r.members.map((m) => m.displayName), // SC-70
+                // round 2 (M4): a lone 👍 back to a minor or an age-refused asker counts
+                keptOff:
+                  safety.isMinor(me, r.now) ||
+                  ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined,
               });
       if (kind !== undefined) {
         // a new expense is anyone's to log (the restate line); changes keep the age rule.
