@@ -274,3 +274,63 @@ describe('T-397: balance asks in a DM beside an open card are code, never the mo
     expect(h.pending().map((p) => p.status)).toEqual(['pending']);
   });
 });
+
+describe('lane-corrections-2 review: the DM total wording and the guardian question beside a card', () => {
+  it.each(['whats the tab', "what's the total", 'how much have we spent'])(
+    'a DM "%s": the asker\'s own share on the card, not its group total',
+    async (t) => {
+      const h = harness();
+      await at(h, 'h_dean', '@trav 2 cocktails €24, me and chase');
+      await at(h, 'h_dean', RAZZMATAZZ_ASK);
+      h.clock.advanceMs(10_000);
+      const r = await h.dm('h_chase', t);
+      expect(r.modelSources).toEqual([]);
+      expect(text(r).split('\n').at(-1)).toBe("plus €18 for razzmatazz if it's booked");
+      expect(text(r)).toMatch(/^you owe Dean €12\n/);
+      expect(lines(r).map((m) => m.to)).toEqual([{ kind: 'member', memberId: 'mem_chase' }]);
+    },
+  );
+
+  it('a DM total wording from someone not on the card keeps the not-on-the-tab form', async () => {
+    const h = harness();
+    await at(h, 'h_dean', '@trav 2 cocktails €24, me and chase');
+    await at(h, 'h_dean', RAZZMATAZZ_ASK);
+    h.clock.advanceMs(10_000);
+    const r = await h.dm('h_henry', 'whats the tab');
+    expect(text(r).split('\n').at(-1)).toBe(
+      "razzmatazz isn't on the tab yet, €90 total if it's booked",
+    );
+  });
+
+  /** Dean's €60 dinner for everyone, the card open, then Crowley (on the card, no guardian) turns out to be 14. */
+  async function guardianAsked(): Promise<Harness> {
+    const h = harness();
+    await at(h, 'h_dean', '@trav dinner €60, everyone');
+    await at(h, 'h_dean', RAZZMATAZZ_ASK);
+    const m = h.runtime.stores.group.members.get('mem_crowley' as never)!;
+    h.runtime.stores.group.members.upsert({ ...m, birthDate: '2012-01-01', ageBand: 'under18' });
+    return h;
+  }
+
+  it.each([
+    ['h_dean', '@trav whats the tab'],
+    ['h_dean', '@trav what do i owe'],
+    ['h_chase', "@trav what's my share"],
+    ['h_chase', "@trav what's the damage"],
+  ])('%s "%s": the guardian question goes out alone, no card line', async (who, t) => {
+    const h = await guardianAsked();
+    const r = await at(h, who, t);
+    const group = lines(r).filter((m) => m.to.kind === 'group');
+    expect(group).toHaveLength(1);
+    expect(group[0]!.text).not.toMatch(/razzmatazz|if it's booked/);
+    expect(group[0]!.text).toMatch(/Crowley/);
+    expect(h.pending().map((p) => p.status)).toEqual(['pending']);
+  });
+
+  it('in a DM too: the "can\'t split yet" line alone, no card line', async () => {
+    const h = await guardianAsked();
+    const r = await h.dm('h_chase', "what's my share");
+    expect(text(r)).toMatch(/^can't split yet/);
+    expect(text(r)).not.toMatch(/razzmatazz|if it's booked/);
+  });
+});

@@ -7176,7 +7176,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       // existing balance answer only ("you don't owe anyone, under-18s never do").
       if (safety.isMinor(me, r.now))
         return withResumed(await balanceTurn(r, me, event, besideKind ?? 'mine'));
-      const total = besideKind === 'tab' || ledger.isFamilyPot(r.trip!);
+      // A DM answer is personal (T-397): the asker's own share even for a total
+      // wording; the card's total only in the group or for a family pot.
+      const total = (besideKind === 'tab' && r.lane === 'group') || ledger.isFamilyPot(r.trip!);
       const share = openCard.payers.find((p) => p.memberId === me.memberId)?.shareMinor;
       const line = bookingShareLine(
         {
@@ -7625,6 +7627,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         lane: r.lane,
       });
       draft = message(r, text);
+      // One rule beside a card (as for the running tab above): when the guardian
+      // question replaces the answer, it goes out alone, with no card line.
+      if (balances.needsGuardian !== undefined) beside = undefined;
       // T-170 r2: in the group the line says a lead got the guardian question; send it.
       const guardianDm = balances.needsGuardian?.dm;
       if (r.lane === 'group' && !meIsMinor && guardianDm !== undefined)

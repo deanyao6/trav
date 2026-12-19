@@ -397,8 +397,10 @@ The "no rush" line is said on the trip's first running tab only; later running t
 > Chase owes €12
 > plus €90 for razzmatazz if it's booked
 
-- A personal ask ("how much do i owe", "what's my balance", "what's my share") gets the asker's own position, then `plus €18 for razzmatazz if it's booked`. Someone not on the card gets `razzmatazz isn't on the tab yet, €90 total if it's booked`. This also holds in the asker's own DM.
+- A personal ask ("how much do i owe", "what's my balance", "what's my share") gets the asker's own position, then `plus €18 for razzmatazz if it's booked`. Someone not on the card gets `razzmatazz isn't on the tab yet, €90 total if it's booked`.
+- In the asker's own DM, every wording (total ones too) gets this personal form: their own position, then their own share or the not-on-the-card line.
 - A minor never gets the card line; they get only their balance line ("you don't owe anyone, under-18s never do").
+- When a guardian question ("who's covering …") or "can't split yet" replaces the answer, it goes out alone, with no card line.
 - "Who owes what" and "settle up" stay the settle card.
 
 **Example B (final):**
