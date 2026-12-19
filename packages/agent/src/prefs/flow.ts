@@ -42,7 +42,7 @@ import { parseBalanceAsk } from '../balances/ask.js';
 import { parseMorningCommand } from '../recaps/morningCommand.js';
 import { parseSpendAsk } from '../spend/ask.js';
 import { commandText, findMember, parseSettingsCommand } from '../settings/parse.js';
-import { lossReport, urgentAsk } from '../essentials/urgent.js'; // T-440
+import { lossReport, troubleShaped, urgentAsk, windowUrgent } from '../essentials/urgent.js'; // T-440, SC-71
 import { blendIsEmpty, blendPrefs, publicPart, soleSource } from './blend.js';
 import type { Blend } from './blend.js';
 import {
@@ -224,18 +224,27 @@ export function isNotAnAnswer(text: string, ctx?: OwnCommandContext): boolean {
 }
 
 /**
- * T-440 (r1 #3): an urgent line is never a preferences answer or addition. Narrow on purpose:
- * the everywhere reading (`urgentAsk`, which also gets the number line first: "lily is hurt",
- * "we lost lily at the beach", "sos"), or a loss report on its own ("lost passport": no number
- * line, the turn goes on and the question stays open). A taste or a skip said with an everyday
- * word ("i'm scared of heights, no hikes", "lost my wallet so skip me") reads as before.
+ * T-440 (r1 #3), SC-71, T-490 item 3: an urgent line is never a preferences answer or addition:
+ * the everywhere reading (`urgentAsk`), the person-shaped wide reading (`troubleShaped`: "lily
+ * fell", "lily has a fever", "lily wandered off", "i don't feel safe", "lily has been gone for an
+ * hour"; the loop sends the number line first for these in a DM), in the window the wide window
+ * reading too (`windowUrgent`), or a loss report on its own ("lost passport": no number line, the
+ * turn goes on and the question stays open). A taste or a skip said with an everyday word ("i'm
+ * scared of heights, no hikes", "allergic to shellfish", "i get seasick", "lost my wallet so skip
+ * me") is not person-in-trouble shaped and reads as before.
  */
 function urgentForPrefs(input: {
   readonly text: string;
   readonly members: readonly Member[];
+  readonly windowOpen?: boolean;
 }): boolean {
   const names = input.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]);
-  return urgentAsk(input.text, names) || lossReport(input.text);
+  return (
+    urgentAsk(input.text, names) ||
+    troubleShaped(input.text, names) ||
+    (input.windowOpen === true && windowUrgent(input.text, names)) ||
+    lossReport(input.text)
+  );
 }
 
 /** "Hi Trav": neither an answer nor a non-answer, so it never uses up the follow-up (T-230 r3). */
@@ -300,6 +309,15 @@ export interface PrefsTurnInput {
   readonly addressed: boolean;
   /** Who is going right now (attendance-aware), for "what does everyone like". */
   readonly going: () => readonly Member[];
+  /**
+   * T-504: the member got the emergency number line in the last 30 minutes. `next`: this is
+   * their first DM since (read by the rules only, and an answer only when it is plainly tastes);
+   * `recent`: a later one. Either way a line that reads as nothing gets no follow-up prompt and
+   * no implicit skip: the turn goes on and the question stays open.
+   */
+  readonly afterUrgent?: 'next' | 'recent';
+  /** SC-71: a held venue ask's window is open: the wide window reading is never an answer. */
+  readonly windowOpen?: boolean;
 }
 
 export interface PrefsTurnOutcome {
@@ -357,6 +375,8 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
   async function read(
     input: PrefsTurnInput,
     body: string,
+    /** T-504: the deterministic rules only, never the model. */
+    rulesOnly = false,
   ): Promise<{ readonly read: PrefsRead; readonly sources: ResponseSource[] }> {
     const names = namesOf(input);
     const rules = readPrefsRules(body, { names });
@@ -378,7 +398,7 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       });
       return { read: rules, sources: [] };
     }
-    if (model.mode !== 'live') return { read: rules, sources: [] };
+    if (model.mode !== 'live' || rulesOnly) return { read: rules, sources: [] };
     try {
       const res = await model.complete({
         model: 'fast',
@@ -446,7 +466,12 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     // "Hi Trav" before the answer: the turn's, and the follow-up stays unspent.
     if (how === 'reply' && isGreeting(input.text)) return undefined;
     // "skip", "ok thanks", an emoji, or "i'm easy, whatever you guys want": a skip.
-    const none = isSkip(input.text) ? 'skip' : noPreference(input.text, namesOf(input));
+    // T-504: soon after an urgent line only a plain "skip" skips ("ok thanks" is about that)
+    const none = isSkip(input.text)
+      ? 'skip'
+      : input.afterUrgent !== undefined
+        ? undefined
+        : noPreference(input.text, namesOf(input));
     if (none !== undefined) {
       closeAsk(stores, me);
       savedAudit(input, 'skipped');
@@ -461,11 +486,19 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
     }
     if (how !== 'set' && isNotAnAnswer(input.text, input)) return undefined;
     const body = plain(input.text);
-    const { read: r, sources } = await read(input, body);
+    // T-504: the first DM after an urgent line ("found her, she was at the pool. sorry!", "false
+    // alarm") is never taken as an answer by a reading of the moment: only the deterministic
+    // rules read it, and only a plain taste answer ("slow mornings, seafood, no museums") counts.
+    // Anything else is the turn's; the question stays open for its normal schedule.
+    const firstAfterUrgent = how === 'reply' && input.afterUrgent === 'next';
+    const { read: r, sources } = await read(input, body, firstAfterUrgent);
+    if (firstAfterUrgent && !plainlyTaste(r)) return undefined;
     if (isEmptyRead(r)) {
       // Something else said in passing ("landing at 9, see you at the hotel"):
       // the turn's, and the question stays open.
       if (how === 'reply' && (/\d/u.test(body) || body.split(' ').length > 8)) return undefined;
+      // T-504: within 30 minutes of an urgent line, no follow-up prompt (the turn's)
+      if (input.afterUrgent !== undefined) return undefined;
       if (open.status === 'open') {
         putOpenAsk(stores, me, { ...open, status: 'followed_up' });
         return reply(input, T.PREFS_FOLLOW_UP_TEXT, 'prefs:follow_up', sources);

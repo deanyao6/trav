@@ -9,7 +9,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Activity, Group, IsoDateTime, Member, SimulatedClock, Trip } from '@trav/core';
 import { createDeterministicIdGenerator, createSimulatedClock } from '@trav/core';
 import { createMemoryStores } from '@trav/core/storage';
@@ -18,6 +18,8 @@ import { createTravRuntime } from '../compose.js';
 import type { CompletionRequest, CompletionResponse, ModelClient } from '../model/client.js';
 import { familyCheckStandIn, offlineModel, tempStateDir } from '../runtime.testkit.js';
 import { urgentAsk } from './urgent.js';
+import { essentialsFor, urgentLine } from './index.js';
+import { EVERYDAY_QA, IDIOMS, PRECISION_R2, PRECISION_R3 } from './urgentLines.testkit.js';
 
 interface GroupFixture {
   readonly group: Group;
@@ -249,5 +251,97 @@ describe('SC-60 r1 #1: the Barcelona demo transcript', () => {
       .filter((l): l is string => l !== undefined);
     expect(lines.length).toBeGreaterThan(25);
     expect(lines.filter((l) => urgentAsk(l, names))).toEqual([]);
+  });
+});
+
+/**
+ * T-502 / T-490 item 1: the brief's idioms and QA's checkpoint 6 everyday rows, with the
+ * Barcelona names mapped onto each fixture's own members (so a name in the line is a member
+ * everywhere). One fresh world per line.
+ */
+/** Several worlds per case: room for a loaded machine (no assertion depends on it). */
+vi.setConfig({ testTimeout: 20_000 });
+const NAME_MAP: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'Barcelona (adult friends)': {},
+  'Turks and Caicos (family, Lily 14)': {
+    chase: 'lily',
+    henry: 'dad',
+    piotr: 'dean',
+    arjun: 'mom',
+    crowley: 'dad',
+  },
+  'Lisbon (adults)': { chase: 'dad', henry: 'dad', piotr: 'dean', arjun: 'dad', crowley: 'dad' },
+};
+const mapNames = (line: string, setup: string): string =>
+  line.replace(/\b(?:chase|henry|piotr|arjun|crowley)\b/gu, (n) => NAME_MAP[setup]?.[n] ?? n);
+
+beforeAll(async () => {
+  const w = world(SETUPS[0]!);
+  await w.runtime.agent.handleInbound(
+    await w.channel.injectMessage({ from: 'h_dean', text: '@trav hi' }),
+  );
+});
+
+describe.each(SETUPS)('T-502 / T-490 #1, outside the window: $name', (s) => {
+  // T-490 r1 #4: the precision fixes ride along (`PRECISION_R2`)
+  it.each([...IDIOMS, ...EVERYDAY_QA, ...PRECISION_R2, ...PRECISION_R3])(
+    '%j: no number line, in the group or a DM',
+    async (line) => {
+      const said = mapNames(line, s.name);
+      for (const lane of ['group', 'dm'] as const) {
+        const w = world(s);
+        const event = await w.channel.injectMessage(
+          lane === 'group'
+            ? { from: s.from, text: `@trav ${said}` }
+            : { from: s.from, text: said, lane: 'dm' },
+        );
+        await w.runtime.agent.handleInbound(event);
+        expect(
+          w.outbound().filter((x) => URGENT.test(x)),
+          `${lane}: ${said}`,
+        ).toEqual([]);
+      }
+    },
+  );
+});
+
+describe('T-502 / T-490 #1, inside the window (family and age-unconfirmed groups)', () => {
+  const tci = SETUPS[1]!;
+  const lily = 'mem_tci_lily';
+  const unconfirmed: Setup = {
+    ...tci,
+    name: 'Turks and Caicos (ages unconfirmed)',
+    fx: {
+      ...tci.fx,
+      members: tci.fx.members.map((m) => {
+        if (m.memberId !== lily) return m;
+        const { birthDate: _b, guardianMemberId: _g, ...rest } = m;
+        return { ...rest, ageBand: 'unknown' as const };
+      }),
+    },
+  };
+  const NUMBER = urgentLine(essentialsFor('TC')!)!;
+  describe.each([tci, unconfirmed])('$name', (s) => {
+    it.each(IDIOMS)(
+      '%j: never the number line itself (the window line, which carries the number, at most)',
+      async (line) => {
+        const said = mapNames(line, tci.name);
+        const w = world(s);
+        await w.runtime.agent.handleInbound(
+          await w.channel.injectMessage({ from: 'h_dean', text: '@trav is coco bar any good?' }),
+        );
+        w.clock.advanceMs(30_000);
+        const before = w.outbound().length;
+        await w.runtime.agent.handleInbound(
+          await w.channel.injectMessage({ from: 'h_mom', text: `@trav ${said}` }),
+        );
+        await w.runtime.agent.handleInbound(
+          await w.channel.injectMessage({ from: 'h_dad', text: said, lane: 'dm' }),
+        );
+        const said2 = w.outbound().slice(before);
+        expect(said2, said).not.toContain(NUMBER);
+        expect(said2.join('\n'), said).not.toMatch(/sounds good, tell me more/u);
+      },
+    );
   });
 });

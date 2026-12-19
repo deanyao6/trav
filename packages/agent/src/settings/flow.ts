@@ -100,6 +100,11 @@ export interface SettingsTurnContext {
    */
   readonly askJoinText?: string;
   /**
+   * SC-73: the emergency number line already went for this message: a nightlife refusal here
+   * goes without the T-448 unlock hint.
+   */
+  readonly noAgeHint?: boolean;
+  /**
    * T-339 (D-091): the member's own words, named to Trav ("@trav …", "trav,
    * …", or their DM with Trav). Only then can a line change the trip budget:
    * "no budget" in the reply window or a reply to Trav is never a command.
@@ -1249,6 +1254,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
             // T-320: the family's own hotel (the trip's lodging) is not a night out
             ownPlaces: benignPlaceNamesOf(stores.group, ctx.trip),
             ageCaution: cautionOn(ctx), // T-448: no attestation hint while the flag is set
+            ...(ctx.noAgeHint === true ? { noAgeHint: true } : {}), // SC-73
           });
     // T-312: with an invisible character between two letters, the text keeping it is read
     // too (the tagger reads it deleted and as a space; a hotel's name never matches across it)

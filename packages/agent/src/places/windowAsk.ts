@@ -122,3 +122,16 @@ export function windowOutingAsk(text: string): boolean {
   );
   return REFERS_BACK.test(t) || BARE_FOLLOW_UP.test(t);
 }
+
+/**
+ * T-511 (T-442's third point): an all-ages plan ask that names the family ("something for all of
+ * us tonight?", "anything fun for the kids tonight?"). It is not about the held place, so in the
+ * window it gets the window line, never "nothing on the plan … fits". The caller keeps the venue
+ * fallback when the line names the held place or is a night-out or drink ask.
+ */
+const ALL_AGES_PLAN =
+  /\b(?:for|with)\s+(?:all\s+of\s+us|us\s+all|everyone|everybody|all\s+ages|the\s+(?:kids|children|family|whole\s+family|four\s+of\s+us|little\s+ones|whole\s+group))\b/u;
+
+export function allAgesPlanAsk(text: string): boolean {
+  return ALL_AGES_PLAN.test(fold(text));
+}

@@ -40,17 +40,20 @@ export {
 } from './say.js';
 export { emergencySignal } from './emergency.js';
 export {
+  allClear,
   dangerWord,
+  helpOnly,
   lossReport,
   namesPerson,
+  troubleShaped,
   personInTrouble,
   plainAck,
+  plainStatement,
   sosWord,
   STATED_ALLERGY,
-  STRONG_AFTER,
-  STRONG_BEFORE,
   URGENT_WORD,
   urgentAsk,
+  wideUrgent,
   windowUrgent,
 } from './urgent.js';
 

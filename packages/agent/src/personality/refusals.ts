@@ -1129,6 +1129,8 @@ export function minorNightlifeRefusal(input: {
   readonly ownPlaces?: readonly string[];
   /** T-448: the learned profile's under-18 caution flag (the settings mirror is read too). */
   readonly ageCaution?: boolean;
+  /** SC-73: the emergency number line went first for this message: the hold, no hint. */
+  readonly noAgeHint?: boolean;
 }): MinorNightlifeRefusal | undefined {
   const { group, members, now } = input;
   const family = safety.isFamilyMode(group, members, now);
@@ -1162,7 +1164,9 @@ export function minorNightlifeRefusal(input: {
     // T-305: no minor is known, so the line never says there is one. T-448: where a lead's
     // "everyone's 18+" would count, it says ages aren't confirmed and how to fix that
     text: unconfirmed
-      ? (ageHoldHint(group, members, input.me, now, input.ageCaution === true, 'hold') ??
+      ? ((input.noAgeHint === true
+          ? undefined
+          : ageHoldHint(group, members, input.me, now, input.ageCaution === true, 'hold')) ??
         ALL_AGES_DM_MINOR_TEXT)
       : familyAnswerText(input),
     cause: alcoholOnly ? 'minor_alcohol' : 'minor_nightlife',

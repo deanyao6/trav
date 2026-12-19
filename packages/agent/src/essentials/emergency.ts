@@ -23,7 +23,12 @@ const SIGNALS: readonly RegExp[] = [
   /\b(?:can't|cant|cannot|can not|not|isn't|isnt)\s+breath(?:e|ing)\b/u,
   /\bunconscious\b|\bnot\s+responding\b|\bunresponsive\b/u,
   /\ballergic\s+reaction\b|\banaphyla\w*\b|\bepi\s*pen\b/u,
-  /\bheart\s+attack\b|\bseizure\b|\bchoking\b|\bdrowning\b/u,
+  // T-502: never "drowning in sangria / work" (only water drowns), "choking on his words",
+  // "choking at trivia", "choked up"
+  /\bheart\s+attack\b|\bseizure\b/u,
+  /\bchoking\b(?!\s+(?:on\s+(?:his|her|their|my|your|our)\s+words|up|(?:at|in|on|during)\s+(?:the\s+|a\s+)?(?:trivia|(?:pub\s+)?quiz|karaoke|cards|chess|poker|darts|fifa|padel|tennis|golf|penalties|the\s+final|the\s+match|games?|video\s+games?|bowling|beer\s*pong)\b))/u,
+  // T-490 r2: a list of things one drowns in figuratively, never "rough water"
+  /\bdrowning\b(?!\s+in\s+(?:[\p{L}']+\s+){0,2}?(?:work|debt|debts|paperwork|e-?mails?|receipts|homework|laundry|admin|drinks|sangria|beers?|wine|cocktails|sauce|cheese|sorrows?|compliments|messages|notifications|tabs)\b)/u,
   /\bambulance\b/u,
   /\bcall\s+(?:911|112|999)\b/u,
   // follow-up: what a family would type
