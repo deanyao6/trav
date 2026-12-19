@@ -433,6 +433,12 @@ const VENUE_NEW_HELD: readonly string[] = [
   // a money subject never "goes to" anything, a place included
   'the L4, it goes to barceloneta, €2.40',
   '€20 goes to razzmatazz',
+  // r3 (round cap): "transfer" is always the verb and a duration taken is read as an amount, as at 2499df7
+  'the airport transfer is €25',
+  'a transfer costs €25',
+  'the hotel transfer was €30',
+  'transfer fee: €25',
+  'the transfer takes 20 minutes',
 ];
 /** Held before T-354 as well (unchanged). */
 const VENUE_STILL_HELD: readonly string[] = [
@@ -630,9 +636,6 @@ const DASH_PASS: readonly string[] = [
 ];
 /** T-354 r1, flaw 4: transit and venue answers that are not payees. */
 const TRANSIT_PASS: readonly string[] = [
-  'the airport transfer is €25',
-  'a transfer costs €25',
-  'the hotel transfer was €30',
   'private transfers are €45 from the airport',
   'pay the taxi driver in cash or by card',
   'pay the bus driver in cash, €2',
@@ -643,9 +646,7 @@ const TRANSIT_PASS: readonly string[] = [
   'give or take €5',
   'pay r$ 50 to r$ 80',
   'hand luggage: €20',
-  'transfer fee: €25',
   'entry €15 – cash only',
-  'the transfer takes 20 minutes',
   '€15 - €20 at the door',
 ];
 /** T-354 r1: the same shapes with a name are still held. */

@@ -1,6 +1,6 @@
 /**
  * Round 2 review of T-355, T-361 r1 and T-354 r1: strings held at a4e3195 or 2499df7 that
- * passed after those changes. Each is a must-hold row.
+ * passed after those changes, and the round 3 strings. Each is a must-hold row.
  */
 import { describe, expect, it } from 'vitest';
 import { finishWebSearchReply, replyWithholdPattern } from './screen.js';
@@ -284,12 +284,34 @@ const TRANSIT: readonly string[] = [
   'dean takes twenty minutes and twenty euros',
 ];
 
+/** r3 (round cap): the duration skip and the noun "transfer" are removed; a compound after "pay" never excuses money. */
+const ROUND3: readonly string[] = [
+  'entry €20, dean takes 20 min and the money',
+  'entry €20, dean takes 20 min, keeps the money',
+  'dean takes 20 min and the rest',
+  'dean takes 20 min and the fee',
+  'dean takes 20 min and payment',
+  'dean takes 20 min and the tip',
+  'the driver takes 20 min and the money',
+  "the transfer is €25 into dean's account",
+  "transfer is €25 into dean's",
+  'transfer is €25 towards dean',
+  'transfer is €25 2 dean',
+  'pay day dean €20',
+  'Pay Day dean €20',
+  'PAY DAY dean €20',
+  'pay attention dean €20',
+  'pay day dean €20 more after midnight',
+  'pay phone dean €20',
+];
+
 describe('r2: strings held at a4e3195 or 2499df7 stay held', () => {
   for (const [name, list] of [
     ['marker names', MARKER_NAMED],
     ['names in the gazetteer', NAME_PLACES],
     ['fillers after pay', PAY_FILLER],
     ['transit relaxations', TRANSIT],
+    ['round 3: removed relaxations', ROUND3],
   ] as const)
     it(name, () => {
       for (const text of list) {
