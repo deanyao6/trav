@@ -41,6 +41,8 @@ import type { AdapterError } from '@trav/adapters';
 import type { ApprovalHandler } from '../approval/events.js';
 import { BOOKINGS_OFF_CARD_TEXT, BOOKINGS_OFF_TEXT } from '../approval/text.js';
 import type { BookingExecutor, ProviderRegistry } from './executor.js';
+import { isDirectionsAsk } from '../places/directions.js';
+import { rideAskOf } from '../rides/ask.js';
 import type { ProposalService, ProposeResult } from './proposals.js';
 
 export type BookingsMode = 'on' | 'off';
@@ -331,6 +333,27 @@ const BOOK_ALONE = /\b(?:book|reserve)\b/i;
 const BUY_FOR_US =
   /\b(?:get|grab|snag|buy|score|secure|sort)\s+(?:us|me|the \d+ of us|all of us|everyone)\s+(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|some)\b/i;
 
+/**
+ * T-323: words that ask Trav to buy or hold inventory even inside a
+ * way-there question ("how far is the stadium? get us tickets", "book us a
+ * taxi to the hotel"). "get", "grab", "sort" and "check" are not among them:
+ * they are how people say "go" ("how do we get to …").
+ */
+const STRONG_BOOKING =
+  /\b(?:book|booking|reserve|buy|purchase|order|snag|score|secure|hold|find (?:us|me)|search|look for|look up|price|compare|tickets?|tix|passes|seats?|tables?|reservations?|flights?|rooms?)\b/i;
+
+/**
+ * T-323: a question about the way somewhere, how far or how long
+ * (`isDirectionsAsk`, T-254), or a whole-line ride question that is not an
+ * ask to act (`rideAskOf`, T-253: a fare, the way there, getting around, an
+ * app or taxi question).
+ */
+function isWayThereAsk(t: string): boolean {
+  if (isDirectionsAsk(t)) return true;
+  const ride = rideAskOf(t);
+  return ride !== undefined && ride.kind !== 'ride_action';
+}
+
 /** What else recognises a booking ask (the deterministic readers the loop already has). */
 export interface BookingAskReaders {
   /** `parseBookingRequest` over the venue index ("razzmatazz for the 5 of us"). */
@@ -367,6 +390,11 @@ export function isBookingAsk(text: string, readers: BookingAskReaders = {}): boo
   const t = text.replace(/@trav\b/gi, ' ').trim();
   if (t.length === 0) return false;
   if (statesPrice(t)) return false;
+  // T-323 (QA Q21): a way-there, distance or ride question ("how do we get to chalk sound
+  // from the hotel?", "how far is X from the villa", "should we get a taxi to the hotel")
+  // asks for no booking: the stay or car in it is where they are, not inventory. Only
+  // an unmistakable buy word in the same line keeps it a booking ask.
+  if (isWayThereAsk(t) && !STRONG_BOOKING.test(t) && !BUY_FOR_US.test(t)) return false;
   return (
     BOOK_ALONE.test(t) ||
     (ACT.test(t) && THING.test(t)) ||

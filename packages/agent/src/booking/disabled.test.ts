@@ -629,6 +629,45 @@ describe('reading the chat', () => {
     expect(isBookingAsk(t)).toBe(false);
   });
 
+  // T-323 (QA Q21): a way-there, distance or ride question is never a booking ask, even
+  // with a stay or a car in it; a buy word in the same line still is
+  it.each([
+    '@trav how do we get to chalk sound from the hotel?',
+    '@trav how do we get from the hotel to chalk sound',
+    'trav how do we get to chalk sound from the villa?',
+    '@trav how far is chalk sound from the hotel?',
+    '@trav how far is the hotel from the airport',
+    '@trav directions to chalk sound',
+    '@trav directions to the hotel from the airport',
+    '@trav best way to get to the villa',
+    "@trav what's the best way to get to grace bay from our airbnb",
+    '@trav how long does it take to get to the hotel by taxi',
+    '@trav how do we get to the car rental place',
+    '@trav should we get a taxi to the hotel',
+    '@trav how much is a taxi from the airport to our hotel?',
+    '@trav how do we get to razzmatazz',
+  ])('T-323: a way-there ask, not a booking ask: %s', (t) => {
+    expect(isBookingAsk(t)).toBe(false);
+    // and the readers that recognise venue and ticket asks do not override it
+    expect(isBookingAsk(t, { venueAsk: () => true, ticketForMe: () => true })).toBe(false);
+  });
+
+  it.each([
+    '@trav book us a taxi',
+    '@trav get us tickets',
+    '@trav get us tickets to the game',
+    '@trav book us a room at the hotel',
+    '@trav find us a hotel near grace bay',
+    '@trav get us an airbnb',
+    '@trav how far is the stadium? get us tickets',
+    '@trav how do we get to the airport, and book a rental car',
+    '@trav how do we get to the hotel and find us a table',
+    '@trav how do we get there? reserve a table for 6',
+    '@trav get us 4 to the show from the hotel',
+  ])('T-323: still a booking ask: %s', (t) => {
+    expect(isBookingAsk(t)).toBe(true);
+  });
+
   it.each([
     '@trav where should we eat tonight',
     '@trav what should we do tomorrow',
