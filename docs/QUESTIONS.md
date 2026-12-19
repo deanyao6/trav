@@ -143,3 +143,5 @@ The safety review of the lane found that the stored attestation, in a forced-fam
 - Outside family mode nothing changed: the D-088 question above (T-370 r1) is still open with you.
 If you want the typed line back in family mode, say so; the gates would still ignore it there.
 
+## SC-51: round cap, one change after the last review (2026-12-19)
+After a held bar ask in a family chat, Trav sends no model-written answer to anyone for 2 minutes (code answers such as the tab, a pharmacy or a fare still go). The last review left one must-fix (urgent short messages were silent in that window); it was fixed as the reviewer prescribed but that change has had no review round of its own. Costs: breakfast or weather asks in those 2 minutes get the family options line. Say if you want the window shorter.

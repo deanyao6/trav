@@ -99,6 +99,55 @@ const HAS_SUBJECT =
   /\b(?:is|are|was|were|has|have|had|serves|serve|does|do|gets|makes|offers|sits|looks)\b/iu;
 
 /**
+ * T-381: words that stand for places already named, together or by pronoun, in a subject
+ * position (the line's start, or after a comma, a semicolon, a dash or and/but/so):
+ * "both are lively tonight", "either works", "all three do live music", "they fill up after
+ * 9", "these get busy", "those two are the liveliest", "each has a dance floor", "the first
+ * one is quieter", "neither takes bookings", "go early, both fill up fast". Not "both of
+ * you", "all of us", "each of you", "either way", "all day", "they say" (a saying).
+ */
+const PLACES_REFERENCE =
+  /(?:^|[,;:–—]\s*|\s-\s|\b(?:and|but|so|though|plus)\s+)((?:both|either|neither|each)(?: (?:one|ones|of them|of those|of these|spot|spots|place|places))?|all (?:two|three|four|five|of them|of those|of these)|they|they're|theyre|they've|they'll|theyll|these|those|the (?:first|second|third|last|other|latter|former)(?: one| two| place| spot)?|(?:first|second|third|last|other) one)(?![\w'])(?! (?:of (?:you|us)|way|day|night long|ages|say|said|mean)\b)/iu;
+/**
+ * SC-51 r1 (T-381): plural references that stand for places wherever they are in the line:
+ * "the two of them are lively", "the pair are lively", "one of them is lively", "love 'em
+ * both", "any of those works", "both of them".
+ */
+const PLACES_REFERENCE_ANYWHERE =
+  /(?:^|[^\w'])(?:the (?:two|three|four|five) of (?:them|those|these)|the pair|one of (?:them|those|these)|any of (?:them|those|these)|'?em both|them both|both of (?:them|those|these)|all of (?:them|those|these))(?![\w'])/iu;
+/** "the first night", "the last day", "the other thing": an ordinal that is not a place. */
+const ORDINAL_NOT_PLACE =
+  /^the (?:first|second|third|last|other)\s+(?:night|day|morning|evening|time|week|weekend|round|thing|option)\b/iu;
+/** A clause with a subject and a verb of its own ("the beach is calm"). */
+const OWN_CLAUSE =
+  /\b(?:is|are|was|were|has|have|had|serves|serve|does|gets|makes|offers|sits|looks|opens|closes)\b/iu;
+
+/**
+ * T-381 (SAFETY §2.7.1 E): after a place block was dropped, a prose line that stands for the
+ * reply's places together or by pronoun ("both are lively tonight", "they fill up after 9",
+ * "the first one is quieter", "go early, both fill up fast") with no place of its own.
+ * `hasOwnPlace` says whether the line names a place that was kept: such a line still goes
+ * ("aziza and da conch shack are both great with kids"). A line whose own subject comes first
+ * ("the airport is 15 min away", "the beach is calm, they have umbrellas") never matches, and
+ * neither do "both of you", "either way" or "the first night".
+ */
+export function refersToDroppedPlaces(
+  line: string,
+  hasOwnPlace: (line: string) => boolean = () => false,
+): boolean {
+  const l = line.replace(BULLET, '').trim().replace(/[’‘]/gu, "'").toLowerCase();
+  if (l.length === 0) return false;
+  if (PLACES_REFERENCE_ANYWHERE.test(l)) return !hasOwnPlace(line);
+  const m = PLACES_REFERENCE.exec(l);
+  if (m === null) return false;
+  const from = l.slice(m.index).replace(/^[\s,;:–—-]*(?:(?:and|but|so|though|plus)\s+)?/u, '');
+  if (ORDINAL_NOT_PLACE.test(from)) return false;
+  // after a clause break: only when the clause before it has no subject of its own
+  if (m.index > 0 && OWN_CLAUSE.test(l.slice(0, m.index))) return false;
+  return !hasOwnPlace(line);
+}
+
+/**
  * T-365: a line with no subject of its own: a distance or travel time, a
  * price, opening hours, or who it suits. After a dropped place it belonged
  * to that place ("about 5 min by car" before or after a dropped bar's block).

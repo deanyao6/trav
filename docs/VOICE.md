@@ -303,6 +303,7 @@ Card: `ticket`. Notes: QR image always present. Never include anyone else's tick
 Three modes:
 - **Unambiguous chat text** (payer, amount, currency, and who's in are all clear): Trav **logs immediately** and posts the record. The post is the confirmation; 👎 undoes within the trip.
 - **Ambiguous chat text:** Trav asks one question (§4.11) and logs nothing until answered.
+- **Unreadable expense in a family chat's follow-up window** (SC-51; SAFETY §2.7.1 E): right after a venue ask was held, a ledger message (a price mark, or "i paid / spent / covered" or "log" with an amount) that nothing logged and the expense reader can't take (in a DM: that the model's tool didn't log) gets one fixed line instead of the model's reply: `didn't log that one. tell me in one line what it was, how much, and who was in` (`LEDGER_RESTATE_TEXT`). Nothing is logged; the member's restated line is read fresh and logged once.
 - **Receipt photo** (T-011, T-083; SAFETY §2.4): what Trav read off a photo is a proposal, never a ledger row. Trav posts the "read it" card and logs nothing until the **poster's** 👍 (Example C). Anyone else's 👍 is ignored silently.
 
 **Example A (unambiguous):**

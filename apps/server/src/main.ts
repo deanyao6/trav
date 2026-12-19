@@ -48,6 +48,8 @@ async function main(): Promise<void> {
     mode: server.relayConfig.live ? 'live' : 'mock',
     vendor: server.relayConfig.vendor,
     bookings: server.bookings,
+    // SC-52: the experimental family sentence salvage (on or off; never where a minor is known).
+    familySalvage: server.familySalvage,
     // T-235: no fixture FX and no mock import source on a live line.
     fx: server.sources.fx,
     imports: server.sources.imports,
