@@ -5506,7 +5506,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // no numbers (an operator's DM was answered in `handleInbound`, before routing).
     if (canRequest(r.identity) && event.forwarded !== true) {
       const named = ['at_mention', 'leading_name', 'dm_lane'].includes(mention.reason);
-      const spent = spendTurnFor(r, me, text, named);
+      const spent = spendTurnFor(r, me, text, named, isMergedBurst(event));
       if (spent !== undefined) {
         recordInbound();
         return bookingsOffTurn(r, spent.text, spent.note);
@@ -6513,13 +6513,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     me: Member,
     text: string,
     named: boolean,
+    /** T-307: a debounce-merged burst never gets the numbers when nobody is flagged. */
+    mergedBurst: boolean,
   ): spendMod.SpendTurn | undefined {
     if (!named || spendMod.parseSpendAsk(text) === undefined) return undefined; // the cheap check first
     return spendMod.spendTurn({
       text,
       lane: r.lane,
       named,
-      sees: spendMod.seesSpend(me, deps.spendPeople, spendDirectory, r.now),
+      sees: spendMod.seesSpend(me, deps.spendPeople, spendDirectory, r.now, { mergedBurst }),
       trip: r.trip,
       now: r.now,
       reader: deps.spend,
@@ -6547,7 +6549,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   function operatorSpendDm(r: Resolved, me: Member, event: InboundMessage, text: string): boolean {
     if (event.forwarded === true || !canRequest(r.identity)) return false;
     if (r.lane !== 'dm' || spendMod.parseSpendAsk(text) === undefined) return false; // the cheap check first
-    const sees = spendMod.seesSpend(me, deps.spendPeople, spendDirectory, r.now);
+    const sees = spendMod.seesSpend(me, deps.spendPeople, spendDirectory, r.now, {
+      mergedBurst: isMergedBurst(event),
+    });
     return spendMod.isOperatorSpendDm({ text, lane: r.lane, sees });
   }
   // ---- end T-244 ----
@@ -8507,7 +8511,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         event.forwarded !== true &&
         r.me !== null
       ) {
-        const spent = spendTurnFor(r, r.me, stripInvisible(event.text), true);
+        const spent = spendTurnFor(r, r.me, stripInvisible(event.text), true, isMergedBurst(event));
         if (spent?.note === 'spend:answer' || spent?.note === 'spend:unavailable')
           return await bookingsOffTurn(r, spent.text, spent.note);
       }

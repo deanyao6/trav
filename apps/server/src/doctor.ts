@@ -492,15 +492,21 @@ export function operatorCheck(
       'operator',
       `${people.operators.join(', ')} ${people.operators.length === 1 ? 'gets' : 'get'} "spend" numbers and the budget DMs`,
     );
-  const byId = new Map(groups.flatMap((g) => g.members.map((m) => [m.memberId, m] as const)));
+  // T-307: with nobody flagged only a lead who is a confirmed adult gets the
+  // numbers: a birthDate 18 or more years ago, or none in an allAdults group.
+  const byId = new Map(
+    groups.flatMap((g) => g.members.map((m) => [m.memberId, { m, g }] as const)),
+  );
   const adult = people.leads.filter((id) => {
-    const b = byId.get(id)?.birthDate;
-    return b === undefined || yearsBetween(b, now.slice(0, 10)) >= 18;
+    const hit = byId.get(id);
+    if (hit === undefined) return false;
+    const b = hit.m.birthDate;
+    return b === undefined ? hit.g.allAdults === true : yearsBetween(b, now.slice(0, 10)) >= 18;
   });
   return warn(
     'operator',
     adult.length === 0
-      ? 'no operator set and no adult lead: nobody gets the budget DMs. Add "operator": true to the adult who runs this Mac'
+      ? 'no operator set and no lead with a confirmed age: nobody gets "spend" numbers or the budget DMs. Add "operator": true to the adult who runs this Mac'
       : `no operator set: budget alerts go to ${adult[0]!}, and every adult lead (${adult.join(', ')}) can DM "spend". Add "operator": true to the adult who runs this Mac`,
   );
 }

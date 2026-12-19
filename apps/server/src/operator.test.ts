@@ -144,7 +144,20 @@ describe('T-244 r2: "operator": true in the groups file', () => {
     expect(spendPeopleOf(groups)).toEqual({
       operators: ['mem_dean', 'mem_dean_b'],
       leads: ['mem_dean', 'mem_mom', 'mem_dad_c'],
+      allAdultsGroups: [], // T-307: no group says allAdults
     });
+  });
+
+  it('T-307: spendPeopleOf lists the groups the file marks allAdults', () => {
+    const { birthDate: _b, ...noDate } = dean;
+    const groups = parseGroupsFile(
+      file([
+        group('grp_a', 'chat_a', [noDate, dad], { allAdults: true }),
+        group('grp_b', 'chat_b', [mom, kit]),
+      ]),
+      NOW,
+    );
+    expect(spendPeopleOf(groups).allAdultsGroups).toEqual(['grp_a']);
   });
 });
 
@@ -170,6 +183,21 @@ describe('T-244 r2: the doctor names who gets the numbers', () => {
       'no operator set: budget alerts go to mem_mom, and every adult lead (mem_mom, mem_dean) can DM "spend". Add "operator": true to the adult who runs this Mac',
     );
     expect(c?.note).not.toMatch(/Mom|Dean|\+1555|19\d\d/);
+  });
+
+  it('T-307: a lead with no birthDate counts only in an allAdults group', () => {
+    const { birthDate: _b, ...noDate } = dean;
+    const unknown = check(file([group('grp_a', 'chat_a', [noDate, dad])]));
+    expect(unknown?.status).toBe('warn');
+    expect(unknown?.note).toBe(
+      'no operator set and no lead with a confirmed age: nobody gets "spend" numbers or the budget DMs. Add "operator": true to the adult who runs this Mac',
+    );
+    const adults = check(file([group('grp_a', 'chat_a', [noDate, dad], { allAdults: true })]));
+    expect(adults?.note).toBe(
+      'no operator set: budget alerts go to mem_dean, and every adult lead (mem_dean) can DM "spend". Add "operator": true to the adult who runs this Mac',
+    );
+    const minorLead = check(file([group('grp_a', 'chat_a', [{ ...kit, role: 'lead' }, dad])]));
+    expect(minorLead?.note).toMatch(/^no operator set and no lead with a confirmed age/);
   });
 
   it('an unreadable file: no line (the groups check says why)', () => {
