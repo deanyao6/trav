@@ -62,6 +62,12 @@ export interface SettleUpRenderInput {
   /** One line before the card's own first line (T-141: "tab changed since that card ..."). */
   readonly lead?: string;
   /**
+   * T-126 (VOICE §1 rule 2): running mode, the trip already had a running tab
+   * with `RUNNING_TAB_FOOTER`, so this one ends at the balances. Absent ⇒ the
+   * footer is said (the trip's first running tab).
+   */
+  readonly footerSaid?: boolean;
+  /**
    * T-166, final mode: transfers a payer said they sent and the payee hasn't
    * confirmed. The open row for that pair reads "Chase says sent €42 to Dean"
    * (`pending: true`); it is still owed. A pending pair with no open row is
@@ -80,6 +86,8 @@ export const pairKey = (t: { readonly from: MemberId; readonly to: MemberId }): 
 export const SETTLE_FOOTER =
   "tap Sent when you've paid. whoever's getting it taps Got it or 👍, that's what clears it";
 export const SETTLE_FOOTER_DMS = `pay details are in your dms. ${SETTLE_FOOTER}`;
+/** VOICE §4.6 A: the running tab's closing line, said on the trip's first running tab only (T-126). */
+export const RUNNING_TAB_FOOTER = `no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today`;
 
 /** Inline items per line (VOICE §3.3: up to 3 inline). */
 const PER_LINE = 3;
@@ -90,6 +98,31 @@ function chunk<T>(items: readonly T[], n: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += n) out.push(items.slice(i, i + n));
   return out;
+}
+
+/**
+ * T-126: running-tab items, members with the same net grouped into one
+ * ("Henry, Chase, Arjun owe €89 each"), groups in member-list order of their
+ * first member. `rows` are already in member order and all on one side.
+ */
+function groupedNets(
+  rows: readonly Balance[],
+  ctx: RenderContext,
+  one: (name: string, amount: string) => string,
+  many: (names: string, amount: string) => string,
+): string[] {
+  const groups = new Map<number, MemberId[]>();
+  for (const b of rows) {
+    const ids = groups.get(b.net.amountMinor);
+    if (ids === undefined) groups.set(b.net.amountMinor, [b.memberId]);
+    else ids.push(b.memberId);
+  }
+  return [...groups.entries()].map(([minor, ids]) => {
+    const amount = formatMoney(money(Math.abs(minor), rows[0]!.net.currency));
+    return ids.length === 1
+      ? one(nameOf(ctx, ids[0]!), amount)
+      : many(ids.map((id) => nameOf(ctx, id)).join(', '), amount);
+  });
 }
 
 /**
@@ -269,17 +302,23 @@ export function buildSettleUp(
     const head =
       input.dayNumber !== undefined ? `running tab, day ${String(input.dayNumber)}` : 'running tab';
     lines.push(total !== undefined ? `${head}, ${total} so far` : head);
-    const owed = nonZero
-      .filter((b) => b.net.amountMinor > 0)
-      .map((b) => `${nameOf(ctx, b.memberId)} is owed ${formatMoney(b.net)}`);
-    const owes = nonZero
-      .filter((b) => b.net.amountMinor < 0)
-      .map((b) => `${nameOf(ctx, b.memberId)} owes ${formatMoney(money(-b.net.amountMinor, cur))}`);
+    // T-126: equal nets read as one item ("Henry, Chase owe €89 each"); the card keeps every row.
+    const owed = groupedNets(
+      nonZero.filter((b) => b.net.amountMinor > 0),
+      ctx,
+      (who, amount) => `${who} is owed ${amount}`,
+      (who, amount) => `${who} are owed ${amount} each`,
+    );
+    const owes = groupedNets(
+      nonZero.filter((b) => b.net.amountMinor < 0),
+      ctx,
+      (who, amount) => `${who} owes ${amount}`,
+      (who, amount) => `${who} owe ${amount} each`,
+    );
     for (const c of chunk(owed, PER_LINE)) lines.push(c.join(' · '));
     for (const c of chunk(owes, PER_LINE)) lines.push(c.join(' · '));
-    lines.push(
-      `no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today`,
-    );
+    // T-126: the "no rush" line once per trip; later running tabs end at the balances.
+    if (input.footerSaid !== true) lines.push(RUNNING_TAB_FOOTER);
   } else {
     const n = transfers.length;
     lines.push(

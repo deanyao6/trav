@@ -382,8 +382,11 @@ describe('balance asks route deterministically for every member (T-091)', () => 
     const lines = msg.text.split('\n');
     expect(lines[0]).toBe('running tab, €107.40 so far');
     expect(lines[1]).toBe('Dean is owed €63.30 · Crowley is owed €2.70');
-    expect(lines[2]).toBe('Henry owes €3.90 · Chase owes €20.70 · Piotr owes €20.70');
-    expect(lines[3]).toBe('Arjun owes €20.70');
+    // T-126: equal nets grouped in member order; the card keeps one row each.
+    expect(lines[2]).toBe('Henry owes €3.90 · Chase, Piotr, Arjun owe €20.70 each');
+    expect(lines[3]).toBe(
+      `no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today`,
+    );
     expect(card?.balances.reduce((s, b) => s + b.net.amountMinor, 0)).toBe(0);
     expect(msg.text).not.toMatch(/vegetarian|80 a day/);
   });

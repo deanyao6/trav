@@ -386,6 +386,8 @@ Card: `expense_confirm` with `status: "pending"`, `source: "card_transaction" | 
 > Chase owes €31.60 · Arjun owes €22.80 · Crowley owes €18.80
 > no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today
 
+The "no rush" line is said on the trip's first running tab only; later running tabs end at the balances (T-126). Members with the same net share one item, in member-list order: "Henry, Chase, Arjun, Crowley owe €89 each", "Dean, Piotr are owed €30 each". The card keeps one row per member.
+
 **Example B (final):**
 
 > **trav:**
@@ -487,7 +489,7 @@ Card: `settle_up` with `mode: "running" | "final"`. Notes: running mode shows ne
 > everything's on the family tab, nothing to split
 > today: nothing booked. the beach is free
 
-Card: `recap` with `photos[]` (may be empty). Notes: one ☀️, that's the emoji. Order is always: last night → money → tab → today. "today" only if something is booked. Event labels use the same short name as the receipt ("razzmatazz €90"), never the provider's full listing title ("Razzmatazz: Saturday club night"). Roast lines (max 2 in a recap) come only from spending and trip events (§7).
+Card: `recap` with `photos[]` (may be empty). Notes: one ☀️, that's the emoji. Order is always: last night → money → tab → today. "today" only if something is booked. Event labels use the booking's short name, the head of the provider's listing title before ":", "·" or "|" with its casing ("Razzmatazz €90", T-122), never the full listing title ("Razzmatazz: Saturday club night"). The short name is shown only where the full title would pass the same screen. Roast lines (max 2 in a recap) come only from spending and trip events (§7).
 
 **Ideas for today (T-232, D-063; groups with morning ideas on):** after the recap body, a header and 2-3 lines, each a rough time of day, a middot, then one concrete thing. Ideas only: never a price, a booking, a hold or "want me to book". No names. The first trip day, or a morning with nothing to recap, gets the ideas alone under one line.
 
@@ -553,7 +555,7 @@ On a family pot, "yesterday" is the whole day before (06:00 to 06:00): spend log
 > Lily's pick: the snorkel tour, requested twice
 > 6 photos in the card, from everyone who shared
 
-Card: `wrapped`. Notes: up to three emoji, the ones shown. Awards are generated only from ledger/booking/attendance events, never from chat content, and always read as a win or a neutral stat (§7 rules apply even with roast mode off). No award about a minor beyond a "pick" (something they chose). Photo count only from members who opted in. The settle line counts what is still open: when some transfers are already paid it says "4 transfers left and you're done", so it never disagrees with the card. A count award needs a count worth celebrating (at least 2, and a clear winner): "Uber Captain: Crowley (1 ride)" is a non-award and is dropped. Every award carries its evidence in parentheses, as Example A does. The optional closing line "next trip? add trav to the new group chat, i'll take it from there" (IDEAS idea 8) is the one sanctioned forward-looking line: once per trip, in Wrapped only, never repeated or chased.
+Card: `wrapped`. Notes: up to three emoji, the ones shown. Awards are generated only from ledger/booking/attendance events, never from chat content, and always read as a win or a neutral stat (§7 rules apply even with roast mode off). No award about a minor beyond a "pick" (something they chose). Photo count only from members who opted in. The settle line counts what is still open: when some transfers are already paid it says "4 transfers left and you're done", so it never disagrees with the card. A count award needs a count worth celebrating (at least 2, and a clear winner): "Uber Captain: Crowley (1 ride)" is a non-award and is dropped. Every award carries its evidence in parentheses, as Example A does. Stat lines read as stats (T-124): no rides line under 3 rides, from 3 "23 rides, €412"; the biggest meal as "biggest meal: €184 dinner at Bar del Pla on Piotr", or "biggest meal: €126, on Piotr" when the description only says "dinner" (the payer only when they are the one payer and a confirmed adult, §8). The closing invite "next trip: add Trav to the new chat" (IDEAS idea 8) is the card's footer only, never a line of the text (T-123, rules 2 and 7: no sign-off): once per trip, in Wrapped only, never repeated or chased.
 
 ### 4.9 Budget warning
 

@@ -94,9 +94,8 @@ describe('seeded click-through: dinner → Razzmatazz ask → next morning (QA-0
     expect(card.kind).toBe('morning_after');
     const lines = recap!.text.split('\n');
     expect(lines[0]).toBe('morning after, day 4 ☀️');
-    expect(lines[1]).toMatch(
-      /^last night: dinner \(5 of you, not Henry\) €84 · Razzmatazz[^(]* €90$/,
-    );
+    // T-122: the listing's short name, never "Razzmatazz: Saturday club night".
+    expect(lines[1]).toBe('last night: dinner (5 of you, not Henry) €84 · Razzmatazz €90');
     expect(recap!.text).toContain('€174 total');
     // Who was out is a fact from the split, never the reason (T-028).
     expect(recap!.text).not.toMatch(/sick/i);
@@ -121,9 +120,9 @@ describe('seeded click-through: dinner → Razzmatazz ask → next morning (QA-0
     const h = flagship();
     await h.say('h_dean', RAZZMATAZZ_ASK);
     const recap = (await nextMorning(h)).find((m) => m.card?.type === 'recap');
-    expect(recap?.text.split('\n')[1]).toMatch(
-      /^last night: Razzmatazz.* \(5 of you, not Henry\) €90$/,
-    );
+    expect(recap?.text.split('\n')[1]).toBe('last night: Razzmatazz (5 of you, not Henry) €90');
+    // The card's event label is the same short name (T-122).
+    expect((recap!.card as RecapCard).lastNight.events.map((e) => e.label)).toEqual(['Razzmatazz']);
   });
 
   it('dinner alone stays the quiet running tab (one signal is not a night out)', async () => {
@@ -134,6 +133,30 @@ describe('seeded click-through: dinner → Razzmatazz ask → next morning (QA-0
     expect(posted.find((m) => m.card?.type === 'settle_up')?.text.split('\n')[0]).toBe(
       'running tab, day 4',
     );
+  });
+
+  it('the quiet running tab says "no rush" on the trip\'s first one only (T-126)', async () => {
+    const h = flagship();
+    await h.say('h_dean', DINNER);
+    const first = (await nextMorning(h)).find((m) => m.card?.type === 'settle_up')!;
+    expect(first.text.split('\n')[0]).toBe('running tab, day 4');
+    expect(first.text).toContain('no rush');
+    // Next day, another dinner: the tab moved, a second running tab posts without the line.
+    h.clock.set('2026-03-15T20:00:00+01:00');
+    await h.say('h_piotr', '@trav i paid €60 for dinner, everyone');
+    h.clock.set('2026-03-16T10:00:00+01:00');
+    const second = (await h.runtime.drain({ groupId: BARCELONA.groupId }))
+      .flatMap((t) => t.outbound)
+      .filter((o): o is OutboundMessage => 'text' in o && o.to.kind === 'group')
+      .find((m) => m.card?.type === 'settle_up');
+    expect(second, 'a second running tab').toBeDefined();
+    const lines = second!.text.split('\n');
+    expect(lines[0]).toBe('running tab, day 5');
+    expect(second!.text).not.toContain('no rush');
+    // It ends at the balances, and the card still reconciles to the cent.
+    expect(lines[lines.length - 1]).toMatch(/owes? €|owed €/);
+    const card = second!.card?.type === 'settle_up' ? second!.card : undefined;
+    expect(card?.balances.reduce((a, b) => a + b.net.amountMinor, 0)).toBe(0);
   });
 
   it('a club night booked a day ahead is listed the morning after the club, once', async () => {
@@ -167,9 +190,7 @@ describe('seeded click-through: dinner → Razzmatazz ask → next morning (QA-0
     expect(recap, sun.map((m) => m.text.split('\n')[0]).join(' | ')).toBeDefined();
     const card = recap!.card as RecapCard;
     expect(card.kind).toBe('morning_after');
-    expect(recap!.text.split('\n')[1]).toMatch(
-      /^last night: Razzmatazz.* \(5 of you, not Henry\) €90$/,
-    );
+    expect(recap!.text.split('\n')[1]).toBe('last night: Razzmatazz (5 of you, not Henry) €90');
     expect(recap!.text).toContain('€90 total');
   });
 

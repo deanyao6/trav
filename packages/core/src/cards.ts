@@ -379,7 +379,7 @@ export interface WrappedCard extends CardBase {
   }[];
   readonly finalSettle: SettleUpCard;
   readonly shareable: true;
-  /** The closing "next trip?" line (IDEAS idea 8): an invite, never a data share. */
+  /** The closing "next trip" invite (IDEAS idea 8): an invite, never a data share; the card footer only, not the Wrapped text (T-123). */
   readonly closing?: { readonly text: string };
 }
 

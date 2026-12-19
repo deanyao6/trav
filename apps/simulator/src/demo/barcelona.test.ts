@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { OFFLINE_FALLBACK, inOrder, runBarcelonaDemo } from './barcelona.js';
 
@@ -8,6 +11,12 @@ describe('pnpm demo:barcelona (T-021)', () => {
     expect(failed).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.checks.length).toBeGreaterThanOrEqual(30);
+    // T-332: docs/DEMO.md says how many things the demo checks; it must match.
+    const demoDoc = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'docs', 'DEMO.md'),
+      'utf8',
+    );
+    expect(demoDoc.match(/It checks (\d+) things/)?.[1]).toBe(String(result.checks.length));
 
     // The Razzmatazz moment: proposal for the 5, one purchase, receipt, 5 DMs, ledger among the 5.
     const razz = result.checks.filter((c) => c.step.startsWith('7.')).map((c) => c.name);
