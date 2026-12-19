@@ -204,6 +204,8 @@ describe('T-719 r3 (safety M1): any tail but a count, a unit or an unlogged "for
     '@trav did dean pay 30 or so?',
     '@trav did dean pay around 30?',
     '@trav did dean pay roughly 30?',
+    // safety r3: several things after "for", one of them logged
+    '@trav did dean pay 30 for the taxi and cocktails?',
   ])('"%s": money (the age line)', (ask) => {
     expect(asksPayerAmount(ask, payers, LOGGED, people), ask).toBe(true);
     expect(kept(ask), ask).toBe('fix');
@@ -300,6 +302,32 @@ describe('T-736: a share ask, with or without what it is a share of', () => {
     "@trav what's my share of the chores and the laundry", // T-779: neither part is on the tab
   ])('"%s": not one', (ask) => {
     expect(isOwnShareAsk(ask, LOGGED), ask).toBe(false);
+  });
+
+  it.each([
+    "@trav what's my part for tonight",
+    "@trav what's my bit for tonight",
+    "@trav what's my part for today",
+    "@trav what's my part on the day",
+    "@trav what's my part for the night",
+    "@trav what's my share of the taxi chores",
+    "@trav what's my part for the dinner toast",
+    "@trav what's my part of dinner duty",
+    "@trav what's my part for dinner prep",
+    "@trav what's my share of the dinner dishes",
+  ])('correctness r3: "%s" is a role or a chore, not one', (ask) => {
+    expect(isOwnShareAsk(ask, LOGGED), ask).toBe(false);
+  });
+
+  it.each([
+    "@trav what's my share of tonight",
+    "@trav what's my share for tonight",
+    "@trav what's my share of the dinner bill",
+    "@trav what's my share of the 2 cocktails",
+    "@trav what's my part of the taxi",
+    "@trav what's my share of the taxi lol",
+  ])('correctness r3: "%s" is one', (ask) => {
+    expect(isOwnShareAsk(ask, LOGGED), ask).toBe(true);
   });
 
   it('"of the taxi" is not a bare share ask (the card path is unchanged)', () => {

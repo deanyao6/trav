@@ -1034,6 +1034,8 @@ describe('T-719 r3 (safety M1): a payer figure with a tail is still the age line
     '@trav did dean pay 30 yesterday?',
     '@trav did dean pay 54 altogether?',
     '@trav did dean pay 30, right?',
+    // safety r3: the taxi and the cocktails are both logged
+    '@trav did dean pay 30 for the taxi and cocktails?',
   ])('"%s": Crowley the under-18 line, Chase the age line, group and DM', async (ask) => {
     const w = await barcelona();
     makeMinor(w.h);
@@ -1160,6 +1162,10 @@ describe("T-736: a kept-off asker's own share", () => {
     "@trav what's my share of the chores",
     "@trav what's my part for the skit",
     "@trav what's my cut of the winnings lol",
+    // correctness r3: a role or a chore
+    "@trav what's my part for tonight",
+    "@trav what's my part for dinner prep",
+    "@trav what's my share of the dinner dishes",
   ])(
     'round 2: "%s" (not the tab, nothing logged) stays the model\'s, group and DM',
     async (ask) => {
@@ -1172,6 +1178,23 @@ describe("T-736: a kept-off asker's own share", () => {
       expect(text(await w.say('h_crowley', ask, REPLY)), ask).toBe(REPLY);
     },
   );
+
+  it.each([
+    "@trav what's my part for tonight",
+    "@trav what's my part for dinner prep",
+    "@trav what's my share of the dinner dishes",
+  ])('correctness r3: "%s" with dinner logged stays the model\'s, group and DM', async (ask) => {
+    const w = await barcelona();
+    await w.say('h_dean', '@trav i paid €66 for dinner, split with everyone');
+    makeMinor(w.h);
+    chaseUnconfirmed(w.h);
+    const REPLY = 'good question, ask the group';
+    const dm = ask.replace('@trav ', '');
+    expect(text(await w.say('h_chase', ask, REPLY)), ask).toBe(REPLY);
+    expect(text(await w.dm('h_chase', dm, REPLY)), ask).toBe(REPLY);
+    expect(text(await w.say('h_crowley', ask, REPLY)), ask).toBe(REPLY);
+    expect(text(await w.dm('h_crowley', dm, REPLY)), ask).toBe(REPLY);
+  });
 
   it('control: an adult\'s "how much is my share of the taxi?" stays the model\'s', async () => {
     const w = await barcelona();

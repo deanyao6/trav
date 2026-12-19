@@ -1319,7 +1319,11 @@ export function asksPayerAmount(
   )
     return true;
   // a logged expense's name ("for the taxi", "on the 2 cocktails")
-  return namesLogged(x, logged);
+  // safety r3: "for the taxi and cocktails": any part naming a logged expense counts (as T-779)
+  return x
+    .split(/\s*,\s*|\s+and\s+/u)
+    .map((p) => p.trim())
+    .some((p) => p.length > 0 && namesLogged(p, logged));
 }
 
 /** T-659: a figure marked as money: a currency sign before it, or a currency word or code after. */

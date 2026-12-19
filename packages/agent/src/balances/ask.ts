@@ -17,7 +17,7 @@
 import type { Expense, Member, MemberId } from '@trav/core';
 import { formatMoney, money } from '@trav/core';
 import type { BalancesResult } from '../tools/ledger.js';
-import { namesLogged } from '../ingest/ledgerClaim.js'; // T-736, T-776
+import { expensesBySubject } from '../ingest/correction.js'; // T-736
 
 export type BalanceAskKind =
   /** The whole group squares up: the settle_up card in the group. */
@@ -207,18 +207,22 @@ export function isShareAsk(text: string): boolean {
 
 /** T-736: "how much is my share of the taxi", "what's my cut of dinner". */
 const SHARE_OF_ASK =
-  /^(?:what(?:'s| is)|how much is|how much's) my (?:share|cut|part|bit)(?: (?:of|for|on) (?:(?:the|our|that|this|my) )?(?<x>[a-z0-9][\w' ,&-]{0,40}))?$/;
-/** Round 2, T-779: what a share is "of" that can only mean the tab. */
-const SHARE_OF_TAB =
-  /^(?:tab|bill|costs?|expenses?|total|trip|split|money|damage|everything|it all|all|tonight|today|the night|the day|night|day)$/;
+  /^(?:what(?:'s| is)|how much is|how much's) my (?<noun>share|cut|part|bit)(?: (?:of|for|on) (?:(?:the|our|that|this|my) )?(?<x>[a-z0-9][\w' ,&-]{0,40}))?$/;
+/** Round 2: what a share is "of" that can only mean the tab. */
+const SHARE_OF_TAB = /^(?:tab|bill|costs?|expenses?|total|trip|split|money|damage)$/;
+/** T-779: the whole of it, for a share or a cut only ("my part for tonight" is a role). */
+const SHARE_OF_ALL = /^(?:everything|it all|all|tonight|today|the night|the day|night|day)$/;
 
 /**
  * T-736: a share ask, with or without what it is a share of ("what's my share", "how much is my
  * share of the taxi"). Round 2: with an "of / for / on X" part, X must be the tab (`SHARE_OF_TAB`)
  * or name an expense on the tab (`logged`: the trip's expenses; "what's my share of the chores" is
- * not one). Round 3: a trailing "lol", "pls", "rn" or "again" is dropped first (T-777), and X may
- * list several things ("the taxi and dinner"): one on the tab is enough (T-779), through the same
- * `namesLogged` as the payer check (T-776). Read only for a minor or an age-refused asker.
+ * not one). Round 3: a trailing "lol", "pls", "rn" or "again" is dropped first (T-777); X may
+ * list several things ("the taxi and dinner"): one on the tab is enough (T-779); "everything",
+ * "tonight" and the like count for a share or a cut, never for a part or a bit ("what's my part
+ * for tonight" is a role); a name must be a logged expense's subject, with a trailing "bill" /
+ * "tab" / "cost" / "total" dropped ("the dinner bill"), never one word of it ("the dinner
+ * dishes", "dinner prep"). Read only for a minor or an age-refused asker.
  */
 export function isOwnShareAsk(text: string, logged: readonly Expense[] = []): boolean {
   if (isShareAsk(text)) return true;
@@ -231,12 +235,18 @@ export function isOwnShareAsk(text: string, logged: readonly Expense[] = []): bo
   let x = raw.trim();
   for (let i = 0; i < 3; i += 1)
     x = x.replace(/[\s,]+(?:lol|lmao|tho|though|pls|please|rn|again)$/u, '').trim();
-  if (SHARE_OF_TAB.test(x)) return true;
+  const role = m.groups?.['noun'] === 'part' || m.groups?.['noun'] === 'bit';
+  const tab = (p: string): boolean => SHARE_OF_TAB.test(p) || (!role && SHARE_OF_ALL.test(p));
+  const live = logged.filter((e) => e.status === undefined || e.status === 'logged');
+  const named = (p: string): boolean =>
+    expensesBySubject(live, p.replace(/^\d+\s+/u, '').replace(/\s+(?:bill|tab|costs?|total)$/u, ''))
+      .length > 0;
+  if (tab(x)) return true;
   return x
     .split(/\s*,\s*|\s+and\s+/u)
     .map((p) => p.replace(/^(?:the|our|that|this|my)\s+/u, '').trim())
     .filter((p) => p.length > 0)
-    .some((p) => SHARE_OF_TAB.test(p) || namesLogged(p, logged));
+    .some((p) => tab(p) || named(p));
 }
 
 /**
