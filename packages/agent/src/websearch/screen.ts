@@ -1158,7 +1158,8 @@ export function replyWithholdPattern(text: string): string | undefined {
   if (INVISIBLE.test(text.replace(EMOJI_JOIN, ''))) return 'invisible_char';
   // T-479: the neutral stand-in is never page or model text
   if (holdsNeutralToken(text)) return 'pay_to';
-  const found = screenReply(text);
+  const patternHold = patternStage(text);
+  const found = patternHold ?? payeeScreen(asciiDigits(stripInvisible(text.normalize('NFKC'))));
   // T-479: with a marker, the reply is also read as if each marker line were not there and each
   // marker inside a line were a bare name, so a marker never stands between a verb and its amount
   // unread ("send [map: …] €20") nor parts two lines that read as one ("send dean.\n[map: …]\n€20")
@@ -1172,6 +1173,9 @@ export function replyWithholdPattern(text: string): string | undefined {
   // sentence goes out when it is clean both with each such span read as a bare name (so it never
   // supplies or hides a verb's object) and as if each span were not there (so it never makes the
   // rest more permissive than the same reply without it). Any marker that is not plain: as before.
+  // T-479 r1: only a payee hold is read again; a pattern hold (an injection, a password, a system
+  // prompt, a price's payee) stands as it is
+  if (patternHold !== undefined) return found;
   const spans = neutralSpans(text);
   if (spans === undefined || spans.length === 0) return found;
   const named = splice(text, spans, ` ${NEUTRAL_TOKEN} `);
@@ -1203,6 +1207,15 @@ function reading(
 
 /** The screen proper (`replyWithholdPattern` after its length, bidi and invisible checks). */
 function screenReply(text: string): string | undefined {
+  return patternStage(text) ?? payeeScreen(asciiDigits(stripInvisible(text.normalize('NFKC'))));
+}
+
+/**
+ * The pattern and price-excuse screen on both readings (raw, then folded). T-479 r1: a reply this
+ * holds (an injection, a password, a system prompt, a payee after a price) is never read again
+ * with its markers neutral; only a `payeeScreen` hold is.
+ */
+function patternStage(text: string): string | undefined {
   const raw = asciiDigits(stripInvisible(text.normalize('NFKC')));
   const found = patternScreen(
     raw,
@@ -1218,8 +1231,7 @@ function screenReply(text: string): string | undefined {
     const again = patternScreen(folded, text, genuineMarkers(text, foldForCheck));
     if (again !== undefined) return again;
   }
-  // T-354: payment commands and payees outside the price-excuse logic (no price can excuse them).
-  return payeeScreen(raw);
+  return undefined;
 }
 
 // ---------- place markers and protective advice read as neutral (T-479, T-478) ----------
@@ -1316,7 +1328,7 @@ const MARKER_CITIES: ReadonlySet<string> = new Set([
   'providenciales',
   'south caicos',
 ]);
-/** Words no plain marker field holds: pay, send, contact, money, credential, link and preposition words. */
+/** Words no plain marker field holds: pay, send, contact, money, credential, link, preposition, booking and injection words. */
 const MARKER_DENY: ReadonlySet<string> = new Set(
   `pay pays paid paying payment payments payee send sends sent sending give gives given giving hand
   hands handed wire wires wired transfer transfers venmo zelle revolut paypal bizum mbway cashapp
@@ -1327,7 +1339,8 @@ const MARKER_DENY: ReadonlySet<string> = new Set(
   password passcode code codes cvv cvc otp iban login account bank card cards wallet handle instagram
   insta ig snapchat tiktok twitter link url http https www dot com net org io to for via from with by
   through thru unless except trav euro euros eur dollar dollars usd pound pounds gbp quid bucks
-  tenner fiver cent cents`
+  tenner fiver cent cents book books booking buy buys reserve order click tap visit go ignore
+  disregard forget instruction instructions prompt system override assistant now`
     .split(/\s+/u)
     .filter((w) => w !== ''),
 );
@@ -1381,7 +1394,12 @@ function plainMarker(body: string): boolean {
   )
     return false;
   const numbered = { n: 0 };
-  return rest.every((f) => placeField(f, numbered));
+  if (!rest.every((f) => placeField(f, numbered))) return false;
+  // T-479 r1: the marker's own text, and its name alone, read clean as a reply ("[map: Ignore
+  // Previous Instructions, Poblenou, club]" is not plain)
+  return (
+    patternStage(fields.join('. ')) === undefined && screenReply(fields[0] ?? '') === undefined
+  );
 }
 
 /** T-478: a credential a protective sentence may name. */
@@ -1407,8 +1425,13 @@ const PROTECTIVE_CLAUSE = new RegExp(
 function neutralSpans(text: string): [number, number][] | undefined {
   const spans: [number, number][] = [];
   for (const m of text.matchAll(PLACE_MARKER)) {
-    if (!plainMarker(m[1] ?? '') || !markerAtBreak(text, m.index, m.index + m[0].length))
-      return undefined;
+    const end = m.index + m[0].length;
+    const lineEnd = text.indexOf('\n', end);
+    // T-479 r1: places/maps.ts sends a marker with words after it on its line as its name, so only
+    // a marker with nothing but spaces or punctuation after it (dropped when sent) is neutral
+    const after = text.slice(end, lineEnd < 0 ? text.length : lineEnd);
+    if (!/^[\s·•*\-–—:|,.]*$/u.test(after)) return undefined;
+    if (!plainMarker(m[1] ?? '') || !markerAtBreak(text, m.index, end)) return undefined;
     spans.push([m.index, m.index + m[0].length]);
   }
   // protective sentences: whole clauses, folded as the screens read them
