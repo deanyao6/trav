@@ -303,6 +303,16 @@ export const BUDGET_AGE_UNCONFIRMED_TEXT =
   'budget changes need a confirmed age, so i left it as is. a lead can make the change';
 /** T-339: a budget change that was forwarded or joined to another message. Nothing changed. */
 export const BUDGET_TYPED_TEXT = 'nothing changed. send the budget change yourself, on its own';
+/**
+ * T-339 r1 #2: a budget change addressed to Trav without its name (a
+ * quote-reply, the reply window). Nothing changed; says how. `words` is
+ * "budget 2000", "budget 100 a day" or "no budget".
+ */
+export function budgetNameMeText(words: string): string {
+  return words === 'no budget'
+    ? `nothing changed. to turn the budget off, say "@trav no budget"`
+    : `nothing changed. to set the budget, say "@trav ${words}"`;
+}
 
 export function budgetCurrencyText(current: string): string {
   return `the budget is in ${current}, the trip currency. give me the amount in ${current}`;

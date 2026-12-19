@@ -67,11 +67,15 @@ export interface SpendReader {
 /**
  * Who runs Trav, from the groups file (apps/server). `operators`: members
  * flagged `"operator": true`, in file order. `leads`: members with role
- * `lead`, in file order (the fallback when nobody is flagged).
+ * `lead`, in file order (the fallback when nobody is flagged). T-307 r1 #4:
+ * apps/server always passes this, with no groups file `{ operators: [],
+ * allAdultsGroups: [] }`, so the chat-set `allAdultsConfirmed` never counts
+ * for spend numbers on a server.
  */
 export interface SpendPeople {
   readonly operators: readonly MemberId[];
-  readonly leads: readonly MemberId[];
+  /** Undefined (a server with no groups file): the stores' order. */
+  readonly leads?: readonly MemberId[];
   /**
    * T-307: the groups the groups file marks `"allAdults": true`. A lead with
    * no birth date counts as a confirmed adult (with nobody flagged) only in

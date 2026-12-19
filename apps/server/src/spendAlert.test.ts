@@ -281,3 +281,29 @@ past $45 i switch to fixed replies. DM me "spend" any time`,
     expect(heads.map((x) => (x.chat.kind === 'dm' ? x.chat.address : 'group'))).toEqual([MOM]);
   });
 });
+
+describe('T-307 r1 #4: a server with no groups file never reads the chat-set "everyone\'s 18+" for spend', () => {
+  it('stored groups, no file: an unknown-age lead who said "everyone\'s 18+" gets the not-for-you line', async () => {
+    const w = world(10);
+    // first start with a file: Dean (the lead) has no birth date, nobody is flagged
+    const { birthDate: _b, ...deanNoDate } = LISBON.members[0]!;
+    const lisbon: ProvisionedGroup = unflag({
+      ...LISBON,
+      members: [{ ...deanNoDate, operator: false }, LISBON.members[1]!],
+    });
+    const a = boot(w, 'a', [lisbon]);
+    await a.close();
+    servers.splice(servers.indexOf(a), 1);
+    // restart with no groups file: the stored chat is still served
+    const b = boot(w, 'b', []);
+    await deliver(b, inGroup(w.mock!, DEAN, "@trav everyone's 18+"));
+    expect(b.stores.group.groups.get('grp_lisbon')?.settings.allAdultsConfirmed).toBe(true);
+    // the trip-preferences DM opened on the first start: answered, so "spend" is read as one (T-340)
+    await deliver(b, inDm(w.mock!, DEAN, 'skip'));
+    await deliver(b, inDm(w.mock!, DEAN, 'spend'));
+    expect(sends(w, DEAN)).toContain(
+      'what i cost to run goes to whoever set me up, so i keep it with them',
+    );
+    for (const t of w.mock?.sends() ?? []) expect(t.text).not.toMatch(/\$\d/);
+  });
+});

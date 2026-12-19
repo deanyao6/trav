@@ -573,7 +573,7 @@ Card: `wrapped`. Notes: up to three emoji, the ones shown. Awards are generated 
 
 Card: none (text only). Notes: no emoji. "just saying" / "no action needed" are the standard de-escalators. Trav never blocks a purchase on budget alone; it warns and asks. Personal budgets go to DM; the group budget goes to the group.
 
-**Setting the trip budget (T-226, T-339).** "@trav budget 1500" sets the first trip budget, from any member whose age is confirmed. Changing one that is set ("@trav budget 2000") or clearing it ("@trav no budget", "@trav budget off") is a lead call. Only the member's own words named to Trav ("@trav …", "trav, …", their DM) count; "no budget" said in chat, as a reply to Trav, forwarded or inside a merged burst never changes it. One line each, nothing changes:
+**Setting the trip budget (T-226, T-339).** "@trav budget 1500" sets the first trip budget, from any member whose age is confirmed. Changing one that is set ("@trav budget 2000") or clearing it ("@trav no budget", "@trav budget off") is a lead call. Only the member's own words named to Trav ("@trav …", "trav, …", their DM) count; "no budget" said in chat, as a reply to Trav, forwarded or inside a merged burst never changes it (unaddressed chat gets no line at all). One line each, nothing changes:
 > that's a lead call. ask one of them
 
 (a member changing or clearing it)
@@ -586,6 +586,9 @@ Card: none (text only). Notes: no emoji. "just saying" / "no action needed" are 
 > nothing changed. send the budget change yourself, on its own
 
 (forwarded, or joined to another message by the relay)
+> nothing changed. to set the budget, say "@trav budget 2000"
+
+(said to Trav without its name, as a quote-reply or in the reply window; the amount is what they wrote. For a clear: `nothing changed. to turn the budget off, say "@trav no budget"`. "no budget" with none set gets `no trip budget set. '@trav budget 1500' sets one`.)
 
 ### 4.10 Errors and "nothing in budget"
 

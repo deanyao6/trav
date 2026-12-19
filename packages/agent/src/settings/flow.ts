@@ -941,6 +941,12 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     );
   }
 
+  /** r1 #2: the command to type, built from what was parsed ("budget 2000", "budget 100 a day", "no budget"). */
+  function budgetCommandWords(cmd: Extract<SettingsCommand, { kind: 'budget' }>): string {
+    if (cmd.amount === null || cmd.amount === undefined) return 'no budget';
+    return cmd.perDay === true ? `budget ${cmd.amount} a day` : `budget ${cmd.amount}`;
+  }
+
   /**
    * T-339 (D-091): a confirmed adult for a budget change. Not a minor, and
    * the age is known (a readable birth date or an 'adult' band) or the group
@@ -974,12 +980,21 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
         ? say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none')
         : say(ctx, line, 'settings:budget:show');
     }
-    if (ctx.named !== true || ctx.forwarded === true || ctx.mergedBurst === true)
+    if (ctx.forwarded === true || ctx.mergedBurst === true)
       return say(ctx, T.BUDGET_TYPED_TEXT, 'settings:budget:not_typed');
+    // r1 #2: addressed but not named (a quote-reply to Trav, the reply window,
+    // a follow-up): never a change, and never handed on to the expense parser
+    // or the model ("our budget is 2000" became a €2,000 expense). One line
+    // saying how, and the turn ends.
+    if (ctx.named !== true)
+      return say(ctx, T.budgetNameMeText(budgetCommandWords(cmd)), 'settings:budget:not_named');
     if (safety.isMinor(ctx.me, ctx.now))
       return say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:budget:minor');
     if (!budgetAgeConfirmed(ctx))
       return say(ctx, T.BUDGET_AGE_UNCONFIRMED_TEXT, 'settings:budget:age_unconfirmed');
+    // r1 #3: nothing to clear is said as such, whoever asks
+    if (cmd.amount === null && trip.budget === undefined)
+      return say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none');
     if ((cmd.amount === null || trip.budget !== undefined) && !isLead(ctx.me))
       return say(ctx, T.LEAD_ONLY_TEXT, 'settings:budget:not_lead');
     const record = (after: Trip['budget'] | null): void =>
@@ -1165,10 +1180,6 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       }
       return undefined;
     }
-    // T-339: a budget change is a command only when named to Trav. "no budget"
-    // in the reply window (or as a reply to Trav) is chat: the turn goes on
-    // as it would for any other line, and the budget stays.
-    if (cmd?.kind === 'budget' && cmd.amount !== undefined && ctx.named !== true) return undefined;
     if (cmd !== undefined) return dispatch(ctx, cmd, text);
     return roastRequest(ctx, text) ?? refusals(ctx, text);
   }
