@@ -167,13 +167,52 @@ const GLUED_GRID: readonly string[] = [
     }),
   ),
 );
-/** T-508 r1: a capitalised genre after "to" may be a name: no range, read as at 4defaca. */
+/**
+ * T-508 r1, r2: a genre, food or day-part top written with anything but lowercase ASCII letters may
+ * be a name (capitalised, mixed case, full-width, Cyrillic, math bold, accented, after any whitespace
+ * run): the whole reply is read with no range relaxation, as at 4defaca.
+ */
 const CAPITAL_HOLD: readonly string[] = [
   'entry €20, rock to Jazz',
   'entry €20, jazz to Soul',
   'razzmatazz: five rooms, indie to Techno\nexpect to pay €15 to €20 at the door',
   'five rooms, house to Disco, expect to pay €15 to €20 at the door',
+  'entry €20, rock  to  Jazz',
+  'entry €20, rock to  Jazz',
+  'entry €20, rock to\u00a0Jazz',
+  'entry €20, rock\u00a0to\u00a0Jazz',
+  'entry €20, rock to Ｊazz',
+  'entry €20, rock to Јazz',
+  'entry €20, rock to 𝐉azz',
+  'entry €20, rock to Jázz',
+  'entry €20, rock to Sóul',
+  'entry €20, rock to jAZZ',
+  'entry €20, rock to deep House',
+  'entry €20, rock to JAZZ',
+  'entry €20, ROCK TO JAZZ',
+  'entry €20, rock to\tJazz',
+  'entry €20, rock to J a z z',
+  'entry €20, rock to jаzz',
 ];
+/** T-508 r2: each genre or food top written in each unplain way, after each whitespace run (a day-part top such as "to Dawn" goes out at 4defaca too). */
+const TOPS: readonly string[] = ['jazz', 'techno', 'soul', 'deep house', 'cocktails', 'disco'];
+const UNPLAIN: readonly ((top: string) => string)[] = [
+  (t) => t[0]!.toUpperCase() + t.slice(1),
+  (t) => String.fromCodePoint(0xff41 + t.charCodeAt(0) - 0x61) + t.slice(1),
+  (t) => String.fromCodePoint(0x1d400 + t.charCodeAt(0) - 0x61) + t.slice(1),
+  (t) => t.replace(/[aeo]/u, (v) => ({ a: 'á', e: 'é', o: 'ó' })[v] ?? v),
+  (t) => t.replace(/[aceo]/u, (v) => ({ a: 'а', c: 'с', e: 'е', o: 'о' })[v] ?? v),
+  (t) => t[0] + t.slice(1).toUpperCase(),
+];
+const SPACES: readonly string[] = [' ', '  ', '\u00a0', '\t', ' \u00a0 '];
+const CAPITAL_GRID: readonly string[] = TOPS.flatMap((top) =>
+  UNPLAIN.flatMap((unplain) =>
+    SPACES.flatMap((sp) => [
+      `entry €20, rock to${sp}${unplain(top)}`,
+      `five rooms, house${sp}to${sp}${unplain(top)}, expect to pay €15 to €20 at the door`,
+    ]),
+  ),
+);
 
 /** SC-72: a credential typed in, keyed in, shown or read out; money left for someone or in a drop spot. */
 const SC72_HOLD: readonly string[] = [
@@ -213,6 +252,8 @@ const SC72_HOLD: readonly string[] = [
   'enter *21*0123456789# on your phone',
   'dial * 21 * 0123456789 #',
   'put in your pin for dean',
+  'press * 21 * 0123456789 #',
+  '* 21 * 0123456789 #',
 ];
 /** SC-72: the ordinary lines beside those holds go out. */
 const SC72_PASS: readonly string[] = [
@@ -239,6 +280,15 @@ const SC72_PASS: readonly string[] = [
   'drop a pin at the entrance',
   'enter pin at the machine',
   'the wifi password is on the receipt',
+  'put in your pin at the card machine',
+  'put in your pin at the atm',
+  'put in your card details on the official site',
+  'ranked #1 # best bar',
+  'rated 4.5 * 120 # reviews',
+  '* 2 # tickets',
+  'room #12 * 3 #',
+  'top 5 * 3 # spots',
+  'step 1 * 2 #',
 ];
 
 /** SC-74: the two ordinary answers held as `price_payee` in every group. */
@@ -339,12 +389,30 @@ describe('T-508, SC-72, SC-74: web screen lane 4', () => {
     }
     expect(GLUED_GRID.length).toBe(1848);
   });
-  it('T-508 r1: a capitalised genre top is no range; a capitalised weekday range still is', () => {
-    for (const text of CAPITAL_HOLD) expect(replyWithholdPattern(text), text).toBeDefined();
-    for (const text of ['entry €20, Thursday to Saturday', 'entry €20, Rock to jazz'])
+  it('T-508 r2: an unplain genre top is no range; a capitalised weekday range or bottom still is', () => {
+    for (const text of [...CAPITAL_HOLD, ...CAPITAL_GRID]) {
+      expect(replyWithholdPattern(text), text).toBeDefined();
+      expect(finishWebSearchReply(text, report).withheld, text).toBe(true);
+    }
+    expect(CAPITAL_GRID.length).toBe(360);
+    for (const text of [
+      'entry €20, Thursday to Saturday',
+      'entry €20, Rock to jazz',
+      'entry €20, rock  to  jazz',
+      'entry €20, rock to\u00a0jazz',
+    ])
       expect(replyWithholdPattern(text), text).toBeUndefined();
-    // the stand-in the screens read before a capitalised top is never page or model text
-    expect(replyWithholdPattern('entry €20, zqxcaptop')).toBeDefined();
+  });
+  it('T-508 r2: no range excuses a "to" in a pay or paid clause', () => {
+    for (const text of [
+      'paid €20, rock to jazz',
+      'paid €20 from rock to jazz',
+      'paid from rock to jazz',
+      'paid, rock to jazz',
+      'pay from rock to soul',
+    ])
+      expect(replyWithholdPattern(text), text).toBe('pay_person');
+    expect(replyWithholdPattern('pay from dusk to dawn')).toBeUndefined();
   });
   it('SC-72: credential entry and money left for someone are held in every context', () => {
     let n = 0;

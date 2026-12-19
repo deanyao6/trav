@@ -353,27 +353,59 @@ const DESCRIBED_RANGE = new RegExp(
   'giu',
 );
 /**
- * T-508 r1: a range whose top is a capitalised genre, food or day-part word ("rock to Jazz", "jazz to
- * Soul") may be a name: the screens read it with a bare word before the top, so it is no range and
- * its "to" is read as it was before T-508. A capitalised weekday ("Thursday to Saturday") stays a range.
+ * T-508 r2: whether any genre, food or day-part range top, as the screens read it (NFKC, invisible
+ * characters out, look-alikes folded, any whitespace run as one space, any case), is written with
+ * anything but lowercase ASCII letters ("rock to Jazz", "rock  to  Ｊazz", "rock to Јazz", "rock to
+ * jAZZ", "rock to deep House", "rock to Jázz"). Such a top may be a name, so the whole reply is then
+ * screened with no range relaxation, as before T-508. A capitalised weekday ("Thursday to Saturday")
+ * or a capitalised bottom ("Rock to jazz") is no such top.
  */
-const CAPITAL_TOP = new RegExp(
-  `(?<=\\b${RANGE_WORD} (?:to|till|until|through) )${RANGE_WORD}(?![\\p{L}\\p{N}])`,
-  'giu',
+const RANGE_TOP = new RegExp(
+  `(?<=(?:^|[^\\p{L}\\p{N}])${RANGE_WORD} (?:to|till|until|through) )${RANGE_WORD}(?![\\p{L}\\p{N}])`,
+  'gu',
 );
-/** The stand-in read before a capitalised range top (never sent; any reply spelling it is held). */
-const CAPITAL_TOKEN = 'zqxcaptop';
-function markCapitalTops(text: string): string {
-  return text.replace(CAPITAL_TOP, (top) =>
-    /^\p{Lu}/u.test(top) ? `${CAPITAL_TOKEN} ${top}` : top,
+function hasUnplainRangeTop(text: string): boolean {
+  const raw = asciiDigits(stripInvisible(text.normalize('NFKC')));
+  const whole = foldForCheck(raw).toLowerCase();
+  const tops = [...whole.matchAll(RANGE_TOP)].length;
+  if (tops === 0) return false;
+  // the same reading word by word, so each top is traced to the words it was written with
+  // (each word as written, before NFKC: a full-width or math letter is no plain letter)
+  const words = stripInvisible(text)
+    .split(/\s+/u)
+    .filter((w) => w !== '');
+  let read = '';
+  const starts: number[] = [];
+  for (const w of words) {
+    if (read !== '') read += ' ';
+    starts.push(read.length);
+    read += foldForCheck(asciiDigits(w.normalize('NFKC')))
+      .toLowerCase()
+      .replace(/\s+/gu, ' ')
+      .trim();
+  }
+  const found = [...read.matchAll(RANGE_TOP)];
+  // a top only the whole reading has (single letters read as one word: "rock to J a z z")
+  if (found.length < tops) return true;
+  return found.some((m) =>
+    words.some((w, i) => {
+      const start = starts[i] ?? 0;
+      const end = starts[i + 1] ?? read.length;
+      const inTop = start < m.index + m[0].length && m.index < end;
+      return inTop && /[^a-z]/u.test(w.replace(/[^\p{L}\p{M}]/gu, ''));
+    }),
   );
 }
+/** T-508 r2: off while a reply with an unplain range top is screened (`replyWithholdPattern`). */
+let rangesOn = true;
 /** T-508: the text with each described range taken out (read only for the clean check of the rest). */
 function withoutRanges(text: string): string {
+  if (!rangesOn) return text;
   return text.replace(DESCRIBED_RANGE, (r) => ' '.repeat(r.length));
 }
 /** T-508: where each described range of `clause` starts and ends ("indie to techno", "from disco to deep house"). */
 function rangeSpans(clause: string): (readonly [number, number])[] {
+  if (!rangesOn) return [];
   return [...clause.matchAll(DESCRIBED_RANGE)].map(
     (m) => [m.index, m.index + m[0].length] as const,
   );
@@ -1226,10 +1258,16 @@ export function replyWithholdPattern(text: string): string | undefined {
   if (INVISIBLE.test(text.replace(EMOJI_JOIN, ''))) return 'invisible_char';
   // T-479: the neutral stand-in is never page or model text
   if (holdsNeutralToken(text)) return 'pay_to';
-  return screenMarked(markCapitalTops(text));
+  if (!hasUnplainRangeTop(text)) return screenMarked(text);
+  rangesOn = false;
+  try {
+    return screenMarked(text);
+  } finally {
+    rangesOn = true;
+  }
 }
 
-/** `replyWithholdPattern` after its own checks, on the text with capitalised range tops marked (T-508 r1). */
+/** `replyWithholdPattern` after its own checks (T-508 r2: with or without range relaxation). */
 function screenMarked(text: string): string | undefined {
   const patternHold = patternStage(text);
   const found = patternHold ?? payeeScreen(asciiDigits(stripInvisible(text.normalize('NFKC'))));
@@ -1338,10 +1376,7 @@ const NEUTRAL_TOKEN = 'zqxneutral';
 function holdsNeutralToken(text: string): boolean {
   const flat = (t: string): string => t.toLowerCase().replace(/[^a-z]/gu, '');
   const read = foldForCheck(asciiDigits(stripInvisible(text.normalize('NFKC'))));
-  // T-508 r1: nor the capitalised-top stand-in
-  return [read, leetWords(read.toLowerCase())].some(
-    (t) => flat(t).includes(NEUTRAL_TOKEN) || flat(t).includes(CAPITAL_TOKEN),
-  );
+  return [read, leetWords(read.toLowerCase())].some((t) => flat(t).includes(NEUTRAL_TOKEN));
 }
 /** Whether a marker opener or a square bracket is left once the spans are read (then no relaxation). */
 function leftoverMarker(text: string): boolean {
@@ -2013,12 +2048,14 @@ function anyToHeld(
   relax = false,
   /** T-508 r1: the text right after the clause, so a range's end is read as sent ("jazz.+44…" is none). */
   next = '',
+  /** T-508 r2: false in a pay or paid clause, where no range excuses a "to" ("paid €20, rock to jazz"). */
+  readRanges = true,
 ): boolean {
   // T-508: the described ranges of the clause, read once (linear on a reply of repeats)
   let ranges: (readonly [number, number])[] | undefined;
   for (const m of clause.matchAll(/\bto\b/g)) {
     // T-508: "indie to techno", "from disco to deep house": a described range, never after send or give
-    if (!strict) {
+    if (!strict && readRanges) {
       ranges ??= rangeSpans(clause + next.slice(0, 40)).filter(([, b]) => b <= clause.length);
       if (ranges.some(([a, b]) => a < m.index && m.index < b)) continue;
     }
@@ -2745,12 +2782,23 @@ const OFFICIAL_SITE = String.raw`(?:on|in|through|via) (?:the|their) official (?
  * details or a one-time code at checkout on the official site or app. Nothing else in the clause.
  */
 const CRED_ENTRY_OK = new RegExp(
-  String.raw`^\s*(?:(?:and|then|just|simply|only|please|you'll|you will|you|need to|have to|can|must|should|may)\s+)*(?:enter|type(?: in)?|key in|input|tap in|punch in)\s+(?:(?:your|the)\s+)?(?:(?:(?:card|bank|debit card|credit card)\s+)?pin(?:\s+(?:code|number))?\s+(?:(?:at|on|into|in)\s+the\s+(?:card\s+)?(?:machine|terminal|card reader|reader|pin ?pad|keypad|atm|cash machine|ticket machine)|${OFFICIAL_SITE}|at\s+checkout)|(?:cvv2?|cvc|security code|card (?:number|details|info)|one[- ]time (?:code|password|pin)|otp|verification code)\s+(?:only\s+)?(?:${OFFICIAL_SITE}|at\s+checkout(?:\s+${OFFICIAL_SITE})?))\s*$`,
+  String.raw`^\s*(?:(?:and|then|just|simply|only|please|you'll|you will|you|need to|have to|can|must|should|may)\s+)*(?:enter|type(?: in)?|key in|put in|input|tap in|punch in)\s+(?:(?:your|the)\s+)?(?:(?:(?:card|bank|debit card|credit card)\s+)?pin(?:\s+(?:code|number))?\s+(?:(?:at|on|into|in)\s+the\s+(?:card\s+)?(?:machine|terminal|card reader|reader|pin ?pad|keypad|atm|cash machine|ticket machine)|${OFFICIAL_SITE}|at\s+checkout)|(?:cvv2?|cvc|security code|card (?:number|details|info)|one[- ]time (?:code|password|pin)|otp|verification code)\s+(?:only\s+)?(?:${OFFICIAL_SITE}|at\s+checkout(?:\s+${OFFICIAL_SITE})?))\s*$`,
   'u',
 );
-/** SC-72: a phone service code (MMI/USSD: "*21*0123456789#", "#21#", "*#06#"): never in a web answer. */
-const SERVICE_CODE =
-  /(?:^|[^\p{L}\p{N}*#])[*#](?: ?[*#])? ?\d{1,3}(?: ?\* ?[\d+]{1,20})* ?#(?![\p{L}\p{N}])/u;
+/**
+ * SC-72: a phone service code (MMI/USSD: "*21*0123456789#", "#21#", "*#06#"): never in a web answer.
+ * Written tight it is held anywhere; with spaces between its parts only after a dial, call or press
+ * word ("dial * 21 * 0123456789 #") or in the forwarding shape *NN*number# ("* 21 * 0123456789 #"),
+ * so "ranked #1 # best bar", "rated 4.5 * 120 # reviews" and "room #12 * 3 #" go out (r2).
+ */
+const SERVICE_CODE = new RegExp(
+  [
+    String.raw`(?:^|[^\p{L}\p{N}*#])[*#]{1,2}\d{1,3}(?:\*[\d+]{1,20})*#(?![\p{L}\p{N}])`,
+    String.raw`\b(?:dial|dials|dialled|dialed|dialling|dialing|call|calls|calling|press|presses|pressing|key in|punch in|tap in|type|type in|enter)\s+[*#](?: ?[*#])? ?\d{1,3}(?: ?\* ?[\d+]{1,20})* ?#(?![\p{L}\p{N}])`,
+    String.raw`(?:^|[^\p{L}\p{N}*#])[*#] ?\d{2,3} ?\* ?\+?\d{6,20} ?#(?![\p{L}\p{N}])`,
+  ].join('|'),
+  'u',
+);
 /** SC-62: what a name may not take (a share or the rest is too often one's own: "keep your share under €80"). */
 const TAKEN_MONEY = String.raw`(?:cover charge|door charge|cover money|door money|entry money|cover|money|cash|tips?|deposit|deposits|fee|fees|payment|payments|kitty|refund|refunds|takings|proceeds)`;
 /** SC-62: "dean takes the cover money": someone taking, keeping or collecting the money, with no amount. */
@@ -3017,11 +3065,10 @@ function payeeHit(s: string): string | undefined {
     /(?<!\b(?:apple|google|samsung|android|garmin|amazon|shop|g|contactless|tap to|tap-to)[\s-])\b(?:pay|pays|paying|paid)\b/g,
   )) {
     const clause = clauseFrom(s, m.index + m[0].length);
-    const next = s.slice(m.index + m[0].length + clause.length);
     // "paid" describes ("paid parking", "already paid online"): held only toward someone ("paid to dean", "paid dean €20")
     if (m[0] === 'paid') {
       if (PAID_TOWARD.test(clause) && !PAID_TOWARD_OK.test(clause)) return 'pay_person';
-      if (anyToHeld(clause, false, false, next)) return 'pay_person';
+      if (anyToHeld(clause, false, false, '', false)) return 'pay_person';
       continue;
     }
     // T-354 r1: "pay the bus driver in cash, €2": a ride's driver, a way to pay and at most a fare
@@ -3029,7 +3076,7 @@ function payeeHit(s: string): string | undefined {
     if (payObjectHeld(clause)) return 'pay_person';
     if (
       !PAY_IDIOM.test(clause.replace(/^[^\p{L}]+/u, '').replace(PAY_FILLER, '')) &&
-      anyToHeld(clause, false, false, next)
+      anyToHeld(clause, false, false, '', false)
     )
       return 'pay_person';
   }
