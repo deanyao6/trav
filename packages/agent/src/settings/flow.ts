@@ -68,6 +68,7 @@ import type { TurnSender } from '../loop.js';
 import { benignPlaceNamesOf } from '../places/ownStays.js'; // T-320
 import * as T from './text.js';
 import { noAdultRefusal } from '../ingest/noAdult.js'; // T-370
+import { isDeleteOfLogged } from '../ingest/correction.js'; // T-394
 
 /** How long Trav's "yes to confirm?" stays answerable by a reply to it. */
 export const SETTINGS_CONFIRM_TTL_MS = 15 * 60 * 1000;
@@ -1226,6 +1227,13 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     const subject = privateDataSubject(text, ctx.members, ctx.me, tabItems);
     if (subject !== undefined) return say(ctx, privateDataRefusal(subject), 'refusal:private_data');
     if (ctx.lane !== 'group' || ctx.trip === null) return undefined;
+    // T-394: a delete of a logged expense ("take the beers off the tab") is the
+    // ledger's, not a drink ask: the correction flow answers it (a minor gets
+    // `MINOR_LEDGER_TEXT`, exactly as for "delete the beers").
+    const logged = stores.group.expenses
+      .listByTrip(ctx.trip.tripId)
+      .filter((e) => e.status === 'logged');
+    if (isDeleteOfLogged(text, logged)) return undefined;
     const refuse = (ask: string): ReturnType<typeof minorNightlifeRefusal> =>
       ctx.trip === null
         ? undefined

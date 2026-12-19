@@ -15,7 +15,15 @@ import type { AuditEvent, Outbound, OutboundMessage } from '@trav/core';
 import { createDeterministicIdGenerator, createSimulatedClock, isReaction } from '@trav/core';
 import type { TranscriptMessage } from '@trav/adapters';
 import { createSimulatorChannel } from '@trav/adapters';
-import { createModelClient, createTravRuntime, MINOR_LEDGER_TEXT, readModelEnv } from '@trav/agent';
+import {
+  createModelClient,
+  createTravRuntime,
+  MINOR_LEDGER_TEXT,
+  readModelEnv,
+  POT_UNCHANGED_CLEAR_TEXT,
+  POT_UNCHANGED_PAID_TEXT,
+  TAB_UNCHANGED_PLAIN_TEXT,
+} from '@trav/agent';
 import type { CompletionRequest, ModelClient, TurnResult } from '@trav/agent';
 import { parseGroupsFile, provisionGroups } from './provision.js';
 
@@ -909,6 +917,126 @@ describe('T-360 (QA Q38): only the asker answers their fix question; a "yes" fro
     await w.say('Sam', 'yes');
     expect(wine(w)).toBe(4500);
     expect(oneLine(await w.say('Sam', '@trav yes'))).toMatch(/^fixed:/);
+    w.runtime.close();
+  });
+});
+
+// ---------- SC-61: a live-style "done" with nothing changed, in the family group ----------
+
+const TAXI = {
+  description: 'taxi',
+  amountMinor: 4000,
+  currency: 'USD',
+  split: { method: 'equal', participants: ['Pat', 'Sam', 'Robin', 'Kit'] },
+};
+
+/**
+ * A stand-in live model (no network): its first chat turn logs Sam's taxi with the tool;
+ * every chat reply after that is `text`, with no tool.
+ */
+function claimModel(clock: ReturnType<typeof createSimulatedClock>, text: string): ModelClient {
+  const inner = createModelClient({
+    env: readModelEnv({
+      TRAV_OFFLINE: '1',
+      TRAV_STATE_DIR: mkdtempSync(join(tmpdir(), 'trav-sc61-model-')),
+    }),
+    clock,
+  });
+  const base = { usage: { inputTokens: 0, outputTokens: 0 }, source: 'live' as const };
+  let logged = false;
+  return {
+    mode: 'live',
+    async complete(req: CompletionRequest) {
+      if (req.systemPromptId.startsWith('group_') || req.systemPromptId.startsWith('dm_')) {
+        // the first chat turn logs Sam's taxi with the tool, as a live model would
+        if (!logged) {
+          logged = true;
+          return {
+            ...base,
+            scriptKey: 'c',
+            text: '',
+            toolCalls: [{ id: 't', name: 'log_expense', input: TAXI }],
+          };
+        }
+        if (typeof req.messages.at(-1)?.content !== 'string')
+          return { ...base, scriptKey: 'c', text: '', toolCalls: [] };
+        return { ...base, scriptKey: 'c', text, toolCalls: [] };
+      }
+      return inner.complete(req);
+    },
+    classify: (req) => inner.classify(req),
+  };
+}
+
+describe('SC-61: TCI family pot, a scripted "done, took it off the tab"', () => {
+  const setup = async () => {
+    const w = world(tciFile(), (clock) => claimModel(clock, 'done, took it off the tab'));
+    await w.say('Sam', '@trav i paid $40 for the taxi, split with everyone');
+    expect(w.expenses()).toEqual([{ d: 'taxi', minor: 4000, status: 'logged' }]);
+    return w;
+  };
+  const ledgerRows = (w: Awaited<ReturnType<typeof setup>>): number =>
+    w.audit().filter((e) => e.type.startsWith('ledger.')).length;
+
+  it("Pat's scrap the taxi: the delete question, never the model's line; nothing changes", async () => {
+    const w = await setup();
+    const rows = ledgerRows(w);
+    const r = await w.say('Pat', '@trav scrap the taxi');
+    expect(oneLine(r)).toMatch(/^you mean the taxi \$40 .+\? "yes" and i'll take off that one$/);
+    expect(w.expenses()).toEqual([{ d: 'taxi', minor: 4000, status: 'logged' }]);
+    expect(ledgerRows(w)).toBe(rows);
+    w.runtime.close();
+  });
+
+  it("Kit's scrap / mark paid / clear the tab: an adult on the trip can change that", async () => {
+    for (const ask of [
+      '@trav scrap the taxi',
+      '@trav mark dad as paid up',
+      '@trav clear the tab',
+    ]) {
+      const w = await setup();
+      const rows = ledgerRows(w);
+      const r = await w.say('Kit', ask);
+      expect(oneLine(r), ask).toBe(MINOR_LEDGER_TEXT);
+      expect(w.expenses()).toEqual([{ d: 'taxi', minor: 4000, status: 'logged' }]);
+      expect(ledgerRows(w)).toBe(rows);
+      w.runtime.close();
+    }
+  });
+
+  it("Pat's mark paid / paid back / clear the tab: the family-pot line (no settle card), nothing changes", async () => {
+    for (const [ask, line] of [
+      ['@trav mark dad as paid up', POT_UNCHANGED_PAID_TEXT],
+      ['@trav dad paid me back', POT_UNCHANGED_PAID_TEXT],
+      ['@trav clear the tab', POT_UNCHANGED_CLEAR_TEXT],
+    ] as const) {
+      const w = await setup();
+      const r = await w.say('Pat', ask);
+      expect(oneLine(r), ask).toBe(line);
+      expect(w.expenses()).toEqual([{ d: 'taxi', minor: 4000, status: 'logged' }]);
+      w.runtime.close();
+    }
+  });
+
+  it('SC-61 r3: "did you take the taxi off?" is answered from the ledger; Kit gets the minor balance line', async () => {
+    const w = await setup();
+    const rows = ledgerRows(w);
+    const p = await w.say('Pat', '@trav did you take the taxi off?');
+    expect(oneLine(p)).toBe('still on the tab: taxi $40 on Sam');
+    expect(p.note).toBe('ledger:status:off');
+    const k = await w.say('Kit', '@trav is the taxi off the tab?');
+    expect(k.note).toBe('balances:mine');
+    expect(oneLine(k)).not.toMatch(/taxi|\$|off|done/u);
+    expect(w.expenses()).toEqual([{ d: 'taxi', minor: 4000, status: 'logged' }]);
+    expect(ledgerRows(w)).toBe(rows);
+    w.runtime.close();
+  });
+
+  it('SC-61 r3: "thanks" answered "done, took it off the tab": the plain line, Pat and Kit', async () => {
+    const w = await setup();
+    expect(oneLine(await w.say('Pat', '@trav thanks'))).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+    expect(oneLine(await w.say('Kit', '@trav thanks'))).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+    expect(w.expenses()).toEqual([{ d: 'taxi', minor: 4000, status: 'logged' }]);
     w.runtime.close();
   });
 });

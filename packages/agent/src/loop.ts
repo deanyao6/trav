@@ -130,7 +130,12 @@ import { isBookingAsk } from './booking/disabled.js';
 import { autoBuyVerdict } from './booking/autoBuy.js';
 import { pickTextIndex, planLive } from './booking/choice.js';
 import type { ProposalService, ProposeInput, ProposeResult } from './booking/proposals.js';
-import { autoBuyVerdictOnRoster, bookingHeadline, nightOf } from './booking/proposals.js';
+import {
+  autoBuyVerdictOnRoster,
+  bookingHeadline,
+  nightOf,
+  proposalExpiresAt,
+} from './booking/proposals.js';
 import {
   heldTicketsFor,
   releaseHeldTicket,
@@ -191,10 +196,27 @@ import {
   NOTHING_MORE_TO_UNDO_TEXT,
   notYoursText, // SC-63
   parseCorrection,
+  replacedQuestionText,
   revertCorrection,
+  softDeleteOf,
   type CorrectionContext,
   type CorrectionOutcome,
 } from './ingest/correction.js';
+import {
+  claimsLedgerChange,
+  claimsOwnDoing,
+  claimsPaymentState,
+  claimsState,
+  isPlainNo,
+  TAB_UNCHANGED_PLAIN_TEXT,
+  tabUnchangedLine,
+} from './ingest/ledgerClaim.js'; // SC-61
+import {
+  type ExpenseStatusLine,
+  expenseStatusLine,
+  parseExpenseStatusAsk,
+  quotedExpenseStatusLine,
+} from './ingest/ledgerStatus.js'; // SC-61 r3
 import { parseExpenseText } from './ingest/expenseText.js'; // SC-51
 import { foreignOriginal } from './render/expenseConfirm.js';
 import {
@@ -458,7 +480,7 @@ import {
   myPositionText,
   NO_TRIP_BALANCE_TEXT,
   parseBalanceAsk,
-  tabTotalText,
+  parseBalanceQuestion,
   type BalanceAskKind,
 } from './balances/ask.js';
 import type { ToolRegistry } from './tools/registry.js';
@@ -931,6 +953,14 @@ function noAskIn(text: string): boolean {
  */
 export const LEDGER_RESTATE_TEXT =
   "didn't log that one. tell me in one line what it was, how much, and who was in";
+/** SC-61: tools that change something other than the tab ("done, henry's out tonight"). */
+const STATE_TOOLS: ReadonlySet<string> = new Set([
+  'remember',
+  'set_attendance',
+  'cancel_proposal',
+  'request_settings_change',
+  'propose_booking',
+]);
 /** T-364 r1 #1: a restaurant-shaped name ("coco bistro", "the deck cafe"): a place of its own. */
 const FOOD_PLACE_NAME =
   /\b[a-z][\w'’-]*(?: [a-z][\w'’-]*)? (?:bistro|cafe|café|grill|kitchen|restaurant|bakery|deli|diner|pizzeria|trattoria|eatery|creperie|bagels|coffee house|coffee shop|ice cream)\b/u;
@@ -2923,6 +2953,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     return stores.group.audit.listByProposal(proposalId).some((e) => e.type === 'message.sent');
   }
 
+  /**
+   * T-395: a pending proposal not yet past its expiry (the grant's TTL or the
+   * provider hold, whichever is first), even before the expiry job has run.
+   */
+  function liveCard(p: BookingProposal, now: IsoDateTime): boolean {
+    const until = proposalExpiresAt(decisionFor(p.proposalId) ?? { expiresAt: null }, p);
+    return until === undefined || parseIso(now) < parseIso(until);
+  }
+
   /** The proposal's card went out (its latest `message.sent`) within the 2-minute reply window. */
   function cardSentWithinWindow(proposalId: string, now: IsoDateTime): boolean {
     const sent = stores.group.audit
@@ -4685,6 +4724,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
      * by the keyword screen as model-written, as family mode reads every line.
      */
     const toolEchoIds = new Set<string>();
+    /** SC-61: the model's own reply text (the not-split draft), for the ledger-claim check. */
+    let modelTextId: string | undefined;
     let note = 'model:text';
     if (terminal !== undefined) {
       note = `tool:${terminal.name}:${String((terminal.value as Record<string, unknown>)['kind'])}`;
@@ -4819,6 +4860,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // T-213: the model wrote this one; the group send guard holds it to the strict check.
         if (note === 'model:text' && draft.to.kind === 'group') modelReplyIds.add(draft.id);
         if (note === 'model:text') modelDraftIds.add(draft.id);
+        if (note === 'model:text') modelTextId = draft.id; // SC-61
         if (note === 'tool:text') toolEchoIds.add(draft.id); // T-305 (safety review #2)
         // SC-20: the places the reply marked (names and kinds), for the meaning check
         if (note === 'model:text') {
@@ -4939,6 +4981,131 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // reaches only the model's tool); after it, the window line (ask again in a bit)
         drafts.push(message(r, windowHoldText(essentialsFor(r.trip.countryCode))));
         note = 'window:hold';
+      }
+    }
+    // SC-61 (T-380's fallback): the model's reply claims a tab change ("done, took it off the
+    // tab") in a turn that wrote no `ledger.*` row: never sent. A code line says nothing changed
+    // and how to change it; a sender the age rules keep off the ledger gets that refusal.
+    const claimAt = drafts.findIndex((d) => d.id === modelTextId && !isReaction(d));
+    if (claimAt >= 0 && r.trip !== null) {
+      const claimed = drafts[claimAt] as OutboundMessage;
+      const wrote = stores.group.audit
+        .listByGroup(r.group.groupId)
+        .some((e) => !before.has(e.id) && e.type.startsWith('ledger.'));
+      const logged = stores.group.expenses
+        .listByTrip(r.trip.tripId)
+        .filter((e) => e.status === 'logged');
+      // review r3 (safety): a status question that reached the model (a quote-reply skips
+      // step 5c) never gets the model's word on it: the ledger line, or the asker's balance.
+      const allExp = stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true });
+      const statusAsk = wrote
+        ? undefined
+        : parseExpenseStatusAsk(
+            text,
+            allExp,
+            r.members.map((m) => m.displayName.toLowerCase()),
+            event.replyToMessageId !== undefined,
+          );
+      if (statusAsk !== undefined) {
+        const ageNo = ledgerAgeRefusal(r.group, r.members, me, r.now);
+        const keptOff = safety.isMinor(me, r.now) || ageNo !== undefined;
+        // review r3 (B, C): "it" in a quote-reply is what the quote is. A logged line: that
+        // expense's status. Anything else (a card, a question): an allow-list. A minor or an
+        // age-refused asker never gets the model's text; an adult gets it only for a plain no
+        // that no claim reader fires on, else the plain unchanged-tab line.
+        const quotedId = statusAsk.subject === undefined ? event.replyToMessageId : undefined;
+        const quotedRef = quotedId === undefined ? undefined : cards.get(quotedId);
+        const quotedLine =
+          quotedRef?.card.type === 'expense_confirm' &&
+          (quotedRef.card.status === 'logged' || quotedRef.card.status === 'undone')
+            ? quotedRef.card
+            : undefined;
+        const quotedExpenses =
+          quotedLine === undefined
+            ? []
+            : ((quotedLine.digestItems ?? []).length > 0
+                ? (quotedLine.digestItems ?? []).map((d) => d.expenseId)
+                : [quotedLine.expenseId]
+              )
+                .map((id) => stores.group.expenses.get(id))
+                .filter((e): e is Expense => e !== undefined);
+        const plainNo =
+          isPlainNo(claimed.text) &&
+          !claimsOwnDoing(claimed.text, logged, true) &&
+          !claimsState(claimed.text, logged) &&
+          !claimsPaymentState(claimed.text, logged);
+        const line: ExpenseStatusLine | undefined =
+          quotedId === undefined
+            ? keptOff
+              ? { text: mineBalanceText(r, me, event) }
+              : expenseStatusLine(statusAsk, allExp, r.members)
+            : quotedExpenses.length > 0
+              ? keptOff
+                ? { text: mineBalanceText(r, me, event) }
+                : quotedExpenseStatusLine(statusAsk.mode, quotedExpenses, r.members)
+              : keptOff
+                ? { text: ageNo?.text ?? mineBalanceText(r, me, event) }
+                : plainNo
+                  ? undefined
+                  : { text: TAB_UNCHANGED_PLAIN_TEXT };
+        if (line !== undefined) {
+          const swap: OutboundMessage = {
+            ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
+            to: claimed.to,
+          };
+          drafts.splice(claimAt, 1, swap);
+          modelReplyIds.delete(claimed.id);
+          modelDraftIds.delete(claimed.id);
+          placeNotes.delete(claimed.id);
+          webReplyIds.delete(claimed.id);
+          note =
+            quotedId !== undefined && quotedExpenses.length === 0
+              ? 'ledger:claim_withheld:status'
+              : keptOff
+                ? 'balances:mine'
+                : `ledger:status:${statusAsk.mode}`;
+        }
+      }
+      const kind =
+        wrote || statusAsk !== undefined
+          ? undefined
+          : claimsLedgerChange({
+              reply: claimed.text,
+              ask: text,
+              logged,
+              otherToolChanged: results.some(
+                (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
+              ),
+            });
+      if (kind !== undefined) {
+        // a new expense is anyone's to log (the restate line); changes keep the age rule.
+        // SC-61 r3: an ask that asked nothing of the tab gets the plain line at any age.
+        const ageNo =
+          kind === 'add' || kind === 'other'
+            ? undefined
+            : ledgerAgeRefusal(r.group, r.members, me, r.now);
+        const line =
+          ageNo !== undefined
+            ? { text: ageNo.text }
+            : kind === 'add'
+              ? { text: LEDGER_RESTATE_TEXT }
+              : tabUnchangedLine(
+                  kind,
+                  text,
+                  logged,
+                  r.lane === 'dm' ? 'dm' : 'group',
+                  ledger.isFamilyPot(r.trip),
+                );
+        const swap: OutboundMessage = {
+          ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
+          to: claimed.to,
+        };
+        drafts.splice(claimAt, 1, swap);
+        modelReplyIds.delete(claimed.id);
+        modelDraftIds.delete(claimed.id);
+        placeNotes.delete(claimed.id);
+        webReplyIds.delete(claimed.id);
+        note = ageNo !== undefined ? `correction:${ageNo.cause}` : `ledger:claim_withheld:${kind}`;
       }
     }
     // T-311 (item 3): a venue ask held or refused starts (or restarts) the lane's window and
@@ -6273,6 +6440,50 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // reaches further back). When that change may not be what the member
     // means (someone wrote about money since and Trav changed nothing, or
     // Trav's expense question to them is still open), Trav names it and asks.
+    // T-449: with this member's delete question open, their own "undo" (said to Trav, a reply on
+    // that question, or their very next message) calls it off: "ok, nothing comes off. still on the tab: dinner".
+    // Nothing changes. A reply on any other line keeps its undo meaning below.
+    const openDeleteQ =
+      me !== null && r.lane === 'group' && r.trip !== null && canRequest(r.identity)
+        ? corrections.openDelete(r.group.groupId, me.memberId, r.now)
+        : undefined;
+    if (
+      me !== null &&
+      r.trip !== null &&
+      openDeleteQ !== undefined &&
+      UNDO_TEXT.test(rawText) &&
+      event.forwarded !== true &&
+      !isMergedBurst(event) &&
+      (event.replyToMessageId === undefined || event.replyToMessageId === openDeleteQ)
+    ) {
+      const replyId = ids.next('msg');
+      const kept = corrections.answer(
+        {
+          stores,
+          trip: r.trip,
+          members: r.members,
+          me,
+          now: r.now,
+          messageId: event.messageId,
+          replyId,
+        },
+        'no',
+        {
+          addressed: EXPLICIT_UNDO.test(rawText) || event.replyToMessageId === openDeleteQ,
+          ...(event.replyToMessageId !== undefined
+            ? { replyToMessageId: event.replyToMessageId }
+            : {}),
+        },
+      );
+      if (kept?.kind === 'say') {
+        recordInbound();
+        const before = snapshotAudit(r.group.groupId);
+        const sent = await send(r, [
+          recordMessage(r, kept.text, kept.echoes, replyId, kept.neutral),
+        ]);
+        return turnOf(r, sent, kept.note, before);
+      }
+    }
     if (me !== null && UNDO_TEXT.test(rawText)) {
       // A forwarded "undo" or one inside a merged burst is never an undo (T-336
       // safety review #1; the same rule as an approval, SAFETY §2.4).
@@ -7017,6 +7228,27 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           }
         return turnOf(r, sent, 'correction:answer_hint', before);
       }
+      // T-446: a quote-reply yes/no on one of this member's earlier fix questions (replaced or
+      // closed) or a line about one, once the pointer was used: a code line, never the model.
+      // It stands for the open question, as the pointer does.
+      if ((yesNoOnly || looseYesSaid) && staleQuote && corrQ !== undefined) {
+        const echo = {
+          groupId: r.group.groupId,
+          memberId: me.memberId,
+          questionId: corrQ.questionId,
+        };
+        const line = replacedQuestionText(corrQ.labels);
+        const before = snapshotAudit(r.group.groupId);
+        const sent = await send(r, [
+          recordMessage(r, line.text, line.echoes, undefined, line.neutral),
+        ]);
+        for (const o of sent)
+          if (!isReaction(o)) {
+            questionEchoes.set(o.id, echo);
+            askerEchoes.set(o.id, echo);
+          }
+        return turnOf(r, sent, 'correction:replaced_question', before);
+      }
     }
     // T-360: a "yes" or "no" right after Trav asked another member to confirm
     // their fix is not an answer to it (only the asker answers their own
@@ -7072,7 +7304,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         if (twice !== undefined) return twice;
       }
       const repliedLogged = boundRef !== undefined && isLoggedExpenseCard(boundRef);
-      const parsed = parseCorrection(text, { replyToLogged: repliedLogged });
+      // SC-61: "scrap / nix / get rid of the taxi", "the cocktails shouldn't be on there"
+      const parsed =
+        parseCorrection(text, { replyToLogged: repliedLogged }) ??
+        (r.trip === null
+          ? undefined
+          : softDeleteOf(
+              text,
+              stores.group.expenses.listByTrip(r.trip.tripId).filter((e) => e.status === 'logged'),
+            ));
       // While Trav's expense question to this member is open, a short line may
       // be its answer ("it was €40"); only a fix that names its expense
       // ("actually the cocktails were €28") is read as one here (T-336).
@@ -7371,11 +7611,29 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       boundRef?.card.type === 'receipt' ||
       askedRef?.proposalId !== undefined ||
       pendingFor(r).some((p) => parseIso(r.now) - parseIso(p.requestedAt) <= REPLY_WINDOW_MS);
+    // T-385 r2, T-395, T-396: a personal ask, a share ask ("what's my share")
+    // or any total / running-tab ask while a proposal card is open (its card
+    // went out, it is still pending and not past its expiry; the reply window
+    // does not matter): the ledger answer first, from the same balance path as
+    // with no card open, then one line on what the card would add ("plus €18
+    // …": a leading "+" is a markdown bullet to the voice lint). Both, so
+    // neither is hidden, in the group or the asker's DM (T-397). Never the card
+    // moved. A quote-reply on the card stays the booking's (the model's).
+    const openCard =
+      canRequest(r.identity) && r.trip !== null && boundRef === undefined
+        ? pendingFor(r).find((p) => delivered(p.proposalId) && liveCard(p, r.now))
+        : undefined;
+    const besideKind = openCard !== undefined ? parseBalanceAsk(text) : undefined;
+    const besideCard =
+      openCard !== undefined &&
+      (besideKind === 'mine' ||
+        besideKind === 'tab' ||
+        (besideKind === undefined && isShareAsk(text)));
     // T-362 (QA Q40): an ask that can only mean the ledger ("who owes what", "what's the
     // tab") is answered whatever card is open; it reads the ledger and never touches the card.
     const balanceAsk =
-      canRequest(r.identity) && (!aboutBooking || ledgerOnlyBalanceAsk(text))
-        ? parseBalanceAsk(text)
+      !besideCard && canRequest(r.identity) && (!aboutBooking || ledgerOnlyBalanceAsk(text))
+        ? (parseBalanceAsk(text) ?? parseBalanceQuestion(text)) // SC-61 r3: "chase paid me back?"
         : undefined;
     if (balanceAsk !== undefined && r.trip === null) {
       const sent = await send(r, [message(r, NO_TRIP_BALANCE_TEXT)]);
@@ -7389,23 +7647,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
     }
     if (balanceAsk !== undefined) return withResumed(await balanceTurn(r, me, event, balanceAsk));
-    // T-385 r2: a personal ask, a share ask or a bare total next to an open
-    // proposal card, which T-362 kept off the ledger because it might mean the
-    // ticket share: the ledger answer first, from the same balance path as with
-    // no card open (the asker's position, or the total so far), then one line on
-    // what the card would add ("plus €18 …": a leading "+" is a markdown bullet to
-    // the voice lint). Both, so neither is hidden. Never the card moved.
-    const openCard =
-      canRequest(r.identity) && r.trip !== null && r.lane === 'group' && boundRef === undefined
-        ? pendingFor(r).find((p) => delivered(p.proposalId))
-        : undefined;
-    const besideKind = openCard !== undefined ? parseBalanceAsk(text) : undefined;
-    if (openCard !== undefined && (besideKind !== undefined || isShareAsk(text))) {
+    if (besideCard) {
       // safety F1: a minor never gets a card line (it reads as owing); the
       // existing balance answer only ("you don't owe anyone, under-18s never do").
       if (safety.isMinor(me, r.now))
         return withResumed(await balanceTurn(r, me, event, besideKind ?? 'mine'));
-      const total = besideKind === 'tab' || ledger.isFamilyPot(r.trip!);
+      // A DM answer is personal (T-397): the asker's own share even for a total
+      // wording; the card's total only in the group or for a family pot.
+      const total = (besideKind === 'tab' && r.lane === 'group') || ledger.isFamilyPot(r.trip!);
       const share = openCard.payers.find((p) => p.memberId === me.memberId)?.shareMinor;
       const line = bookingShareLine(
         {
@@ -7422,6 +7671,44 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           total,
         }),
       );
+    }
+    // SC-61 r3 (rule 2): "did you take the taxi off?", "is the taxi off the tab?", "did you
+    // fix the taxi?": where the expense stands, from the ledger, never the model's word. A
+    // minor, or anyone the age rules keep off the ledger, gets the balance answer they
+    // already get (no expense line, no amounts beyond it). A quote-reply on any line (a card,
+    // a fix question, a logged line) keeps its own path.
+    if (
+      canRequest(r.identity) &&
+      r.trip !== null &&
+      boundRef === undefined &&
+      event.replyToMessageId === undefined
+    ) {
+      const all = stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true });
+      const status = parseExpenseStatusAsk(
+        text,
+        all,
+        r.members.map((m) => m.displayName.toLowerCase()),
+      );
+      if (status !== undefined) {
+        if (
+          safety.isMinor(me, r.now) ||
+          ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined
+        )
+          return withResumed(await balanceTurn(r, me, event, 'mine'));
+        const line = expenseStatusLine(status, all, r.members);
+        const statusBefore = snapshotAudit(r.group.groupId);
+        const sent = await send(r, [
+          recordMessage(r, line.text, line.echoes, undefined, line.neutral),
+        ]);
+        return withResumed({
+          outbound: sent,
+          toolCalls: [],
+          auditEventIds: auditIdsSince(r.group.groupId, statusBefore),
+          silent: sent.length === 0,
+          modelSources: [],
+          note: `ledger:status:${status.mode}`,
+        });
+      }
     }
 
     // 5d. place suggestions and Trav's one "fancy or casual tonight?" (T-167,
@@ -7872,6 +8159,37 @@ export function createTravAgent(input: AgentDeps): TravAgent {
    * is the asker's own position (T-101). A minor only ever hears their own
    * line (VOICE §8: never a debtor or creditor).
    */
+  /**
+   * Review r3: the text `balanceTurn(…, 'mine')` sends (no side messages), for a status
+   * question the model already answered: a minor's or an age-refused asker's own position.
+   */
+  function mineBalanceText(r: Resolved, me: Member, event: InboundMessage): string {
+    const trip = r.trip!;
+    const meIsMinor = safety.isMinor(me, r.now);
+    const members = stores.group.members.listByGroup(r.group.groupId);
+    if (ledger.isFamilyPot(trip) && !meIsMinor)
+      return potSummaryText(potFor(stores, trip, r.now), members, { settle: true });
+    const ctx = {
+      groupId: r.group.groupId,
+      tripId: trip.tripId,
+      senderMemberId: me.memberId,
+      senderId: event.sender,
+      lane: r.lane,
+      now: r.now,
+      clock,
+      ids,
+      stores,
+    };
+    return myPositionText({
+      balances: balancesFor(ctx),
+      me,
+      members,
+      meIsMinor,
+      groupListHint: false,
+      lane: r.lane,
+    });
+  }
+
   async function balanceTurn(
     r: Resolved,
     me: Member,
@@ -7879,9 +8197,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     ask: BalanceAskKind,
     /**
      * T-385 r2: the ask came next to an open proposal card. `line` (what the
-     * card would add) goes after the ledger answer in the same message;
-     * `total` answers a bare total ask with the total so far instead of the
-     * asker's position. Always a text answer, never a card.
+     * card would add) goes after the ledger answer in the same message, as its
+     * last line; `total`: a total ask (the note only). T-396: in the group a
+     * total ask is the running tab as text (the card's own lines, who owes
+     * whom included), so the line can follow; one message (VOICE §3.7).
      */
     beside?: { readonly line: string; readonly total: boolean },
   ): Promise<TurnResult> {
@@ -7920,10 +8239,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       draft = card!;
       payerDms = dms;
       note = 'balances:settle_up';
-    } else if (r.lane === 'group' && ask === 'tab' && beside === undefined) {
+    } else if (r.lane === 'group' && ask === 'tab') {
       // "who's paid for what so far" (T-085): the running tab with the total.
       const [card, ...guardianDm] = renderSettleUpFor(ctx, 'running', rctx, { showTotal: true });
-      draft = card;
+      // T-396: beside an open card, the same tab as text so the card's line can
+      // follow it (a running card has no buttons). A guardian question instead
+      // of the tab goes out as it is, with no card line.
+      if (beside !== undefined && card.card?.type !== 'settle_up') beside = undefined;
+      draft = beside !== undefined ? message(r, card.text) : card;
       payerDms = guardianDm;
       note = 'balances:tab';
     } else {
@@ -7933,20 +8256,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const meIsMinor = safety.isMinor(me, r.now);
       const members = stores.group.members.listByGroup(r.group.groupId);
       const balances = balancesFor(ctx);
-      // T-385 r2: a bare total beside a card is the total so far (the number
-      // the running tab card shows), unless a guardian question comes first.
-      const text =
-        beside?.total === true && balances.needsGuardian === undefined
-          ? tabTotalText(balances)
-          : myPositionText({
-              balances,
-              me,
-              members,
-              meIsMinor,
-              groupListHint: r.lane === 'dm' && ask !== 'mine',
-              lane: r.lane,
-            });
+      const text = myPositionText({
+        balances,
+        me,
+        members,
+        meIsMinor,
+        groupListHint: r.lane === 'dm' && ask !== 'mine',
+        lane: r.lane,
+      });
       draft = message(r, text);
+      // One rule beside a card (as for the running tab above): when the guardian
+      // question replaces the answer, it goes out alone, with no card line.
+      if (balances.needsGuardian !== undefined) beside = undefined;
       // T-170 r2: in the group the line says a lead got the guardian question; send it.
       const guardianDm = balances.needsGuardian?.dm;
       if (r.lane === 'group' && !meIsMinor && guardianDm !== undefined)
@@ -7956,6 +8277,20 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (beside !== undefined) {
       draft = { ...draft, text: `${draft.text}\n${beside.line}` };
       note = beside.total ? 'balances:total_beside_card' : 'balances:mine_beside_card';
+      // T-396: a balance answer plus the card's line is linted as the
+      // settle-up class it is (VOICE §3.1: up to 10 lines), not a 4-line reply.
+      const id = draft.id;
+      const sent = await send(r, [draft, ...payerDms], (o) =>
+        !isReaction(o) && o.id === id ? { lintKind: 'settle_up' } : undefined,
+      );
+      return {
+        outbound: sent,
+        toolCalls: ['get_balances'],
+        auditEventIds: auditIdsSince(r.group.groupId, before),
+        silent: sent.length === 0,
+        modelSources: [],
+        note,
+      };
     }
     const sent = await send(r, [draft, ...payerDms]);
     return {

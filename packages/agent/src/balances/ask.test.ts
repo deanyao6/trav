@@ -626,8 +626,12 @@ describe('balance asks next to a booking: the ledger first, then the card line',
     const total = h.pending()[0]!.totalMinor;
     const turn = await h.say('h_chase', "@trav what's the total");
     expect(turn.note).toBe('balances:total_beside_card');
-    expect(only(turn).text).toBe(
-      `€107.40 on the tab so far\nplus €${(total / 100).toFixed(2).replace(/\.00$/, '')} for razzmatazz if it's booked`,
+    // T-396: the full running tab (who owes whom), then the card's line last
+    const text = only(turn).text;
+    expect(text).toMatch(/^running tab, €107\.40 so far\n/);
+    expect(text).toMatch(/owes/);
+    expect(text.split('\n').at(-1)).toBe(
+      `plus €${(total / 100).toFixed(2).replace(/\.00$/, '')} for razzmatazz if it's booked`,
     );
     expect(h.pending()).toHaveLength(1);
   });
@@ -642,12 +646,15 @@ describe('balance asks next to a booking: the ledger first, then the card line',
     expect(turn.note ?? '').not.toMatch(/^balances:/);
   });
 
-  it('past the reply window, a plain balance ask is the ledger again', async () => {
+  // T-395 (deliberate change): past the reply window the card is still open, so the
+  // ledger answer still carries the card's line (it used to drop it after 2 minutes)
+  it('past the reply window, a plain balance ask is the ledger, with the card line while it is open', async () => {
     const h = harness();
     await withProposal(h);
     h.clock.advanceMs(REPLY_WINDOW_MS + 1000);
     const turn = await h.say('h_chase', '@trav how much do i owe');
-    expect(turn.note).toBe('balances:mine');
+    expect(turn.note).toBe('balances:mine_beside_card');
+    expect(only(turn).text).toMatch(/^you owe [\s\S]*\nplus €18 for razzmatazz if it's booked$/);
   });
 });
 

@@ -131,6 +131,11 @@ const NOT_CALLED = [
   'confirmOneText',
   'tabTotalText',
   'undoneText',
+  'tabUnchangedLine', // SC-61
+  // SC-61 r3: need expenses; swept in ledgerLines.minors.test.ts
+  'expenseStatusLine',
+  'stillOnTabText',
+  'quotedExpenseStatusLine', // review r3 (B)
   'classifyApprovalText',
   'closestSlotText',
   'correctionByLine',
@@ -181,6 +186,8 @@ const NOT_CALLED = [
   'renderFlightProposalText',
   'renderLodgingText',
   'renderProposalText',
+  // T-446 / SC-61: need an open question's labels or a logged expense; swept in ledgerLines.minors.test.ts
+  'replacedQuestionText',
   'retargetGateText',
   // T-253: needs a parsed ride ask and a trip; every line it makes is screened in T253_LINES below
   'rideTurnText',

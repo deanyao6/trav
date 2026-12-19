@@ -63,6 +63,7 @@ import { commandText } from '../settings/parse.js';
 import { normalizeDecimal } from './expenseText.js';
 import { looseYes } from '../approval/whitelist.js';
 import { noAdultTabRefusal } from './noAdult.js';
+import { parseForgetPlace } from '../journal/answer.js'; // SC-61
 
 interface AmountFields {
   readonly amount: string;
@@ -372,6 +373,82 @@ function pickBySubject(logged: readonly Expense[], subject: string): Picked {
   return { kind: 'none' };
 }
 
+/**
+ * T-394: the message is a ledger delete ("delete / remove / take the beers off
+ * the tab") naming an expense on the tab. The settings flow's all-ages screen
+ * lets it through to this flow (which refuses a minor with `MINOR_LEDGER_TEXT`
+ * and asks an adult first) instead of reading "take the beers" as a drink ask.
+ */
+export function isDeleteOfLogged(text: string, logged: readonly Expense[]): boolean {
+  const intent = parseCorrection(text) ?? softDeleteOf(text, logged);
+  if (intent?.kind !== 'delete' || intent.subject === undefined) return false;
+  return pickBySubject(logged, intent.subject).kind !== 'none';
+}
+
+/**
+ * SC-61: other ways to say "delete the taxi": "scrap / nix / wipe / ditch / get rid of the
+ * taxi", "forget the taxi", "cancel the taxi expense", "the cocktails shouldn't be on there".
+ * Unlike `parseCorrection`'s "delete / remove / take … off", these words mean other things too
+ * ("forget it", "scrap the plan", "cancel the booking"), so they are a delete only when they
+ * name an expense on the tab (`pickBySubject`). "cancel" needs "expense" or "off the tab"
+ * after it (a card is cancelled by its own words); "forget <a place>" stays the journal's
+ * (`parseForgetPlace`), which says the money stays on the tab.
+ */
+export function softDeleteOf(
+  text: string,
+  logged: readonly Expense[],
+): Extract<CorrectionIntent, { kind: 'delete' }> | undefined {
+  const t = commandText(text);
+  if (t.length === 0 || t.length > 120) return undefined;
+  const core = t
+    .replace(LEAD, '')
+    .replace(/^(?:(?:pls|please|can you|could you|just|let'?s)\s+)+/, '')
+    .replace(/[.!]+$/, '')
+    .trim();
+  const OFF = String.raw`(?:\s+(?:off|from)\s+(?:the|our)\s+(?:tab|bill|list))?`;
+  let raw: string | undefined;
+  let m = new RegExp(
+    String.raw`^(?:scrap|nix|wipe|clear|ditch|bin|axe|drop|get rid of|forget(?: about)?)\s+(.+?)(?:\s+expense)?${OFF}$`,
+  ).exec(core);
+  if (m !== null) {
+    if (/^forget\b/.test(core) && parseForgetPlace(core) !== undefined) return undefined;
+    raw = m[1];
+  } else {
+    m = new RegExp(
+      String.raw`^cancel\s+(.+?)(?:\s+expense|\s+(?:off|from)\s+(?:the|our)\s+(?:tab|bill))$`,
+    ).exec(core);
+    if (m === null)
+      m =
+        /^(.+?)\s+(?:shouldn'?t|should not|isn'?t supposed to|is not supposed to|aren'?t supposed to|are not supposed to|doesn'?t belong|does not belong|don'?t belong|do not belong)\s+(?:be\s+)?(?:on|in)\s+(?:there|here|the tab|our tab|the bill|the list)$/.exec(
+          core,
+        );
+    raw = m?.[1];
+  }
+  if (raw === undefined) return undefined;
+  const r = raw.trim();
+  if (NOT_AN_EXPENSE_TO_DELETE.test(r)) return undefined;
+  const s = new RegExp(String.raw`^${THE}${SUBJ}$`).exec(r);
+  const subject = s === null ? undefined : subjectOf(s[1]);
+  if (subject === undefined || pickBySubject(logged, subject).kind === 'none') return undefined;
+  return { kind: 'delete', subject };
+}
+
+/** SC-61: the subject names an expense on the tab (`pickBySubject`). */
+export function namesLoggedExpense(subject: string, logged: readonly Expense[]): boolean {
+  return pickBySubject(logged, subject).kind !== 'none';
+}
+
+/**
+ * SC-61 r3: the expenses `subject` names (`pickBySubject`'s best rank), newest first;
+ * empty when it names none. For a status question ("is the taxi still on the tab?").
+ */
+export function expensesBySubject(list: readonly Expense[], subject: string): Expense[] {
+  const picked = pickBySubject(list, subject);
+  if (picked.kind === 'one') return [picked.expense];
+  if (picked.kind === 'many') return [...picked.expenses];
+  return [];
+}
+
 function newestFirst(list: readonly Expense[]): Expense[] {
   return [...list].sort(
     (a, b) =>
@@ -504,6 +581,16 @@ export interface AnswerVia {
 
 /** SC-30 r1 #5: the asker said no to Trav's fix question. Names nothing; nothing changed. */
 export const CORRECTION_DECLINED_TEXT = 'ok, left it as is';
+/** T-449: the asker called off a delete question about several expenses. Names nothing. */
+export const DELETE_KEPT_TEXT = 'ok, nothing comes off';
+/**
+ * T-449: the asker called off a delete question about one expense: "ok, nothing comes off.
+ * still on the tab: dinner". SC-61 r3: number-free, so no plural is guessed from the name
+ * ("gas", "lens", "taxis", "drinks (round 2)").
+ */
+export function keptOnText(what: string): string {
+  return `ok, nothing comes off. still on the tab: ${what}`;
+}
 
 /**
  * SC-30 r1 #2: the asker's bare yes or no that could not count as their answer
@@ -511,6 +598,24 @@ export const CORRECTION_DECLINED_TEXT = 'ok, left it as is';
  */
 export const CORRECTION_ANSWER_HINT_TEXT =
   'not changed yet. reply on my question, or say "@trav yes" or "@trav no"';
+
+/** T-446: a yes/no quoting an earlier, replaced fix question; names nothing. */
+export const REPLACED_QUESTION_TEXT =
+  'that question\'s closed. reply on my latest one, or say "@trav yes" or "@trav no"';
+/** T-446: the same, naming what the open question is about ("…is about the taxi"). */
+export function replacedQuestionText(labels: readonly string[]): {
+  readonly text: string;
+  readonly echoes?: readonly string[];
+  readonly neutral?: string;
+} {
+  const one = labels.length === 1 ? labels[0] : undefined;
+  if (one === undefined) return { text: REPLACED_QUESTION_TEXT };
+  return {
+    text: `that question's closed. the open one is about the ${one}: reply on it, or say "@trav yes" or "@trav no"`,
+    echoes: [one],
+    neutral: REPLACED_QUESTION_TEXT,
+  };
+}
 
 /** SC-31: a merged burst that reads as an answer to Trav's fix question. Names nothing. */
 export const CORRECTION_MERGED_TEXT =
@@ -565,6 +670,13 @@ const CHANGE =
 const NEW = /^(?:new|a new one|new one|another(?: one)?|a separate one|separate|add it)$/;
 const YES = /^(?:yes|yep|yeah|yup|y|sure|ok|okay|log it|add it|another(?: one)?|twice)$/;
 const NO = /^(?:no|nope|nah|n|don't|dont|no thanks|just the one|once)$/;
+/**
+ * T-449: a fix or delete question called off ("never mind", "keep it"). Only where "no" is
+ * an answer (never on "change it, or a new one?"). "undo" is not here: the undo step runs
+ * before this flow (T-480).
+ */
+const CANCEL =
+  /^(?:(?:no,?\s+)?(?:never ?mind|nvm|cancel(?: that| it)?|keep it|leave it(?: on)?|forget it|don'?t(?: delete| remove)?(?: it)?|scratch that))$/;
 const ORDINAL: Readonly<Record<string, number>> = {
   '1': 0,
   first: 0,
@@ -628,6 +740,8 @@ export interface CorrectionFlow {
   note(groupId: string, memberId?: MemberId, yesNo?: boolean): void;
   /** An open question to this member in this group. */
   awaiting(groupId: string, memberId: MemberId, now: IsoDateTime): boolean;
+  /** T-449: this member's open delete question ("…? "yes" and i'll take off that one"): its line. */
+  openDelete(groupId: string, memberId: MemberId, now: IsoDateTime): string | undefined;
   /**
    * T-336 r2 #1: this member's open question, if any: Trav's line (a quote-reply
    * to it answers it) and the expense words a member may name it by.
@@ -917,6 +1031,11 @@ export function createCorrectionFlow(): CorrectionFlow {
       return open(groupId, memberId, now) !== undefined;
     },
 
+    openDelete(groupId, memberId, now) {
+      const p = open(groupId, memberId, now);
+      return p?.kind === 'which' && p.intent.kind === 'delete' ? p.questionId : undefined;
+    },
+
     openQuestion(stores, groupId, memberId, now) {
       const p = open(groupId, memberId, now);
       if (p === undefined) return undefined;
@@ -1047,8 +1166,18 @@ export function createCorrectionFlow(): CorrectionFlow {
       }
       // SC-30 r1 #5: the asker's own "no" closes the question; nothing changes.
       // Not when "a new one" is also an answer: there "no" could mean either.
-      if (p.orNew === undefined && NO.test(t)) {
+      // T-449: "never mind", "keep it", "cancel" too; a delete question says what stays on.
+      if (p.orNew === undefined && (NO.test(t) || CANCEL.test(t))) {
         done();
+        if (p.intent.kind === 'delete') {
+          const about = p.expenseIds
+            .map((id) => logged.find((e) => e.expenseId === id))
+            .filter((e): e is Expense => e !== undefined);
+          const one = about.length === 1 ? about[0] : undefined;
+          return one === undefined
+            ? say(DELETE_KEPT_TEXT, 'correction:kept')
+            : sayRecord(keptOnText(label(one)), 'correction:kept', [one], DELETE_KEPT_TEXT);
+        }
         return say(CORRECTION_DECLINED_TEXT, 'correction:declined');
       }
       const candidates = p.expenseIds
@@ -1146,6 +1275,11 @@ export function createCorrectionFlow(): CorrectionFlow {
           : say(CORRECTION_WHICH_TEXT, 'correction:unclear');
       // T-336: on a friends trip, a fix of someone else's expense is never read
       // as a new one: it says who can change it.
+      const anyoneMayByAge = (e: Expense): boolean =>
+        [...e.paidBy.map((p) => p.memberId), e.createdBy].some((id) => {
+          const who = input.members.find((m) => m.memberId === id);
+          return who !== undefined && ageRefusalOf({ ...input, me: who }) === undefined;
+        });
       const theirs = (list: readonly Expense[]): CorrectionOutcome | undefined => {
         const e = list.find((x) => !mayChangeExpense(x, me.memberId, now));
         if (!fxOnly || (intent.kind !== 'amount' && intent.kind !== 'delete') || e === undefined)
@@ -1153,6 +1287,11 @@ export function createCorrectionFlow(): CorrectionFlow {
         // a booking's price follows its receipt, whoever asks
         if (e.sourceRef.kind === 'booking')
           return say(CORRECTION_BOOKING_TEXT, 'correction:booking');
+        // T-392: when the age rule (D-092) refuses the asker and everyone who
+        // could change it (its payer, its logger), the age reason comes first,
+        // never "only Dean can change that one" when Dean can't either.
+        if (ageNo !== undefined && !anyoneMayByAge(e))
+          return say(ageNo.text, `correction:${ageNo.cause}`);
         return say(notYoursText(e, input.members), 'correction:not_yours');
       };
       if (

@@ -54,6 +54,17 @@ import {
   renderExpenseNotice,
 } from '../render/expenseNotice.js';
 import { renderLastAction } from '../render/lastAction.js';
+import { DELETE_KEPT_TEXT, keptOnText, replacedQuestionText } from '../ingest/correction.js';
+import { TAB_UNCHANGED_PLAIN_TEXT, tabUnchangedLine } from '../ingest/ledgerClaim.js';
+import {
+  expenseStatusLine,
+  notFoundOnTabText,
+  notOnTabText,
+  quotedExpenseStatusLine,
+  stillOnTabText,
+  TAB_STATUS_NEUTRAL_TEXT,
+  TAB_STATUS_WHICH_TEXT,
+} from '../ingest/ledgerStatus.js';
 import { renderExpenseLogged } from '../render/expenseConfirm.js';
 import { renderExpenseLoggedText } from '../tools/ledger.js';
 import type { RenderContext } from '../render/common.js';
@@ -93,6 +104,8 @@ const LEDGER_BUILDERS = [
   'bookingShareLine',
   'confirmOneText',
   'expenseCorrectionText',
+  'expenseStatusLine',
+  'quotedExpenseStatusLine',
   'expenseNoticeText',
   'noRateQuestion',
   'refundTooBigText',
@@ -101,7 +114,10 @@ const LEDGER_BUILDERS = [
   'renderExpenseLoggedText',
   'renderExpenseNotice',
   'renderLastAction',
+  'replacedQuestionText',
+  'stillOnTabText',
   'tabTotalText',
+  'tabUnchangedLine',
   'undoneText',
 ];
 
@@ -278,6 +294,36 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
           [e.description],
         ],
       ];
+      // T-449, T-446, SC-61: the kept-on line, the replaced-question line, the tab-unchanged how-to
+      const q = replacedQuestionText([label]);
+      lines.push(['keptOnText', keptOnText(label), [label, e.description]]);
+      lines.push(['replacedQuestionText', q.text, q.echoes ?? []]);
+      for (const kind of ['delete', 'fix'] as const)
+        for (const lane of ['group', 'dm'] as const) {
+          const t = tabUnchangedLine(kind, `@trav bin the ${d}`, [e], lane);
+          expect(t.text, `${kind} ${lane}`).toMatch(/^i didn't change the tab/);
+          lines.push([`tabUnchangedLine(${kind}, ${lane})`, t.text, t.echoes ?? []]);
+        }
+      // SC-61 r3: the status answers ("still on the tab: …", "no … on the tab now")
+      for (const mode of ['off', 'fix'] as const) {
+        const st = expenseStatusLine({ mode, subject: label }, [e], TCI.members);
+        expect(st.text).toBe(
+          stillOnTabText(mode, [{ what: label, amount: '$24', payer: PAYER.displayName }]),
+        );
+        lines.push([`expenseStatusLine(${mode})`, st.text, st.echoes ?? []]);
+      }
+      const gone = expenseStatusLine(
+        { mode: 'off', subject: label },
+        [{ ...e, status: 'undone' }],
+        TCI.members,
+      );
+      expect(gone.text).toBe(notOnTabText(label));
+      lines.push(['expenseStatusLine(undone)', gone.text, gone.echoes ?? []]);
+      lines.push(['notFoundOnTabText', notFoundOnTabText(label), [label]]);
+      for (const q of [e, { ...e, status: 'undone' as const }]) {
+        const ql = quotedExpenseStatusLine('off', [q], TCI.members);
+        lines.push([`quotedExpenseStatusLine(${q.status})`, ql.text, ql.echoes ?? []]);
+      }
       for (const [name, text, echoes] of lines) {
         expect(await delivered(textMessage(text, echoes)), name).toBe(text);
         // without the mark the drink word is held: the mark is what carries it
@@ -295,6 +341,10 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
         postedUpdatedText('', e.amount, e.amount),
         postedAskText('', e.amount, e.amount),
         refundTooBigText('that one', e.amount),
+        DELETE_KEPT_TEXT, // T-449
+        replacedQuestionText([d, 'taxi']).text, // T-446
+        tabUnchangedLine('delete', `@trav bin the ${d}`, [e], 'group').neutral!, // SC-61
+        expenseStatusLine({ mode: 'off', subject: d }, [e], TCI.members).neutral!, // SC-61 r3
       ]) {
         expect(text, d).not.toMatch(new RegExp(d.split(' ').at(-1)!, 'i'));
         expect(await delivered(textMessage(text)), `${d}: ${text}`).toBe(text);
@@ -416,4 +466,13 @@ describe('T-385 r2 (safety F2): the lines beside an open card go out in a family
       ).toBe(text);
     }
   });
+});
+
+describe('SC-61 r3: the fixed status and plain lines name nothing and pass the full screen', () => {
+  it.each([TAB_UNCHANGED_PLAIN_TEXT, TAB_STATUS_WHICH_TEXT, TAB_STATUS_NEUTRAL_TEXT])(
+    '%s',
+    async (text) => {
+      expect(await delivered(textMessage(text)), text).toBe(text);
+    },
+  );
 });

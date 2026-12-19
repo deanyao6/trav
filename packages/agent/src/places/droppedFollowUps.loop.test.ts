@@ -1384,6 +1384,19 @@ describe('SC-51 r2: no model text in the window; only code-written lines go', ()
       expect(w.groupOut().join('\n')).not.toMatch(/cover|till 2/u);
     };
 
+    it.each(['@trav dad paid me back', '@trav clear the tab', '@trav mark dad as paid up'])(
+      'SC-61: the window wins over the tab-claim line (%j): no model text, no "i didn\'t change the tab"',
+      async (ask) => {
+        const w = await opened(TCI, 'all set, dad owes you nothing now', 'live');
+        const t = await w.say('h_mom', ask);
+        const sent = groupTexts(t).join('\n');
+        expect(sent).not.toMatch(/owes you nothing/u);
+        expect(sent).not.toMatch(/^i didn't change the tab/mu);
+        expect(t.note).not.toMatch(/^ledger:claim_withheld/u);
+        expect(exps(w)).toHaveLength(0);
+      },
+    );
+
     it.each([
       '@trav paid $40 for the cab',
       '@trav i paid $40 for it, split it with everyone',
