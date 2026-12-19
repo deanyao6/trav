@@ -163,6 +163,7 @@ export function buildGroupContext(
     group.settings.roastMode &&
     !familyMode &&
     !safety.groupHasMinor(members, now) &&
+    !members.some(isOnboardingPending) && // T-305: as groupRoastBlock
     !safety.groupAgeUnconfirmed(group, members, now);
 
   const recentMessages = lastN(

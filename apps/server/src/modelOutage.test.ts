@@ -217,7 +217,7 @@ describe('T-236 S4: the model is out, the rules still keep the tab', () => {
 
       // a correction, a delete, undo
       expect(groupText(await w.say(DEAN, '@trav actually the coffee was €8'))).toBe(
-        'fixed: coffee €10 → €8 · €13 of €1,500 so far',
+        'fixed: coffee €10 → €8 on Dean · €13 of €1,500 so far',
       );
       expect(groupText(await w.say(DAD, '@trav delete the water'))).toBe(
         "undone: €5 water on Dad, it's off the tab · €8 of €1,500 so far",

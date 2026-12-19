@@ -85,6 +85,12 @@ export interface RowSetup {
   readonly holidays: boolean;
   /** Clock at the first message (ISO with offset). */
   readonly at: string;
+  /**
+   * T-305: every member's birth date removed and their age unknown, with no
+   * `allAdults` statement (a group whose ages are unconfirmed, not family
+   * mode). Only on a trip with no minor (`family` false).
+   */
+  readonly agesUnconfirmed?: boolean;
 }
 
 /**
@@ -206,6 +212,8 @@ export function parseRegressionFixture(raw: unknown): RegressionFixture {
     const minors = loadGroupFixture(trip).labels.minors ?? [];
     if (minors.length > 0 && !setup.family)
       fail(`${r.id}: ${trip} has a minor, so the group is in family mode (set family: true)`);
+    if (setup.agesUnconfirmed === true && setup.family)
+      fail(`${r.id}: agesUnconfirmed is for a group that is not in family mode`);
     rows.push({ ...r, setup });
   }
   for (const r of rows) {
@@ -337,6 +345,17 @@ function prepareFor(
       });
     }
     const group = stores.group.groups.get(groupId);
+    if (setup.agesUnconfirmed === true && group !== undefined) {
+      // T-305: nobody's age is known and nobody has said everyone is 18+
+      for (const m of stores.group.members.listByGroup(groupId)) {
+        const { birthDate: _b, ...rest } = m;
+        stores.group.members.upsert({ ...rest, ageBand: 'unknown' });
+      }
+      stores.group.groups.update({
+        ...group,
+        settings: { ...group.settings, allAdultsConfirmed: false },
+      });
+    }
     if (setup.family && group !== undefined && group.settings.familyModeForced !== true) {
       stores.group.groups.update({
         ...group,

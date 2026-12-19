@@ -135,6 +135,8 @@ const NOT_CALLED = [
   'matchLines',
   'morningHolidayLine',
   'myPositionText',
+  // T-336: needs an expense and members; friends trips only (screened in ingest/undoLatest.loop.test.ts)
+  'notYoursText',
   'offlineSuggestText',
   'parseExpenseText',
   'payerDmLines',
@@ -173,6 +175,8 @@ const NOT_CALLED = [
   'spendAnswerText',
   // T-271: needs a country entry; called with real inputs in T271_LINES below
   'urgentLine',
+  // T-336: needs a payer name and a Money unit; sent in ingest/undoLatest.loop.test.ts (strict voice)
+  'underUnitText',
   'withHolidayLine',
   'withJournalLine',
   'wrappedPlacesLine',
@@ -504,6 +508,9 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
       'ingest/receiptClaims.ts:GENERIC_QUESTION',
       'settings/text.ts:ADULT_PLAN_NO_DM_TEXT',
       'model/offline/asks.ts:DIRECTIONS_OFFLINE_TEXT', // T-293 r2
+      'settings/text.ts:BUDGET_AGE_UNCONFIRMED_TEXT', // T-339
+      'settings/text.ts:BUDGET_TYPED_TEXT', // T-339
+      'settings/text.ts:budgetNameMeText', // T-339 r1 #2
     ])
       expect(names).toContain(n);
   });
@@ -526,6 +533,11 @@ describe('T-240: every fixed Trav line in the agent package passes the minors sc
   it('T-244: every spend line, with real inputs, is never held', () => {
     expect(T244_LINES).toHaveLength(10);
     for (const [name, text] of T244_LINES) expect(held(text), name).toEqual([]);
+  });
+
+  it('T-339 r1 #2: the budget name-me line, with real inputs, is never held', () => {
+    for (const words of ['budget 2000', 'budget 100 a day', 'budget 1500.50', 'no budget'])
+      expect(held(settingsText.budgetNameMeText(words)), words).toEqual([]);
   });
 
   it('T-274: every Lisbon and Barcelona ride line, as a family group gets it, is never held', () => {

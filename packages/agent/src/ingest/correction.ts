@@ -34,6 +34,7 @@
 import type {
   AuditEvent,
   Expense,
+  Group,
   IsoDateTime,
   Member,
   MemberId,
@@ -43,6 +44,7 @@ import type {
 } from '@trav/core';
 import {
   convertSplit,
+  currencyExponent,
   formatClockTime,
   formatDate,
   formatMoney,
@@ -64,6 +66,11 @@ interface AmountFields {
   readonly amount: string;
   readonly currency?: string;
   readonly subject?: string;
+  /**
+   * T-336: the amount it replaces, when the message says so ("26 not 24",
+   * "the wine was $50 not $45"): it picks the expense and is checked against it.
+   */
+  readonly not?: string;
 }
 
 export type CorrectionIntent =
@@ -92,7 +99,16 @@ const AMT = String.raw`([€$£])?\s?(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,3}(?
 const SUBJ = String.raw`((?:[a-z][a-z'&-]*)(?:\s+[a-z][a-z'&-]*){0,4})`;
 const THE = String.raw`(?:(?:the|our|my|that|this)\s+)?`;
 const WAS = String.raw`(was|were|is|are|cost|costs|came to|should be|should have been)`;
-const NOT_TAIL = String.raw`(?:,?\s+not\s+[€$£]?\s?\d[\d.,]*\s?(?:€|eur|euros?)?)?`;
+/** The replaced amount ("not €24"): captured (T-336), read with `notOf`. */
+const NOT_AMT = String.raw`[€$£]?\s?\d[\d.,]*\s?(?:€|eur|euros?|usd|dollars|gbp|pounds)?`;
+const NOT_TAIL = String.raw`(?:,?\s+(?:not|instead of)\s+(${NOT_AMT}))?`;
+
+/** "€24" / "24 euros" from a `NOT_TAIL` capture: the decimal only (the currency is the trip's). */
+function notOf(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const m = new RegExp(String.raw`^${AMT}$`).exec(raw.trim());
+  return m === null ? undefined : amountOf(m, 1)?.amount;
+}
 
 function amountOf(
   m: RegExpExecArray,
@@ -177,27 +193,42 @@ export function parseCorrection(
     kind: 'amount' | 'refund',
     a: { amount: string; currency?: string },
     subject?: string,
-  ): CorrectionIntent => ({ kind, ...a, ...(subject !== undefined ? { subject } : {}) });
+    not?: string,
+  ): CorrectionIntent => ({
+    kind,
+    ...a,
+    ...(subject !== undefined ? { subject } : {}),
+    ...(not !== undefined ? { not } : {}),
+  });
 
-  // "<thing> was/were/should be N" (a named thing)
+  // "<thing> was/were/should be N" (a named thing); "…, not M" marks it a correction (T-336)
   let m = new RegExp(String.raw`^${THE}${SUBJ}\s+${WAS}\s+${AMT}${NOT_TAIL}$`).exec(core);
   if (m !== null) {
     const subject = subjectOf(m[1]);
     const a = amountOf(m, 3);
+    const not = notOf(m[6]);
     if (subject !== undefined && a !== undefined) {
-      if (marked || /^should/.test(m[2]!)) return with_('amount', a, subject);
+      if (marked || not !== undefined || /^should/.test(m[2]!))
+        return with_('amount', a, subject, not);
       return { kind: 'maybe', ...a, subject };
     }
     if (m[1] !== undefined && subject === undefined && !/^(?:it|that|this)$/.test(m[1].trim()))
       return undefined;
   }
-  // "it was €40", "that should be €40": only as a reply (else asked)
+  // "it was €40", "it's €40", "that should be €40": the expense just logged, else asked
   m = new RegExp(
-    String.raw`^(?:it|that|this)\s+(?:was|is|should be|should have been|came to)\s+(?:actually\s+)?${AMT}${NOT_TAIL}$`,
+    String.raw`^(?:it|that|this)(?:'s|\s+(?:was|is|should be|should have been|came to))\s+(?:actually\s+)?${AMT}${NOT_TAIL}$`,
   ).exec(core);
   if (m !== null) {
     const a = amountOf(m, 1);
-    if (a !== undefined) return with_('amount', a);
+    if (a !== undefined) return with_('amount', a, undefined, notOf(m[4]));
+  }
+  // T-336: "26 not 24", "no, €26 not €24", "€26 instead of €24"
+  m = new RegExp(String.raw`^${AMT}\s*,?\s*(?:not|instead of)\s+(${NOT_AMT})$`).exec(core);
+  if (m !== null) {
+    const a = amountOf(m, 1);
+    const not = notOf(m[4]);
+    if (a !== undefined && not !== undefined) return with_('amount', a, undefined, not);
   }
   // "make that €40" / "make it €40"
   m = new RegExp(String.raw`^make (?:that|it)\s+${AMT}$`).exec(core);
@@ -275,6 +306,10 @@ export const CORRECTION_WHICH_TEXT =
   'which one? say it like "@trav the taxi was €40", or reply to its logged line';
 export function correctionCurrencyText(tripCurrency: string): string {
   return `the tab's in ${tripCurrency}, so give me the new amount in ${tripCurrency}`;
+}
+/** T-336 safety #2c: a non-payer's fix below one whole unit. */
+export function underUnitText(payer: string, unit: Money): string {
+  return `only ${payer} can take that under ${formatMoney(unit)}`;
 }
 export function refundTooBigText(what: string, amount: Money): string {
   return `${what} was only ${formatMoney(amount)}. how much came back?`;
@@ -384,6 +419,8 @@ type Pending = Asked &
         readonly kind: 'which';
         readonly intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>;
         readonly expenseIds: readonly string[];
+        /** T-336 r2 #2: each expense as it was when asked (`versionOf`). */
+        readonly versions: Readonly<Record<string, string>>;
         /** Set when "a new one" is also an answer ("change one of these, or a new one?"). */
         readonly orNew?: LogLater;
         /** Already asked again once after an answer that fit two. */
@@ -393,12 +430,16 @@ type Pending = Asked &
         readonly kind: 'change_or_new';
         readonly intent: Extract<CorrectionIntent, { kind: 'maybe' }>;
         readonly expenseId: string;
+        /** T-336 r2 #2: the expense as it was when asked (`versionOf`). */
+        readonly version: string;
         readonly orNew: LogLater;
       }
     | {
         /** "another one?" / "log that twice?": yes logs, no does nothing. */
         readonly kind: 'another';
         readonly orNew: LogLater;
+        /** T-343 (r1): "log a new … one?" (no change offered): "a new one" logs too. */
+        readonly newOnly?: true;
       }
   );
 
@@ -422,6 +463,13 @@ export interface CorrectionInput extends CorrectionContext {
   readonly repliedExpenseId?: string;
   /** The original message text, kept for "a new one" on a change-or-new question. */
   readonly text?: string;
+  /**
+   * T-336 r1: said to Trav by name ("@trav", "trav, …") or as a reply to
+   * Trav's line; a fix that names nothing needs it (never the reply window).
+   */
+  readonly named?: boolean;
+  /** T-336 r1: no message (a member's or Trav's) since the group's latest ledger change's line. */
+  readonly quiet?: boolean;
 }
 
 /** How the possible answer reached Trav (r5 #1). */
@@ -499,6 +547,39 @@ const ORDINAL: Readonly<Record<string, number>> = {
   'third one': 2,
 };
 
+/** T-336 r2 #1: an open correction question, as the loop sees it. */
+export interface OpenQuestion {
+  readonly questionId: string;
+  /** The expenses it is about, by name ("cocktails"). */
+  readonly labels: readonly string[];
+}
+
+/**
+ * T-336 r2 #2: an expense's state for a waiting question: its status, amount
+ * and the id of its last ledger event. A "yes" applies only if it is unchanged.
+ */
+export function versionOf(stores: Stores, e: Expense): string {
+  const last = stores.group.audit
+    .listByGroup(e.groupId, {
+      types: ['ledger.entry_created', 'ledger.entry_edited', 'ledger.entry_deleted'],
+    })
+    .filter((a) => a.payload['expenseId'] === e.expenseId)
+    .at(-1);
+  return `${e.status}|${e.amount.amountMinor}|${last?.id ?? ''}`;
+}
+
+function versionsOf(stores: Stores, list: readonly Expense[]): Record<string, string> {
+  return Object.fromEntries(list.map((e) => [e.expenseId, versionOf(stores, e)]));
+}
+
+/** The outcomes that changed the tab (a question about that expense no longer stands). */
+const CHANGED_NOTES: ReadonlySet<string> = new Set([
+  'correction:amount',
+  'correction:refund',
+  'correction:deleted',
+  'correction:refunded',
+]);
+
 export interface CorrectionFlow {
   /**
    * Every group message passes here first, from anyone (r5 #1): an
@@ -507,6 +588,20 @@ export interface CorrectionFlow {
   note(groupId: string): void;
   /** An open question to this member in this group. */
   awaiting(groupId: string, memberId: MemberId, now: IsoDateTime): boolean;
+  /**
+   * T-336 r2 #1: this member's open question, if any: Trav's line (a quote-reply
+   * to it answers it) and the expense words a member may name it by.
+   */
+  openQuestion(
+    stores: Stores,
+    groupId: string,
+    memberId: MemberId,
+    now: IsoDateTime,
+  ): OpenQuestion | undefined;
+  /** T-336 r2 #2: a new fix or undo from this member drops their older question. */
+  clear(groupId: string, memberId: MemberId): void;
+  /** T-336 r2 #2: the expense changed (an edit, delete or undo): no question about it stands. */
+  forgetExpense(expenseId: string): void;
   /**
    * The answer to an open question, or undefined (not an answer: the turn
    * carries on and the question stays open until it expires).
@@ -574,11 +669,21 @@ export function createCorrectionFlow(): CorrectionFlow {
     list: readonly Expense[],
     extra: { orNew?: LogLater; again?: boolean } = {},
   ): CorrectionOutcome {
+    // T-343: a question about changing a logged expense is never asked of a
+    // member who may not change the ledger by age: refused instead
+    const ageNo = ageRefusalOf(ctx);
+    if (ageNo !== undefined) return say(ageNo.text, `correction:${ageNo.cause}`);
     const shown = list.slice(0, 6);
+    // T-336 r2 #3: one expense that the change would only be refused for: said now, never asked.
+    if (shown.length === 1 && extra.orNew === undefined) {
+      const no = correctionRefusal(ctx, intent, shown[0]!);
+      if (no !== undefined) return no;
+    }
     pending.set(key(ctx.trip.groupId, ctx.me.memberId), {
       kind: 'which',
       intent,
       expenseIds: shown.map((e) => e.expenseId),
+      versions: versionsOf(ctx.stores, shown),
       ...asked(ctx),
       ...(extra.orNew !== undefined ? { orNew: extra.orNew } : {}),
       ...(extra.again === true ? { again: true } : {}),
@@ -615,12 +720,70 @@ export function createCorrectionFlow(): CorrectionFlow {
     );
   }
 
+  /** T-336 r1: one expense, the new amount spelled out; "yes" changes it. */
+  function confirmAmount(
+    ctx: CorrectionContext,
+    intent: Extract<CorrectionIntent, { kind: 'amount' }>,
+    e: Expense,
+    to: Money,
+  ): CorrectionOutcome {
+    const ageNo = ageRefusalOf(ctx); // T-343: never offered to change, see `ask`
+    if (ageNo !== undefined) return say(ageNo.text, `correction:${ageNo.cause}`);
+    pending.set(key(ctx.trip.groupId, ctx.me.memberId), {
+      kind: 'which',
+      intent,
+      expenseIds: [e.expenseId],
+      versions: versionsOf(ctx.stores, [e]),
+      ...asked(ctx),
+    });
+    const payer = payerName(ctx.members, e.paidBy[0]?.memberId);
+    return sayRecord(
+      `change the ${formatMoney(e.amount)} ${label(e)} on ${payer} to ${formatMoney(to)}? "yes" and i'll do it`,
+      'correction:confirm_amount',
+      [e],
+      `change that ${formatMoney(e.amount)} on ${payer} to ${formatMoney(to)}? "yes" and i'll do it`,
+    );
+  }
+
   function run(
     ctx: CorrectionContext,
     intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
     target: Expense,
   ): CorrectionOutcome {
-    return applyTo(ctx, intent, target);
+    const out = applyTo(ctx, intent, target);
+    if (CHANGED_NOTES.has(out.note)) forget(target.expenseId);
+    return out;
+  }
+
+  /** T-336 r2 #2: drop every open question about this expense (anyone's). */
+  function forget(expenseId: string): void {
+    for (const [k, p] of pending) {
+      const ids =
+        p.kind === 'which' ? p.expenseIds : p.kind === 'change_or_new' ? [p.expenseId] : [];
+      if (ids.includes(expenseId)) pending.delete(k);
+    }
+  }
+
+  /**
+   * T-336 r2 #2: the expense a waiting "yes" was about changed since it was
+   * asked: never applied to what it holds now. An amount fix is asked again
+   * with today's amount; anything else is said and left.
+   */
+  function changedSince(
+    ctx: CorrectionContext,
+    intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
+    e: Expense | undefined,
+  ): CorrectionOutcome {
+    if (e !== undefined && intent.kind === 'amount') {
+      const no = correctionRefusal(ctx, intent, e);
+      if (no !== undefined) return no;
+      try {
+        return confirmAmount(ctx, intent, e, parseDecimal(intent.amount, ctx.trip.currency));
+      } catch {
+        // fall through to the plain line
+      }
+    }
+    return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:changed_since');
   }
 
   const logNew = (l: LogLater): CorrectionOutcome => ({
@@ -669,6 +832,26 @@ export function createCorrectionFlow(): CorrectionFlow {
       return open(groupId, memberId, now) !== undefined;
     },
 
+    openQuestion(stores, groupId, memberId, now) {
+      const p = open(groupId, memberId, now);
+      if (p === undefined) return undefined;
+      const ids =
+        p.kind === 'which' ? p.expenseIds : p.kind === 'change_or_new' ? [p.expenseId] : [];
+      const labels = ids
+        .map((id) => stores.group.expenses.get(id))
+        .filter((e): e is Expense => e !== undefined)
+        .map(label);
+      return { questionId: p.questionId, labels };
+    },
+
+    clear(groupId, memberId) {
+      pending.delete(key(groupId, memberId));
+    },
+
+    forgetExpense(expenseId) {
+      forget(expenseId);
+    },
+
     answer(ctx, text, via) {
       const g = ctx.trip.groupId;
       const p = open(g, ctx.me.memberId, ctx.now);
@@ -689,8 +872,26 @@ export function createCorrectionFlow(): CorrectionFlow {
         pending.delete(key(g, ctx.me.memberId));
       };
       const logged = loggedOf(ctx.stores, ctx.trip);
+      // T-343: a question asked before this member's age stopped counting
+      // (someone new joined, the group flag changed): "a new one" still logs
+      // a new expense; an answer that would change one is refused, and the
+      // question is dropped.
+      const ageNo = ageRefusalOf(ctx);
+      if (ageNo !== undefined && p.kind !== 'another') {
+        if (p.orNew !== undefined && NEW.test(t)) {
+          done();
+          return logNew(p.orNew);
+        }
+        const ids = p.kind === 'which' ? p.expenseIds : [p.expenseId];
+        const about = logged.filter((e) => ids.includes(e.expenseId));
+        if (CHANGE.test(t) || ORDINAL[t] !== undefined || matches(ctx, about, t).length > 0) {
+          done();
+          return say(ageNo.text, `correction:${ageNo.cause}`);
+        }
+        return undefined;
+      }
       if (p.kind === 'another') {
-        if (YES.test(t)) {
+        if (YES.test(t) || (p.newOnly === true && NEW.test(t))) {
           done();
           return logNew(p.orNew);
         }
@@ -705,7 +906,10 @@ export function createCorrectionFlow(): CorrectionFlow {
           done();
           const target = logged.find((e) => e.expenseId === p.expenseId);
           if (target === undefined) return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:gone');
-          if (!mayCorrect(ctx, target)) return undefined; // T-261 r3
+          if (!mayCorrect(ctx, target, 'maybe')) return undefined; // T-261 r3
+          // T-336 r2 #2: changed since it was asked: never applied to what it holds now
+          if (versionOf(ctx.stores, target) !== p.version)
+            return changedSince(ctx, amountIntent(p.intent), target);
 
           return run(ctx, amountIntent(p.intent), target);
         }
@@ -721,14 +925,20 @@ export function createCorrectionFlow(): CorrectionFlow {
       }
       const candidates = p.expenseIds
         .map((id) => logged.find((e) => e.expenseId === id))
-        .filter((e): e is Expense => e !== undefined && mayCorrect(ctx, e));
+        .filter((e): e is Expense => e !== undefined && mayCorrect(ctx, e, p.intent.kind));
       const choose = (e: Expense): CorrectionOutcome => {
         done();
+        // T-336 r2 #2: changed since it was asked: never applied to what it holds now
+        if (versionOf(ctx.stores, e) !== p.versions[e.expenseId])
+          return changedSince(ctx, p.intent, e);
         return run(ctx, p.intent, e);
       };
       if (p.expenseIds.length === 1 && p.orNew === undefined && CHANGE.test(t)) {
         const only = candidates[0];
-        return only === undefined ? undefined : choose(only);
+        if (only !== undefined) return choose(only);
+        // taken off (or no longer theirs) since it was asked: said, nothing changes
+        done();
+        return say(CORRECTION_CHANGED_SINCE_TEXT, 'correction:changed_since');
       }
       const ord = ORDINAL[t];
       if (ord !== undefined) {
@@ -774,16 +984,47 @@ export function createCorrectionFlow(): CorrectionFlow {
 
     apply(input) {
       const { stores, trip, me, now, intent } = input;
-      // T-261: on a friends trip only an amount fix of an expense converted at
-      // a reference rate comes here; anything else keeps the friends flows.
+      // T-336 r2 #2: a new fix from this member replaces their older question
+      pending.delete(key(trip.groupId, me.memberId));
+      // T-261: on a friends trip only an amount fix comes here (T-336: of any
+      // expense the asker logged or paid; an unmarked "<thing> was N" only of
+      // one converted at a reference rate); refunds and deletes keep the
+      // friends flows (👎 / undo on the logged line).
       const fxOnly = !ledger.isFamilyPot(trip);
-      if (fxOnly && intent.kind !== 'amount' && intent.kind !== 'maybe') return undefined;
+      if (
+        fxOnly &&
+        intent.kind !== 'amount' &&
+        intent.kind !== 'maybe' &&
+        intent.kind !== 'unclear'
+      )
+        return undefined;
       if (safety.isMinor(me, now)) return undefined;
-      if (intent.kind === 'unclear') return say(CORRECTION_WHICH_TEXT, 'correction:unclear');
-      // T-261 r3: on a friends trip only the asker's own converted expenses
-      // (they logged or paid it, as for undo) are candidates.
-      const logged = loggedOf(stores, trip).filter((e) => mayCorrect(input, e));
-      if (fxOnly && logged.length === 0) return undefined;
+      // T-343 (r1): a member who may not change the ledger by age (never a
+      // minor here: the loop refuses those first) reads exactly as an adult
+      // until the reader would target an existing expense: `ask`,
+      // `confirmAmount` and `run` (via `applyCore`) refuse then, and the
+      // maybe-path below asks only "a new one?". A line that names nothing
+      // logged falls through (undefined) to the expense reader, as for anyone.
+      const ageNo = ageRefusalOf(input);
+      const all = loggedOf(stores, trip);
+      // T-261 r3: on a friends trip only the asker's own expenses (they logged
+      // or paid it, as for undo) are candidates.
+      const logged = all.filter((e) => mayCorrect(input, e, intent.kind));
+      if (intent.kind === 'unclear')
+        return fxOnly && logged.length === 0
+          ? undefined
+          : say(CORRECTION_WHICH_TEXT, 'correction:unclear');
+      // T-336: on a friends trip, a fix of someone else's expense is never read
+      // as a new one: it says who can change it.
+      const theirs = (list: readonly Expense[]): CorrectionOutcome | undefined => {
+        const e = list.find((x) => !mayChangeExpense(x, me.memberId, now));
+        if (!fxOnly || intent.kind !== 'amount' || e === undefined) return undefined;
+        // a booking's price follows its receipt, whoever asks
+        if (e.sourceRef.kind === 'booking')
+          return say(CORRECTION_BOOKING_TEXT, 'correction:booking');
+        return say(notYoursText(e, input.members), 'correction:not_yours');
+      };
+      if (fxOnly && logged.length === 0 && intent.kind !== 'amount') return undefined;
 
       if (intent.kind === 'maybe') {
         // Only when that thing was logged this trip day: else a new expense, as before.
@@ -802,9 +1043,28 @@ export function createCorrectionFlow(): CorrectionFlow {
           return undefined;
         }
         const orNew = later(input, input.text ?? '');
+        const e = same[0]!;
+        // T-343 (r1): never the change half for a member who may not change the
+        // ledger by age: only "a new one?" (so nothing is logged twice silently);
+        // yes or "a new one" logs it, as the adult's "a new one" does.
+        if (ageNo !== undefined && (same.length > 1 || to.amountMinor !== e.amount.amountMinor)) {
+          pending.set(key(trip.groupId, me.memberId), {
+            kind: 'another',
+            orNew,
+            newOnly: true,
+            ...asked(input),
+          });
+          const payer = payerName(input.members, e.paidBy[0]?.memberId);
+          const at = formatClockTime(e.occurredAt, trip.timeZone);
+          return sayRecord(
+            `already have a ${formatMoney(e.amount)} ${label(e)} on ${payer} from ${at}. log a new ${formatMoney(to)} one?`,
+            'correction:new_only',
+            [e],
+            `already have that one, ${formatMoney(e.amount)} on ${payer} from ${at}. log a new ${formatMoney(to)} one?`,
+          );
+        }
         // Two or more of that name today: which one, or a new one (r5 #2).
         if (same.length > 1) return ask(input, amountIntent(intent), same, { orNew });
-        const e = same[0]!;
         if (to.amountMinor === e.amount.amountMinor) {
           // The same thing at the same price today: a second one, or a repeat? (r5 #2)
           pending.set(key(trip.groupId, me.memberId), {
@@ -823,6 +1083,7 @@ export function createCorrectionFlow(): CorrectionFlow {
           kind: 'change_or_new',
           intent,
           expenseId: e.expenseId,
+          version: versionOf(stores, e),
           orNew,
           ...asked(input),
         });
@@ -834,19 +1095,88 @@ export function createCorrectionFlow(): CorrectionFlow {
         );
       }
 
+      // T-336: on a friends trip with nothing of the asker's to fix, only
+      // someone else's expense named or replied to is answered here.
+      const friendsNone = fxOnly && logged.length === 0;
+      const not = intent.kind === 'amount' ? intent.not : undefined;
+      /**
+       * T-336 r1 (correctness #2, #3): edit only when the fix is unmistakable.
+       * "…, not €24" must match the expense; an amount with no currency mark
+       * and no "not N" ("make it 8", "it's 8"), a new amount 10× or a tenth of
+       * the old one, or an unnamed fix after the chat moved on: confirmed first
+       * ("change the €24 cocktails on Dean to €8?"), never edited.
+       */
+      const go = (e: Expense, settled = true): CorrectionOutcome => {
+        if (intent.kind !== 'amount') return run(input, intent, e);
+        // T-336 r2 #3: anything it would refuse (€0, another currency, under
+        // one unit for a non-payer, a booking, "already €N") is said now,
+        // never offered as "change … to …?" first
+        const no = correctionRefusal(input, intent, e);
+        if (no !== undefined) return no;
+        if (not !== undefined && !wasAmount(e, not, trip)) return ask(input, intent, [e]);
+        const to = parseDecimal(intent.amount, trip.currency);
+        const was = e.amount.amountMinor;
+        const bare = intent.currency === undefined && not === undefined;
+        const wild = to.amountMinor >= was * 10 || to.amountMinor * 10 <= was;
+        if (bare || wild || !settled) return confirmAmount(input, intent, e, to);
+        return run(input, intent, e);
+      };
+      const checked = (e: Expense): CorrectionOutcome => go(e);
+
       // A reply names its expense.
       if (input.repliedExpenseId !== undefined && input.repliedExpenseId !== '') {
         const e = logged.find((x) => x.expenseId === input.repliedExpenseId);
-        if (e !== undefined) return run(input, intent, e);
-        if (fxOnly) return undefined; // T-261: a reply to an ordinary expense isn't ours
+        if (e !== undefined) return checked(e);
+        if (fxOnly) {
+          const replied = all.find((x) => x.expenseId === input.repliedExpenseId);
+          return replied === undefined ? undefined : theirs([replied]); // T-261: else not ours
+        }
       }
       const subject = 'subject' in intent ? intent.subject : undefined;
-      // Nothing named and no logged line replied to: ask, never guess (r4 #7).
-      if (subject === undefined)
-        return fxOnly ? undefined : say(CORRECTION_WHICH_TEXT, 'correction:which');
+      if (subject === undefined) {
+        // T-336: nothing named and no logged line replied to. Right after the
+        // asker's own expense was logged or changed (the group's latest ledger
+        // change, in the audit log), "actually it was €26" / "no, 26 not 24"
+        // is about that one. Anything less sure is asked (r4 #7), never guessed.
+        const near = justChanged(stores, trip, now).filter(
+          (e) => not === undefined || wasAmount(e, not, trip),
+        );
+        // r1 (correctness #1): only when said to Trav by name or as a reply to
+        // Trav, never from the reply window or a follow-up.
+        if (input.named !== true)
+          return fxOnly ? undefined : say(CORRECTION_WHICH_TEXT, 'correction:which');
+        const mine = near.filter((e) => mayCorrect(input, e, intent.kind));
+        if (near.length === 1 && mine.length === 1) {
+          const e = mine[0]!;
+          // r1 (correctness #2): and only while nobody (Trav included) has
+          // written since that change's line; else confirmed first.
+          return mayChangeExpense(e, me.memberId, now)
+            ? go(e, input.quiet === true)
+            : ask(input, intent, [e]);
+        }
+        if (mine.length > 1) return ask(input, intent, newestFirst(mine));
+        const other = theirs(near);
+        if (other !== undefined) return other;
+        if (not !== undefined) {
+          const was = newestFirst(logged.filter((e) => wasAmount(e, not, trip)));
+          if (was.length > 0) return ask(input, intent, was);
+        }
+        if (friendsNone) return undefined;
+        return say(CORRECTION_WHICH_TEXT, 'correction:which');
+      }
       const picked = pickBySubject(logged, subject);
-      // T-261: naming no converted expense on a friends trip is not a correction here.
-      if (fxOnly && picked.kind === 'none') return undefined;
+      if (friendsNone || (fxOnly && picked.kind === 'none')) {
+        // T-261: naming no expense of the asker's on a friends trip: someone
+        // else's is said (T-336); an unmarked line or nothing named at all
+        // keeps the friends flows, a marked one is asked about.
+        const other: Picked =
+          intent.kind === 'amount' ? pickBySubject(all, subject) : { kind: 'none' };
+        if (other.kind === 'one') return theirs([other.expense]);
+        if (other.kind === 'many') return theirs(other.expenses);
+        // r1 (correctness #4): no expense of that name at all: the friends
+        // flows read it ("wait, dinner was €80" asks who's in), as before.
+        return undefined;
+      }
       if (intent.kind === 'delete') {
         // A delete naming no expense is someone else's command (r4 #5).
         if (picked.kind === 'none') return undefined;
@@ -855,8 +1185,13 @@ export function createCorrectionFlow(): CorrectionFlow {
         return ask(input, intent, picked.kind === 'one' ? [picked.expense] : picked.expenses);
       }
       if (picked.kind === 'none') return say(CORRECTION_WHICH_TEXT, 'correction:which');
-      if (picked.kind === 'many') return ask(input, intent, picked.expenses);
-      return run(input, intent, picked.expense);
+      if (picked.kind === 'many') {
+        // T-336: "the wine was $50 not $45" picks the $45 one of two wines.
+        const was = not === undefined ? [] : picked.expenses.filter((e) => wasAmount(e, not, trip));
+        if (was.length === 1) return go(was[0]!);
+        return ask(input, intent, was.length > 1 ? was : picked.expenses);
+      }
+      return checked(picked.expense);
     },
   };
 }
@@ -883,34 +1218,129 @@ function amountIntent(
  * Who may change or undo an expense on a friends trip: whoever logged it or
  * paid it (T-010 r1 #12). The loop's undo uses the same predicate.
  */
-export function mayChangeExpense(e: Expense, memberId: MemberId): boolean {
-  return e.createdBy === memberId || e.paidBy.some((p) => p.memberId === memberId);
+export function mayChangeExpense(e: Expense, memberId: MemberId, now: IsoDateTime): boolean {
+  if (isPayer(e, memberId)) return true;
+  // T-336 safety #2b: whoever logged someone else's expense may change it only
+  // for a while after logging it; after that, only the payer.
+  return e.createdBy === memberId && parseIso(now) - parseIso(e.createdAt) <= LOGGER_EDIT_WINDOW_MS;
+}
+
+/** T-336 safety #2b: how long a logger who is not the payer may still change it. */
+export const LOGGER_EDIT_WINDOW_MS = 15 * 60 * 1000;
+
+export function isPayer(e: Expense, memberId: MemberId): boolean {
+  return e.paidBy.some((p) => p.memberId === memberId);
+}
+
+/** T-336 safety #3: a minor never changes the ledger by a fix or an undo. */
+export const MINOR_LEDGER_TEXT = 'an adult on the trip can change that';
+
+/**
+ * T-343: the same refusal for a member whose age isn't confirmed, in a group
+ * that is age-restricted (family mode, or ages unconfirmed). It never says
+ * there is a minor and never tells an adult they are not one.
+ */
+export const AGE_UNCONFIRMED_LEDGER_TEXT = 'a confirmed adult on the trip can change that';
+
+/** T-343: why this member may not change an existing ledger entry by age (`safety.mayChangeLedger`). */
+export interface LedgerAgeRefusal {
+  readonly text: string;
+  /** `minor` (T-336) or `age` (T-343). */
+  readonly cause: 'minor' | 'age';
+}
+
+/**
+ * T-343: undefined when `me` may change or undo an existing ledger entry by
+ * age; else the line and its cause. A group that is not found fails closed.
+ */
+export function ledgerAgeRefusal(
+  group: Group | undefined,
+  members: readonly Member[],
+  me: Member,
+  now: IsoDateTime,
+): LedgerAgeRefusal | undefined {
+  if (safety.isMinor(me, now)) return { text: MINOR_LEDGER_TEXT, cause: 'minor' };
+  if (group !== undefined && safety.mayChangeLedger(group, members, me, now)) return undefined;
+  return { text: AGE_UNCONFIRMED_LEDGER_TEXT, cause: 'age' };
+}
+
+/** T-343: `ledgerAgeRefusal` for a correction context (the group read from the store). */
+function ageRefusalOf(
+  ctx: Pick<CorrectionContext, 'stores' | 'trip' | 'members' | 'me' | 'now'>,
+): LedgerAgeRefusal | undefined {
+  const group = ctx.stores.group.groups.get(ctx.trip.groupId);
+  return ledgerAgeRefusal(group, ctx.members, ctx.me, ctx.now);
 }
 
 /**
  * T-261 r3: what this correction reader may touch. A family pot: any logged
- * expense, as before. A friends trip: only an expense converted at a live
- * rate that the asker logged or paid.
+ * expense, as before. A friends trip: only an expense the asker logged or
+ * paid; T-336: any such expense for an explicit correction ("actually …",
+ * "… not €24", "should be", "change … to"), and for an unmarked "<thing> was
+ * N" (`maybe`) still only one converted at a live rate.
  */
-function mayCorrect(ctx: Pick<CorrectionContext, 'trip' | 'me'>, e: Expense): boolean {
+function mayCorrect(
+  ctx: Pick<CorrectionContext, 'trip' | 'me' | 'now'>,
+  e: Expense,
+  kind: CorrectionIntent['kind'],
+): boolean {
   if (ledger.isFamilyPot(ctx.trip)) return true;
-  return isLiveConverted(e) && mayChangeExpense(e, ctx.me.memberId);
+  if (!mayChangeExpense(e, ctx.me.memberId, ctx.now)) return false;
+  return kind === 'maybe' ? isLiveConverted(e) : true;
+}
+
+/** T-336: the expense was `not` ("26 not 24"), in the trip currency or as paid. */
+function wasAmount(e: Expense, not: string, trip: Trip): boolean {
+  let m: Money;
+  try {
+    m = parseDecimal(not, trip.currency);
+  } catch {
+    return false;
+  }
+  if (e.amount.amountMinor === m.amountMinor) return true;
+  const o = e.original?.amount;
+  if (o === undefined) return false;
+  try {
+    return parseDecimal(not, o.currency).amountMinor === o.amountMinor;
+  } catch {
+    return false;
+  }
+}
+
+/** T-336: who may change `e` on a friends trip, by name: the payer (safety #2b). */
+export function notYoursText(e: Expense, members: readonly Member[]): string {
+  const ids = [...new Set(e.paidBy.map((p) => p.memberId))];
+  const names = ids
+    .map((id) => members.find((m) => m.memberId === id)?.displayName)
+    .filter((n): n is string => n !== undefined)
+    .map((n) => sanitizeInline(n, 40));
+  const who = names.length === 0 ? 'whoever paid' : names.join(' or ');
+  return `only ${who} can change that one`;
 }
 
 /**
- * T-261 r3: whether `memberId` may put back the correction `event`. A family
- * pot: yes, as before. A friends trip: only on an expense they logged or paid.
+ * T-261 r3: whether `memberId` may put back the correction `event`. Never a
+ * minor (T-336 safety #3), nor (T-343) a member whose age isn't confirmed in
+ * an age-restricted group (`safety.mayChangeLedger`). A family pot: any
+ * adult, as before. A friends trip: the payer always; whoever logged it only
+ * in its first 15 minutes.
  */
 export function mayRevertCorrection(
   stores: Stores,
   trip: Trip,
   memberId: MemberId,
   event: AuditEvent,
+  now: IsoDateTime,
 ): boolean {
+  const who = stores.group.members.get(memberId);
+  if (who === undefined || safety.isMinor(who, now)) return false;
+  // T-343: nor anyone whose age isn't confirmed in an age-restricted group
+  const members = stores.group.members.listByGroup(trip.groupId);
+  if (ageRefusalOf({ stores, trip, members, me: who, now }) !== undefined) return false;
   if (ledger.isFamilyPot(trip)) return true;
   const id = event.payload['expenseId'];
   const e = typeof id === 'string' ? stores.group.expenses.get(id) : undefined;
-  return e !== undefined && mayChangeExpense(e, memberId);
+  return e !== undefined && mayChangeExpense(e, memberId, now);
 }
 
 export function isLiveConverted(e: Expense): boolean {
@@ -962,15 +1392,48 @@ function applyTo(
   intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
   target: Expense,
 ): CorrectionOutcome {
+  return applyCore(ctx, intent, target, false)!;
+}
+
+/**
+ * T-336 r2 #3: what `applyTo` would refuse or answer without changing
+ * anything (a booking, a zero, another currency, under one unit for a
+ * non-payer, "already €N", a split it can't rescale), so Trav never asks
+ * "change … to €0?" and then refuses. Undefined: it would change the tab.
+ */
+export function correctionRefusal(
+  ctx: CorrectionContext,
+  intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
+  target: Expense,
+): CorrectionOutcome | undefined {
+  return applyCore(ctx, intent, target, true);
+}
+
+function applyCore(
+  ctx: CorrectionContext,
+  intent: Exclude<CorrectionIntent, { kind: 'unclear' } | { kind: 'maybe' }>,
+  target: Expense,
+  dry: boolean,
+): CorrectionOutcome | undefined {
   const { stores, trip, members, me, now } = ctx;
+  // T-343: never changed by someone who may not by age (the callers refuse first; a backstop)
+  const ageNo = ageRefusalOf(ctx);
+  if (ageNo !== undefined) return say(ageNo.text, `correction:${ageNo.cause}`);
   const sctx = splitCtx(members);
   // A booking's expense follows its receipt (refunds go through the booking).
   if (target.sourceRef.kind === 'booking')
     return say(CORRECTION_BOOKING_TEXT, 'correction:booking');
   const twin = hasTwin(stores, trip, target);
-  const which = twin
-    ? ` (${payerName(members, target.paidBy[0]?.memberId)}'s, ${formatClockTime(target.occurredAt, trip.timeZone)})`
-    : '';
+  const payer = payerName(members, target.paidBy[0]?.memberId);
+  const which = twin ? ` (${payer}'s, ${formatClockTime(target.occurredAt, trip.timeZone)})` : '';
+  // T-336 safety #2a: every line says whose money it was (the twin form already does).
+  const on = twin ? '' : ` on ${payer}`;
+  // T-336 safety #2c: below one whole unit of the currency only the payer may take it.
+  const unit = money(10 ** currencyExponent(trip.currency), trip.currency);
+  const tooLow = (minor: number): CorrectionOutcome | undefined =>
+    minor < unit.amountMinor && !isPayer(target, me.memberId)
+      ? say(underUnitText(payer, unit), 'correction:under_unit')
+      : undefined;
 
   const remove = (cause: 'deleted' | 'refunded'): CorrectionOutcome => {
     const undone: Expense = { ...target, status: 'undone' };
@@ -997,14 +1460,14 @@ function applyTo(
     const pot = familyPotFor(stores, trip, now);
     return sayRecord(
       cause === 'refunded'
-        ? `refund: ${label(target)}${which} ${formatMoney(target.amount)} back in full, it's off the tab${potSoFar(pot)}`
+        ? `refund: ${label(target)}${which} ${formatMoney(target.amount)}${on} back in full, it's off the tab${potSoFar(pot)}`
         : `undone: ${formatMoney(target.amount)} ${label(target)} on ${payerName(members, target.paidBy[0]?.memberId)}${twin ? `, ${formatClockTime(target.occurredAt, trip.timeZone)}` : ''}, it's off the tab${potSoFar(pot)}`,
       `correction:${cause}`,
       [target],
     );
   };
 
-  if (intent.kind === 'delete') return remove('deleted');
+  if (intent.kind === 'delete') return dry ? undefined : remove('deleted');
   if (intent.currency !== undefined && intent.currency !== trip.currency)
     return say(correctionCurrencyText(trip.currency), 'correction:currency');
   let given: Money;
@@ -1027,10 +1490,14 @@ function applyTo(
         [target],
         refundTooBigText('that one', target.amount),
       );
-    if (left === 0) return remove('refunded');
+    const low = tooLow(left);
+    if (low !== undefined) return low;
+    if (left === 0) return dry ? undefined : remove('refunded');
     after = money(left, trip.currency);
   } else {
     after = given;
+    const low = tooLow(after.amountMinor);
+    if (low !== undefined) return low;
     if (after.amountMinor === target.amount.amountMinor)
       return sayRecord(
         `${label(target)} is already ${formatMoney(after)}`,
@@ -1058,6 +1525,7 @@ function applyTo(
         : target.split.method === 'itemized'
           ? { method: 'equal', participants: target.split.participants }
           : target.split;
+  if (dry) return undefined;
   const { original: _original, ...rest } = target;
   const updated: Expense = {
     ...rest,
@@ -1086,7 +1554,7 @@ function applyTo(
   });
   const head = intent.kind === 'refund' ? 'refund' : 'fixed';
   return sayRecord(
-    `${head}: ${label(target)}${which} ${formatMoney(target.amount)} → ${formatMoney(after)}${soFar(stores, trip, now)}`,
+    `${head}: ${label(target)}${which} ${formatMoney(target.amount)} → ${formatMoney(after)}${on}${soFar(stores, trip, now)}`,
     `correction:${intent.kind}`,
     [target],
   );
@@ -1104,8 +1572,61 @@ function isCorrection(e: AuditEvent): boolean {
   return e.payload['correction'] === true && typeof e.payload['replyMessageId'] === 'string';
 }
 
+/** A correction, refund or delete from this flow (undoable by "undo", r4 #4). */
+export function isCorrectionEvent(e: AuditEvent): boolean {
+  return isCorrection(e);
+}
+
+/** T-336: Trav's "fixed:" / "refund:" / "undone:" line for a correction event. */
+export function correctionLineOf(e: AuditEvent): string | undefined {
+  const id = e.payload['replyMessageId'];
+  return typeof id === 'string' ? id : undefined;
+}
+
 function reverted(events: readonly AuditEvent[], id: string): boolean {
   return events.some((e) => e.payload['revertOf'] === id);
+}
+
+/**
+ * T-336: the group's latest ledger change (group-visible, from the audit log,
+ * the source of truth for what Trav last changed), if any.
+ */
+export function latestLedgerChange(stores: Stores, groupId: string): AuditEvent | undefined {
+  return stores.group.audit
+    .listByGroup(groupId, { types: [...LEDGER_CHANGES] })
+    .filter((e) => e.visibility === 'group')
+    .at(-1);
+}
+
+/**
+ * T-336: the expenses of the group's latest ledger change, while it is still
+ * fresh (`CORRECTION_QUESTION_TTL_MS`): the one edited or put back, or every
+ * expense one message logged (created at the same instant by the same
+ * member). Empty after a delete, an undo, or nothing recent.
+ */
+export function justChanged(stores: Stores, trip: Trip, now: IsoDateTime): Expense[] {
+  const events = stores.group.audit
+    .listByGroup(trip.groupId, { types: [...LEDGER_CHANGES] })
+    .filter((e) => e.visibility === 'group');
+  const last = events.at(-1);
+  if (last === undefined || last.type === 'ledger.entry_deleted') return [];
+  if (parseIso(now) - parseIso(last.ts) > CORRECTION_QUESTION_TTL_MS) return [];
+  const batch =
+    last.type === 'ledger.entry_created'
+      ? events.filter(
+          (e) =>
+            e.type === 'ledger.entry_created' &&
+            e.ts === last.ts &&
+            e.actor.kind === last.actor.kind &&
+            e.actor.id === last.actor.id,
+        )
+      : [last];
+  const ids = [...new Set(batch.map((e) => e.payload['expenseId']))];
+  return ids
+    .map((id) => (typeof id === 'string' ? stores.group.expenses.get(id) : undefined))
+    .filter(
+      (e): e is Expense => e !== undefined && e.status === 'logged' && e.tripId === trip.tripId,
+    );
 }
 
 /** The correction Trav's line `replyMessageId` reported, if it is still undoable. */
@@ -1151,6 +1672,9 @@ export function revertCorrection(
   event: AuditEvent,
 ): CorrectionOutcome {
   const { stores, trip, members, me, now } = ctx;
+  // T-343: a backstop; every caller checks `mayRevertCorrection` first
+  const ageNo = ageRefusalOf(ctx);
+  if (ageNo !== undefined) return say(ageNo.text, `undo:${ageNo.cause}`);
   const expenseId = event.payload['expenseId'];
   const restore = event.payload['restore'] as Restore | undefined;
   const current = typeof expenseId === 'string' ? stores.group.expenses.get(expenseId) : undefined;
@@ -1196,7 +1720,7 @@ export function revertCorrection(
   return sayRecord(
     wasDelete
       ? `put back: ${formatMoney(back.amount)} ${label(back)} on ${payerName(members, back.paidBy[0]?.memberId)}${pot}`
-      : `put back: ${label(back)} ${formatMoney(back.amount)}${pot}`,
+      : `put back: ${label(back)} ${formatMoney(back.amount)} on ${payerName(members, back.paidBy[0]?.memberId)}${pot}`,
     'correction:undo',
     [back],
   );

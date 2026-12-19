@@ -9,6 +9,7 @@
  */
 import type { IsoDateTime } from '../primitives.js';
 import type { Group, Member } from '../domain/group.js';
+import { isOnboardingPending } from '../domain/group.js';
 import type { Trip } from '../domain/trip.js';
 import { tripPhase, tripStatusAt, tripToday } from '../domain/trip.js';
 import { daysBetween } from '../clock.js';
@@ -88,7 +89,10 @@ export function groupRoastBlock(
   if (group.settings.roastMode !== true) return 'mode_off';
   if (groupHasMinor(members, now)) return 'minor_in_group';
   if (isFamilyMode(group, members, now)) return 'family_mode';
-  if (groupAgeUnconfirmed(group, members, now)) return 'age_unconfirmed';
+  // T-170: nobody's attestation covers a newcomer still in setup; T-305 keeps that for
+  // roasts even when their provisioned birth date says adult
+  if (members.some(isOnboardingPending) || groupAgeUnconfirmed(group, members, now))
+    return 'age_unconfirmed';
   if (group.settings.profileAgeCaution === true) return 'age_hint'; // T-304
   return tripRoastBlock(trip, now);
 }

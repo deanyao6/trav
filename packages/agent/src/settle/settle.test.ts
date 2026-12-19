@@ -751,3 +751,59 @@ describe('T-141 cases, with the payee confirming', () => {
     expect(netOf(h, 'mem_chase')).toBe(-2070);
   });
 });
+
+describe('T-343: in an age-restricted group only a confirmed adult marks Sent / Got it / Undo', () => {
+  /** Barcelona with `strip`'s birth dates removed and allAdults off: ages unconfirmed. */
+  function unconfirmed(h: Harness, strip: readonly string[]): void {
+    const g = h.runtime.stores.group.groups.get(GROUP)!;
+    h.runtime.stores.group.groups.update({
+      ...g,
+      settings: { ...g.settings, allAdultsConfirmed: false },
+    });
+    for (const m of h.runtime.stores.group.members.listByGroup(GROUP)) {
+      if (!strip.includes(m.memberId)) continue;
+      const { birthDate: _b, ...rest } = m;
+      h.runtime.stores.group.members.upsert({ ...rest, ageBand: 'unknown' } as Member);
+    }
+  }
+
+  it("Chase (age unknown) can't send, undo or confirm; silent, nothing recorded", async () => {
+    const h = harness();
+    const { id } = await finalCard(h);
+    unconfirmed(h, ['mem_chase']);
+    const react = await h.react('h_chase', id, '👍');
+    expect(react).toMatchObject({ silent: true, note: 'settle:sent:not_applicable' });
+    const tap = await h.tap('h_chase', id, 'sent');
+    expect(tap).toMatchObject({ silent: true, note: 'settle:sent:not_applicable' });
+    expect((await h.react('h_chase', id, '👎')).note).toBe('settle:undo:not_applicable');
+    expect(groupMsgs(tap)).toEqual([]);
+    expect(payments(h)).toEqual([]);
+    expect(netOf(h, 'mem_chase')).toBe(-2070);
+    // Piotr (a confirmed adult) still sends; Dean (confirmed) still clears it
+    expect((await h.tap('h_piotr', id, 'sent')).note).toBe('settle:sent');
+    expect((await h.tap('h_dean', id, 'got_it', 'mem_piotr:mem_dean')).note).toBe('settle:got_it');
+    expect(netOf(h, 'mem_piotr')).toBe(0);
+  });
+
+  it("a payee whose age is unknown can't clear a debt", async () => {
+    const h = harness();
+    const { id } = await finalCard(h);
+    unconfirmed(h, ['mem_dean']);
+    await h.tap('h_chase', id, 'sent');
+    const got = await h.tap('h_dean', id, 'got_it', 'mem_chase:mem_dean');
+    expect(got).toMatchObject({ silent: true, note: 'settle:got_it:not_applicable' });
+    expect(payments(h)).toMatchObject([{ from: 'mem_chase', status: 'sent' }]);
+    expect(netOf(h, 'mem_chase')).toBe(-2070);
+  });
+
+  it('control: allAdults with no birth dates changes nothing', async () => {
+    const h = harness();
+    const { id } = await finalCard(h);
+    for (const m of h.runtime.stores.group.members.listByGroup(GROUP)) {
+      const { birthDate: _b, ...rest } = m;
+      h.runtime.stores.group.members.upsert({ ...rest, ageBand: 'unknown' } as Member);
+    }
+    expect((await h.tap('h_chase', id, 'sent')).note).toBe('settle:sent');
+    expect((await h.tap('h_dean', id, 'got_it', 'mem_chase:mem_dean')).note).toBe('settle:got_it');
+  });
+});

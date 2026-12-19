@@ -79,7 +79,12 @@ export type Leg =
   /** No place named, and the ask is not a fare ask: no figure at all. */
   | { readonly kind: 'none' }
   /** A place the table does not know: not Trav's by rule (the normal turn). */
-  | { readonly kind: 'unresolved' };
+  | { readonly kind: 'unresolved' }
+  /**
+   * T-321: the destination is the stay ("the hotel", "our place"), from the
+   * airport or no start, and no listed leg can be placed for it: one question.
+   */
+  | { readonly kind: 'stay_unknown' };
 
 /** Where a lowercase place phrase sits in the table, if anywhere. */
 function placeOf(
@@ -119,6 +124,15 @@ export function stayRoute(stays: readonly string[], table: FareTable): FareRoute
 }
 
 /**
+ * T-321: the trip's lodging names a place the research says costs more (Long
+ * Bay, Northwest Point), whatever else it names.
+ */
+function stayCostsMore(stays: readonly string[], table: FareTable): boolean {
+  const text = stays.map(foldWords).join(' | ');
+  return table.costsMore.some((p) => text.includes(foldWords(p)));
+}
+
+/**
  * T-293 r2: lodging words by kind of stay. "the hotel" is the group's own
  * stay only when the trip's lodging is that kind ("… Hotel", "… Resort");
  * on a villa trip it is some other hotel.
@@ -132,28 +146,83 @@ const STAY_KINDS: readonly (readonly string[])[] = [
   ['hostel'],
 ];
 
+/** T-321: words for the stay that name no kind: "our place", "our stay" ("our" only). */
+const GENERIC_STAY = ['place', 'stay', 'accommodation', 'digs'];
+
+/** "where we're staying", "where we are staying". */
+const WHERE_WE_STAY = /^where (?:we're|we are) staying$/u;
+
 /**
- * T-293 r2: a destination that is the group's OWN stay, narrowly:
- * - "the", "our" or "my" plus one lodging word whose kind the trip's lodging
- *   text names as a whole word ("the villa" when a lodging string says
- *   "villa"; "our hotel" when one says "hotel", "resort", "inn" or "suites");
+ * T-321: a phrase that means where the group sleeps, whoever's it turns out
+ * to be: "the/our/my" plus a lodging word ("the hotel", "our airbnb", "my
+ * villa"), "our place", "our stay", "where we're staying". Never someone
+ * else's ("grandma's house", "your place"), never "the place" or "my place"
+ * (too loose), never a bare "home".
+ */
+export function isStayPhrase(phrase: string): boolean {
+  const p = foldWords(phrase).trim();
+  if (WHERE_WE_STAY.test(p)) return true;
+  const m = /^(the|our|my) ([a-z]+)$/u.exec(p);
+  if (m === null) return false;
+  if (GENERIC_STAY.includes(m[2]!)) return m[1] === 'our';
+  return STAY_KINDS.some((k) => k.includes(m[2]!));
+}
+
+/** The kinds of stay the lodging text names as whole words (none for "Grace Bay Club"). */
+function kindsNamed(lodging: readonly string[]): (readonly string[])[] {
+  return STAY_KINDS.filter((k) => lodging.some((l) => k.some((w) => l.includes(` ${w} `))));
+}
+
+/**
+ * T-293 r2, T-321: a destination that is the group's OWN stay, narrowly:
+ * - a stay phrase (`isStayPhrase`) with a lodging word of the kind the
+ *   trip's lodging text names as a whole word ("the villa" when a lodging
+ *   string says "villa"; "our hotel" when one says "hotel", "resort", "inn"
+ *   or "suites");
+ * - T-321 (QA Q19): any stay phrase when the lodging text names no kind at
+ *   all ("the hotel" or "the airbnb" when the stay is "Grace Bay Club"), and
+ *   "our place", "our stay", "where we're staying" whatever the kind;
  * - or the phrase is exactly one of the lodging's own strings (name, venue
  *   or address), a leading "the" aside ("the grace bay club").
  * Never anyone else's place ("grandma's house", "your place", "someone's
  * apartment"), never a lodging word the trip's stay is not ("the hostel" on
- * a villa trip), never a part of an address ("providenciales").
+ * a villa trip), never a part of an address ("providenciales"), and nothing
+ * at all when no lodging is known.
  */
 export function isOwnStay(phrase: string, stays: readonly string[]): boolean {
   const p = foldWords(phrase).trim();
   const bareP = p.replace(/^the\s+/u, '');
   if (bareP.length === 0) return false;
-  const lodging = stays.map(foldWords);
+  const lodging = stays.map(foldWords).filter((l) => l.trim().length > 0);
+  if (lodging.length === 0) return false;
   if (lodging.some((l) => l.trim().replace(/^the\s+/u, '') === bareP)) return true;
+  if (!isStayPhrase(p)) return false;
   const m = /^(?:the|our|my) ([a-z]+)$/u.exec(p);
-  if (m === null) return false;
-  const kind = STAY_KINDS.find((k) => k.includes(m[1]!));
-  if (kind === undefined) return false;
-  return lodging.some((l) => kind.some((w) => l.includes(` ${w} `)));
+  // "where we're staying", "our place": the stay, whatever its kind
+  if (m === null || GENERIC_STAY.includes(m[1]!)) return true;
+  const named = kindsNamed(lodging);
+  if (named.length === 0) return true;
+  return named.some((k) => k.includes(m[1]!));
+}
+
+/**
+ * T-321: how Trav says the stay back ("your hotel", "your villa", "your
+ * place"), from the member's own stay word (a fixed vocabulary, never free
+ * text).
+ */
+export function yourStay(phrase: string): string {
+  const m = /^(?:the|our|my) ([a-z]+)$/u.exec(foldWords(phrase).trim());
+  const w = m?.[1];
+  return w !== undefined && STAY_KINDS.some((k) => k.includes(w)) ? `your ${w}` : 'your place';
+}
+
+/**
+ * T-321: one short question when the ask's stay can't be placed (no lodging
+ * known, a lodging no listed area names, or a stay word the lodging is not):
+ * never a guessed area or address.
+ */
+export function stayAreaQuestion(area: string, example: string): string {
+  return `which part of ${area} are you staying in? ask me with it, like a taxi from the airport to ${example}`;
 }
 
 /**
@@ -172,10 +241,26 @@ export function legOf(
 ): Leg {
   let to = ask.to === undefined ? undefined : placeOf(ask.to, table);
   if (to === undefined && ask.to !== undefined && stays.length > 0) {
-    const route = isOwnStay(ask.to, stays) ? stayRoute(stays, table) : undefined;
-    if (route !== undefined) to = { route };
+    if (isOwnStay(ask.to, stays)) {
+      // T-321: a stay on a remote beach the table names ("Long Bay Hills"): no figure, said
+      // so, even when its text also names a listed leg ("Long Bay Beach, near Grace Bay")
+      const route = stayRoute(stays, table);
+      if (stayCostsMore(stays, table)) to = { costsMore: true };
+      else if (route !== undefined) to = { route };
+    }
   }
   const from = ask.from === undefined ? undefined : placeOf(ask.from, table);
+  // T-321: "to the hotel" with no lodging known, or the group's own stay no listed leg
+  // places, from the airport or no start: ask, never guess. A stay word the lodging is
+  // not ("the hotel" on a villa trip) is someone else's: the turn it was.
+  if (
+    to === undefined &&
+    ask.to !== undefined &&
+    isStayPhrase(ask.to) &&
+    (stays.length === 0 || isOwnStay(ask.to, stays)) &&
+    (ask.from === undefined || from?.origin === true)
+  )
+    return { kind: 'stay_unknown' };
   if ((ask.to !== undefined && to === undefined) || (ask.from !== undefined && from === undefined))
     return { kind: 'unresolved' };
   const fromAirport = from === undefined || from.origin === true;
@@ -212,7 +297,7 @@ export interface ReplyOptions {
 
 /** The figure lines for a leg (none for `none`). */
 function fareLines(leg: Leg, riders: RiderCount, table: FareTable, o: ReplyOptions): string[] {
-  if (leg.kind === 'none' || leg.kind === 'unresolved') return [];
+  if (leg.kind === 'none' || leg.kind === 'unresolved' || leg.kind === 'stay_unknown') return [];
   if (leg.kind === 'no_figure')
     return [
       `i don't have a fare for that leg${leg.costsMore ? ', and the remote beaches cost more' : ''}. ask the driver or your hotel for the total before you get in`,
@@ -264,6 +349,12 @@ export function rideReply(
 ): string | undefined {
   const leg = legOf(ask, table, o.stays);
   if (leg.kind === 'unresolved') return undefined;
+  // T-321: the stay can't be placed: one question (after the can't-book line for an ask to act)
+  // a way-there ask with no start stays the directions answer (T-293)
+  if (leg.kind === 'stay_unknown' && !(ask.kind === 'get_there' && ask.from === undefined)) {
+    const q = stayAreaQuestion(table.area, table.routes[0]!.aliases[0]!);
+    return ask.kind === 'ride_action' ? `${actionLine(table, true)}\n${q}` : q;
+  }
   // T-293 (QA Q4): a way-there ask is a directions ask (T-254) unless it names
   // the airport as the start of a listed leg: every figure is from the
   // airport, and with no start named nobody said they are there.

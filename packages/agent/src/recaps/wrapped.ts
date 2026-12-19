@@ -332,11 +332,15 @@ export async function buildWrappedInput(
 
   const familyMode = safety.isFamilyMode(group, members, now);
   const familyPot = ledger.isFamilyPot(trip);
-  const journalPlaces = wrappedPlacesLine(stores, tripId, now, familyMode);
+  // T-305: the places line (stored member and model words) is screened like family
+  // mode in a group whose ages are unconfirmed: keyword filter, then the meaning check
+  const placesScreened = familyMode || safety.groupAgeUnconfirmed(group, members, now);
+  const journalPlaces = wrappedPlacesLine(stores, tripId, now, placesScreened);
   const placesLine =
     journalPlaces === undefined ||
     deps.placesNamesHeld?.(journalPlaces) === true || // T-311 (SC-25)
-    (familyMode && deps.placesCheck !== undefined && !(await deps.placesCheck(journalPlaces)))
+    // T-305: screened in family mode and when ages are unconfirmed
+    (placesScreened && deps.placesCheck !== undefined && !(await deps.placesCheck(journalPlaces)))
       ? undefined
       : journalPlaces;
   const minorIds = members.filter((m) => safety.isMinor(m, now)).map((m) => m.memberId);

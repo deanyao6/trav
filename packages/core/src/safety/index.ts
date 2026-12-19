@@ -30,6 +30,7 @@ export {
   isMinor,
   isRestrictedContent,
   isRestrictedText,
+  mayChangeLedger,
   restrictedContentAllowed,
 } from './minors.js';
 export type { BirthDateIssue, RestrictedContentInput } from './minors.js';

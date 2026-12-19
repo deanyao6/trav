@@ -63,7 +63,7 @@ import {
 } from '../personality/refusals.js';
 import { changeConsent, optedOutOfRoasts, readConsent } from './consent.js';
 import type { CapSetting, SettingChange, SettingsCommand } from './parse.js';
-import { commandText, parseSettingsCommand } from './parse.js';
+import { commandText, findMember, parseSettingsCommand } from './parse.js';
 import type { TurnSender } from '../loop.js';
 import { benignPlaceNamesOf } from '../places/ownStays.js'; // T-320
 import * as T from './text.js';
@@ -97,6 +97,16 @@ export interface SettingsTurnContext {
    * ("bay<ZWSP>club" deleted and as a space) are tagged.
    */
   readonly askJoinText?: string;
+  /**
+   * T-339 (D-091): the member's own words, named to Trav ("@trav …", "trav,
+   * …", or their DM with Trav). Only then can a line change the trip budget:
+   * "no budget" in the reply window or a reply to Trav is never a command.
+   */
+  readonly named?: boolean;
+  /** T-339: the inbound message was forwarded (someone else's words). */
+  readonly forwarded?: boolean;
+  /** T-339: the relay's debounce joined 2+ messages into this one. */
+  readonly mergedBurst?: boolean;
 }
 
 export interface SettingsOutcome {
@@ -174,14 +184,6 @@ function onOff(v: boolean): string {
 
 function capText(policy: GroupSpendingPolicy, value: number | null): string {
   return value === null ? 'off' : formatMoney(money(value, policy.currency));
-}
-
-function findMember(members: readonly Member[], name: string): Member | undefined {
-  const n = name.toLowerCase();
-  return members.find((m) => {
-    const d = m.displayName.toLowerCase();
-    return d === n || d.split(/\s+/u)[0] === n;
-  });
 }
 
 /** The current settings, in the lane they were asked in (VOICE §3.1: ≤ 4 lines, < 280 chars). */
@@ -947,7 +949,33 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     );
   }
 
-  /** "@trav budget 1500" (any adult on the trip; it never blocks a purchase, VOICE §4.9). */
+  /** r1 #2: the command to type, built from what was parsed ("budget 2000", "budget 100 a day", "no budget"). */
+  function budgetCommandWords(cmd: Extract<SettingsCommand, { kind: 'budget' }>): string {
+    if (cmd.amount === null || cmd.amount === undefined) return 'no budget';
+    return cmd.perDay === true ? `budget ${cmd.amount} a day` : `budget ${cmd.amount}`;
+  }
+
+  /**
+   * T-339 (D-091): a confirmed adult for a budget change. Not a minor, and
+   * the age is known (a readable birth date or an 'adult' band) or the group
+   * is confirmed all 18+. The profile's caution flag (T-304: someone spoke of
+   * a person here as under 18) cancels the group confirmation: chat only
+   * ever adds caution.
+   */
+  function budgetAgeConfirmed(ctx: SettingsTurnContext): boolean {
+    if (safety.isMinor(ctx.me, ctx.now) || isOnboardingPending(ctx.me)) return false;
+    if (!safety.isAgeUnknown(ctx.me, ctx.now)) return true;
+    return groupNow(ctx).settings.allAdultsConfirmed && ctx.ageCaution !== true;
+  }
+
+  /**
+   * "@trav budget 1500": sets the trip budget (it never blocks a purchase,
+   * VOICE §4.9). T-339 (D-091): only the member's own words, named to Trav,
+   * never forwarded or a merged burst, from a confirmed adult. The first
+   * budget can come from any of them; changing one that is set, or clearing
+   * it ("no budget"), is a lead call. A lead's change applies at once and is
+   * audited like any setting.
+   */
   function tripBudget(
     ctx: SettingsTurnContext,
     cmd: Extract<SettingsCommand, { kind: 'budget' }>,
@@ -960,8 +988,29 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
         ? say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none')
         : say(ctx, line, 'settings:budget:show');
     }
+    if (ctx.forwarded === true || ctx.mergedBurst === true)
+      return say(ctx, T.BUDGET_TYPED_TEXT, 'settings:budget:not_typed');
+    // The refusals that are certain whatever the words come first (r2 #2),
+    // named or not: a minor, an unconfirmed age, nothing to clear (r1 #3),
+    // a non-lead changing or clearing a set budget.
     if (safety.isMinor(ctx.me, ctx.now))
       return say(ctx, T.MINOR_SETTINGS_TEXT, 'settings:budget:minor');
+    if (!budgetAgeConfirmed(ctx))
+      return say(ctx, T.BUDGET_AGE_UNCONFIRMED_TEXT, 'settings:budget:age_unconfirmed');
+    if (cmd.amount === null && trip.budget === undefined)
+      return say(ctx, T.NO_BUDGET_TEXT, 'settings:budget:none');
+    if ((cmd.amount === null || trip.budget !== undefined) && !isLead(ctx.me))
+      return say(ctx, T.LEAD_ONLY_TEXT, 'settings:budget:not_lead');
+    // r1 #2: addressed but not named (a quote-reply to Trav, the reply window,
+    // a follow-up): never a change, and never handed on to the expense parser
+    // or the model ("our budget is 2000" became a €2,000 expense). One line
+    // and the turn ends: another currency gets the currency line (r2 #1: the
+    // how-to would drop it), anything else how to say it.
+    if (ctx.named !== true) {
+      if (cmd.currency !== undefined && cmd.currency !== trip.currency)
+        return say(ctx, T.budgetCurrencyText(trip.currency), 'settings:budget:currency');
+      return say(ctx, T.budgetNameMeText(budgetCommandWords(cmd)), 'settings:budget:not_named');
+    }
     const record = (after: Trip['budget'] | null): void =>
       audit(ctx, {
         type: 'settings.changed',

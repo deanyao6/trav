@@ -4,10 +4,11 @@
  *
  * - An operator is a member the groups file flags `"operator": true` (an
  *   adult; apps/server refuses a minor). With no operator flagged anywhere on
- *   the machine, the fallback is the adult members with role `lead` (never a
- *   guardian), and the budget DMs go to the first adult lead in groups-file
- *   order. An operator is matched by address, so one person in two chats is
- *   one operator.
+ *   the machine, the fallback is the leads (role `lead`, never a guardian)
+ *   who are CONFIRMED adults (T-307, D-091: `confirmedAdultForSpend`), and
+ *   the budget DMs go to the first of them in groups-file order. Nobody of
+ *   unknown age ever gets the numbers. An operator is matched by address, so
+ *   one person in two chats is one operator.
  * - "spend" (and close forms, `ask.ts`) in an operator's DM gets one
  *   code-written message, answered before any "which chat?" routing: today,
  *   since this trip began, budget left against `TRAV_LIVE_BUDGET_USD`, and
@@ -22,7 +23,7 @@
  * Pure apart from the reader: the loop hooks (`loop.ts`, marked T-244) send
  * the lines through the ordinary send path.
  */
-import type { Group, IsoDateTime, Member, MemberId, Trip } from '@trav/core';
+import type { Group, GroupId, IsoDateTime, Member, MemberId, Trip } from '@trav/core';
 import { localDate, safety } from '@trav/core';
 import type { SpendAlertLevel, SpendRecord } from '../model/client.js';
 import { parseSpendAsk } from './ask.js';
@@ -66,11 +67,23 @@ export interface SpendReader {
 /**
  * Who runs Trav, from the groups file (apps/server). `operators`: members
  * flagged `"operator": true`, in file order. `leads`: members with role
- * `lead`, in file order (the fallback when nobody is flagged).
+ * `lead`, in file order (the fallback when nobody is flagged). T-307 r1 #4:
+ * apps/server always passes this, with no groups file `{ operators: [],
+ * allAdultsGroups: [] }`, so the chat-set `allAdultsConfirmed` never counts
+ * for spend numbers on a server.
  */
 export interface SpendPeople {
   readonly operators: readonly MemberId[];
-  readonly leads: readonly MemberId[];
+  /** Undefined (a server with no groups file): the stores' order. */
+  readonly leads?: readonly MemberId[];
+  /**
+   * T-307: the groups the groups file marks `"allAdults": true`. A lead with
+   * no birth date counts as a confirmed adult (with nobody flagged) only in
+   * one of these. The file is the only source: "everyone's 18+" said in the
+   * chat never widens who sees the numbers. Undefined (no groups file: the
+   * simulator, tests): the stored `allAdultsConfirmed` setting.
+   */
+  readonly allAdultsGroups?: readonly GroupId[];
 }
 
 /** For the runtime log: the level and a count only, never an amount or an address. */
@@ -91,6 +104,40 @@ export interface SpendDirectory {
 
 function usable(m: Member | undefined, now: IsoDateTime): m is Member {
   return m !== undefined && m.active && m.leftAt === undefined && !safety.isMinor(m, now);
+}
+
+/**
+ * T-307 (D-091): with nobody flagged, is this member a confirmed adult for
+ * the spend numbers? Not a minor, and either a readable birth date that says
+ * 18 or over, or no birth date at all in a group whose groups file says
+ * `"allAdults": true` (`SpendPeople.allAdultsGroups`; without a groups file,
+ * the stored `allAdultsConfirmed`). An age band alone (a newcomer's own "yes
+ * i'm 18+" in their setup DM) is not enough, and an unreadable birth date
+ * is never an adult. Fails closed: an unknown group is not all adults.
+ */
+export function confirmedAdultForSpend(
+  m: Member,
+  people: SpendPeople | undefined,
+  dir: SpendDirectory,
+  now: IsoDateTime,
+): boolean {
+  if (!usable(m, now) || m.onboarding === 'pending') return false;
+  const age = safety.ageOn(m, now);
+  if (age !== undefined) return age >= safety.ADULT_AGE;
+  if (m.birthDate !== undefined) return false; // unreadable: unknown, never adult
+  if (people?.allAdultsGroups !== undefined) return people.allAdultsGroups.includes(m.groupId);
+  const group = dir.groups().find((g) => g.groupId === m.groupId);
+  return group?.settings?.allAdultsConfirmed === true;
+}
+
+/** T-307: with nobody flagged, a lead who is a confirmed adult. */
+function fallbackViewer(
+  m: Member | undefined,
+  people: SpendPeople | undefined,
+  dir: SpendDirectory,
+  now: IsoDateTime,
+): m is Member {
+  return m !== undefined && m.role === 'lead' && confirmedAdultForSpend(m, people, dir, now);
 }
 
 /** True when the groups file flags anyone (then only operators get numbers and DMs). */
@@ -114,24 +161,38 @@ export function spendViewerHandles(
   }
   for (const g of dir.groups())
     for (const m of dir.membersOf(g.groupId))
-      if (m.role === 'lead' && usable(m, now)) out.add(m.senderId);
+      if (fallbackViewer(m, people, dir, now)) out.add(m.senderId);
   return out;
 }
 
-/** May this member see the numbers? */
+/**
+ * May this member see the numbers? With an operator flagged: an operator's
+ * address (unchanged). With nobody flagged (T-307): the address of a lead who
+ * is a confirmed adult, and the asking row itself a confirmed adult (the same
+ * address with an unknown age in another chat is not enough), and never on a
+ * debounce-merged burst (`mergedBurst`: two lines joined are not one plain
+ * ask). Forwarded lines never reach here (the loop drops them first).
+ */
 export function seesSpend(
   me: Member,
   people: SpendPeople | undefined,
   dir: SpendDirectory,
   now: IsoDateTime,
+  opts: { readonly mergedBurst?: boolean } = {},
 ): boolean {
-  return usable(me, now) && spendViewerHandles(people, dir, now).has(me.senderId);
+  if (!usable(me, now)) return false;
+  if (!operatorsFlagged(people)) {
+    if (opts.mergedBurst === true) return false;
+    if (!confirmedAdultForSpend(me, people, dir, now)) return false;
+  }
+  return spendViewerHandles(people, dir, now).has(me.senderId);
 }
 
 /**
  * Who gets the budget DM: every operator address once (the first member row
- * for that address, in file order), or with nobody flagged the first adult
- * lead in groups-file order (`people.leads`; without it, the stores' order).
+ * for that address, in file order), or with nobody flagged the first lead
+ * who is a confirmed adult (T-307) in groups-file order (`people.leads`;
+ * without it, the stores' order). Nobody qualifies: nobody gets it.
  */
 export function alertRecipients(
   people: SpendPeople | undefined,
@@ -153,7 +214,7 @@ export function alertRecipients(
     people?.leads ?? dir.groups().flatMap((g) => dir.membersOf(g.groupId).map((m) => m.memberId));
   for (const id of order) {
     const m = dir.member(id);
-    if (m?.role === 'lead' && usable(m, now)) return [m];
+    if (fallbackViewer(m, people, dir, now)) return [m];
   }
   return [];
 }
@@ -218,6 +279,21 @@ export function spendTurn(input: SpendTurnInput): SpendTurn | undefined {
     text: spendAnswerText(figures, input.searches, { offline: input.offline }),
     note: 'spend:answer',
   };
+}
+
+/**
+ * T-322: this DM line is a spend ask that `spendTurn` answers with the
+ * numbers (or the can't-read line): any spend form, in the DM of someone who
+ * sees them. Such a line is never an open DM question's answer (the
+ * preferences question, a rename yes/no): the question stays open for the
+ * next line. Anyone else's "spend" keeps its old path, answer window included.
+ */
+export function isOperatorSpendDm(input: {
+  readonly text: string;
+  readonly lane: 'group' | 'dm';
+  readonly sees: boolean;
+}): boolean {
+  return input.lane === 'dm' && input.sees && parseSpendAsk(input.text) !== undefined;
 }
 
 export type DueSpendAlert =

@@ -1217,7 +1217,7 @@ describe('T-226 r4: fixing the family tab over the relay (Lisbon, one pot)', () 
       mock,
       inGroup(mock, DEAN_F, '@trav actually the museum was €18'),
     );
-    expect(fixed!.text).toBe('fixed: museum €12 → €18 · €18 so far');
+    expect(fixed!.text).toBe('fixed: museum €12 → €18 on Dad · €18 so far');
     await first.close();
 
     // life 2: the reply "undo" to the "fixed:" line still finds it
@@ -1226,7 +1226,7 @@ describe('T-226 r4: fixing the family tab over the relay (Lisbon, one pot)', () 
       (await said(second, mock, inGroup(mock, DEAN_F, 'undo', fixed!.vendorMessageId))).map(
         (s) => s.text,
       ),
-    ).toEqual(['put back: museum €12 · €12 so far']);
+    ).toEqual(['put back: museum €12 on Dad · €12 so far']);
     expect(tab(second)).toEqual({ museum: 1200 });
     const [again] = await said(
       second,
@@ -1244,7 +1244,7 @@ describe('T-226 r4: fixing the family tab over the relay (Lisbon, one pot)', () 
       tapback: 'dislike',
     });
     expect((await said(third, mock, thumbs)).map((s) => s.text)).toEqual([
-      'put back: museum €12 · €12 so far',
+      'put back: museum €12 on Dad · €12 so far',
     ]);
     // a delete, a restart, then "@trav undo"
     await deliver(third, inGroup(mock, DEAN_F, '@trav delete the museum'));

@@ -155,6 +155,12 @@ export function isAgeUnknown(member: Member, now: IsoDateTime): boolean {
   return true;
 }
 
+/** T-305: a readable birth date that says 18 or over (the age band alone is not enough). */
+function hasAdultBirthDate(member: Member, now: IsoDateTime): boolean {
+  const age = ageOn(member, now);
+  return age !== undefined && age >= ADULT_AGE && member.ageBand !== 'under18';
+}
+
 function activeMembers(members: readonly Member[]): readonly Member[] {
   return members.filter((m) => m.active && m.leftAt === undefined);
 }
@@ -168,15 +174,49 @@ export function groupHasMinor(members: readonly Member[], now: IsoDateTime): boo
  * is 18+. A newcomer still in Trav's setup DM (T-170, `isOnboardingPending`)
  * is in the chat with an age nobody has stated, and a lead's attestation only
  * covers the roster it was given for (§2.7), so they count whatever it says.
+ * T-305 (correctness review B): a newcomer whose provisioned birth date reads
+ * 18 or over is a known adult and does not count; one with no birth date (or
+ * an unreadable or under-18 one) still does, `allAdultsConfirmed` or not.
+ * Roast mode keeps its own newcomer block (`groupRoastBlock`).
  */
 export function groupAgeUnconfirmed(
   group: Group,
   members: readonly Member[],
   now: IsoDateTime,
 ): boolean {
-  if (members.some((m) => isOnboardingPending(m))) return true;
+  if (members.some((m) => isOnboardingPending(m) && !hasAdultBirthDate(m, now))) return true;
   if (group.settings.allAdultsConfirmed) return false;
   return activeMembers(members).some((m) => isAgeUnknown(m, now));
+}
+
+/**
+ * T-343 (SAFETY §2.7.1 F, D-092): may this member change or undo an EXISTING
+ * ledger entry (a fix, a refund, a delete, an undo, a put-back, a "yes" to a
+ * fix Trav asked about)? Unknown age only adds caution, as T-305 does for the
+ * screens:
+ *  - a known minor (`isMinor`): never (T-336);
+ *  - a group that is not age-restricted (no family mode, ages not unconfirmed:
+ *    `groupAgeUnconfirmed` false, e.g. birth dates or `allAdultsConfirmed`):
+ *    everyone else, exactly as before;
+ *  - an age-restricted group (`isFamilyMode` or `groupAgeUnconfirmed`): only a
+ *    confirmed adult, by T-305's own per-member test `isConfirmedAdult` (a
+ *    readable 18+ birth date, a provisioned adult band, or a self-attested
+ *    adult band from the setup DM), or, outside family mode, a member the
+ *    lead's "everyone's 18+" covers (`allAdultsConfirmed`, never someone still
+ *    in setup, whom it can't cover).
+ * Logging a NEW expense is not decided here.
+ */
+export function mayChangeLedger(
+  group: Group,
+  members: readonly Member[],
+  member: Member,
+  now: IsoDateTime,
+): boolean {
+  if (isMinor(member, now)) return false;
+  const family = isFamilyMode(group, members, now);
+  if (!family && !groupAgeUnconfirmed(group, members, now)) return true;
+  if (isConfirmedAdult(member, now)) return true;
+  return !family && group.settings.allAdultsConfirmed && !isOnboardingPending(member);
 }
 
 /**

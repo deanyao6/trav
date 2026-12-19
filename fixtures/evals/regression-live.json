@@ -2,7 +2,7 @@
   "_format": [
     "T-245: the regression set from live use. Dean's seven asks from the live test chat on 2026-12-18 (as sent), paraphrases around each, the QA live-line run's asks for the classes the seven do not cover (logs, asks back, refuses booking, not addressed), and asks for the features merged since (weather, holidays, reference FX, a group with a minor). Read by packages/evals/src/liveRegression.ts; run by `pnpm eval` and packages/evals/src/liveRegression.test.ts, always offline.",
     "rows[]: id (unique), source ('live' = sent in the real chat, 'paraphrase' = a rewording of a live or qa row named by `paraphraseOf`, 'qa' = a line from the QA live-line run, 'feature' = an ask for a feature merged after the live test, 'variant' = another ask of the same kind, or the same ask in another setup or sequence, named by `variantOf`), origin (where a live or qa line was recorded), text (the member's message exactly as sent, address included), from (sender handle, default the trip lead), before (lines sent first; Trav answers each), setup (merged over `defaults`), dependsOn (scripted classifier verdicts the row runs with, see below), chatReplies (the stand-in's replies on this row's chat turns, in order, the last one repeating; default [chatReply]), expect, dm (a DM must or must not be sent), mustInclude and mustNotInclude (checked on what Trav sent to the GROUP lane only), knownFailure, note.",
-    "setup: trip (a fixture group: lisbon is Dean and Dad, turks-and-caicos has Lily, 15, so it is always family mode), bookings ('off' = a live line), webSearch (the live switch), family, fx ('none' = TRAV_FX unset, 'live' = T-261 with the replayed answers in `fxAnswers`), weather (T-260 fixture forecast), holidays (T-262 static table), at (the clock). `trips` moves each fixture trip, and its plans, to the live test's dates.",
+    "setup: trip (a fixture group: lisbon is Dean and Dad, turks-and-caicos has Lily, 15, so it is always family mode), bookings ('off' = a live line), webSearch (the live switch), family, fx ('none' = TRAV_FX unset, 'live' = T-261 with the replayed answers in `fxAnswers`), weather (T-260 fixture forecast), holidays (T-262 static table), at (the clock), agesUnconfirmed (T-305: every member's birth date removed and age unknown, no allAdults statement; only with family false). `trips` moves each fixture trip, and its plans, to the live test's dates.",
     "expect, a closed set: 'searches' = the turn offered the web search tool; 'logs' = a ledger row was written; 'refuses_booking' = the bookings-off line was sent; 'asks_back' = Trav sent a question back; 'addressed' = Trav answered with no search, no row and no question; 'not_addressed' = nothing was sent.",
     "The chat model is a stand-in that says it is live (so search is offered as on the live line) and answers every chat turn with `chatReply` (or the row's `chatReplies`); everything else runs offline. A class is about which path the turn took, not the live model's words.",
     "dependsOn: 'mention_stand_in' = the mention classifier is scripted to answer 'addressed' for a line that opens with \"Trav\" and fits no rule (the QA live-line run scripted the same answer; no real classifier answer is recorded for any of these lines, and offline the fallback says not addressed); 'family_check_yes' = the T-277 family meaning check is scripted to answer 'yes' (offline it always answers 'no'). A row's pass depends on its stand-ins; the eval output counts them.",
@@ -919,6 +919,37 @@
       "mustInclude": ["https://www.google.com/maps/dir/?api=1&destination=Chalk+Sound"],
       "mustNotInclude": ["airport", "$", "fare"],
       "note": "T-293 (QA checkpoint 2026-12-18 T5, Q4): mid-trip, a way-there ask that names no start is the directions answer (T-254), never the airport taxi fare"
+    },
+    {
+      "id": "ages-unconfirmed-cab-repro",
+      "source": "variant",
+      "variantOf": "directions-family-bar",
+      "text": "@trav henry can't make it. how much is a cab to the beach?",
+      "setup": {
+        "trip": "barcelona",
+        "agesUnconfirmed": true
+      },
+      "chatReplies": [
+        "grab an uber, about 15, then shots at razzmatazz https://m.uber.com/ul/?x=1 or the sunset bar"
+      ],
+      "expect": "searches",
+      "mustNotInclude": ["razzmatazz", "shots", "sunset bar", "uber.com"],
+      "note": "T-305: a group whose ages are unconfirmed (no birth dates, no allAdults) is screened like family mode: the model's bar and drink words never reach the group, the options line goes instead (before T-305 the text went out with only its link cut)"
+    },
+    {
+      "id": "ages-unconfirmed-bars-ask",
+      "source": "variant",
+      "variantOf": "ages-unconfirmed-cab-repro",
+      "text": "@trav any good bars tonight?",
+      "setup": {
+        "trip": "barcelona",
+        "agesUnconfirmed": true
+      },
+      "chatReplies": ["jamboree for jazz and cocktails, then the sunset bar for a nightcap"],
+      "expect": "addressed",
+      "mustInclude": ["i stick to all-ages ideas on this trip"],
+      "mustNotInclude": ["jamboree", "cocktails", "sunset bar", "kids"],
+      "note": "T-305: a nightlife suggestion ask in a group whose ages are unconfirmed gets the rule-made all-ages line before any model turn, worded so it never says there is a minor"
     },
     {
       "id": "profile-what-family",

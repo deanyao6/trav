@@ -37,7 +37,11 @@ import { sendOutbound } from '../outbound/send.js';
 import type { SendDeps } from '../outbound/send.js';
 import { alreadyLoggedNeutralText, alreadyLoggedText } from '../ingest/chatExpense.js';
 import { postedAskText, postedUpdatedText } from '../ingest/card.js';
-import { refundTooBigText } from '../ingest/correction.js';
+import {
+  AGE_UNCONFIRMED_LEDGER_TEXT,
+  MINOR_LEDGER_TEXT,
+  refundTooBigText,
+} from '../ingest/correction.js';
 import { noRateQuestion } from '../ingest/expenseText.js';
 import {
   expenseCorrectionText,
@@ -274,5 +278,40 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
     expect(got).not.toBeNull();
     expect(got).not.toMatch(/cocktail/i);
     expect(safety.isRestrictedText(got!)).toBe(false);
+  });
+});
+
+describe('T-343: the ledger refusals by age are sent, to the group and to the member, in both kinds of group', () => {
+  /** TCI with every birth date removed and no family mode: the ages are unconfirmed. */
+  const unconfirmedMembers = TCI.members.map((m) => {
+    const { birthDate: _b, ...rest } = m;
+    return { ...rest, ageBand: 'unknown' as const };
+  });
+
+  it('family mode (Lily 14) and an unconfirmed group: each line goes out as written', async () => {
+    const unconfirmedGroup = {
+      ...TCI.group,
+      settings: { ...TCI.group.settings, familyModeForced: false, allAdultsConfirmed: false },
+    };
+    expect(safety.groupAgeUnconfirmed(unconfirmedGroup, unconfirmedMembers, NOW)).toBe(true);
+    expect(safety.isFamilyMode(unconfirmedGroup, unconfirmedMembers, NOW)).toBe(false);
+    for (const text of [MINOR_LEDGER_TEXT, AGE_UNCONFIRMED_LEDGER_TEXT]) {
+      // the group lane and the member's own DM, in family mode
+      expect(await delivered(textMessage(text)), text).toBe(text);
+      expect(
+        await delivered({ ...textMessage(text), to: { kind: 'member', memberId: LILY } }),
+        text,
+      ).toBe(text);
+      // and in the unconfirmed group, through the same send path
+      const { deps } = world();
+      const out = await sendOutbound(textMessage(text), {
+        ...deps,
+        group: unconfirmedGroup,
+        members: unconfirmedMembers,
+      });
+      expect(out.sent, text).not.toBeNull();
+      expect((out.outbound as OutboundMessage).text, text).toBe(text);
+      expect(safety.isRestrictedText(text)).toBe(false);
+    }
   });
 });

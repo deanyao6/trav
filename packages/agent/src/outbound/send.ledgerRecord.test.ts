@@ -186,3 +186,46 @@ describe('T-290 r2: neutral forms on the send path', () => {
     expect(sent().map((m) => m.text)).toEqual([neutral]);
   });
 });
+
+describe('T-305 (correctness review C): a group whose ages are unconfirmed', () => {
+  /** No minor, Henry's age unknown, no allAdults: not family mode, ages unconfirmed. */
+  function unconfirmedHarness() {
+    const h = harness(false);
+    const members = h.deps.members.map((m) => {
+      if (m.memberId !== MINOR) return m;
+      const { birthDate: _b, ...rest } = m;
+      return { ...rest, ageBand: 'unknown' as const };
+    });
+    const group = barcelonaGroup();
+    const deps: SendDeps = {
+      ...h.deps,
+      members,
+      group: { ...group, settings: { ...group.settings, allAdultsConfirmed: false } },
+    };
+    return { ...h, deps };
+  }
+
+  it('a held record falls back to its neutral form; a neutral form still restricted is held too', async () => {
+    const a = unconfirmedHarness();
+    await sendOutbound(
+      record(`${FIXED} at the rum bar`, {
+        ledgerRecord: { echoes: ['2 cocktails'], neutral: 'fixed: €24 → €28 · €112 so far' },
+      }),
+      a.deps,
+    );
+    expect(a.sent().map((m) => m.text)).toEqual(['fixed: €24 → €28 · €112 so far']);
+    const b = unconfirmedHarness();
+    const out = await sendOutbound(
+      record(FIXED, { ledgerRecord: { echoes: [], neutral: 'fixed: the rum €24 → €28' } }),
+      b.deps,
+    );
+    expect(out.sent).toBeNull();
+    expect(b.sent()).toEqual([]);
+  });
+
+  it('a record with only its echoes restricted goes out as written (the echoes are masked)', async () => {
+    const h = unconfirmedHarness();
+    await sendOutbound(record(FIXED), h.deps);
+    expect(h.sent().map((m) => m.text)).toEqual([FIXED]);
+  });
+});

@@ -104,6 +104,8 @@ interface Booted {
   readonly clock: SimulatedClock;
   readonly mirror: MockRelay;
   readonly port: number;
+  /** T-313: member messages the server has finished handling (see `boot`). */
+  readonly handled: () => number;
   readonly rec: RecordedFrankfurter;
   readonly bb?: FakeBlueBubblesServer;
 }
@@ -162,12 +164,21 @@ async function boot(
     ...(seam ? { fxFetch: rec.fetch } : {}),
   });
   cleanup.push(() => server.close());
+  // T-313: the relay hands each event to its handlers one at a time and awaits
+  // each, and the server's own handler (registered when it was created) runs
+  // the whole turn. So this one runs only once the server has finished with
+  // that message, whatever it sent and in how many pieces.
+  let handled = 0;
+  server.relay.onEvent((e) => {
+    if (e.type === 'message') handled += 1;
+  });
   const { port } = await server.listen();
   return {
     server,
     clock,
     mirror: live ? mirror : server.mock,
     port,
+    handled: () => handled,
     rec,
     ...(bb !== undefined ? { bb } : {}),
   };
@@ -176,6 +187,7 @@ async function boot(
 let seq = 0;
 async function say(b: Booted, from: string, text: string): Promise<string[]> {
   const before = b.mirror.sends().length;
+  const seen = b.handled();
   seq += 1;
   const hook = await b.mirror.memberMessage({
     chat: { kind: 'group', chatId: CHAT },
@@ -194,11 +206,16 @@ async function say(b: Booted, from: string, text: string): Promise<string[]> {
     const outcome = await b.server.relay.handleWebhook(hook);
     await outcome.delivered;
   }
-  for (let i = 0; i < 200 && b.mirror.sends().length === before; i += 1) {
+  // T-313: wait for this message's turn to be over, never just for a first
+  // send: one webhook can carry roster events whose own turn sends first (the
+  // family-mode notice when the chat's roster leaves out a provisioned member),
+  // and a turn can send several lines and write the ledger after the first.
+  // Stopping at the first send let the rest leak into the next `say`.
+  for (let i = 0; i < 1000 && b.handled() === seen; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 10));
-    await b.server.idle();
-    await b.server.tick();
   }
+  await b.server.idle();
+  await b.server.tick();
   return b.mirror
     .sends()
     .slice(before)
@@ -265,7 +282,7 @@ describe('T-261: TRAV_FX=live on a live line', () => {
     const b = await boot(true, LIVE);
     await say(b, DEAN, '@trav $40 for the museum');
     const fixed = await say(b, DEAN, '@trav actually the museum was €37');
-    expect(fixed.join('\n')).toMatch(/^fixed: museum €36\.89 → €37 · €37 so far/);
+    expect(fixed.join('\n')).toMatch(/^fixed: museum €36\.89 → €37 on Dean · €37 so far/);
     const [e] = expenses(b);
     expect(e!.amount).toEqual({ amountMinor: 3700, currency: 'EUR' });
     expect(e!.original).toBeUndefined();
@@ -381,7 +398,7 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     const b = await boot(true, LIVE, 'friends');
     await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
     const fixed = await say(b, DEAN, '@trav actually the museum was €37');
-    expect(fixed).toEqual(['fixed: museum €36.89 → €37']);
+    expect(fixed).toEqual(['fixed: museum €36.89 → €37 on Dean']);
     const live = expenses(b).filter((e) => e.status === 'logged');
     expect(live).toHaveLength(1);
     expect(live[0]!.amount).toEqual({ amountMinor: 3700, currency: 'EUR' });
@@ -394,7 +411,7 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     expect(shares).toHaveLength(2);
     expect(shares.reduce((n, l) => n + l.amount.amountMinor, 0)).toBe(3700);
     const undone = await say(b, DEAN, '@trav undo');
-    expect(undone).toEqual(['put back: museum €36.89']);
+    expect(undone).toEqual(['put back: museum €36.89 on Dean']);
     const back = expenses(b).filter((e) => e.status === 'logged');
     expect(back).toHaveLength(1);
     expect(back[0]!.amount.amountMinor).toBe(3689);
@@ -410,7 +427,7 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     const b = await boot(true, LIVE, 'friends');
     await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
     const fixed = await say(b, DEAN, '@trav the museum was 37 euros, my bank charged that');
-    expect(fixed).toEqual(['fixed: museum €36.89 → €37']);
+    expect(fixed).toEqual(['fixed: museum €36.89 → €37 on Dean']);
     expect(expenses(b).filter((e) => e.status === 'logged')).toHaveLength(1);
   }, 30_000);
 
@@ -431,11 +448,13 @@ describe('T-261 r2 #2: a friends-trip correction of a converted expense', () => 
     expect(expenses(b).filter((e) => e.status === 'logged')).toHaveLength(2);
   }, 30_000);
 
-  it('an ordinary euro expense on a friends trip keeps its existing flow (no correction reader)', async () => {
+  it('T-336: an explicit fix of an ordinary euro expense on a friends trip edits it (never a second expense)', async () => {
     const b = await boot(true, LIVE, 'friends');
     await say(b, DEAN, '@trav I paid €40 for dinner, split with everyone');
     const out = await say(b, DEAN, '@trav actually dinner was €46');
-    expect(out.join('\n')).not.toMatch(/^fixed:/);
+    expect(out).toEqual(['fixed: dinner €40 → €46 on Dean']);
+    const logged = expenses(b).filter((e) => e.status === 'logged');
+    expect(logged.map((e) => e.amount.amountMinor)).toEqual([4600]);
   }, 30_000);
 });
 
@@ -568,12 +587,14 @@ describe('T-261: startup rules and the doctor', () => {
 });
 
 describe('T-261 r2 #2: fixture conversions keep the friends flows', () => {
-  it('off a live line with the fixture table, a friends trip has no correction reader for a converted expense', async () => {
+  it('off a live line with the fixture table, an unmarked "<thing> was N" keeps the friends flows; an explicit fix (T-336) edits it', async () => {
     const b = await boot(false, {}, 'friends');
     await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
     expect(expenses(b)[0]!.original?.source).not.toBe(ECB_REFERENCE_SOURCE);
+    const plain = await say(b, DEAN, '@trav the museum was €37');
+    expect(plain).toEqual(["who's in on the €37 museum, everyone or just some of you?"]);
     const out = await say(b, DEAN, '@trav actually the museum was €37');
-    expect(out.join('\n')).not.toMatch(/^fixed:/);
+    expect(out).toEqual(['fixed: museum €36.90 → €37 on Dean']);
   }, 30_000);
 });
 
@@ -618,14 +639,14 @@ describe('T-261 r3: on a friends trip only whoever logged or paid a converted ex
     const b = await bootFour();
     await say(b, DEAN, '@trav I paid $40 for the museum, split with everyone');
     expect(await say(b, DEAN, '@trav actually the museum was €37')).toEqual([
-      'fixed: museum €36.89 → €37',
+      'fixed: museum €36.89 → €37 on Dean',
     ]);
     const before = snapshot(b);
     const out = await say(b, CHASE, '@trav undo');
     expect(out.join('\n')).not.toMatch(/put back|undone|nothing more/);
     expect(snapshot(b)).toBe(before);
     // the payer still can
-    expect(await say(b, DEAN, '@trav undo')).toEqual(['put back: museum €36.89']);
+    expect(await say(b, DEAN, '@trav undo')).toEqual(['put back: museum €36.89 on Dean']);
     // and after that, a non-payer's bare undo still reaches nothing
     const again = snapshot(b);
     await say(b, CHASE, '@trav undo');
@@ -639,9 +660,9 @@ describe('T-261 r3: on a friends trip only whoever logged or paid a converted ex
     expect(e!.createdBy).toBe('mem_t261_chase');
     expect(e!.paidBy[0]!.memberId).toBe('mem_t261_dean');
     expect(await say(b, CHASE, '@trav actually the museum was €37')).toEqual([
-      'fixed: museum €36.89 → €37',
+      'fixed: museum €36.89 → €37 on Dean',
     ]);
-    expect(await say(b, CHASE, '@trav undo')).toEqual(['put back: museum €36.89']);
+    expect(await say(b, CHASE, '@trav undo')).toEqual(['put back: museum €36.89 on Dean']);
   }, 30_000);
 
   it('"which museum?" only lists the asker\'s own', async () => {
