@@ -198,6 +198,8 @@ import {
   ledgerAgeRefusal,
   mayChangeExpense,
   mayRevertCorrection,
+  AGE_UNCONFIRMED_LEDGER_TEXT, // seam M1
+  MINOR_LEDGER_TEXT, // seam M1
   NOTHING_MORE_TO_UNDO_TEXT,
   notYoursText, // SC-63
   parseCorrection,
@@ -420,6 +422,9 @@ import {
   ALL_AGES_DM_ADULT_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
   MERGED_CONFIRM_TEXT,
+  NO_ADULT_TAB_LEAD_TEXT, // seam M1
+  NO_ADULT_TAB_SETUP_TEXT, // seam M1
+  NO_ADULT_TAB_YOU_TEXT, // seam M1
   TASTES_HELD_TEXT,
   TRIP_LOG_HELD_TEXT,
   adultRoutedGroupText,
@@ -1014,6 +1019,12 @@ const BRUSH_OFF_TEXTS: ReadonlySet<string> = new Set([
   CORRECTION_WHICH_TEXT,
   REPLACED_QUESTION_TEXT,
   WHICH_ROW_TEXT,
+  // seam M1: the age refusal to a correction (minor, unconfirmed, nobody confirmed)
+  MINOR_LEDGER_TEXT,
+  AGE_UNCONFIRMED_LEDGER_TEXT,
+  NO_ADULT_TAB_LEAD_TEXT,
+  NO_ADULT_TAB_YOU_TEXT,
+  NO_ADULT_TAB_SETUP_TEXT,
 ]);
 /** B4: an amount stated in a message (a price mark, a currency word, or paid / spent + a number). */
 const STATED_AMOUNT =
@@ -1023,8 +1034,9 @@ const OFFLINE_NOT_SURE_TEXTS: ReadonlySet<string> = new Set([
   OFFLINE_NOT_SURE_TEXT,
   OFFLINE_NOT_SURE_BOOKINGS_OFF_TEXT,
 ]);
+// seam M2: the receipt questions; seam M3: the web turn's question and page hold
 const BRUSH_OFF_START =
-  /^(?:i can't book rides\b|how much (?:was|did)\b|who paid for\b|who's in on\b|which \d+ are in on\b|what should i put on the tab\?|that question's closed\b|which one\?|didn't catch\b)/u;
+  /^(?:i can't book rides\b|how much (?:was|did)\b|who paid for\b|who's in on\b|which \d+ are in on\b|what should i put on the tab\?|that question's closed\b|which one\?|didn't catch\b|who's "[^"\n]*"\? (?:name them|tell me everyone)|which line is "|"[^"\n]*" could be .* which one\?$|couldn't match that to a line on the receipt|that could be more than one line on the receipt|one share has nobody to cover it|only \S+ can change who's in on this one|fancy or casual tonight\?|something on that page looked off)/u;
 function isBrushOff(text: string): boolean {
   return BRUSH_OFF_TEXTS.has(text.trim()) || BRUSH_OFF_START.test(text.trim());
 }
@@ -9228,6 +9240,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     res: ReceiptOutcome,
     before: ReadonlySet<string>,
   ): Promise<TurnResult> {
+    // seam M2: in a distress turn the number line goes first; the read-it card follows
+    const ev = turnInbound.getStore()?.event;
+    if (ev !== undefined && ev.type === 'message') await distressInstead(r, ev);
     const sent = await send(r, res.drafts);
     return {
       outbound: sent,
