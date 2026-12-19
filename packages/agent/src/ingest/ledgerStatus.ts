@@ -14,6 +14,7 @@ import { formatMoney } from '@trav/core';
 import { echoLabel, sanitizeInline } from '../context/groupContext.js';
 import { commandText } from '../settings/parse.js';
 import { expensesBySubject } from './correction.js';
+import { isPluralLabel } from './ledgerClaim.js';
 
 export interface ExpenseStatusAsk {
   /** `off`: is it still on the tab; `fix`: what it is on the tab now. */
@@ -110,7 +111,7 @@ export function parseExpenseStatusAsk(
    */
   replyBound = false,
 ): ExpenseStatusAsk | undefined {
-  const t = commandText(ask)
+  const t = commandText(ask, { dropEmoji: true })
     .replace(/[‘’]/gu, "'")
     .replace(/^(?:(?:hey|so|ok|okay|wait|quick question|quick check|just checking)[,:]?\s+)+/u, '')
     .replace(/\s+/gu, ' ')
@@ -252,6 +253,36 @@ export function quotedExpenseStatusLine(
     echoes: [...new Set(live.flatMap((e) => [echoLabel(e.description), e.description]))],
     neutral: TAB_STATUS_NEUTRAL_TEXT,
   };
+}
+
+/** T-510: how long after a ledger change "did you take it off?" means that change. */
+export const RECENT_CHANGE_STATUS_MS = 5 * 60 * 1000;
+
+/** T-510: "yes, the taxi €30 is off the tab". */
+export function offTabText(what: string, amount: string): string {
+  // round 1 (V8): "the cocktails €24 are off the tab"
+  return `yes, the ${what} ${amount} ${isPluralLabel(what) ? 'are' : 'is'} off the tab`;
+}
+
+/**
+ * T-510: "it" in a status ask right after a change (`RECENT_CHANGE_STATUS_MS`) is the expense
+ * that change was about, read from the ledger now: off the tab ("yes, the taxi €30 is off the
+ * tab"; a fix ask: "no taxi on the tab now"), or where it stands on it.
+ */
+export function recentChangeStatusLine(
+  mode: 'off' | 'fix',
+  changed: Expense,
+  members: readonly Member[],
+): ExpenseStatusLine {
+  if (changed.status !== 'logged' && mode === 'off') {
+    const what = echoLabel(changed.description);
+    return {
+      text: offTabText(what, formatMoney(changed.amount)),
+      echoes: [...new Set([what, changed.description])],
+      neutral: TAB_STATUS_NEUTRAL_TEXT,
+    };
+  }
+  return quotedExpenseStatusLine(mode, [changed], members);
 }
 
 /** The code answer to an `ExpenseStatusAsk`, from the trip's expenses. */

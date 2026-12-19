@@ -266,3 +266,13 @@ describe('T-491: a status ask that is one clause of several', () => {
     ]);
   });
 });
+
+describe('round 1 (V8): offTabText agrees in number', () => {
+  it('singular and plural', async () => {
+    const { offTabText } = await import('./ledgerStatus.js');
+    expect(offTabText('taxi', '€30')).toBe('yes, the taxi €30 is off the tab');
+    expect(offTabText('cocktails', '€24')).toBe('yes, the cocktails €24 are off the tab');
+    expect(offTabText('2 beers', '€8')).toBe('yes, the 2 beers €8 are off the tab');
+    expect(offTabText('bus', '€3')).toBe('yes, the bus €3 is off the tab');
+  });
+});

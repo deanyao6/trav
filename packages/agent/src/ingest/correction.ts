@@ -188,7 +188,7 @@ export function parseCorrection(
   text: string,
   opts: { readonly replyToLogged?: boolean } = {},
 ): CorrectionIntent | undefined {
-  const t = commandText(text);
+  const t = commandText(text, { dropEmoji: true });
   if (t.length === 0 || t.length > 120) return undefined;
   const { core, marked } = unmark(t);
   if (core.length === 0) return undefined;
@@ -398,7 +398,7 @@ export function softDeleteOf(
   text: string,
   logged: readonly Expense[],
 ): Extract<CorrectionIntent, { kind: 'delete' }> | undefined {
-  const t = commandText(text);
+  const t = commandText(text, { dropEmoji: true });
   if (t.length === 0 || t.length > 120) return undefined;
   const core = t
     .replace(LEAD, '')
