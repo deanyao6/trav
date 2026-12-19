@@ -604,6 +604,15 @@ Card: none (text only). Notes: no emoji. "just saying" / "no action needed" are 
 Otherwise (family mode, a newcomer in setup, no lead, or the chat's under-18 caution flag, T-370 r1) only whoever runs Trav can fix it, and the line carries no "18+" (the family screen holds that token):
 > nobody on the trip is a confirmed adult yet, so i can't change the tab. whoever set me up can add birth dates
 
+**A held nightlife or drink ask where ages are only unconfirmed (T-448).** Same test as the `_LEAD_`/`_YOU_` lines above (no known minor, not family mode, no caution flag, nobody in setup, a lead in the chat): the hold says why and ends with the same hint. Asked of Trav directly (group or DM):
+> i stick to all-ages ideas while ages aren't confirmed, happy to throw out a few. if everyone's 18+, a lead can tell me "@trav everyone's 18+"
+
+A held model answer in the group keeps its all-ages options line and adds a second line:
+> nothing on the plan for the six of you that fits yet
+> ages aren't confirmed yet, so i stick to all-ages ideas. if everyone's 18+, a lead can tell me "@trav everyone's 18+"
+
+A lead hears "tell me" instead of "a lead can tell me". Anywhere else (family mode, a known minor, the caution flag, inside or outside the SC-51 window) the hold is unchanged (`i stick to all-ages ideas on this trip, happy to throw out a few`, or the family answer) and has no "18+". What the typed attestation does is unchanged (D-088).
+
 The budget forms swap the middle for "so i left the budget as is". The tab line answers a fix, refund, delete, `@trav undo` or a reply "undo" (every time: each is an ask); on the settle card, Sent, Got it and Undo (tap, 👍/👎, or a "sent" reply) get it once per member per card and are silent after that. A bare "undo" and a 👎 on an expense card stay silent, a known minor keeps "an adult on the trip can change that", and where someone is a confirmed adult the T-343 line "a confirmed adult on the trip can change that" is unchanged. The attestation itself has to be typed by the lead: a forwarded "@trav everyone's 18+", or one the relay joined to another message, changes nothing and gets `nothing changed. type it yourself, on its own line: '@trav everyone's 18+'` (T-386); while the chat's under-18 caution flag is set, `nothing changed. whoever set me up can add birth dates` (T-420); in forced family mode (forwarded, merged or typed, from anyone) `all-ages plans stay on for this group. that's set by whoever set me up`: nothing is stored, so no "noted" (SC-53: the old line held "18+", so the family screen swallowed it). A known minor in the chat makes it `can't mark that, someone here is under 18` for anyone who sends it, and someone who isn't a lead hears the leads by name: `that's Dean's call` / `that's Pat or Sam's call` (T-386).
 > nothing changed. send the budget change yourself, on its own
 

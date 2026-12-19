@@ -45,6 +45,7 @@ import { MORNING_IDEAS_PROMPT_ID } from '../recaps/morningIdeas.js';
 import { offlineModel, tempStateDir } from '../runtime.testkit.js';
 import {
   ADULT_PLAN_NO_DM_TEXT,
+  AGE_HOLD_YOU_TEXT,
   ALL_AGES_DM_ADULT_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
   ROAST_MINOR_TEXT,
@@ -1551,7 +1552,8 @@ describe('T-294 controls: the same reply where a minor or an unconfirmed age can
     expect(safety.isFamilyMode(g, members, NOW)).toBe(false);
     expect(safety.groupAgeUnconfirmed(g, members, NOW)).toBe(true);
     const dm = await w.dm('h_mom', 'find us a bar for tonight, just me and dad');
-    expect(dmTexts(dm, MOM)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    // T-448: no minor known and no caution flag: the hold says why, and Mom (a lead) can fix it
+    expect(dmTexts(dm, MOM)).toEqual([AGE_HOLD_YOU_TEXT]);
     const group = await w.say('h_mom', '@trav somewhere nice for sunset tonight?');
     expect(groupTexts(group)).toEqual([
       'for the three of you: sunset cruise tomorrow 5:30pm, or Thursday fish fry thu jun 25 5:30pm',

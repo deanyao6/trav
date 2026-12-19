@@ -106,6 +106,12 @@ const NO_MINOR_ONLY = new Set([
   'NO_ADULT_TAB_YOU_TEXT',
   'NO_ADULT_BUDGET_LEAD_TEXT',
   'NO_ADULT_BUDGET_YOU_TEXT',
+  // T-448: the nightlife hold with the same hint, under the same test (`ageHoldHint`: never family
+  // mode, a known minor or the caution flag); the family and flag forms are swept as usual
+  'AGE_HOLD_LEAD_TEXT',
+  'AGE_HOLD_YOU_TEXT',
+  'AGE_HOLD_NOTE_LEAD_TEXT',
+  'AGE_HOLD_NOTE_YOU_TEXT',
 ]);
 
 /**

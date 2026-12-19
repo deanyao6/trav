@@ -16,6 +16,10 @@
 import type { Group, IsoDateTime, Member } from '@trav/core';
 import { safety } from '@trav/core';
 import {
+  AGE_HOLD_LEAD_TEXT,
+  AGE_HOLD_NOTE_LEAD_TEXT,
+  AGE_HOLD_NOTE_YOU_TEXT,
+  AGE_HOLD_YOU_TEXT,
   NO_ADULT_BUDGET_LEAD_TEXT,
   NO_ADULT_BUDGET_SETUP_TEXT,
   NO_ADULT_BUDGET_YOU_TEXT,
@@ -58,4 +62,29 @@ export function noAdultTabRefusal(
 ): string | undefined {
   if (!safety.noLedgerAdult(group, members, now)) return undefined;
   return noAdultRefusal('tab', me, safety.leadCanConfirmAdults(group, members, now, profileHint));
+}
+
+/**
+ * T-448: the hold for a nightlife or drink ask in a group whose ages are only unconfirmed, with the
+ * T-370 hint, or undefined where the hint may not show: family mode, a known minor, the under-18
+ * caution flag (the profile's `profileHint` or the settings mirror), a newcomer in setup or no lead
+ * in the chat (`safety.leadCanConfirmAdults`, as for the T-370 lines), or ages all confirmed. A
+ * lead hears it as their own step. `form`: the hold on its own, or the second line under the
+ * all-ages options line. What a typed attestation does is unchanged (D-088).
+ */
+export function ageHoldHint(
+  group: Group,
+  members: readonly Member[],
+  me: Member | null | undefined,
+  now: IsoDateTime,
+  profileHint: boolean,
+  form: 'hold' | 'note',
+): string | undefined {
+  if (safety.isFamilyMode(group, members, now) || safety.groupHasMinor(members, now))
+    return undefined;
+  if (!safety.groupAgeUnconfirmed(group, members, now)) return undefined;
+  if (!safety.leadCanConfirmAdults(group, members, now, profileHint)) return undefined;
+  const you = me !== null && me !== undefined && isActiveLead(me);
+  if (form === 'hold') return you ? AGE_HOLD_YOU_TEXT : AGE_HOLD_LEAD_TEXT;
+  return you ? AGE_HOLD_NOTE_YOU_TEXT : AGE_HOLD_NOTE_LEAD_TEXT;
 }

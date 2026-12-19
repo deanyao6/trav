@@ -470,6 +470,113 @@ function plural(word: string): string {
 }
 
 /** The date whose night an instant belongs to (before 5am counts as the night before). */
+/** Words that already make an item a determined phrase ("the wine", "2 beers", "our dinner"). */
+const DETERMINERS = new Set([
+  'a',
+  'an',
+  'the',
+  'my',
+  'our',
+  'your',
+  'his',
+  'her',
+  'their',
+  'its',
+  'this',
+  'that',
+  'these',
+  'those',
+  'some',
+  'any',
+  'each',
+  'every',
+  'all',
+  'both',
+  'another',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'few',
+  'several',
+  'more',
+  'half',
+]);
+
+/** Heads that read right bare after "for": meals, drinks and other mass nouns ("for dinner", "for wine"). */
+const BARE_HEADS = new Set([
+  'breakfast',
+  'brunch',
+  'lunch',
+  'dinner',
+  'supper',
+  'dessert',
+  'food',
+  'takeaway',
+  'takeout',
+  'delivery',
+  'coffee',
+  'tea',
+  'water',
+  'wine',
+  'beer',
+  'cava',
+  'sangria',
+  'champagne',
+  'prosecco',
+  'booze',
+  'gelato',
+  'pizza',
+  'sushi',
+  'paella',
+  'gas',
+  'petrol',
+  'fuel',
+  'parking',
+  'laundry',
+  'luggage',
+  'baggage',
+  'wifi',
+  'insurance',
+  'rent',
+  'cash',
+  'admission',
+  'entry',
+  'transport',
+  'transportation',
+  'stuff',
+  'everything',
+  'everyone',
+  'fun',
+]);
+
+const PREPOSITION =
+  /^(?:of|at|for|to|from|with|in|on|near|by|and|&|\+|before|after|during|via|plus)$/u;
+
+/**
+ * T-450 (QA run 5): an expense description after "for" in a roast line reads as written English:
+ * "bottle of wine" → "a bottle of wine", "uber home" → "an uber home"; left as is when it already
+ * has a determiner or a number, or its head noun is plural ("late-night kebabs"), a gerund
+ * ("parking") or a meal or mass noun ("dinner at razzmatazz", "wine"). Lowercase in, lowercase out.
+ */
+export function withArticle(item: string): string {
+  const words = item.trim().split(/\s+/u);
+  const first = (words[0] ?? '').replace(/[^\p{L}\p{N}'-]/gu, '');
+  if (first.length === 0 || /^[\p{N}$€£¥]/u.test(words[0] ?? '') || DETERMINERS.has(first))
+    return item;
+  const end = words.findIndex((w, i) => i > 0 && PREPOSITION.test(w));
+  const head = (words[(end === -1 ? words.length : end) - 1] ?? '').replace(/[^\p{L}'-]/gu, '');
+  const last = head.split('-').at(-1) ?? head;
+  if (last.length === 0 || BARE_HEADS.has(last)) return item;
+  if (/s$/u.test(last) && !/(?:ss|us|is)$/u.test(last)) return item; // plural
+  if (last.length > 4 && /ing$/u.test(last)) return item; // gerund
+  const an =
+    /^(?:[aeio]|u(?!ni|s[aeu]|r[aeiou])|hour|honest)/u.test(first) && !/^(?:eu|one)/u.test(first);
+  return `${an ? 'an' : 'a'} ${item}`;
+}
+
 function nightOf(iso: IsoDateTime, tz: string): string {
   const date = localDate(iso, tz);
   return localHour(iso, tz) >= 5 ? date : addDays(date, -1);
@@ -525,7 +632,7 @@ function memberLine(
     const what = neutralDescription(one.description, ctx.members, false);
     if (what === null) return undefined;
     return {
-      text: `${formatMoney(one.amount)} for ${what.toLowerCase()} at ${formatClockTime(one.occurredAt, trip.timeZone)}, on ${name}. the tab remembers`,
+      text: `${formatMoney(one.amount)} for ${withArticle(what.toLowerCase())} at ${formatClockTime(one.occurredAt, trip.timeZone)}, on ${name}. the tab remembers`,
       topic: 'single',
     };
   };
@@ -554,7 +661,7 @@ function memberLine(
     const what = neutralDescription(biggest.description, ctx.members, false);
     if (what !== null) {
       return {
-        text: `${name} fronted ${formatMoney(biggest.amount)} for ${what.toLowerCase()}. bold`,
+        text: `${name} fronted ${formatMoney(biggest.amount)} for ${withArticle(what.toLowerCase())}. bold`,
         topic: 'biggest',
       };
     }

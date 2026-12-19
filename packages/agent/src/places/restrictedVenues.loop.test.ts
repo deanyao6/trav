@@ -50,7 +50,11 @@ import {
   type FamilyCheckAnswer,
   type FamilyCheckStandIn,
 } from '../runtime.testkit.js';
-import { ALL_AGES_DM_MINOR_TEXT } from '../settings/text.js';
+import {
+  AGE_HOLD_LEAD_TEXT,
+  AGE_HOLD_NOTE_LEAD_TEXT,
+  ALL_AGES_DM_MINOR_TEXT,
+} from '../settings/text.js';
 import { WEB_SEARCH_OFF } from '../websearch/index.js';
 import { MAPS_DIRECTIONS_BASE, MAPS_SEARCH_BASE } from './maps.js';
 
@@ -685,7 +689,11 @@ describe('SC-20 r2 flaw 2: a group whose ages are only unconfirmed is never sile
     const w = world(reply, { fx: unconfirmed });
     const turn = await w.say('h_dean', ask);
     expect(turn.silent).toBe(false);
-    expect(groupTexts(turn)).toEqual([family(w, DEAN, true)]);
+    // T-448: a held nightlife ask ("danny buoys" is a bar) where ages are only unconfirmed ends
+    // with the ages-not-confirmed note (Dean is not a lead: "a lead can tell me"); any other
+    // held ask gets the options line alone
+    const note = /danny buoys/u.test(ask) ? `\n${AGE_HOLD_NOTE_LEAD_TEXT}` : '';
+    expect(groupTexts(turn)).toEqual([`${family(w, DEAN, true)}${note}`]);
     expect(w.groupOut()).toHaveLength(1);
     noVenueNoLink(w);
     expect(w.groupOut().join('\n')).not.toMatch(/two good ones|burgers|screens|sports/iu);
@@ -709,6 +717,7 @@ describe('SC-20 r2 flaw 2: the same in a DM of an age-unconfirmed group', () => 
       fx: unconfirmed,
     });
     const turn = await w.dm('h_dean', 'how far is danny buoys?');
-    expect(dmTexts(turn, DEAN)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    // T-448: a held bar ask with ages only unconfirmed: the hold with the hint (Dean is not a lead)
+    expect(dmTexts(turn, DEAN)).toEqual([AGE_HOLD_LEAD_TEXT]);
   });
 });
