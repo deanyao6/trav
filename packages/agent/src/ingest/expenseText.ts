@@ -2200,7 +2200,12 @@ export function statedAmount(text: string, ctx: ExpenseTextContext): DraftAmount
   if (/\b(?:the|a|an|my|his|her|their|our)\s*$/.test(before)) return undefined;
   if (/^\s*(?:of\s+(?:it|that|this|the\s+\w+)|for\s+(?:the|my|his|her|a|an)\s+\w+)\b/.test(after))
     return undefined;
-  if (/^\s*(?:\w+\s+)?(?:tips?|tax|vat|iva|service|gratuity|was mine|were mine)\b/.test(after))
+  // r2 A: "€5 tip" is the tip; "€52 with tip", "€50 incl tip" is a total that includes it
+  if (
+    /^\s*(?:(?!(?:with|incl|inc|including|plus|after)\b)\w+\s+)?(?:tips?|tax|vat|iva|service|gratuity|was mine|were mine)\b/.test(
+      after,
+    )
+  )
     return undefined;
   if (
     /\b(?:tips?|tipped|tax|vat|iva|service|gratuity|had|ordered|got|drank|ate)\b/.test(clauseBefore)

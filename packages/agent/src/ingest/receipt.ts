@@ -689,12 +689,9 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       (s) => folding.guardianOf.has(s.memberId) && s.amount.amountMinor !== 0,
     );
     if (minorShares.length === 0) return undefined;
-    let folded: ReturnType<typeof ledger.foldShares>;
-    try {
-      folded = ledger.foldShares(shares, folding, ctx.memberOrder);
-    } catch {
-      return undefined;
-    }
+    // SC r2 #2: a guardian-less minor's share is caught in card() first; never fall
+    // back to an unfolded count here
+    const folded = ledger.foldShares(shares, folding, ctx.memberOrder);
     const carriedBy = new Map<MemberId, MemberId>();
     for (const s of minorShares) carriedBy.set(s.memberId, folding.guardianOf.get(s.memberId)!);
     return {
@@ -712,12 +709,46 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     };
   }
 
+  /**
+   * SC r2 #2: a minor with a share and no guardian on file: nobody can carry
+   * it, so the card asks who's in (neutral) instead of a split.
+   */
+  function unguardedMinorShare(
+    o: OpenReceipt,
+    members: readonly Member[],
+    trip: Trip | null,
+  ): boolean {
+    if (ledger.isFamilyPot(trip)) return false;
+    const expense = provisional(o, members);
+    if (expense === undefined) return false;
+    const folding = ledger.minorFolding(members, clock.now());
+    return ledger
+      .computeShares(expense, splitContext(members))
+      .some(
+        (s) =>
+          s.amount.amountMinor !== 0 &&
+          folding.guardianOf.has(s.memberId) &&
+          folding.guardianOf.get(s.memberId) === null,
+      );
+  }
+
+  /** The neutral who's-in question: never a word from the chat, never a minor's name. */
+  function neutralWhoIsIn(o: OpenReceipt, members: readonly Member[]): string {
+    return receiptWhoIsInText(undefined, exampleName(members, o.confirmers[0] ?? o.poster));
+  }
+
   /** Posts (or re-posts) the card for the receipt's current state. */
   function card(
     o: OpenReceipt,
     b: { group: Group; members: readonly Member[]; trip: Trip | null },
     question?: string,
   ): Outbound {
+    if (
+      o.blocked.total === undefined &&
+      o.blocked.who === undefined &&
+      unguardedMinorShare(o, b.members, b.trip)
+    )
+      o.blocked.who = neutralWhoIsIn(o, b.members);
     const blocking =
       o.blocked.total !== undefined
         ? o.blocked.again === true
@@ -882,6 +913,8 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     o: Pick<OpenReceipt, 'confirmers' | 'poster'>,
     members: readonly Member[],
   ): { readonly ops: ClaimOp[]; readonly refusedRoster: boolean } {
+    // SC r2 #1: a minor's words never set who's in, who had what or who pays
+    if (isMinorId(sender, members)) return { ops: [], refusedRoster: false };
     const confirmer = o.confirmers.includes(sender);
     let refusedRoster = false;
     const guardianOf = (id: MemberId): MemberId | undefined => {
@@ -1182,6 +1215,18 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       if (parse.rosterQuestion !== undefined && o.confirmers.includes(me.memberId))
         o.blocked.who = parse.rosterQuestion;
     }
+    // SC r2 #1 / review r2 B: a minor's caption that said who's in or who had
+    // what sets nothing, and the default split isn't shown in its place: a
+    // confirmer says who's in (neutral, none of the minor's words)
+    if (isMinorId(me.memberId, members) && !familyPot) {
+      const said =
+        parse.kind === 'question' ||
+        parse.rosterQuestion !== undefined ||
+        parse.rosterPlaced === true ||
+        parse.ops.length > 0;
+      question = undefined;
+      if (said && o.blocked.total === undefined) o.blocked.who = neutralWhoIsIn(o, members);
+    }
     // T-589: on a family tab nothing splits, so there is no who-had-what to ask
     if (familyPot) question = undefined;
     const description =
@@ -1285,7 +1330,12 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     by: MemberId,
   ): ReceiptOutcome {
     // T-585, T-596: a 👍 while Trav's question is open asks it again, nothing logged
-    if (o.blocked.total !== undefined || o.blocked.who !== undefined) {
+    // (SC r2 #2: and a minor's share nobody can carry is that question too)
+    if (
+      o.blocked.total !== undefined ||
+      o.blocked.who !== undefined ||
+      unguardedMinorShare(o, b.members, b.trip)
+    ) {
       o.lastActivityAt = clock.now();
       return { drafts: [card(o, b)], note: 'receipt:clarify:blocked', modelSources: [] };
     }
@@ -1386,6 +1436,8 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
   function textTurn(input: ReceiptTextInput): ReceiptOutcome | undefined {
     const o = target(input);
     if (o === undefined) return undefined;
+    // SC r2 #1: a minor's words change nothing on a receipt; they go to the rest of the loop
+    if (isMinorId(input.me.memberId, input.members)) return undefined;
     const canConfirm = o.confirmers.includes(input.me.memberId);
     const onCard = input.replyToMessageId !== undefined; // `target` checked it's this receipt's card
     const fresh = ageMs(o.lastActivityAt) <= RECEIPT_ANSWER_TTL_MS;
@@ -1492,9 +1544,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     o.state = applied.state;
     if (ops.some((op) => op.op === 'table')) o.listed = setsList(ops, o);
     o.lastActivityAt = clock.now();
+    const next = card(o, input, parse.question);
     return {
-      drafts: [card(o, input, parse.question)],
-      note: 'receipt:updated',
+      drafts: [next],
+      note: o.blocked.who !== undefined ? 'receipt:who_is_in' : 'receipt:updated',
       modelSources: [],
     };
   }
@@ -1618,7 +1671,12 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     if (ops.some((op) => op.op === 'table')) o.listed = setsList(ops, o);
     o.blocked.who = undefined;
     o.lastActivityAt = clock.now();
-    return { drafts: [card(o, input, parse.question)], note: 'receipt:updated', modelSources: [] };
+    const next = card(o, input, parse.question);
+    return {
+      drafts: [next],
+      note: o.blocked.who !== undefined ? 'receipt:who_is_in' : 'receipt:updated',
+      modelSources: [],
+    };
   }
 
   return {
