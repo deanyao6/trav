@@ -84,13 +84,14 @@ import type { RenderContext } from '../render/common.js';
 import { nameOf } from '../render/common.js';
 import { familyPotFor } from '../balances/pot.js';
 import { renderExpenseLogged } from '../render/expenseConfirm.js';
-import { renderReceiptRead } from '../render/receiptRead.js';
+import { renderReceiptRead, type FoldedView } from '../render/receiptRead.js';
 import { wrapUntrusted } from '../untrusted.js';
 import { intakeDocument } from './intake.js';
 import { receiptOccurredAt } from './receiptDate.js';
 import { plansAt } from './looksShared.js';
 import { activeMembers, activityWindows } from './pending.js';
 import {
+  type PeopleRef,
   applyClaims,
   buildSplit,
   genericQuestion,
@@ -145,6 +146,11 @@ export function receiptWhichTotalText(said: string, printed: string): string {
   return `you said ${said}, the receipt says ${printed}. which one goes on the tab?`;
 }
 
+/** r1 small: the re-ask says what it takes. */
+export function receiptWhichTotalAgainText(said: string, printed: string): string {
+  return `which one goes on the tab, ${printed} (the receipt) or ${said} (what you said)?`;
+}
+
 /**
  * T-585: the caption names someone who isn't in the chat ("me and bob"), or
  * a group nobody can name ("me and the girls"). Nothing is logged until the
@@ -187,9 +193,18 @@ const RECEIPT_OCR_WORDS =
 const MONEY_IN_TEXT = /[€$£]\s?\d|\d\s?(?:€|eur|euros?|usd|dollars?|bucks)\b/iu;
 /** T-596: words that pick the printed total, or the one the caption said. */
 const RECEIPT_TOTAL_WORDS = /\b(?:the )?(?:receipt|printed|bill|photo)\b/iu;
-const SAID_TOTAL_WORDS =
-  /\b(?:mine|my (?:number|figure|total|one)|what i said|i said|the first)\b/iu;
+/** r1 #7: "mine" picks the caption's total only as the whole answer. */
+const SAID_TOTAL_WHOLE =
+  /^(?:mine|(?:it'?s |go with )?(?:my|mine) (?:number|figure|total|one)|what i said|the first(?: one)?)[\s.!]*$/iu;
+const SAID_TOTAL_WORDS = /\b(?:mine|my (?:number|figure|total)|what i said|i said)\b/iu;
+/** A claim in the words ("the fries were mine", "i had the burrata"): never a pick. */
+const PICK_CLAIM = /\b(?:had|ordered|ate|drank|split|shared|got)\b|\b(?:was|were) (?:mine|for)\b/iu;
 const TOTAL_WORDS = new RegExp(`${RECEIPT_TOTAL_WORDS.source}|${SAID_TOTAL_WORDS.source}`, 'iu');
+/** Words that ask Trav to do something: a clause with one is never who's in on a receipt. */
+const REQUEST_WORDS = /\b(?:get|book|buy|find|reserve|order us|grab us)\b/iu;
+/** "the 4 of us", "all 4 of us", "just the 3 of us", "us three": a count and nothing else. */
+const COUNT_ONLY =
+  /^(?:just |only |for |split )?(?:(?:the |all )?\w+ of us|us (?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten))$/iu;
 /** A claim verb, for an addressed question that names a receipt line ("@trav who had the vermut?"). */
 const CLAIM_VERB = /\b(?:had|got|ordered|ate|drank|split|shared|share|mine|was for|were for)\b/iu;
 
@@ -435,7 +450,9 @@ interface OpenReceipt {
    * T-596 the caption's total differs from the receipt's (`total` is what was
    * said); T-585 who's in can't be settled from the caption (`who`).
    */
-  blocked: { total?: Expense['amount'] | undefined; who?: string | undefined };
+  blocked: { total?: Expense['amount'] | undefined; who?: string | undefined; again?: boolean };
+  /** r1 #1: the table is a list the words named (the card names them). */
+  listed: boolean;
   cardMessageId: MessageId;
   lastActivityAt: IsoDateTime;
   status: 'open' | 'logged' | 'dropped';
@@ -495,6 +512,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     o: OpenReceipt,
     members: readonly Member[],
     sender: MemberId,
+    neutral: boolean,
   ): (clauses: readonly string[], payer: MemberId) => RosterRead {
     const people = activeMembers(members).map((m) => ({
       memberId: m.memberId,
@@ -528,16 +546,41 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       );
     };
     return (clauses, payer) => {
-      const read = readCaptionRoster(clauses.join(', '), ectx, payer);
+      // r1 #4: only the clauses about people are read together ("me and
+      // crowley" beside "piotr had the fries" stays a list of two)
+      const single = clauses.map((c) => readCaptionRoster(c, ectx, payer));
+      const shaped = clauses.map((c, i) => {
+        const one = single[i]!;
+        // a request ("get the 5 of us tickets") is not about this receipt
+        if (REQUEST_WORDS.test(c)) return false;
+        const placed =
+          one.spec !== undefined &&
+          !(one.spec.kind === 'vague' && one.spec.phrase === 'names') &&
+          (one.spec.kind !== 'count' || COUNT_ONLY.test(c.trim()));
+        return placed || one.unknown !== undefined || onlyPeople(c);
+      });
+      if (!shaped.some(Boolean)) return { kind: 'none' };
+      const read = readCaptionRoster(clauses.filter((_, i) => shaped[i]).join(', '), ectx, payer);
+      // SC r1 #3: where a minor reads it (or ages are unconfirmed), the word is
+      // never echoed, so the line always goes out
+      const consumed = shaped;
+      const vague: RosterRead = {
+        kind: 'question',
+        question: receiptWhoIsInText(undefined, example),
+        consumed,
+      };
       if (read.unknown !== undefined)
-        return { kind: 'question', question: receiptWhoIsInText(read.unknown, example) };
+        return neutral
+          ? vague
+          : { kind: 'question', question: receiptWhoIsInText(read.unknown, example), consumed };
       const spec = read.spec;
       if (spec === undefined) return { kind: 'none' };
-      const vague = { kind: 'question', question: receiptWhoIsInText(undefined, example) } as const;
-      const consumed = clauses.map((c) => {
-        const one = readCaptionRoster(c, ectx, payer);
-        return one.spec !== undefined || one.unknown !== undefined || onlyPeople(c);
-      });
+      /** "everyone", "all of us", "the 6 of us": the table the receipt came with. */
+      const everyone: RosterRead = {
+        kind: 'ops',
+        ops: [{ op: 'table', memberIds: o.planRoster }],
+        consumed,
+      };
       switch (spec.kind) {
         case 'vague':
           // "me and the girls", "some of us": a group nobody can name for them.
@@ -545,35 +588,27 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
           // couldn't place, so it gets the who-had-what question as before.
           return spec.phrase === 'names' ? { kind: 'none' } : vague;
         case 'count':
-          // "the 4 of us" that is the table already says nothing new
+          if (spec.n === o.planRoster.length) return everyone;
           return spec.n === o.state.table.length ? { kind: 'ops', ops: [], consumed } : vague;
         case 'everyone':
-          return { kind: 'ops', ops: [], consumed };
+          return everyone;
         case 'except':
           return { kind: 'ops', ops: [{ op: 'exclude', memberIds: spec.ids }], consumed };
         case 'list': {
-          // A minor is never charged, whatever the words say (VOICE §8): their
-          // share is their guardian's, as the ledger folds it. A list that names
-          // a minor without their guardian puts the guardian at the table in
-          // their place (same money, and the card never reads "all on Lily").
-          const ids: MemberId[] = [];
+          // A minor named in the list stays in it: the ledger folds their share
+          // to their guardian, and the card shows it that way, naming the
+          // guardian (SC r1 #1). With no guardian to carry it: ask.
           for (const id of spec.ids) {
             const m = members.find((x) => x.memberId === id);
-            if (m === undefined || !safety.isMinor(m, clock.now())) {
-              ids.push(id);
-              continue;
-            }
+            if (m === undefined || !safety.isMinor(m, clock.now())) continue;
             const guardian = activeMembers(members).find(
               (x) => x.memberId === m.guardianMemberId && !safety.isMinor(x, clock.now()),
             );
             if (guardian === undefined) return vague;
-            if (spec.ids.includes(guardian.memberId)) ids.push(id);
-            else ids.push(guardian.memberId);
           }
-          const table = [...new Set(ids)];
-          return table.length === 0
+          return spec.ids.length === 0
             ? vague
-            : { kind: 'ops', ops: [{ op: 'table', memberIds: table }], consumed };
+            : { kind: 'ops', ops: [{ op: 'table', memberIds: spec.ids }], consumed };
         }
       }
     };
@@ -601,7 +636,17 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         safety.isFamilyMode(group, members, clock.now()) ||
         safety.groupAgeUnconfirmed(group, members, clock.now()),
       // T-589: on a family tab nothing splits, so who's in is never read or asked
-      ...(ledger.isFamilyPot(trip) ? {} : { roster: rosterReader(o, members, sender) }),
+      ...(ledger.isFamilyPot(trip)
+        ? {}
+        : {
+            roster: rosterReader(
+              o,
+              members,
+              sender,
+              safety.isFamilyMode(group, members, clock.now()) ||
+                safety.groupAgeUnconfirmed(group, members, clock.now()),
+            ),
+          }),
       ...(example !== undefined ? { exampleName: example } : {}),
     };
   }
@@ -631,6 +676,42 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     };
   }
 
+  /**
+   * SC r1 #1, #2: the shares as the ledger will carry them when a minor has a
+   * share: each minor's is on their guardian, named. `undefined` when no
+   * minor has a share (or one has no guardian: T-623).
+   */
+  function foldedView(expense: Expense, members: readonly Member[]): FoldedView | undefined {
+    const ctx = splitContext(members);
+    const shares = ledger.computeShares(expense, ctx);
+    const folding = ledger.minorFolding(members, clock.now());
+    const minorShares = shares.filter(
+      (s) => folding.guardianOf.has(s.memberId) && s.amount.amountMinor !== 0,
+    );
+    if (minorShares.length === 0) return undefined;
+    let folded: ReturnType<typeof ledger.foldShares>;
+    try {
+      folded = ledger.foldShares(shares, folding, ctx.memberOrder);
+    } catch {
+      return undefined;
+    }
+    const carriedBy = new Map<MemberId, MemberId>();
+    for (const s of minorShares) carriedBy.set(s.memberId, folding.guardianOf.get(s.memberId)!);
+    return {
+      shares: folded
+        .filter((s) => s.amount.amountMinor !== 0)
+        .map((s) => ({
+          memberId: s.memberId,
+          amount: s.amount,
+          minors: minorShares
+            .filter((m) => carriedBy.get(m.memberId) === s.memberId)
+            .map((m) => m.memberId),
+          own: (shares.find((x) => x.memberId === s.memberId)?.amount.amountMinor ?? 0) !== 0,
+        })),
+      carriedBy,
+    };
+  }
+
   /** Posts (or re-posts) the card for the receipt's current state. */
   function card(
     o: OpenReceipt,
@@ -639,7 +720,9 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
   ): Outbound {
     const blocking =
       o.blocked.total !== undefined
-        ? receiptWhichTotalText(formatMoney(o.blocked.total), formatMoney(o.checked.total))
+        ? o.blocked.again === true
+          ? receiptWhichTotalAgainText(formatMoney(o.blocked.total), formatMoney(o.checked.total))
+          : receiptWhichTotalText(formatMoney(o.blocked.total), formatMoney(o.checked.total))
         : o.blocked.who;
     if (blocking !== undefined) {
       // T-585, T-596: what Trav read and the one question, no Log it until it's answered
@@ -691,6 +774,11 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         poster: o.poster,
         confirmers: o.confirmers,
         ...(ledger.isFamilyPot(b.trip) ? { familyTab: true } : {}),
+        ...(o.listed ? { namedTable: true } : {}),
+        ...((): { folded?: FoldedView } => {
+          const f = ledger.isFamilyPot(b.trip) ? undefined : foldedView(expense, b.members);
+          return f !== undefined ? { folded: f } : {};
+        })(),
       },
       rctx(b.group, b.members, b.trip),
     );
@@ -776,6 +864,77 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
   ): ClaimOp[] {
     const mayName = o.confirmers.includes(sender) || sender === o.poster;
     return ops.filter((op) => op.op !== 'payer' || (mayName && !isMinorId(op.memberId, members)));
+  }
+
+  /** Ops that change who is at the table (SC r1 #4: the confirmers' call only). */
+  function isRosterOp(op: ClaimOp): boolean {
+    return op.op === 'table' || op.op === 'exclude' || op.op === 'include';
+  }
+
+  /**
+   * What a member's words may change: the payer and the table only for the
+   * confirmers (SC r1 #4, r1 #1); an item claimed for a minor goes on their
+   * guardian, never on the minor (SC r1 #2); with no guardian, it is dropped.
+   */
+  function allowedOps(
+    ops: readonly ClaimOp[],
+    sender: MemberId,
+    o: Pick<OpenReceipt, 'confirmers' | 'poster'>,
+    members: readonly Member[],
+  ): { readonly ops: ClaimOp[]; readonly refusedRoster: boolean } {
+    const confirmer = o.confirmers.includes(sender);
+    let refusedRoster = false;
+    const guardianOf = (id: MemberId): MemberId | undefined => {
+      const m = members.find((x) => x.memberId === id);
+      if (m === undefined || !safety.isMinor(m, clock.now())) return id;
+      const g = activeMembers(members).find(
+        (x) => x.memberId === m.guardianMemberId && !safety.isMinor(x, clock.now()),
+      );
+      return g?.memberId;
+    };
+    const mapRef = (ref: PeopleRef): PeopleRef | undefined => {
+      if (ref.kind !== 'members') return ref;
+      const ids: MemberId[] = [];
+      for (const id of ref.ids) {
+        const g = guardianOf(id);
+        if (g === undefined) return undefined;
+        ids.push(g);
+      }
+      return { kind: 'members', ids: [...new Set(ids)] };
+    };
+    const out: ClaimOp[] = [];
+    for (const op of payerOpsFrom(ops, sender, o, members)) {
+      if (isRosterOp(op) && !confirmer) {
+        refusedRoster = true;
+        continue;
+      }
+      if (op.op === 'claim' || op.op === 'rest') {
+        const people = mapRef(op.people);
+        if (people === undefined) continue;
+        out.push({ ...op, people });
+        continue;
+      }
+      out.push(op);
+    }
+    return { ops: out, refusedRoster };
+  }
+
+  /** "only Arjun can change who's in on this one" (a roster change from someone else). */
+  function onlyConfirmerText(o: OpenReceipt, members: readonly Member[]): string {
+    const who = o.confirmers.length === 1 ? o.confirmers[0]! : o.poster;
+    return `only ${nameOf({ members }, who)} can change who's in on this one`;
+  }
+
+  /** r1 #1: the card names who's in once words set the table to a list. */
+  function setsList(ops: readonly ClaimOp[], o: OpenReceipt): boolean {
+    return ops.some(
+      (op) =>
+        op.op === 'table' &&
+        !(
+          op.memberIds.length === o.planRoster.length &&
+          op.memberIds.every((id) => o.planRoster.includes(id))
+        ),
+    );
   }
 
   async function photo(input: ReceiptPhotoInput): Promise<ReceiptOutcome | undefined> {
@@ -993,6 +1152,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       planRoster: plan.participants,
       state: initialClaimState(defaultPayer, plan.participants),
       blocked: {},
+      listed: false,
       cardMessageId: '',
       lastActivityAt: clock.now(),
       status: 'open',
@@ -1008,12 +1168,19 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     if (parse.kind === 'question') question = parse.question;
     else {
       occasion = parse.occasion;
-      const ops = payerOpsFrom(parse.ops, me.memberId, o, members);
+      const { ops } = allowedOps(parse.ops, me.memberId, o, members);
       const applied = applyClaims(o.state, ops, order(members));
       if (applied.kind === 'question') question = applied.question;
-      else o.state = { ...applied.state, itemInfo: hasItemInfo(ops) || applied.state.itemInfo };
-      // T-585: the caption's "who's in" names someone Trav can't place
-      if (parse.rosterQuestion !== undefined) o.blocked.who = parse.rosterQuestion;
+      else {
+        o.state = { ...applied.state, itemInfo: hasItemInfo(ops) || applied.state.itemInfo };
+        o.listed = setsList(ops, o);
+      }
+      // r1 #4: a claim question beside the roster: the table holds, the card asks
+      if (parse.question !== undefined) question ??= parse.question;
+      // T-585: the caption's "who's in" names someone Trav can't place (the
+      // poster's call; a minor poster's words don't set the table)
+      if (parse.rosterQuestion !== undefined && o.confirmers.includes(me.memberId))
+        o.blocked.who = parse.rosterQuestion;
     }
     // T-589: on a family tab nothing splits, so there is no who-had-what to ask
     if (familyPot) question = undefined;
@@ -1076,6 +1243,11 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       return undefined;
     }
     if (amount.amountMinor <= 0 || amount.amountMinor === checked.total.amountMinor)
+      return undefined;
+    // r1 #6: a figure that could be one line ("the €12 burrata") is a claim, not a
+    // competing total: it must be at least the dearest line and over half the total
+    const dearest = Math.max(0, ...checked.lines.map((l) => l.amount.amountMinor));
+    if (amount.amountMinor < dearest || amount.amountMinor * 2 <= checked.total.amountMinor)
       return undefined;
     return amount;
   }
@@ -1289,6 +1461,15 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
         matchLines(words, o.checked.lines).kind !== 'none';
       return onCard || aboutALine ? asks(parse.question) : undefined;
     }
+    // r1 #3: "@trav me and bob" after the card: who's in can't be placed; the
+    // confirmer's words block the 👍 until answered, anyone else's change nothing
+    if (parse.rosterQuestion !== undefined) {
+      if (!onCard && (input.mentioned !== true || !canConfirm || parse.noise > 0)) return undefined;
+      if (!canConfirm) return asks(onlyConfirmerText(o, input.members));
+      o.blocked.who = parse.rosterQuestion;
+      o.lastActivityAt = clock.now();
+      return { drafts: [card(o, input)], note: 'receipt:who_is_in', modelSources: [] };
+    }
     if (parse.ops.length === 0) return undefined;
     if (!onCard && parse.noise > 0) return undefined;
     // "Crowley is out" off the card is a roll call unless the receipt was just
@@ -1296,18 +1477,26 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     const exclusionOnly = !hasItemInfo(parse.ops) && !parse.ops.some((op) => op.op === 'payer');
     if (!onCard && exclusionOnly && (!fresh || !canConfirm || input.otherPending === true))
       return undefined;
-    const ops = payerOpsFrom(parse.ops, input.me.memberId, o, input.members);
-    if (ops.length === 0) return undefined;
+    const { ops, refusedRoster } = allowedOps(parse.ops, input.me.memberId, o, input.members);
+    if (ops.length === 0) {
+      // SC r1 #4: who's at the table is the confirmer's call; say so, change nothing
+      return refusedRoster && (onCard || input.mentioned === true)
+        ? asks(onlyConfirmerText(o, input.members))
+        : undefined;
+    }
     const applied = applyClaims(o.state, ops, order(input.members));
     if (applied.kind === 'question') {
       if (!input.addressed && !onCard) return undefined;
       return asks(applied.question);
     }
     o.state = applied.state;
+    if (ops.some((op) => op.op === 'table')) o.listed = setsList(ops, o);
     o.lastActivityAt = clock.now();
-    // T-585: words that leave who's in unplaceable ("me and bob") block the 👍 until answered
-    if (parse.rosterQuestion !== undefined) o.blocked.who = parse.rosterQuestion;
-    return { drafts: [card(o, input)], note: 'receipt:updated', modelSources: [] };
+    return {
+      drafts: [card(o, input, parse.question)],
+      note: 'receipt:updated',
+      modelSources: [],
+    };
   }
 
   /** Which receipt total the poster's words pick (T-596): `undefined` ⇒ ask again. */
@@ -1317,7 +1506,14 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     words: string,
   ): 'receipt' | 'said' | undefined {
     const printed = o.checked.total;
-    const figures = [...words.matchAll(/(?<![\w.,])(\d+(?:[.,]\d+)*)(?![\w]|[.,]\d)/g)]
+    const low = words
+      .toLowerCase()
+      .replace(/@trav\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    // r1 #7: "the fries were mine", "i said 64 but the receipt is right": not an answer
+    if (/\bbut\b/.test(low) || PICK_CLAIM.test(low)) return undefined;
+    const figures = [...low.matchAll(/(?<![\w.,])(\d+(?:[.,]\d+)*)(?![\w]|[.,]\d)/g)]
       .map((m) => normalizeDecimal(m[1]!))
       .filter((d): d is string => d !== undefined)
       .map((d) => {
@@ -1327,18 +1523,16 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
           return -1;
         }
       });
-    const byFigure = new Set<'receipt' | 'said'>();
+    const picks = new Set<'receipt' | 'said'>();
     for (const f of figures) {
-      if (f === printed.amountMinor) byFigure.add('receipt');
-      else if (f === said.amountMinor) byFigure.add('said');
+      if (f === printed.amountMinor) picks.add('receipt');
+      else if (f === said.amountMinor) picks.add('said');
       else return undefined; // a third figure: ask again
     }
-    const low = words.toLowerCase();
-    const byWord = new Set<'receipt' | 'said'>();
-    if (RECEIPT_TOTAL_WORDS.test(low)) byWord.add('receipt');
-    if (SAID_TOTAL_WORDS.test(low)) byWord.add('said');
-    const all = new Set([...byFigure, ...(byFigure.size === 0 ? byWord : [])]);
-    return all.size === 1 ? [...all][0] : undefined;
+    if (RECEIPT_TOTAL_WORDS.test(low)) picks.add('receipt');
+    // "the receipt or mine?": both totals named, so it's not a pick
+    if (SAID_TOTAL_WHOLE.test(low) || SAID_TOTAL_WORDS.test(low)) picks.add('said');
+    return picks.size === 1 ? [...picks][0] : undefined;
   }
 
   /** The poster's words while a blocking question is open (T-585, T-596). */
@@ -1363,7 +1557,9 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       const pick = pickTotal(o, said, words);
       if (pick === undefined) {
         const aboutIt = answering || /\d/.test(words) || TOTAL_WORDS.test(words);
-        return aboutIt ? again('receipt:which_total') : undefined;
+        if (!aboutIt) return undefined;
+        o.blocked.again = true; // the re-ask says what it takes
+        return again('receipt:which_total');
       }
       o.blocked.total = undefined;
       if (pick === 'said') {
@@ -1405,8 +1601,9 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       o.blocked.who = parse.rosterQuestion;
       return again('receipt:who_is_in');
     }
-    const ops = payerOpsFrom(parse.ops, input.me.memberId, o, input.members);
-    const says = ops.some((op) => op.op === 'table' || op.op === 'exclude' || op.op === 'include');
+    const { ops } = allowedOps(parse.ops, input.me.memberId, o, input.members);
+    // r1 #5: "everyone", "all of us", "the 6 of us" answer it too
+    const says = parse.rosterPlaced === true || ops.some(isRosterOp);
     if (!says) return answering ? again('receipt:who_is_in') : undefined;
     const applied = applyClaims(o.state, ops, order(input.members));
     if (applied.kind === 'question') {
@@ -1418,8 +1615,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       };
     }
     o.state = { ...applied.state, itemInfo: hasItemInfo(ops) || applied.state.itemInfo };
+    if (ops.some((op) => op.op === 'table')) o.listed = setsList(ops, o);
     o.blocked.who = undefined;
-    return again('receipt:updated');
+    o.lastActivityAt = clock.now();
+    return { drafts: [card(o, input, parse.question)], note: 'receipt:updated', modelSources: [] };
   }
 
   return {

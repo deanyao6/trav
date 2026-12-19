@@ -55,6 +55,42 @@ export interface ReceiptReadInput {
   readonly confirmers?: readonly MemberId[];
   /** `Trip.familyTab`: one pot, so the card shows no split and never asks who had what. */
   readonly familyTab?: boolean;
+  /** r1 #1: the words set the table to a list, so the equal line names them. */
+  readonly namedTable?: boolean;
+  /** SC r1 #1, #2: a minor has a share; the card shows the folded shares only. */
+  readonly folded?: FoldedView;
+}
+
+/**
+ * SC r1 #1, #2 (lane-receipts-1): the split as the ledger carries it when a
+ * minor has a share. Each minor's share is on their guardian, who is named
+ * ("Mom $71 · Dad $71 (Lily's share)"); no count that includes the minor, no
+ * minor beside an item or their own amount.
+ */
+export interface FoldedView {
+  readonly shares: readonly {
+    readonly memberId: MemberId;
+    readonly amount: Money;
+    /** Minors whose share this member carries. */
+    readonly minors: readonly MemberId[];
+    /** This member has a share of their own too. */
+    readonly own: boolean;
+  }[];
+  /** minor → guardian, for the card's line participants. */
+  readonly carriedBy: ReadonlyMap<MemberId, MemberId>;
+}
+
+/** "Mom $71 · Dad $71 (Lily's share)". */
+export function foldedSharesLine(view: FoldedView, ctx: RenderContext): string {
+  return view.shares
+    .map((s) => {
+      const amount = `${nameOf(ctx, s.memberId)} ${formatMoney(s.amount)}`;
+      if (s.minors.length === 0) return amount;
+      const whose = s.minors.map((m) => `${nameOf(ctx, m)}'s`).join(' and ');
+      const share = s.minors.length > 1 ? 'shares' : 'share';
+      return `${amount} (${s.own ? 'with ' : ''}${whose} ${share})`;
+    })
+    .join(' · ');
 }
 
 export const RECEIPT_FAMILY_TAB_LINE = 'on the family tab, nothing to split';
@@ -163,8 +199,11 @@ export function renderReceiptRead(
   const amounts = participants.map((p) => p.share!.amountMinor);
   const nearlyEqual = Math.max(...amounts) - Math.min(...amounts) <= participants.length;
   const familyTab = input.familyTab === true;
+  const folded = familyTab ? undefined : input.folded;
   if (familyTab) {
     lines.push(RECEIPT_FAMILY_TAB_LINE);
+  } else if (folded !== undefined) {
+    lines.push(foldedSharesLine(folded, ctx));
   } else if (participants.length === 1) {
     lines[0] = `${lines[0]!}, all on ${participants[0]!.name}`;
   } else if (everyLineEqual && nearlyEqual) {
@@ -174,7 +213,9 @@ export function renderReceiptRead(
         : '';
     const others = participants.filter((p) => p.memberId !== payer);
     const each = (others[0] ?? participants[0]!).share!;
-    lines.push(`${String(participants.length)} ways${notPart} → ${formatMoney(each)} each`);
+    const named =
+      input.namedTable === true ? ` (${participants.map((p) => p.name).join(', ')})` : '';
+    lines.push(`${String(participants.length)} ways${named}${notPart} → ${formatMoney(each)} each`);
   } else {
     const summary = summaryLine(lineItems, split?.participants ?? ids, ctx, cur);
     if (summary.length > 0) lines.push(summary);
@@ -191,6 +232,9 @@ export function renderReceiptRead(
   if (input.question !== undefined) lines.push(input.question);
   else if (input.duplicate !== undefined) lines.push("👍 only if it's a different one");
   else if (familyTab) lines.push(RECEIPT_FAMILY_CONFIRM_LINE);
+  else if (folded !== undefined && !input.itemInfo && itemLines >= 2)
+    lines.push('who had what? or 👍 to log it');
+  else if (folded !== undefined) lines.push(RECEIPT_CONFIRM_LINE);
   else if (!input.itemInfo && itemLines >= 2 && participants.length >= 2)
     lines.push(`who had what? or 👍 to split it ${String(participants.length)} ways`);
   else lines.push(RECEIPT_CONFIRM_LINE);
@@ -215,17 +259,34 @@ export function renderReceiptRead(
       // T-226: a family pot shows no per-person shares (the split collapses to the total).
       split: familyTab
         ? { method: expense.split.method, participants: [] }
-        : {
-            method: expense.split.method,
-            participants,
-            ...(excluded.length > 0
-              ? { excluded: excluded.map((id) => ({ memberId: id, name: nameOf(ctx, id) })) }
-              : {}),
-          },
+        : folded !== undefined
+          ? {
+              method: expense.split.method,
+              participants: folded.shares.map((s) => ({
+                memberId: s.memberId,
+                name: nameOf(ctx, s.memberId),
+                share: s.amount,
+              })),
+            }
+          : {
+              method: expense.split.method,
+              participants,
+              ...(excluded.length > 0
+                ? { excluded: excluded.map((id) => ({ memberId: id, name: nameOf(ctx, id) })) }
+                : {}),
+            },
       lineItems: lineItems.map((l) => ({
         label: l.label,
         amount: l.amount,
-        participants: familyTab ? [] : l.claimedBy.length > 0 ? l.claimedBy : ids,
+        participants: familyTab
+          ? []
+          : [
+              ...new Set(
+                (l.claimedBy.length > 0 ? l.claimedBy : ids).map(
+                  (id) => folded?.carriedBy.get(id) ?? id,
+                ),
+              ),
+            ],
       })),
       ...(input.lowConfidence ? { lowConfidence: true } : {}),
     },

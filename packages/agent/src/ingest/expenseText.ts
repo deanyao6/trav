@@ -2112,17 +2112,68 @@ export function readCaptionRoster(
   payer: MemberId,
 ): CaptionRoster {
   if (ctx.members.length === 0) return {};
-  const orig = cleanText(text);
-  const low = orig.toLowerCase();
+  let orig = cleanText(text).replace(
+    // "us three" is "the 3 of us" (asked the same way when it doesn't fit)
+    /\bus (\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\b/gi,
+    'the $1 of us',
+  );
+  let low = orig.toLowerCase();
   if (low.length === 0 || low.length > 600) return {};
+  // T-585 r1 #2: people the chat can't name ride along: "+ 2 friends",
+  // "chase's friend", "his gf", "my sister". Ask, never split without them.
+  const extra = CAPTION_EXTRA_PEOPLE.exec(low);
+  if (extra !== null)
+    return { unknown: extra[0].replace(/^[\s,+]*(?:plus\s+|and\s+)?/, '').trim() };
+  for (const k of low.matchAll(CAPTION_KIN)) {
+    const owner = k[1]!.replace(/(?:'s|\s+is)$/, '');
+    const own = /^(?:my|his|her|their|our)$/.test(owner);
+    if (own || memberByWord(owner, ctx.members) !== undefined || owner === 'me')
+      return { unknown: own ? k[0].trim() : `${owner}'s ${k[2]!}` };
+  }
+  // "me and crowley and henry's sick": Henry is out, whatever list he sits in
+  const absent: MemberId[] = [];
+  const cuts: [number, number][] = [];
+  for (const m of low.matchAll(CAPTION_ABSENT)) {
+    const id = memberByWord(m[2]!, ctx.members);
+    if (id === undefined) continue;
+    absent.push(id);
+    cuts.push([m.index, m.index + m[0].length]);
+  }
+  for (const [a, b] of cuts.reverse()) orig = `${orig.slice(0, a)} ${orig.slice(b)}`;
+  low = orig.toLowerCase();
   const unknown = unknownInList(orig, low, ctx.members);
   if (unknown !== undefined) return { unknown };
   const names = findNames(low, ctx.members, orig.length === low.length ? orig : undefined);
   const scan: Scan = { orig, low, ctx, names, amounts: scanAmounts(low, ctx.members) };
   assignRoles(scan);
-  const p = parseParticipants(scan, [0, low.length], { kind: 'member', memberId: payer }, []);
-  return p.spec !== undefined ? { spec: p.spec } : {};
+  const p =
+    low.trim().replace(/[,;.\s]+/g, '').length === 0
+      ? { spec: undefined }
+      : parseParticipants(scan, [0, low.length], { kind: 'member', memberId: payer }, []);
+  const spec = p.spec;
+  if (absent.length === 0) return spec !== undefined ? { spec } : {};
+  const out = uniq(absent);
+  if (spec === undefined || spec.kind === 'everyone')
+    return out.length < ctx.members.length
+      ? { spec: { kind: 'except', ids: out } }
+      : { spec: { kind: 'vague', phrase: 'everyone out' } };
+  if (spec.kind === 'except') return { spec: { kind: 'except', ids: uniq([...spec.ids, ...out]) } };
+  if (spec.kind === 'list') {
+    const ids = spec.ids.filter((id) => !out.includes(id));
+    return { spec: ids.length > 0 ? { kind: 'list', ids } : { kind: 'vague', phrase: 'names' } };
+  }
+  return { spec };
 }
+
+/** "+ 2 friends", "and 3 others", "plus a few people": people the chat can't name. */
+const CAPTION_EXTRA_PEOPLE =
+  /(?:\+|\bplus\b|\band\b|,)\s*(?:\d{1,2}|a|one|two|three|four|five|six|seven|eight|nine|ten|a few|a couple(?: of)?|some)\s+(?:more\s+)?(?:friends?|others?|people|ppl|mates?|guests?|more|guys|girls)\b/;
+/** "chase's friend", "crowley is sister" (a possessive the claim grammar rewrote), "my gf". */
+const CAPTION_KIN =
+  /\b(my|his|her|their|our|[a-z]+(?:'s|\s+is))\s+(friends?|mates?|sisters?|brothers?|gf|bf|girlfriend|boyfriend|wife|husband|partner|cousins?|mum|kids?|sons?|daughters?|date|plus ?one|roommates?|colleagues?|coworkers?|buddy|buddies|pals?|parents?)\b/g;
+/** "henry's sick", "and henry is out", "henry bailed": out, read off before the list is. */
+const CAPTION_ABSENT =
+  /(\s*(?:,|\band\b|&)\s*)?\b([a-z]+)(?:'s|\s+is|\s+was|\s+has)?\s+(?:sick|ill|out|home|asleep|bailed|not coming|isn'?t coming|staying in|stayed (?:in|home)|didn'?t come|skipped(?: it)?|not in)\b/g;
 
 /**
  * T-596: the one amount words state ("dinner €64 at the tasca"), as a chat
@@ -2137,9 +2188,24 @@ export function statedAmount(text: string, ctx: ExpenseTextContext): DraftAmount
   const scan: Scan = { orig, low, ctx, names, amounts: scanAmounts(low, ctx.members) };
   assignRoles(scan);
   const totals = scan.amounts.filter(
-    (t) => t.role === 'total' && !t.each && !t.inParens && !t.negative,
+    (t) => t.role === 'total' && !t.each && !t.inParens && !t.negative && t.explicit,
   );
   if (totals.length !== 1) return undefined;
+  // r1 #6: a figure that prices a part ("the €12 burrata was mine", "tip was
+  // €5", "€12 of it was wine") is a claim, not a competing total
+  const t0 = totals[0]!;
+  const before = low.slice(0, t0.start);
+  const after = low.slice(t0.end);
+  const clauseBefore = before.split(/[,;.!?]/).pop() ?? '';
+  if (/\b(?:the|a|an|my|his|her|their|our)\s*$/.test(before)) return undefined;
+  if (/^\s*(?:of\s+(?:it|that|this|the\s+\w+)|for\s+(?:the|my|his|her|a|an)\s+\w+)\b/.test(after))
+    return undefined;
+  if (/^\s*(?:\w+\s+)?(?:tips?|tax|vat|iva|service|gratuity|was mine|were mine)\b/.test(after))
+    return undefined;
+  if (
+    /\b(?:tips?|tipped|tax|vat|iva|service|gratuity|had|ordered|got|drank|ate)\b/.test(clauseBefore)
+  )
+    return undefined;
   const t = totals[0]!;
   return { decimal: t.decimal, ...(t.currency !== undefined ? { currency: t.currency } : {}) };
 }

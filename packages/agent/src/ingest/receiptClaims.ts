@@ -53,7 +53,12 @@ export interface ClaimContext {
 export type RosterRead =
   | { readonly kind: 'none' }
   /** The words name someone who isn't in the chat, or a group nobody can name: one question. */
-  | { readonly kind: 'question'; readonly question: string }
+  | {
+      readonly kind: 'question';
+      readonly question: string;
+      /** Per clause: true when it was about who's in. */
+      readonly consumed: readonly boolean[];
+    }
   | {
       readonly kind: 'ops';
       readonly ops: readonly ClaimOp[];
@@ -95,6 +100,13 @@ export type ClaimParse =
        * ops still apply; nothing may be logged until this is answered.
        */
       readonly rosterQuestion?: string;
+      /** The words said who's in (even "everyone"): an answer to "who's in?". */
+      readonly rosterPlaced?: true;
+      /**
+       * T-585 r1 #4: a claim question asked beside a stated roster ("me and
+       * crowley, piotr had the fries"): the ops apply, the card asks this.
+       */
+      readonly question?: string;
     }
   | { readonly kind: 'question'; readonly question: string };
 
@@ -468,7 +480,7 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
     if (read.kind === 'question') {
       // one question at a time, and this one blocks the 👍: the other clauses wait for the answer
       rosterQuestion = read.question;
-      consumed = leftover.map(() => true);
+      consumed = read.consumed;
     } else if (read.kind === 'ops') {
       ops.unshift(...read.ops);
       consumed = read.consumed;
@@ -476,14 +488,28 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
     }
   }
   let noise = 0;
+  /** A claim question beside a stated roster: the roster still applies (T-585 r1 #4). */
+  let question: string | undefined;
   for (const [i, { c, r }] of leftover.entries()) {
     if (consumed[i] === true) continue;
-    if (r.kind === 'question') return r;
+    // the roster question blocks the 👍; other clauses are counted, not asked about
+    if (rosterQuestion !== undefined) {
+      noise += 1;
+      continue;
+    }
+    if (r.kind === 'question') {
+      if (!rosterPlaced) return r;
+      question ??= r.question;
+      continue;
+    }
     // once the words said who's in, a clause naming nobody ("conch corner lunch",
     // which matches a line) is what it was, not a claim to ask about
     const chatter = rosterPlaced && !namesPerson(c, ctx);
-    if (!chatter && namesSomething(c, ctx))
-      return { kind: 'question', question: genericQuestion(ctx) };
+    if (!chatter && namesSomething(c, ctx)) {
+      if (!rosterPlaced) return { kind: 'question', question: genericQuestion(ctx) };
+      question ??= genericQuestion(ctx);
+      continue;
+    }
     noise += 1;
   }
   return {
@@ -492,6 +518,8 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
     noise,
     ...(occasion !== undefined ? { occasion } : {}),
     ...(rosterQuestion !== undefined ? { rosterQuestion } : {}),
+    ...(rosterPlaced ? { rosterPlaced: true } : {}),
+    ...(question !== undefined ? { question } : {}),
   };
 }
 

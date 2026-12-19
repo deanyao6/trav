@@ -145,6 +145,9 @@ const NOT_CALLED = [
   'expenseCorrectionText',
   'expenseNoticeText',
   'familyAnswerText',
+  // T-585 r1 (SC r1 #1): needs a folded view of an expense; sent through the strict
+  // send path with a minor at the table in ingest/receiptCaption.test.ts (SC r1 #1, #2)
+  'foldedSharesLine',
   'familyModeOnText',
   'forgetText',
   'gatedRoastLines',
