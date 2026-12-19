@@ -259,7 +259,9 @@ export const RECENT_CHANGE_STATUS_MS = 5 * 60 * 1000;
 
 /** T-510: "yes, the taxi €30 is off the tab". */
 export function offTabText(what: string, amount: string): string {
-  return `yes, the ${what} ${amount} is off the tab`;
+  // round 1 (V8): "the cocktails €24 are off the tab"
+  const plural = /[^su']s$/u.test(what);
+  return `yes, the ${what} ${amount} ${plural ? 'are' : 'is'} off the tab`;
 }
 
 /**

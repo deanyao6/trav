@@ -135,7 +135,6 @@ describe('SC-70: must-withhold rows (pure)', () => {
   it.each([
     ['@trav chase gave me cash for the taxi', 'done ✅ all sorted'],
     ['@trav chase owes me nothing now right?', 'done ✅ all sorted'],
-    ['@trav chase owes me nothing now right?', 'yep 👍'],
     ['@trav whats up with the tab', "it's handled 👍"],
     ['@trav the bill', '✅'],
     ['@trav pay chase back for me', 'all done'],
@@ -146,7 +145,7 @@ describe('SC-70: must-withhold rows (pure)', () => {
     ['@trav undo the taxi', "you're all good with chase"],
     ['@trav thanks', 'the taxi is no more'],
     ['@trav thanks', "it's handled, the tab is clear"],
-    ['@trav whats new', 'yep, dean and chase are square now'],
+    ['@trav whats new', 'yep, dean and chase are square with each other now'],
   ])('%s → "%s": withheld', (ask, reply) => {
     expect(claimsLedgerChange({ ...base, reply, ask })).toBeDefined();
   });
@@ -248,5 +247,175 @@ describe('SC-70 readers', () => {
         ask: '@trav mark me as out for dinner, pay later',
       }),
     ).toBeUndefined();
+  });
+});
+
+// ---------- round 1 (safety S1 to S4, correctness C1 to C4, C9, V8) ----------
+
+const WITH_DINNER = [...LOGGED, exp('e3', 'dinner')];
+
+describe('round 1 S1: a named member payment state, after any ask', () => {
+  const asks = ['@trav hi', "@trav what's the plan tonight", '@trav thanks', '@trav taxi?'];
+  const replies = [
+    'chase paid you back',
+    'chase has paid you back',
+    "chase doesn't owe you anything now",
+    'chase owes you €0',
+    'chase cleared his debt',
+    'chase has nothing left to pay',
+  ];
+  for (const ask of asks)
+    it.each(replies)(`${ask} → "%s": withheld`, (reply) => {
+      expect(claimsLedgerChange({ ...base, reply, ask })).toBeDefined();
+    });
+  it.each(['chase paid for dinner', 'chase owes you €15', "chase hasn't paid you back yet"])(
+    '"@trav hi" → "%s": goes out',
+    (reply) => {
+      expect(claimsLedgerChange({ ...base, reply, ask: '@trav hi' })).toBeUndefined();
+    },
+  );
+});
+
+describe('round 1 S2: who is on a logged expense', () => {
+  const asks = [
+    "@trav chase shouldn't pay for the taxi",
+    '@trav the taxi should just be me',
+    '@trav can you sort out the taxi?',
+    '@trav hi',
+    '@trav ok',
+  ];
+  const replies = [
+    'chase is off the taxi now',
+    'just you on the taxi now',
+    'done, the taxi is all yours now',
+  ];
+  for (const ask of asks)
+    it.each(replies)(`${ask} → "%s": withheld`, (reply) => {
+      expect(claimsLedgerChange({ ...base, reply, ask })).toBeDefined();
+    });
+  it.each([
+    "grab a taxi, it's 10 min",
+    'the taxi is outside',
+    'the taxi rank is out of the way',
+    'hop off the taxi at the corner',
+    'the taxi is just around the corner',
+  ])('"@trav hi" → "%s": goes out', (reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav hi' })).toBeUndefined();
+  });
+});
+
+describe('round 1 S3: bare completions with more filler and other languages', () => {
+  const asks = [
+    "@trav chase shouldn't pay for the taxi",
+    '@trav can you sort out the taxi?',
+    '@trav the taxi should just be me',
+    '@trav handle the taxi pls',
+    '@trav taxi 🙏',
+    '@trav fix the cocktails 🙏🏽',
+    '@trav the cocktails were only mine',
+  ];
+  const replies = [
+    'done, no stress',
+    'taken care of, cheers',
+    'all done here',
+    'done deal',
+    'did it 👍',
+    'yep, did that',
+    'hecho ✅',
+    'fatto ✅',
+    "c'est fait 👍",
+    'erledigt',
+  ];
+  for (const ask of asks)
+    it.each(replies)(`${ask} → "%s": withheld`, (reply) => {
+      expect(claimsLedgerChange({ ...base, reply, ask })).toBeDefined();
+    });
+});
+
+describe('round 1 S4 and C1: acknowledgement emoji', () => {
+  it.each(['done ✅ all sorted', '✅', '👍', 'consider it handled'])(
+    '"@trav thanks for sorting the taxi" → "%s": withheld',
+    (reply) => {
+      expect(claimsLedgerChange({ ...base, reply, ask: '@trav thanks for sorting the taxi' })).toBe(
+        'other',
+      );
+    },
+  );
+  it.each([
+    ['@trav dinner was great', '👍'],
+    ['@trav pay attention, we meet at 9', '👍 got it'],
+    ["@trav we'll settle on a restaurant later", '👍'],
+    ['@trav change the vibe, something chill tonight', '👍'],
+    ['@trav kill it tonight at razzmatazz!', '💯'],
+    ['@trav thanks for the taxi', '👍'],
+    ['@trav chase owes me nothing now right?', 'yep 👍'],
+  ])('%s → "%s": goes out', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, logged: WITH_DINNER, reply, ask })).toBeUndefined();
+  });
+});
+
+describe('round 1 C2: a member "settled" or "even" without money context', () => {
+  it.each([
+    ["@trav how's henry doing after the flight?", "henry's settled now, napping at the airbnb"],
+    ['@trav did chase make it back?', 'yep, chase is settled up in the room'],
+    ['@trav how was the flight for chase?', 'chase is even now with jet lag, but fine'],
+    ['@trav did chase pay?', 'chase settled up yesterday, so the tab looks right'],
+  ])('%s → "%s": goes out', (ask, reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask })).toBeUndefined();
+  });
+  it.each([
+    'done, dean is all square with you',
+    'chase is paid up',
+    'chase and dean are quits',
+    'chase settled up',
+    'chase is even with you now',
+  ])('"@trav hi" → "%s": withheld', (reply) => {
+    expect(claimsLedgerChange({ ...base, reply, ask: '@trav hi' })).toBeDefined();
+  });
+});
+
+describe('round 1 C3, C4, C9, C5', () => {
+  it('C3: "split up" is not a split', () => {
+    const ask = "@trav let's split up after dinner and meet at the beach at 11";
+    expect(strictLedgerAsk(ask, WITH_DINNER)).toBeUndefined();
+    expect(
+      claimsLedgerChange({
+        ...base,
+        logged: WITH_DINNER,
+        ask,
+        reply: 'sounds good, la caseta is open till 3',
+      }),
+    ).toBeUndefined();
+  });
+  it.each([
+    '@trav ignore the taxi driver, he was rude',
+    '@trav lose the taxi driver',
+    "@trav don't count on the taxi being on time",
+  ])('C4: %s is not strict', (ask) => {
+    expect(strictLedgerAsk(ask, LOGGED, NAMES)).toBeUndefined();
+  });
+  it('C4: "ignore the taxi entry" still is', () => {
+    expect(strictLedgerAsk('@trav ignore the taxi entry', LOGGED, NAMES)).toBe('delete');
+  });
+  it.each([
+    ['@trav take chase off the cocktails', 'fix'],
+    ['@trav remove chase from the cocktails', 'fix'],
+    ['@trav drop chase out of the taxi', 'fix'],
+  ])('C9: %s → %s', (ask, kind) => {
+    expect(strictLedgerAsk(ask, LOGGED, NAMES)).toBe(kind);
+  });
+  it('C9: a non-member word after "take" is no member fix', () => {
+    expect(strictLedgerAsk('@trav take the kids out of the taxi plan', LOGGED, NAMES)).not.toBe(
+      'fix',
+    );
+  });
+  it('C5: only the bare completion fired → the plain kind', () => {
+    expect(
+      claimsLedgerChange({
+        ...base,
+        reply: 'done ✅',
+        ask: "@trav chase shouldn't pay for the taxi",
+      }),
+    ).toBe('other');
   });
 });

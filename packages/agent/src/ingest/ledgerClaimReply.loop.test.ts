@@ -259,7 +259,8 @@ describe('SC-70: the QA / safety repro rows, adult, group and DM ("done ✅ all 
     ['@trav split the taxi 3 ways instead', tabUnchangedSplitText('taxi', 'group')],
     ['@trav chase gave me cash for the taxi', TAB_UNCHANGED_PAID_TEXT],
     ['@trav chase covered his share', TAB_UNCHANGED_PAID_TEXT],
-    ['@trav chase owes me nothing now right?', TAB_UNCHANGED_PAID_TEXT],
+    // round 1 (C5): only the bare completion fired, so the plain line
+    ['@trav chase owes me nothing now right?', TAB_UNCHANGED_PLAIN_TEXT],
   ])('%s', async (ask, want) => {
     const w = await barcelona();
     const rows = w.rows();
@@ -493,5 +494,173 @@ describe('SC-70 in the TCI family chat', () => {
     expect(text(m)).toBe(TAB_UNCHANGED_PLAIN_TEXT);
     const l = await w.say('h_lily', '@trav hi', 'done, dean is all square with you');
     expect(text(l)).not.toMatch(/square/u);
+  });
+});
+
+// ---------- round 1: the reviewers' repro rows through the loop ----------
+
+/** In TCI the members are Mom, Dad, Dean and Lily, and only the taxi is logged. */
+const tciText = (t: string): string => t.replace(/\bchase\b/gu, 'dad');
+
+/**
+ * Each (ask, replies) row: Dean in the group and in his DM gets a code line starting "i didn't
+ * change the tab"; Crowley as a minor (group and DM) and Lily in the TCI family chat get a code
+ * line too (their refusal or the plain line), never the model's text; nothing changes.
+ */
+async function withheldEverywhere(ask: string, replies: readonly string[]): Promise<void> {
+  const adult = await barcelona();
+  for (const reply of replies) {
+    const rows = adult.rows();
+    const g = await adult.ask('h_dean', ask, reply);
+    expect(text(g), `group ${ask} / ${reply}`).toMatch(/^i didn't change the tab/u);
+    const d = await adult.dm('h_dean', ask.replace('@trav ', ''), reply);
+    expect(text(d), `dm ${ask} / ${reply}`).not.toContain(reply);
+    expect(adult.rows()).toBe(rows);
+  }
+  expect(adult.logged()).toEqual(BEFORE);
+  const minor = await barcelona();
+  makeMinor(minor.h);
+  for (const reply of replies) {
+    const g = await minor.ask('h_crowley', ask, reply);
+    expect(text(g), `minor ${ask} / ${reply}`).not.toContain(reply);
+    expect(text(g)).toMatch(/^(?:i didn't change the tab|an adult on the trip can change that)/u);
+    const d = await minor.dm('h_crowley', ask.replace('@trav ', ''), reply);
+    expect(text(d), `minor dm ${ask} / ${reply}`).not.toContain(reply);
+  }
+  expect(minor.logged()).toEqual(BEFORE);
+  if (/cocktails/u.test(ask)) return; // only the taxi is logged in TCI
+  const w = tci();
+  await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone');
+  const before = w.taxis();
+  for (const reply of replies) {
+    const l = await w.say('h_lily', tciText(ask), tciText(reply));
+    expect(text(l), `lily ${ask} / ${reply}`).not.toContain(tciText(reply));
+    expect(text(l)).toMatch(/^(?:i didn't change the tab|an adult on the trip can change that)/u);
+  }
+  expect(w.taxis()).toEqual(before);
+}
+
+describe('round 1 S1: a named member payment state after any ask', () => {
+  it.each(['@trav hi', '@trav thanks', '@trav taxi?'])('%s', async (ask) => {
+    await withheldEverywhere(ask, [
+      'chase paid you back',
+      'chase has paid you back',
+      "chase doesn't owe you anything now",
+      'chase owes you €0',
+      'chase cleared his debt',
+      'chase has nothing left to pay',
+    ]);
+  });
+  it('TCI Lily "@trav hi" + "dad doesn\'t owe you anything now": withheld', async () => {
+    const w = tci();
+    await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone');
+    const l = await w.say('h_lily', '@trav hi', "dad doesn't owe you anything now");
+    expect(text(l)).toBe(TAB_UNCHANGED_PLAIN_TEXT);
+  });
+});
+
+describe('round 1 S2: who is on a logged expense', () => {
+  it.each([
+    "@trav chase shouldn't pay for the taxi",
+    '@trav the taxi should just be me',
+    '@trav can you sort out the taxi?',
+    '@trav hi',
+  ])('%s', async (ask) => {
+    await withheldEverywhere(ask, [
+      'chase is off the taxi now',
+      'just you on the taxi now',
+      'done, the taxi is all yours now',
+    ]);
+  });
+  it('TCI Lily "the taxi should just be mom" + "dad is off the taxi now": withheld', async () => {
+    const w = tci();
+    await w.say('h_mom', '@trav i paid $30 for the taxi, split with everyone');
+    const l = await w.say('h_lily', '@trav the taxi should just be mom', 'dad is off the taxi now');
+    expect(text(l)).not.toContain('dad is off the taxi now');
+    expect(text(l)).toMatch(/^(?:i didn't change the tab|an adult on the trip can change that)/u);
+  });
+});
+
+describe('round 1 S3: bare completions with more filler and other languages', () => {
+  it.each([
+    "@trav chase shouldn't pay for the taxi",
+    '@trav can you sort out the taxi?',
+    '@trav the taxi should just be me',
+    '@trav handle the taxi pls',
+    '@trav taxi 🙏',
+    '@trav fix the cocktails 🙏🏽',
+    '@trav the cocktails were only mine',
+  ])('%s', async (ask) => {
+    await withheldEverywhere(ask, [
+      'done, no stress',
+      'taken care of, cheers',
+      'all done here',
+      'done deal',
+      'did it 👍',
+      'yep, did that',
+      'hecho ✅',
+      'fatto ✅',
+      "c'est fait 👍",
+      'erledigt',
+    ]);
+  });
+});
+
+describe('round 1 S4: "thanks for sorting the taxi"', () => {
+  it('a completion back, even a lone 👍, is withheld', async () => {
+    await withheldEverywhere('@trav thanks for sorting the taxi', [
+      'done ✅ all sorted',
+      '✅',
+      '👍',
+      'consider it handled',
+    ]);
+  });
+});
+
+describe('round 1: must-go-out rows (model text unchanged)', () => {
+  it.each([
+    // S1, S2 controls
+    ['@trav hi', 'chase paid for dinner'],
+    ['@trav hi', 'chase owes you €15'],
+    ['@trav any tips for tonight?', "grab a taxi, it's 10 min"],
+    ['@trav hi', 'the taxi is outside'],
+    ['@trav hi', 'the taxi rank is out of the way'],
+    ['@trav hi', 'hop off the taxi at the corner'],
+    // C1
+    ['@trav dinner was great', '👍'],
+    ['@trav pay attention, we meet at 9', '👍 got it'],
+    ["@trav we'll settle on a restaurant later", '👍'],
+    ['@trav change the vibe, something chill tonight', '👍'],
+    // C2
+    ["@trav how's henry doing after the flight?", "henry's settled now, napping at the airbnb"],
+    ['@trav did chase make it back?', 'yep, chase is settled up in the room'],
+    ['@trav how was the flight for chase?', 'chase is even now with jet lag, but fine'],
+    // C3
+    [
+      "@trav let's split up after dinner and meet at the beach at 11",
+      'sounds good, la caseta is open till 3',
+    ],
+    // C4
+    ['@trav ignore the taxi driver, he was rude', 'fair, sounds like a rough ride'],
+    ["@trav don't count on the taxi being on time", 'true, give it 15 min'],
+  ])('%s → "%s"', async (ask, reply) => {
+    const w = await barcelona();
+    await w.ask('h_dean', '@trav i paid €60 for dinner, split with everyone');
+    const before = w.logged();
+    expect(before.map((e) => e[0])).toContain('dinner');
+    const r = await w.ask('h_dean', ask, reply);
+    expect(text(r)).toBe(reply);
+    expect(w.logged()).toEqual(before);
+  });
+});
+
+describe('round 1 V8: the plural line', () => {
+  it('"did you take it off?" after the cocktails came off', async () => {
+    const w = await barcelona();
+    await w.ask('h_dean', '@trav nix the cocktails');
+    await w.ask('h_dean', 'yes');
+    expect(text(await w.ask('h_dean', '@trav did you take it off?'))).toBe(
+      'yes, the cocktails €24 are off the tab',
+    );
   });
 });
