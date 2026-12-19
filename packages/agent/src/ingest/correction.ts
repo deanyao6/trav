@@ -438,6 +438,8 @@ type Pending = Asked &
         /** "another one?" / "log that twice?": yes logs, no does nothing. */
         readonly kind: 'another';
         readonly orNew: LogLater;
+        /** T-343 (r1): "log a new … one?" (no change offered): "a new one" logs too. */
+        readonly newOnly?: true;
       }
   );
 
@@ -667,6 +669,10 @@ export function createCorrectionFlow(): CorrectionFlow {
     list: readonly Expense[],
     extra: { orNew?: LogLater; again?: boolean } = {},
   ): CorrectionOutcome {
+    // T-343: a question about changing a logged expense is never asked of a
+    // member who may not change the ledger by age: refused instead
+    const ageNo = ageRefusalOf(ctx);
+    if (ageNo !== undefined) return say(ageNo.text, `correction:${ageNo.cause}`);
     const shown = list.slice(0, 6);
     // T-336 r2 #3: one expense that the change would only be refused for: said now, never asked.
     if (shown.length === 1 && extra.orNew === undefined) {
@@ -721,6 +727,8 @@ export function createCorrectionFlow(): CorrectionFlow {
     e: Expense,
     to: Money,
   ): CorrectionOutcome {
+    const ageNo = ageRefusalOf(ctx); // T-343: never offered to change, see `ask`
+    if (ageNo !== undefined) return say(ageNo.text, `correction:${ageNo.cause}`);
     pending.set(key(ctx.trip.groupId, ctx.me.memberId), {
       kind: 'which',
       intent,
@@ -883,7 +891,7 @@ export function createCorrectionFlow(): CorrectionFlow {
         return undefined;
       }
       if (p.kind === 'another') {
-        if (YES.test(t)) {
+        if (YES.test(t) || (p.newOnly === true && NEW.test(t))) {
           done();
           return logNew(p.orNew);
         }
@@ -991,12 +999,13 @@ export function createCorrectionFlow(): CorrectionFlow {
       )
         return undefined;
       if (safety.isMinor(me, now)) return undefined;
-      // T-343: the loop refuses a member who may not change the ledger by age
-      // before this, except an unmarked "<thing> was N" (`maybe`): that is a
-      // new expense unless it would be read as a fix, refused below.
+      // T-343 (r1): a member who may not change the ledger by age (never a
+      // minor here: the loop refuses those first) reads exactly as an adult
+      // until the reader would target an existing expense: `ask`,
+      // `confirmAmount` and `run` (via `applyCore`) refuse then, and the
+      // maybe-path below asks only "a new one?". A line that names nothing
+      // logged falls through (undefined) to the expense reader, as for anyone.
       const ageNo = ageRefusalOf(input);
-      if (ageNo !== undefined && intent.kind !== 'maybe')
-        return say(ageNo.text, `correction:${ageNo.cause}`);
       const all = loggedOf(stores, trip);
       // T-261 r3: on a friends trip only the asker's own expenses (they logged
       // or paid it, as for undo) are candidates.
@@ -1035,10 +1044,25 @@ export function createCorrectionFlow(): CorrectionFlow {
         }
         const orNew = later(input, input.text ?? '');
         const e = same[0]!;
-        // T-343: read as a fix of one logged today: refused, and never logged as a new one
-        // (the same price is "another one?", a new expense, so it is asked as before)
-        if (ageNo !== undefined && (same.length > 1 || to.amountMinor !== e.amount.amountMinor))
-          return say(ageNo.text, `correction:${ageNo.cause}`);
+        // T-343 (r1): never the change half for a member who may not change the
+        // ledger by age: only "a new one?" (so nothing is logged twice silently);
+        // yes or "a new one" logs it, as the adult's "a new one" does.
+        if (ageNo !== undefined && (same.length > 1 || to.amountMinor !== e.amount.amountMinor)) {
+          pending.set(key(trip.groupId, me.memberId), {
+            kind: 'another',
+            orNew,
+            newOnly: true,
+            ...asked(input),
+          });
+          const payer = payerName(input.members, e.paidBy[0]?.memberId);
+          const at = formatClockTime(e.occurredAt, trip.timeZone);
+          return sayRecord(
+            `already have a ${formatMoney(e.amount)} ${label(e)} on ${payer} from ${at}. log a new ${formatMoney(to)} one?`,
+            'correction:new_only',
+            [e],
+            `already have that one, ${formatMoney(e.amount)} on ${payer} from ${at}. log a new ${formatMoney(to)} one?`,
+          );
+        }
         // Two or more of that name today: which one, or a new one (r5 #2).
         if (same.length > 1) return ask(input, amountIntent(intent), same, { orNew });
         if (to.amountMinor === e.amount.amountMinor) {

@@ -5996,16 +5996,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           ? parsed
           : undefined;
       // T-336 safety #3: a minor's fix changes nothing and is never logged as a new expense.
-      // T-343: nor one from anyone whose age isn't confirmed in an age-restricted group; their
-      // unmarked "<thing> was N" (`maybe`) goes on to `corrections.apply`, which refuses it only
-      // where it would be read as a fix (else it is a new expense, as for everyone).
+      // T-343 (r1): anyone else whose age isn't confirmed in an age-restricted group goes on to
+      // `corrections.apply`, which refuses only when it would target an existing expense; a
+      // line that names nothing logged is a new expense, as for everyone.
       const ageNo =
         intent === undefined ? undefined : ledgerAgeRefusal(r.group, r.members, me, r.now);
-      if (
-        intent !== undefined &&
-        ageNo !== undefined &&
-        (ageNo.cause === 'minor' || intent.kind !== 'maybe')
-      )
+      if (intent !== undefined && ageNo?.cause === 'minor')
         return textOnlyTurn(r, ageNo.text, `correction:${ageNo.cause}`);
       if (intent !== undefined) {
         const replied =

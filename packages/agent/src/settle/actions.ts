@@ -16,8 +16,9 @@
  *
  * Who: an active adult member, acting on their own rows only (a payer's tap
  * never confirms, a payee's never sends). A guest, a minor (transfers never
- * name one), a running card or someone with no row on the card changes
- * nothing. A second tap changes nothing (`already`).
+ * name one), T-343 anyone who is not a confirmed adult in an age-restricted
+ * group (`safety.mayChangeLedger`), a running card or someone with no row on
+ * the card changes nothing. A second tap changes nothing (`already`).
  *
  * Amounts: what the card row says, as T-141 did. If the tab moved since the
  * card (a later expense), the row is still recorded at the card's amount and
@@ -116,6 +117,13 @@ export function settleAction(ctx: ToolContext, input: SettleActionInput): Settle
     me.role === 'guest' ||
     safety.isMinor(me, ctx.now)
   ) {
+    return { kind: 'not_applicable' };
+  }
+  // T-343: in an age-restricted group (family mode, or ages unconfirmed) only a
+  // confirmed adult marks Sent / Got it / Undo, as for any other ledger change.
+  const group = ctx.stores.group.groups.get(ctx.groupId);
+  const members = ctx.stores.group.members.listByGroup(ctx.groupId);
+  if (group === undefined || !safety.mayChangeLedger(group, members, me, ctx.now)) {
     return { kind: 'not_applicable' };
   }
   const tripId = ctx.tripId;

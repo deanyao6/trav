@@ -198,8 +198,14 @@ describe("T-343: the safety review's repro (TCI, Kit's birth date removed, famil
     const w = world(file());
     expect((await w.say('Pat', '@trav 2 cocktails $24, me and dad')).note).toBe('expense:logged');
     const before = w.audit().length;
+    // unmarked: was "change the $24 cocktails to $30, or a new one?"; now only the new half (r1)
+    const unmarked = await w.say('Kit', '@trav the cocktails were $30');
+    expect(unmarked.note).toBe('correction:new_only');
+    expect(oneLine(unmarked)).toMatch(
+      /^already have a \$24 cocktails on Pat from 8:\d\dam\. log a new \$30 one\?$/u,
+    );
+    await w.say('Kit', '@trav no');
     for (const t of [
-      '@trav the cocktails were $30', // unmarked: was "change the $24 cocktails to $30, or a new one?"
       '@trav actually the cocktails were $30',
       '@trav no, 30 not 24',
       '@trav make it 30',
@@ -362,5 +368,125 @@ describe('T-343: TCI with some birth dates (Pat and Kit keep theirs; Sam and Rob
       'put back: cocktails $24 on Pat · $24 so far',
     );
     w.runtime.close();
+  });
+});
+
+const REFUSED = new Set(['correction:age', 'undo:age', 'correction:new_only']);
+/** The adult's questions that offer to change an existing expense (nothing changes yet). */
+const CHANGE_ASKS = new Set([
+  'correction:change_or_new',
+  'correction:confirm_amount',
+  'correction:confirm_one',
+  'correction:which_list',
+  'correction:pick_or_new',
+]);
+
+describe('T-343 r1: new expenses from a non-confirmed member log as on 7ce2848; real fixes stay refused', () => {
+  /** TCI as shipped (family mode) with Robin's birth date removed: Robin is not a confirmed adult. */
+  const noRobin = () => tciFile(['Robin'], { family: true });
+
+  it('the review repro: Pat\'s $9 taxi, Robin\'s "the taxi was $12" asks only "a new one?"; "a new one" logs it', async () => {
+    const w = world(noRobin());
+    expect((await w.say('Pat', '@trav i paid $9 for the taxi')).note).toBe('expense:logged');
+    const ask = await w.say('Robin', '@trav the taxi was $12');
+    expect(ask.note).toBe('correction:new_only');
+    expect(oneLine(ask)).toMatch(
+      /^already have a \$9 taxi on Pat from .*\. log a new \$12 one\?$/u,
+    );
+    const yes = await w.say('Robin', 'a new one');
+    expect(yes.note).toBe('expense:logged');
+    expect(oneLine(yes)).toMatch(/\$12 taxi on Robin · \$21 so far/u);
+    expect(w.expenses()).toEqual([
+      { d: 'taxi', minor: 900, status: 'logged' },
+      { d: 'taxi', minor: 1200, status: 'logged' },
+    ]);
+    w.runtime.close();
+  });
+
+  it('"no" to "a new one?" adds nothing and changes nothing', async () => {
+    const w = world(noRobin());
+    await w.say('Pat', '@trav i paid $9 for the taxi');
+    await w.say('Robin', '@trav the taxi was $12');
+    await w.say('Robin', 'no');
+    expect(w.expenses()).toEqual([{ d: 'taxi', minor: 900, status: 'logged' }]);
+    w.runtime.close();
+  });
+
+  it("the reverse: Robin's real fixes of an existing expense are still refused", async () => {
+    const w = world(noRobin());
+    const pat = await w.say('Pat', '@trav i paid $9 for the taxi');
+    const card = groupLines(pat)[0]!;
+    const before = w.audit().length;
+    const named = await w.say('Robin', '@trav actually the taxi was $12');
+    expect(named.note).toBe('correction:age');
+    const reply = await w.say('Robin', '$12', { replyTo: card.id });
+    expect(reply.note).toBe('correction:age');
+    expect(w.ledgerSince(before)).toEqual([]);
+    // his own, right after: an unnamed fix of the latest change
+    expect((await w.say('Robin', '@trav i paid $20 for snacks')).note).toBe('expense:logged');
+    const mark = w.audit().length;
+    const unnamed = await w.say('Robin', '@trav actually it was $25');
+    expect(unnamed.note).toBe('correction:age');
+    expect(oneLine(unnamed)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    expect(w.ledgerSince(mark)).toEqual([]);
+    expect(w.expenses()).toEqual([
+      { d: 'taxi', minor: 900, status: 'logged' },
+      { d: 'snacks', minor: 2000, status: 'logged' },
+    ]);
+    w.runtime.close();
+  });
+
+  it('a known minor keeps T-336 exactly: Kit\'s "@trav wait, ice cream was $5" is refused and not logged', async () => {
+    const w = world(tciFile([], { family: true }));
+    const r = await w.say('Kit', '@trav wait, ice cream was $5');
+    expect(r.note).toBe('correction:minor');
+    expect(oneLine(r)).toBe(MINOR_LEDGER_TEXT);
+    expect(w.expenses()).toEqual([]);
+    w.runtime.close();
+  });
+
+  /**
+   * The differential against 7ce2848's behaviour: the same line from Robin as a confirmed adult
+   * (the file as shipped) and with his birth date removed. Every difference is a refusal of a
+   * change to an existing expense, and the refused run's ledger did not move.
+   */
+  it.each([
+    '@trav the taxi was $12',
+    '@trav actually the taxi was $12',
+    '@trav wait, the boat was $50',
+    '@trav sorry the dinner was $30',
+    '@trav no the dinner was $30',
+    '@trav i paid $15 for ice cream',
+    '@trav the snacks were $20',
+    '@trav the snacks were $25',
+    '@trav actually it was $25',
+    '@trav make it 30',
+    '@trav got $5 back on the snacks',
+    '@trav delete the snacks',
+    '@trav undo',
+  ])('differential (TCI family pot): "%s"', async (line) => {
+    const run = async (file: unknown) => {
+      const w = world(file);
+      await w.say('Pat', '@trav i paid $9 for the taxi');
+      await w.say('Robin', '@trav i paid $20 for snacks');
+      const before = w.expenses();
+      const r = await w.say('Robin', line);
+      const out = { note: r.note, before, after: w.expenses() };
+      w.runtime.close();
+      return out;
+    };
+    const adult = await run(tciFile([], { family: true }));
+    const unknown = await run(noRobin());
+    if (unknown.note === adult.note) {
+      expect(unknown.after, line).toEqual(adult.after);
+    } else {
+      expect(REFUSED.has(unknown.note ?? ''), `${line}: ${String(unknown.note)}`).toBe(true);
+      expect(unknown.after, line).toEqual(unknown.before);
+      // and only where the adult's same line changed an existing expense or offered to
+      const adultTargets =
+        JSON.stringify(adult.after) !== JSON.stringify(adult.before) ||
+        CHANGE_ASKS.has(adult.note ?? '');
+      expect(adultTargets, `${line}: the adult got ${String(adult.note)}`).toBe(true);
+    }
   });
 });

@@ -101,7 +101,9 @@ describe('T-343: Barcelona with no birth dates (ages unconfirmed, a friends trip
     const fix = await say(h, 'h_dean', '@trav actually the cocktails were €28');
     expect(fix.note).toBe('correction:age');
     expect(text(fix)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
-    for (const t of ['@trav no, 28 not 24', '@trav make it 28', '@trav delete the cocktails']) {
+    // ("@trav delete the cocktails" on a friends trip is not read by the correction reader for
+    // anyone, D-090; it is checked in the differential test below)
+    for (const t of ['@trav no, 28 not 24', '@trav make it 28', '@trav actually it was €28']) {
       const r = await say(h, 'h_dean', t);
       expect(r.note, t).toBe('correction:age');
       expect(text(r), t).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
@@ -171,8 +173,9 @@ describe('T-343: Barcelona with some birth dates (Dean keeps his; the others are
     expect(text(chaseReply)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
     h.clock.advanceMs(MIN);
     expect(lines(await h.react('h_chase', line.id, '👎'))).toEqual([]);
+    // Dean's expense: Chase hears who can change it, as any non-payer does (T-336), and nothing changes
     const chaseFix = await say(h, 'h_chase', '@trav actually the cocktails were €20');
-    expect(chaseFix.note).toBe('correction:age');
+    expect(chaseFix.note).toBe('correction:not_yours');
     expect(ledgerSince(h, before)).toEqual([]);
     expect(logged(h)).toEqual([['cocktails', 2800, 'logged']]);
     // Chase's money line since: Dean's bare "@trav undo" names the change and asks (T-336);
@@ -254,5 +257,113 @@ describe('T-343 controls: no change where the group is not age-restricted', () =
       expect(safety.mayChangeLedger(group, members, m, h.clock.now()), m.memberId).toBe(true);
     const ids: MemberId[] = members.map((m) => m.memberId);
     expect(ids.length).toBe(BARCELONA.members.length);
+  });
+});
+
+const REFUSED = new Set(['correction:age', 'undo:age', 'correction:new_only']);
+/** The adult's questions that offer to change an existing expense (nothing changes yet). */
+const CHANGE_ASKS = new Set([
+  'correction:change_or_new',
+  'correction:confirm_amount',
+  'correction:confirm_one',
+  'correction:which_list',
+  'correction:pick_or_new',
+]);
+
+describe('T-343 r1: a new expense that starts like a fix logs as on 7ce2848 (Barcelona)', () => {
+  it('the review repro: Chase (no birth date) logs a taxi, then "@trav wait, the boat was €50" is a new expense', async () => {
+    const run = async (strip: boolean) => {
+      const h = harness();
+      if (strip) setAges(h, { strip: ['mem_chase'], allAdults: false });
+      await say(h, 'h_chase', '@trav i paid €9 for the taxi, split with everyone');
+      const boat = await say(h, 'h_chase', '@trav wait, the boat was €50');
+      return { note: boat.note, text: text(boat), logged: logged(h) };
+    };
+    const adult = await run(false);
+    const unknown = await run(true);
+    expect(unknown.note).toBe(adult.note);
+    expect(unknown.text).not.toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    expect(unknown.text).toMatch(/€50/u);
+    expect(unknown.logged).toEqual(adult.logged);
+  });
+
+  it.each([
+    '@trav wait, dinner was €80',
+    '@trav sorry the taxi was €30',
+    '@trav no the taxi was €30',
+  ])(
+    'every birth date removed: Dean\'s "%s" (nothing of that name logged) reads as for an adult',
+    async (line) => {
+      const run = async (strip: boolean) => {
+        const h = harness();
+        if (strip) setAges(h, { strip: EVERYONE, allAdults: false });
+        // something logged first, so the correction reader is on (as in the review's run)
+        await say(h, 'h_dean', COCKTAILS);
+        const r = await say(h, 'h_dean', line);
+        return { note: r.note, text: text(r), logged: logged(h) };
+      };
+      const adult = await run(false);
+      const unknown = await run(true);
+      expect(unknown.note, line).toBe(adult.note);
+      expect(unknown.text, line).not.toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+      expect(unknown.logged, line).toEqual(adult.logged);
+    },
+  );
+
+  it("the reverse: Chase's named fix, reply fix and unnamed fix of his own €9 taxi are refused", async () => {
+    const h = harness();
+    setAges(h, { strip: ['mem_chase'], allAdults: false });
+    const log = await say(h, 'h_chase', '@trav i paid €9 for the taxi, split with everyone');
+    const card = lines(log)[0]!;
+    const before = h.audit().length;
+    const unnamed = await say(h, 'h_chase', '@trav actually it was €12');
+    expect(unnamed.note).toBe('correction:age');
+    const named = await say(h, 'h_chase', '@trav actually the taxi was €12');
+    expect(named.note).toBe('correction:age');
+    expect(text(named)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    const reply = await say(h, 'h_chase', '€12', { replyToMessageId: card.id });
+    expect(reply.note).toBe('correction:age');
+    expect(ledgerSince(h, before)).toEqual([]);
+    expect(logged(h)).toEqual([['taxi', 900, 'logged']]);
+  });
+
+  /** Same line from Chase confirmed (seeded) and with his birth date removed (allAdults off). */
+  it.each([
+    '@trav wait, the boat was €50',
+    '@trav wait, dinner was €80',
+    '@trav sorry the dinner was €30',
+    '@trav the taxi was €12',
+    '@trav actually the taxi was €12',
+    '@trav actually it was €12',
+    '@trav no, 12 not 9',
+    '@trav make it 12',
+    '@trav actually the cocktails were €30',
+    '@trav got €3 back on the taxi',
+    '@trav delete the taxi',
+    '@trav i paid €15 for ice cream, split with everyone',
+    '@trav undo',
+  ])('differential (Barcelona friends trip): "%s"', async (line) => {
+    const run = async (strip: boolean) => {
+      const h = harness();
+      if (strip) setAges(h, { strip: ['mem_chase'], allAdults: false });
+      await say(h, 'h_dean', COCKTAILS);
+      await say(h, 'h_chase', '@trav i paid €9 for the taxi, split with everyone');
+      const before = logged(h);
+      const r = await say(h, 'h_chase', line);
+      return { note: r.note, before, after: logged(h) };
+    };
+    const adult = await run(false);
+    const unknown = await run(true);
+    if (unknown.note === adult.note) {
+      expect(unknown.after, line).toEqual(adult.after);
+    } else {
+      expect(REFUSED.has(unknown.note ?? ''), `${line}: ${String(unknown.note)}`).toBe(true);
+      expect(unknown.after, line).toEqual(unknown.before);
+      // and only where the adult's same line changed an existing expense or offered to
+      const adultTargets =
+        JSON.stringify(adult.after) !== JSON.stringify(adult.before) ||
+        CHANGE_ASKS.has(adult.note ?? '');
+      expect(adultTargets, `${line}: the adult got ${String(adult.note)}`).toBe(true);
+    }
   });
 });
