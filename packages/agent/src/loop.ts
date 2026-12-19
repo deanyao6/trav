@@ -422,6 +422,7 @@ import {
 import { settleReplyAction, type SettleAction } from './settle/actions.js';
 import { WHICH_ROW_TEXT, type PendingAsk } from './settle/profiles.js';
 import {
+  ledgerOnlyBalanceAsk,
   myPositionText,
   NO_TRIP_BALANCE_TEXT,
   parseBalanceAsk,
@@ -6418,7 +6419,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       boundRef?.card.type === 'receipt' ||
       askedRef?.proposalId !== undefined ||
       pendingFor(r).some((p) => parseIso(r.now) - parseIso(p.requestedAt) <= REPLY_WINDOW_MS);
-    const balanceAsk = canRequest(r.identity) && !aboutBooking ? parseBalanceAsk(text) : undefined;
+    // T-362 (QA Q40): an ask that can only mean the ledger ("who owes what", "what's the
+    // tab") is answered whatever card is open; it reads the ledger and never touches the card.
+    const balanceAsk =
+      canRequest(r.identity) && (!aboutBooking || ledgerOnlyBalanceAsk(text))
+        ? parseBalanceAsk(text)
+        : undefined;
     if (balanceAsk !== undefined && r.trip === null) {
       const sent = await send(r, [message(r, NO_TRIP_BALANCE_TEXT)]);
       return withResumed({

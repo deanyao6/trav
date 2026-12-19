@@ -443,6 +443,23 @@ describe('fast paths and offline', () => {
     expect(reads).toHaveLength(0);
   });
 
+  it('T-362: with the Razzmatazz card open, "who owes what?" is the settle card, never the interpreter', async () => {
+    const { h, reads } = setup((req) =>
+      /razzmatazz/i.test(JSON.stringify(req.messages)) ? [PASS('booking')] : [PASS()],
+    );
+    await h.say('h_dean', RAZZMATAZZ_ASK);
+    expect(h.pending()).toHaveLength(1);
+    const n = reads.length;
+    for (const who of ['h_dean', 'h_chase']) {
+      const turn = await h.say(who, '@trav who owes what?');
+      expect(turn.note).toBe('balances:settle_up');
+    }
+    expect(reads).toHaveLength(n);
+    expect(h.pending()).toHaveLength(1);
+    expect(h.pending()[0]?.status).toBe('pending');
+    expect(h.tickets.purchaseCount()).toBe(0);
+  });
+
   it('an exact "yes" on the card is the whitelist, not the model', async () => {
     const { h, reads } = setup((req) =>
       /razzmatazz/i.test(JSON.stringify(req.messages)) ? [PASS('booking')] : [PASS()],
