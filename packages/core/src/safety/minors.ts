@@ -14,7 +14,7 @@ import { isOnboardingPending } from '../domain/group.js';
 import type { ContentTag } from '../domain/trip.js';
 import { TravError } from '../errors.js';
 import { drinkFlavoured } from './drinkFlavour.js';
-import { normalizeText, termRegex, termsRegex } from './text.js';
+import { excuseTermRegex, normalizeText, termsRegex } from './text.js';
 
 export const ADULT_AGE = 18;
 
@@ -510,7 +510,9 @@ const PUNCH_SPIKED =
  */
 const GUARDED_BENIGN: readonly RegExp[] = [
   new RegExp(
-    `(?<![\\p{L}\\p{N}])(?<!${PUNCH_SPIKED}[\\s-]+)fruit[\\s-]+punch(?:es)?(?![\\p{L}\\p{N}])`,
+    // T-320 r1 #1: the excused phrase is one phrase (`fruit punch`, `fruit-punch`); the
+    // spiking word before it is read loosely (a hold)
+    `(?<![\\p{L}\\p{N}])(?<!${PUNCH_SPIKED}[\\s-]+)fruit(?:[ \\t]+|-)punch(?:es)?(?![\\p{L}\\p{N}])`,
     'giu',
   ),
 ];
@@ -567,7 +569,20 @@ export const BENIGN_PHRASES: readonly string[] = [
   'wasted time',
 ];
 
-const COMPILED_BENIGN = BENIGN_PHRASES.map((p) => new RegExp(termRegex(p).source, 'giu'));
+// T-320 r1 #1: a safe phrase excuses its words only written as one phrase (never across a
+// sentence or line break: "for the kids\nclub tonight" is not "kids club")
+const COMPILED_BENIGN = BENIGN_PHRASES.map((p) => excuseTermRegex(p));
+
+/**
+ * T-320 r2 #3: `text` (normalised) with every `BENIGN_PHRASES` phrase blanked
+ * to a space ("snack bar", "root beer"), for a reader that looks for venue
+ * cues next to a name and must not take a snack bar for a bar.
+ */
+export function blankBenignPhrases(text: string): string {
+  let out = normalizeText(text);
+  for (const re of COMPILED_BENIGN) out = out.replace(re, ' ');
+  return out;
+}
 
 /**
  * "rosé" folds to "rose" (a flower, a name), so the accented spelling is

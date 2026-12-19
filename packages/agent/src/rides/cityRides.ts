@@ -20,7 +20,8 @@
  */
 import { formatMoney, money } from '@trav/core';
 import type { IsoDateTime, Trip } from '@trav/core';
-import { namesNightlifeVenue } from '../places/maps.js';
+import { familyBlockedDestination, namesNightlifeVenue } from '../places/maps.js';
+import { benignNamesFor } from '../places/restrictedVenues.js';
 import type { RideAsk } from './ask.js';
 import {
   centreOf,
@@ -142,8 +143,26 @@ function nickname(p: RidePlace, city: CityRides): string {
   return p.kind === 'airport' ? `${city.name} airport` : p.name;
 }
 
-function restrictedPlace(phrase: string | undefined, p: RidePlace | undefined): boolean {
-  return p?.kind === 'nightlife' || (phrase !== undefined && namesNightlifeVenue(phrase));
+/**
+ * A place no city ride line may name, estimate or link in an age-restricted
+ * group: a gazetteer place marked nightlife, a listed nightlife venue by
+ * name, or (SC-26) whatever the shared destination check holds
+ * (`familyBlockedDestination`: bar-shaped names, night-out wording), read on
+ * the phrase as typed and on the gazetteer's own name.
+ */
+function restrictedPlace(
+  phrase: string | undefined,
+  p: RidePlace | undefined,
+  /** T-320 r1 #3: the trip country's bundled benign names (`benignNamesFor`). */
+  benign: readonly string[],
+): boolean {
+  if (p?.kind === 'nightlife') return true;
+  if (
+    phrase !== undefined &&
+    (namesNightlifeVenue(phrase) || familyBlockedDestination(phrase, benign))
+  )
+    return true;
+  return p !== undefined && familyBlockedDestination(p.name, benign);
 }
 
 /**
@@ -159,7 +178,11 @@ export function cityRideTurn(ask: RideAsk, input: CityRideInput): CityRideTurn |
   // a place the gazetteer does not know: no coordinates, no guess
   if ((ask.to !== undefined && to === undefined) || (ask.from !== undefined && from === undefined))
     return undefined;
-  if (input.ageRestricted && (restrictedPlace(ask.to, to) || restrictedPlace(ask.from, from)))
+  const benign = input.ageRestricted ? benignNamesFor(input.trip.countryCode || undefined, []) : [];
+  if (
+    input.ageRestricted &&
+    (restrictedPlace(ask.to, to, benign) || restrictedPlace(ask.from, from, benign))
+  )
     return undefined;
   const note = `rides:links:${ask.kind}`;
   // r2 #5: an 18+ app link only to a confirmed adult, and never on the group

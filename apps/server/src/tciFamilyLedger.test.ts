@@ -538,15 +538,17 @@ describe('T-290: the log_expense tool lines (model turn) in the family group', (
     split: { method: 'equal', participants: ['Pat', 'Sam'] },
   };
 
-  it("the tool's currency question names the drink and is asked", async () => {
-    const { r, held } = await turn([
+  // SC-28 (changed expectation): the expense was never logged and "rum punch" is the model's
+  // own word (Pat said "the drinks"), so nothing in the question is an exempt ledger echo;
+  // the question is still asked, naming nothing
+  it("the tool's currency question is asked without the model's drink word", async () => {
+    const { r } = await turn([
       { name: 'log_expense', input: { ...rum, currency: 'THB', amountMinor: 80000 } },
     ]);
     expect(r.note).toBe('tool:log_expense:clarify');
     expect(oneLine(r)).toBe(
-      "what was the rum punch in dollars? the tab's in USD and i can't convert THB 800 yet",
+      "what was it in dollars? the tab's in USD and i can't convert THB 800 yet",
     );
-    expect(held).toEqual([]);
   });
 
   it("the tool's logged line is the expense card, as before", async () => {

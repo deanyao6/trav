@@ -65,6 +65,7 @@ import { changeConsent, optedOutOfRoasts, readConsent } from './consent.js';
 import type { CapSetting, SettingChange, SettingsCommand } from './parse.js';
 import { commandText, parseSettingsCommand } from './parse.js';
 import type { TurnSender } from '../loop.js';
+import { benignPlaceNamesOf } from '../places/ownStays.js'; // T-320
 import * as T from './text.js';
 
 /** How long Trav's "yes to confirm?" stays answerable by a reply to it. */
@@ -1095,6 +1096,8 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       text,
       now: ctx.now,
       ...(ctx.adultsOnly === true ? { adultsOnly: true } : {}),
+      // T-320: the family's own hotel (the trip's lodging) is not a night out
+      ownPlaces: benignPlaceNamesOf(stores.group, ctx.trip),
     });
     if (nightlife === undefined) return undefined;
     const msg = line(ctx, nightlife.text);

@@ -59,6 +59,7 @@ import {
   findNormalized,
   mentionsName,
   minorReferentIncluded,
+  namePhrasePattern,
   namedAsIncluded,
   normalizeText,
 } from './text.js';
@@ -104,6 +105,15 @@ export interface ScreenContext {
    * with this reason as `detail`, never the text. Ignored outside family mode.
    */
   readonly meaningHold?: MeaningHoldReason;
+  /**
+   * T-320 (SAFETY §2.7.1 E): names of places to stay that merely contain a
+   * club or bar word ("grace bay club", "ocean club west", the group's own
+   * vetted stay), folded to lowercase words. Each, as a whole phrase, is
+   * masked before the keyword scan; every other word is still read, so "the
+   * grace bay club bar" still reads "bar". The agent never passes a listed
+   * restricted venue here.
+   */
+  readonly benignPlaceNames?: readonly string[];
 }
 
 /**
@@ -933,6 +943,38 @@ export function maskLedgerEchoes(text: string, echoes: readonly string[]): strin
   return text.replace(/[^\s/]+/gu, (t) => (keys.has(tokenKey(t)) ? '·' : t));
 }
 
+/**
+ * T-320: `text` with each of `names` (folded lowercase words, e.g. "grace bay
+ * club") masked to `·` as a whole phrase: any case, accents and look-alike
+ * letters folded (`normalizeText`), an apostrophe inside a word, and between
+ * words only the one strict name separator (`namePhrasePattern`, r1 #1: never
+ * a sentence or clause break, a line break or an emoji, so "grace bay. club
+ * tonight" keeps "club"). Every other word is kept.
+ */
+export function maskBenignPlaceNames(text: string, names: readonly string[]): string {
+  const phrases = [
+    ...new Set(
+      names
+        .map((n) =>
+          normalizeText(n)
+            .toLowerCase()
+            .replace(/['`´]/gu, '')
+            .replace(/&/gu, ' & ')
+            .replace(/[^a-z0-9&]+/gu, ' ')
+            .trim(),
+        )
+        .filter((n) => n.length > 0),
+    ),
+  ].sort((a, b) => b.length - a.length);
+  if (phrases.length === 0) return text;
+  const pattern = phrases.map(namePhrasePattern).join('|');
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`, 'giu');
+  // a code-built maps link writes the name with "+" for its spaces ("Grace+Bay+Club"): read
+  // inside a link only, never in prose
+  const norm = normalizeText(text).replace(/https?:\/\/\S+/gu, (u) => u.replace(/\+/gu, ' '));
+  return norm.replace(re, '·');
+}
+
 const ECHO_TIME = /\b(?:tonight|later|tomorrow)\b/iu;
 const ECHO_INVITE = /\b(?:should come|come along|come with|join(?:s|ing)?|let'?s)\b/iu;
 
@@ -1027,8 +1069,12 @@ function screenContent(
     // member's own expense words are not scanned, every other word is. Never
     // for a minor's DM.
     const record = recipientIsMinor ? undefined : draft.ledgerRecord;
+    const own = record === undefined ? draft.text : maskLedgerEchoes(draft.text, record.echoes);
     const texts = [
-      record === undefined ? draft.text : maskLedgerEchoes(draft.text, record.echoes),
+      // T-320: a resort's or the group's own stay's name is not a club (any reader)
+      ctx.benignPlaceNames === undefined || ctx.benignPlaceNames.length === 0
+        ? own
+        : maskBenignPlaceNames(own, ctx.benignPlaceNames),
       ...(draft.card ? cardTexts(draft.card) : []),
       ...(draft.images ?? []).map((i) => i.alt),
     ];
