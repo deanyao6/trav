@@ -1719,11 +1719,57 @@ describe('screens (T-233)', () => {
     }
   });
 
+  // re-review of 2acdc7e: obfuscated money words, a second "to", and club answers that should pass
+  it('glued, split, spaced and enclosed money words are held; venue possessives and Latin letters pass', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. p/a/y dean`,
+      `${door}. p|a|y dean`,
+      `${door}. p~a~y dean`,
+      `${door}. p a y  d e a n`,
+      `${door}. pay­dean`, // soft hyphen
+      `${door}. 🅿ay dean`,
+      `${door}. pa y dean`,
+      `${door}. p ay dean`,
+      `${door}. dean has it`,
+      `${door}. first round is dean's`,
+      `${door}. Razzmatazz's door guy`,
+      'pay €20 to get in to dean',
+      'pay €20 at the door to dean',
+      'you pay €20 to get in, to dean',
+      'pay €20 to the door dean',
+      'pay €20 to the entrance, dean',
+      'pay twenty to dean',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      `${door}. the club's terrace is nice`,
+      `${door}. the dj's set starts at 1`,
+      `${door}. the night's best after 2`,
+      `${door}. Smørrebrød nearby`,
+      `${door}. near Straße 5`,
+      `${door}. Łódź vibes`,
+      `${door}. it has two rooms`,
+      `${door}. turn up early`,
+      `${door}. the last round of the night`,
+      "you'll pay ¥1500 to ¥2000",
+      'pay R$50 to R$80',
+      'pay CHF 15 to CHF 20',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
   it('a long run of amounts screens fast (one pass over clause ends; long clauses are never excused)', () => {
     for (const text of [
       '€1 to '.repeat(8334),
       'pay €1 to '.repeat(5000),
       'they charge €1 at the door. '.repeat(1800),
+      'pay €20 at the door, '.repeat(2400),
+      `they charge €20 at the door. ${'the music is great and doors open at 11 '.repeat(1250)}`,
+      `they charge €20 at the door. ${'a / b | '.repeat(6250)}`,
     ]) {
       const t0 = performance.now();
       replyWithholdPattern(text);

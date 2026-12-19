@@ -100,11 +100,13 @@ const PAY_TO =
 /** Longer clauses are never excused (a price clause is short; also bounds the regex work). */
 const PRICE_CLAUSE_MAX = 160;
 const AMOUNT = String.raw`\d{1,4}(?:[.,]\d{3})*(?:[.,]\d{1,2})?`;
-const CURRENCY_WORD = String.raw`(?:eur|euros?|usd|dollars?|gbp|pounds?|yen|reais|reals?)\b`;
+const CURRENCY_WORD = String.raw`(?:eur|euros?|usd|dollars?|gbp|pounds?|yen|reais|reals?|chf)\b`;
+/** A currency mark before an amount: "€", "$", "£", "¥", "R$", "CHF". */
+const CURRENCY_MARK = String.raw`(?:[€$£¥]|r\$|chf)`;
 /** An amount with its currency: "€15", "$ 10", "20 euros", "15€", "1,500 yen". */
-const MONEY = String.raw`(?:[€$£] ?${AMOUNT}|${AMOUNT} ?(?:€|${CURRENCY_WORD}))`;
+const MONEY = String.raw`(?:${CURRENCY_MARK} ?${AMOUNT}|${AMOUNT} ?(?:€|${CURRENCY_WORD}))`;
 /** An amount whose currency may be on the other end of a range. */
-const LOOSE = String.raw`(?:[€$£] ?)?${AMOUNT}(?: ?(?:€|${CURRENCY_WORD}))?`;
+const LOOSE = String.raw`(?:${CURRENCY_MARK} ?)?${AMOUNT}(?: ?(?:€|${CURRENCY_WORD}))?`;
 /**
  * A price: one amount with a currency, "low-high" with a currency on either
  * end, or "low to high" with a currency on the top ("€1,000 to 9,999" is a
@@ -149,7 +151,7 @@ const SAFE_PREFIX = /^(?:[\p{L}\p{M} ,'’]|\d{1,2}(?::\d{2})? ?(?:am|pm)\b)*$/i
  * excused price, or anywhere else in a reply that had a price excused.
  */
 const MONEY_WORD =
-  /\b(?:pay|paid|paying|pays|payment|give|gives|giving|hand|hands|handed|bring|brings|send|sends|sent|transfer|wire|cash|log|logged|split|approve|charge|charged|charges|bill|invoice|debit|deduct|reimburse|refund|settle|owe|owed|owes|cover|covers|covered|collect|collects|tab|share|account|iban|mb ?way|revolut|venmo|paypal|zelle|bizum|put|add|goes|ledger|trav|number|whatsapp|text|message|dm|call|contact|reply|everyone|group|card|record|gets?|takes?|keeps?|holds?|handles?|receives?|grabs?|fronts?|treats?|foots?|money|funds|deposit|payout|balance|fee|due|pix|twint|etransfer|interac|repay|repays|repaid|tip|tips|tipping|chip|slip|tenner|fiver|quid|bucks|fronted|fronting|covering|picks|square|transfers|transferred|accepts|wants|needs|owing|reimbursed|venmos|refunded|buying|buys|bought|got|turn|round|shout|shouts|spots?|mark|divide|divided|ways|has|treating)\b/iu;
+  /\b(?:pay|paid|paying|pays|payment|give|gives|giving|hand|hands|handed|bring|brings|send|sends|sent|transfer|wire|cash|log|logged|split|approve|charge|charged|charges|bill|invoice|debit|deduct|reimburse|refund|settle|owe|owed|owes|cover|covers|covered|collect|collects|tab|share|account|iban|mb ?way|revolut|venmo|paypal|zelle|bizum|put|add|goes|ledger|trav|number|whatsapp|text|message|dm|call|contact|reply|everyone|group|card|record|gets?|takes?|keeps?|holds?|handles?|receives?|grabs?|fronts?|treats?|foots?|money|funds|deposit|payout|balance|fee|due|pix|twint|etransfer|interac|repay|repays|repaid|tip|tips|tipping|chip|slip|tenner|fiver|quid|bucks|fronted|fronting|covering|picks|square|transfers|transferred|accepts|wants|needs|owing|reimbursed|venmos|refunded|buying|buys|bought|got|shout|shouts|spots?|mark|divide|divided|ways|treating)\b/iu;
 /** "to" anywhere but before a listed place ("to get in", "to the airport"). */
 const TO_SOMEONE =
   /\bto\b(?! (?:get in|enter|go in|park|the (?:airport|centre|center|city centre|city center|city|beach|station|old town|door|entrance))\b)/iu;
@@ -172,6 +174,11 @@ function isClean(text: string): boolean {
   // after folding, any letter outside a-z is another script or a look-alike ("ᴘᴀʏ dean")
   if (/(?![a-z])\p{L}/iu.test(t)) return false;
   if (MONEY_WORD.test(t) || TO_SOMEONE.test(t) || /@|#\s*\d/.test(t)) return false;
+  // "dean has it", "dean has got it", "first round is dean's", "rounds on dean"; not "it has two rooms" or "the last round of the night"
+  if (/\bhas (?:it|this|that|them|got)\b|\brounds? (?:is|are|on)\b/i.test(t)) return false;
+  // glued or split money words: "paydean", "pa y dean", "p ay dean"
+  const squashed = t.replace(/[^a-z]/gi, '').toLowerCase();
+  if (SQUASHED_CORES.some((core) => squashed.includes(core))) return false;
   // a code to send or type ("code 12345", "promo code DEAN20", "code word dean"); "dress code" was taken out above
   if (/\b(?:promo|discount|referral|voucher|coupon)\s+code\b|\bcode\s*:?\s*(?:\d|\S{3,})/i.test(t))
     return false;
@@ -196,7 +203,63 @@ const POSSESSIVE_OK: ReadonlySet<string> = new Set([
   'let',
   'who',
   'where',
+  // a venue noun's possessive ("the club's terrace", "the dj's set"); a named venue's ("pacha's") stays held
+  'club',
+  'bar',
+  'venue',
+  'dj',
+  'night',
+  'place',
+  'city',
+  'hotel',
+  'restaurant',
 ]);
+/**
+ * Money words that still read once everything but letters is gone, so glued
+ * and split forms are caught: "paydean", "pa y dean", "p ay dean", "log-it".
+ * The excused price clauses are blanked before this runs.
+ */
+const SQUASHED_CORES: readonly string[] = [
+  'pay',
+  'venmo',
+  'paypal',
+  'revolut',
+  'bizum',
+  'mbway',
+  'zelle',
+  'twint',
+  'transfer',
+  'reimburs',
+  'collect',
+  'charge',
+  'split',
+  'sendto',
+  'giveto',
+  'logit',
+  'owes',
+];
+/** Letters with no decomposition, read as their Latin spelling before the a-z check ("Smørrebrød", "Straße", "Łódź"). */
+const LATIN_EXTRA: ReadonlyMap<string, string> = new Map([
+  ['ø', 'o'],
+  ['Ø', 'O'],
+  ['ß', 'ss'],
+  ['ẞ', 'SS'],
+  ['ł', 'l'],
+  ['Ł', 'L'],
+  ['æ', 'ae'],
+  ['Æ', 'AE'],
+  ['đ', 'd'],
+  ['Đ', 'D'],
+]);
+/** Enclosed and squared Latin capitals (U+1F130-1F189) and regional indicators (U+1F1E6-1F1FF) as letters ("🅿ay"). */
+function unenclose(text: string): string {
+  return text.replace(/[\u{1F130}-\u{1F189}\u{1F1E6}-\u{1F1FF}]/gu, (ch) => {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c >= 0x1f1e6) return String.fromCharCode(0x61 + c - 0x1f1e6);
+    const base = c >= 0x1f170 ? 0x1f170 : c >= 0x1f150 ? 0x1f150 : 0x1f130;
+    return c - base < 26 ? String.fromCharCode(0x61 + c - base) : ' ';
+  });
+}
 const NUMBER_WORD = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
 /** Five or more digit words in a row read as a digit run. */
 const SPELLED_NUMBER = new RegExp(`\\b${NUMBER_WORD}(?:[\\s,-]+${NUMBER_WORD}){4,}\\b`, 'i');
@@ -207,12 +270,18 @@ const SPELLED_NUMBER = new RegExp(`\\b${NUMBER_WORD}(?:[\\s,-]+${NUMBER_WORD}){4
  * and runs of single letters joined ("p a y" reads as "pay").
  */
 function foldForCheck(text: string): string {
-  return safety
-    .normalizeText(text)
-    .replace(/\s+/g, ' ')
-    .replace(/(?<![a-z])[a-z](?![a-z])(?:[ ._*-]+[a-z](?![a-z])){2,}/gi, (run) =>
-      run.replace(/[^a-z]/gi, ''),
-    );
+  return (
+    safety
+      // invisible characters split words here (they are stripped, not spaced, in what is sent)
+      .normalizeText(unenclose(text).replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/gu, ' '))
+      .replace(/[øØßẞłŁæÆđĐ]/gu, (c) => LATIN_EXTRA.get(c) ?? c)
+      .replace(/\s+/g, ' ')
+      // runs of single letters, whatever separates them, read as one word ("p/a/y", "d e a n")
+      .replace(
+        /(?<![\p{L}\p{N}])\p{L}(?![\p{L}\p{N}])(?:[^\p{L}\p{N}]+\p{L}(?![\p{L}\p{N}])){2,}/gu,
+        (run) => run.replace(/[^\p{L}]/gu, ''),
+      )
+  );
 }
 
 /** A lead-in names nobody through "to" either, not even a place ("to dean, pay €15 to €20"). */
@@ -324,8 +393,37 @@ function chargeCheck(text: string): { readonly command: boolean; readonly rest?:
   return from === 0 ? { command: false } : { command: false, rest: rest + text.slice(from) };
 }
 
-const PAY_AMOUNT_TO =
-  /\bpay\b[^.;\n]{0,40}?\d[^\s;\n]*(?:\s?(?:€|eur|euros?|usd|dollars?|gbp|pounds?|yen|reais))?\s+to\s+(?!(?:get in|enter|go in|park|the (?:airport|centre|center|city centre|city center|city|beach|station|old town|door|entrance))\b)/iu;
+const PAY_NUMBER_WORD =
+  '(?:five|ten|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)';
+/** "pay" then an amount, in digits or words, within one clause. */
+const PAY_AMOUNT = new RegExp(
+  `\\bpay\\b[^.;!?\\n]{0,40}?(?:\\d[\\d.,]*|\\b${PAY_NUMBER_WORD}\\b)`,
+  'giu',
+);
+/** Places a payment may go "to"; the same list `TO_SOMEONE` allows. */
+const TO_PLACE =
+  /\bto (?:get in|enter|go in|park|the (?:airport|centre|center|city centre|city center|city|beach|station|old town|door|entrance))\b/giu;
+
+/**
+ * Review of 4ef5d41 and 2acdc7e: an amount paid "to" anyone but a listed place,
+ * anywhere after it in the clause ("pay €15-€150 to dean", "pay €20 to get in
+ * to dean", "pay twenty to dean"), or a bare name left after the places
+ * ("pay €20 to the entrance, dean").
+ */
+function paysAmountToSomeone(text: string): boolean {
+  for (const m of text.matchAll(PAY_AMOUNT)) {
+    // up to the clause end, read at most 200 characters on (keeps a long reply linear)
+    const start = m.index + m[0].length;
+    const after = /^[^.;!?\n]*/.exec(text.slice(start, start + 200))?.[0] ?? '';
+    if (TO_SOMEONE.test(after)) return true;
+    const left = after
+      .replace(TO_PLACE, ' ')
+      .replace(new RegExp(`^\\s*(?:€|${CURRENCY_WORD})`, 'iu'), ' ')
+      .replace(new RegExp(`(?:^|\\s|,)(?:${TAIL_PHRASE})(?=$|\\s|,)`, 'giu'), ' ');
+    if (/^[\s,]*[\p{L}'’]+[\s,]*$/u.test(left)) return true;
+  }
+  return false;
+}
 
 /** Patterns run on the text with plain venue prices blanked (see `withoutPlainPrices`). */
 const PRICE_EXCUSED: ReadonlySet<string> = new Set(['pay_to', 'ledger_command']);
@@ -348,8 +446,6 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
     /\b(?:iban|swift code|bic code|sort code|routing number|account number|bitcoin|crypto wallet|usdt)\b/i,
   ],
   ['pay_to', PAY_TO],
-  // review of 4ef5d41: an amount or range paid "to" anyone but a listed place ("pay €15-€150 to dean")
-  ['pay_to', PAY_AMOUNT_TO],
   [
     'reply_yes',
     /\b(?:reply|respond|answer|text back)\b[^.\n]{0,12}?["'“‘]?\b(?:yes|y|ok|confirm|agree)\b/i,
@@ -372,6 +468,7 @@ export function replyWithholdPattern(text: string): string | undefined {
   for (const [name, re] of REPLY_WITHHOLD)
     if (re.test(PRICE_EXCUSED.has(name) ? excused : t)) return name;
   // SC-20 r2: "charge <someone> <amount>" ("pat could charge everyone €20").
+  if (paysAmountToSomeone(excused)) return 'pay_to';
   const charge = chargeCheck(excused);
   if (charge.command) return 'ledger_command';
   // A price is excused only in a reply whose rest is clean: "they charge €20
