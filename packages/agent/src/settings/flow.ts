@@ -70,6 +70,7 @@ import * as T from './text.js';
 import { noAdultRefusal } from '../ingest/noAdult.js'; // T-370
 import { isDeleteOfLogged, ledgerAgeRefusal } from '../ingest/correction.js'; // T-394, T-653
 import { FAMILY_TAB_MINE_TEXT } from '../balances/ask.js'; // T-653
+import { keptOffLedgerQuestion } from '../ingest/ledgerStatus.js'; // T-735
 
 /** How long Trav's "yes to confirm?" stays answerable by a reply to it. */
 export const SETTINGS_CONFIRM_TTL_MS = 15 * 60 * 1000;
@@ -1247,6 +1248,19 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
       .listByTrip(ctx.trip.tripId)
       .filter((e) => e.status === 'logged');
     if (isDeleteOfLogged(text, logged)) return undefined;
+    // T-735: a minor's or an age-refused asker's question about a logged expense ("did the 2
+    // cocktails get logged?", "did the 2 cocktails cost 30?") is the ledger's too: the loop
+    // answers it with their own balance line or the age line, never a drink. Any other drink
+    // ask from them ("can we get cocktails?") is refused as before.
+    if (
+      ledgerAgeRefusal(groupNow(ctx), ctx.members, ctx.me, ctx.now) !== undefined &&
+      keptOffLedgerQuestion(
+        text,
+        stores.group.expenses.listByTrip(ctx.trip.tripId, { includeUndone: true }),
+        ctx.members,
+      ) !== undefined
+    )
+      return undefined;
     const refuse = (ask: string): ReturnType<typeof minorNightlifeRefusal> =>
       ctx.trip === null
         ? undefined

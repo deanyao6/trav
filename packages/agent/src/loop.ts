@@ -221,6 +221,8 @@ import {
   type ExpenseStatusLine,
   expenseStatusLine,
   isChangeCheckAsk, // T-586
+  keptOffLedgerQuestion, // T-735
+  loggedPayerNames, // T-719
   type RecentChange, // T-586
   parseExpenseStatusAsk,
   parseExpenseStatusClause, // T-491
@@ -502,6 +504,7 @@ import { settleReplyAction, type SettleAction } from './settle/actions.js';
 import { WHICH_ROW_TEXT, type PendingAsk } from './settle/profiles.js';
 import {
   bookingShareLine,
+  isOwnShareAsk, // T-736
   isShareAsk,
   ledgerOnlyBalanceAsk,
   myPositionText,
@@ -3957,7 +3960,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const prompt = renderGroupPrompt(ctx, template, {
       lane: r.lane === 'dm' ? 'dm' : 'group',
       ...(bookingsOn ? {} : { bookings: false }),
-      ...(keptOffAsker ? { keptOff: true } : {}),
+      // T-736: with their own line, exactly as "what do i owe" says it
+      ...(keptOffAsker
+        ? {
+            keptOff: true,
+            ...(r.trip === null ? {} : { keptOffOwnLine: mineBalanceText(r, me, event) }),
+          }
+        : {}),
     });
     // T-213: the group lane never sees a member's DM wording, whatever wrote
     // it into the GroupStore or the transcript; the template is code.
@@ -5336,6 +5345,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 keptOff:
                   safety.isMinor(me, r.now) ||
                   ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined,
+                // T-719: "did mom pay 40 for 4 people?" names a logged payer, not an expense
+                payerNames: loggedPayerNames(logged, r.members),
               });
       if (kind !== undefined) {
         // a new expense is anyone's to log (the restate line); changes keep the age rule.
@@ -7960,7 +7971,11 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (besideCard) {
       // safety F1: a minor never gets a card line (it reads as owing); the
       // existing balance answer only ("you don't owe anyone, under-18s never do").
-      if (safety.isMinor(me, r.now))
+      // T-714: nor anyone the age rules keep off the ledger (their own transfers only).
+      if (
+        safety.isMinor(me, r.now) ||
+        ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined
+      )
         return withResumed(await balanceTurn(r, me, event, besideKind ?? 'mine'));
       // A DM answer is personal (T-397): the asker's own share even for a total
       // wording; the card's total only in the group or for a family pot.
@@ -7981,6 +7996,31 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           total,
         }),
       );
+    }
+    // T-736, T-735, T-719: a minor's or an age-refused asker's "what's my share (of the taxi)?",
+    // "did the 2 cocktails get logged?" (their own line) or a figure put on a logged expense or
+    // its payer ("did the 2 cocktails cost 30?", "did mom pay 40 for 4 people?": the age line),
+    // from code, never the model. An adult's is unchanged.
+    if (
+      canRequest(r.identity) &&
+      r.trip !== null &&
+      boundRef === undefined &&
+      event.replyToMessageId === undefined
+    ) {
+      const keptOffNo = ledgerAgeRefusal(r.group, r.members, me, r.now);
+      const q =
+        keptOffNo === undefined
+          ? undefined
+          : isOwnShareAsk(text)
+            ? 'status'
+            : keptOffLedgerQuestion(
+                text,
+                stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true }),
+                r.members,
+              );
+      if (q === 'status') return withResumed(await balanceTurn(r, me, event, 'mine'));
+      if (q === 'amount' && keptOffNo !== undefined)
+        return withResumed(await textOnlyTurn(r, keptOffNo.text, `correction:${keptOffNo.cause}`));
     }
     // SC-61 r3 (rule 2): "did you take the taxi off?", "is the taxi off the tab?", "did you
     // fix the taxi?": where the expense stands, from the ledger, never the model's word. A
@@ -8636,14 +8676,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const meIsMinor = safety.isMinor(me, r.now);
     // T-653: an asker the age rules keep off the ledger (an age not confirmed in an
     // age-restricted group) hears no pot and no trip total, as a minor
-    const ageRefused = !meIsMinor && ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined;
+    const ageNo = meIsMinor ? undefined : ledgerAgeRefusal(r.group, r.members, me, r.now);
+    const ageRefused = ageNo !== undefined;
     // T-567: a minor's ask of any kind ("settle now", "what's the tab", "did you mark chase as
     // paid?") is their own line, never the group's card; T-653: so is an age-refused asker's
-    // on a family pot (the pot is the budget keeper's). On a split tab the group's own settle
-    // and running cards still answer an age-refused asker in the group (T-370 needs them).
+    // on a family pot (the pot is the budget keeper's). T-710: on a split tab too, while
+    // someone in the group is a confirmed adult (who can settle); when nobody is, the group's
+    // own settle and running cards still answer them in the group (T-370's line needs them).
     // An open card's line goes with them too: after "you don't owe anything" it reads as owing
-    // (safety F1 for a minor).
-    if (meIsMinor || (ageRefused && ledger.isFamilyPot(trip))) {
+    // (safety F1 for a minor; T-714 for an age-refused asker).
+    if (meIsMinor || (ageRefused && (ledger.isFamilyPot(trip) || ageNo.noAdult !== true))) {
       ask = 'mine';
       beside = undefined;
     }

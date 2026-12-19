@@ -37,6 +37,7 @@ import {
 import { AGE_UNCONFIRMED_LEDGER_TEXT, MINOR_LEDGER_TEXT } from '../ingest/correction.js';
 import { FAMILY_TAB_MINE_TEXT, GROUP_LIST_HINT_TEXT } from './ask.js';
 import { BUDGET_READ_AGE_TEXT } from '../settings/text.js';
+import { FAMILY_POT_CORRECTION_RULE, KEPT_OFF_OWN_LINE_LEAD } from '../context/groupContext.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -390,8 +391,10 @@ describe('T-653: Barcelona, Chase of unknown age on a split tab: his own transfe
       const d = await w.dm('h_chase', ask, 'nope, gone');
       expect(text(d), ask).toMatch(new RegExp(`^${CHASE_OWN}(?:\\n|$)`, 'u'));
       expect(text(d)).not.toMatch(TOTAL);
-      // a "who owes who" wording in a DM keeps its pointer to the group
-      if (/tab|who owes/u.test(ask)) expect(text(d)).toContain(GROUP_LIST_HINT_TEXT);
+      // T-710: with a confirmed adult in the group (Dean), a "who owes who" wording is his own
+      // line, as "what do i owe": no pointer to a group list he would not get either
+      expect(text(d)).not.toContain(GROUP_LIST_HINT_TEXT);
+      expect(d.note).toBe('balances:mine');
     },
   );
 
@@ -572,11 +575,12 @@ describe('T-659: "was the taxi really 25?" + "yeah" to a kept-off asker: the age
     await w.say('h_mom', '@trav i paid $60 for dinner, split with everyone');
     expect(text(await w.say('h_lily', `@trav ${ask}`, REPLY)), ask).toBe(REPLY);
   });
-  it('Chase (unknown age) "did the 2 cocktails get logged?": the model\'s text', async () => {
+  // T-735: a status question about a logged expense is now his own line (it was the model's)
+  it('Chase (unknown age) "did the 2 cocktails get logged?": his own line', async () => {
     const w = await barcelona();
     chaseUnconfirmed(w.h);
     expect(text(await w.say('h_chase', '@trav did the 2 cocktails get logged?', REPLY))).toBe(
-      REPLY,
+      CHASE_OWN,
     );
   });
 });
@@ -785,5 +789,387 @@ describe("T-711: the model's get_balances in the group for a kept-off asker is t
     expect(text(r)).toBe(FAMILY_TAB_MINE_TEXT);
     expect(r.note).toBe('tool:get_balances:mine');
     expect(lines(r).some((o) => o.card !== undefined)).toBe(false);
+  });
+});
+
+// ---------- lane-privacy-2: T-710, T-714, T-719, T-735, T-736, T-737, T-738 ----------
+
+/** Nobody in the Barcelona group confirmed (no birth dates, no "everyone's 18+"). */
+function nobodyConfirmed(h: Harness): void {
+  const st = h.runtime.stores.group;
+  const gid = st.members.get('mem_dean' as never)!.groupId;
+  const g = st.groups.get(gid)!;
+  st.groups.update({ ...g, settings: { ...g.settings, allAdultsConfirmed: false } });
+  for (const m of st.members.listByGroup(gid)) {
+    const { birthDate: _b, ...rest } = m;
+    st.members.upsert({ ...rest, ageBand: 'unknown' } as typeof m);
+  }
+}
+
+const SPLIT_TAB_ASKS = [
+  '@trav settle now',
+  "@trav what's the tab",
+  '@trav whats the tab',
+  '@trav who owes who',
+  '@trav how much have we spent so far?',
+  '@trav is the tab clear?',
+  '@trav whats the damage',
+  '@trav did dean settle up?',
+  "@trav who's paid for what so far",
+  '@trav are we all square?',
+];
+
+describe('T-710: on a split tab with a confirmed adult, an age-refused asker gets his own line', () => {
+  it.each(SPLIT_TAB_ASKS)('Chase (unknown age, Dean confirmed) "%s": group and DM', async (ask) => {
+    const w = await barcelona();
+    chaseUnconfirmed(w.h);
+    const g = await w.say('h_chase', ask);
+    expect(text(g), ask).toBe(CHASE_OWN);
+    expect(g.note, ask).toBe('balances:mine');
+    expect(lines(g), ask).toHaveLength(1);
+    expect(lines(g).some((o) => o.card !== undefined)).toBe(false);
+    const d = await w.dm('h_chase', ask.replace('@trav ', ''));
+    expect(text(d), ask).toBe(CHASE_OWN);
+    expect(text(d)).not.toMatch(TOTAL);
+  });
+
+  it.each(SPLIT_TAB_ASKS)('Crowley (minor) "%s": his own line, as before', async (ask) => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    const g = await w.say('h_crowley', ask);
+    expect(text(g), ask).toBe(MINOR_SPLIT);
+    expect(g.note).toBe('balances:mine');
+  });
+
+  it("nobody confirmed: Chase's settle and tab asks keep the group's cards (T-370's line)", async () => {
+    const w = await barcelona();
+    nobodyConfirmed(w.h);
+    const s = await w.say('h_chase', '@trav settle now');
+    expect(s.note).toBe('balances:settle_up');
+    expect(lines(s)[0]!.card?.type).toBe('settle_up');
+    const t = await w.say('h_chase', "@trav what's the tab");
+    expect(t.note).toBe('balances:tab');
+    expect(text(t)).toMatch(/^running tab, €54 so far/u);
+    // his own ask is still his own transfers, without the total
+    const m = await w.say('h_chase', '@trav what do i owe?');
+    expect(text(m)).toBe(CHASE_OWN);
+  });
+
+  it('controls: Dean (confirmed) and Chase in a confirmed group still get the cards', async () => {
+    const w = await barcelona();
+    chaseUnconfirmed(w.h);
+    expect((await w.say('h_dean', "@trav what's the tab")).note).toBe('balances:tab');
+    expect((await w.say('h_dean', '@trav settle now')).note).toBe('balances:settle_up');
+    const c = await barcelona();
+    const t = await c.say('h_chase', "@trav what's the tab");
+    expect(t.note).toBe('balances:tab');
+    expect(text(t)).toMatch(/^running tab, €54 so far/u);
+    expect((await c.say('h_chase', '@trav settle now')).note).toBe('balances:settle_up');
+    expect(text(await c.dm('h_chase', 'who owes who'))).toBe(
+      `${CHASE_OWN}\n€54 on the tab so far\n${GROUP_LIST_HINT_TEXT}`,
+    );
+  });
+
+  it.each(['@trav whats the damage', '@trav is the tab clear?', '@trav did dad settle up?'])(
+    'TCI Lily (unknown age) "%s": the family-tab line, group and DM',
+    async (ask) => {
+      const w = tci('unknown');
+      await afterMomsDelete(w);
+      expect(text(await w.say('h_lily', ask)), ask).toBe(FAMILY_TAB_MINE_TEXT);
+      expect(text(await w.dm('h_lily', ask.replace('@trav ', ''))), ask).toBe(FAMILY_TAB_MINE_TEXT);
+      const mom = await w.say('h_mom', ask);
+      expect(mom.note, ask).toBe('balances:family_pot');
+    },
+  );
+});
+
+describe('T-714: with a booking card open, a kept-off asker gets no card line', () => {
+  async function withCard(): Promise<World & { h: Harness }> {
+    const w = await barcelona();
+    await w.say('h_dean', RAZZMATAZZ_ASK);
+    expect(w.h.pending()).toHaveLength(1);
+    return w;
+  }
+  const CARD = /razzmatazz/iu;
+
+  it.each(['@trav what do i owe?', "@trav what's my share", "@trav what's the tab"])(
+    'Chase (unknown age, Dean confirmed) "%s": his own transfers only, group and DM',
+    async (ask) => {
+      const w = await withCard();
+      chaseUnconfirmed(w.h);
+      const g = await w.say('h_chase', ask);
+      expect(text(g), ask).toBe(CHASE_OWN);
+      expect(text(g)).not.toMatch(CARD);
+      expect(g.note).toBe('balances:mine');
+      const d = await w.dm('h_chase', ask.replace('@trav ', ''));
+      expect(text(d), ask).toBe(CHASE_OWN);
+      expect(w.h.pending()).toHaveLength(1);
+    },
+  );
+
+  it('nobody confirmed: Chase gets his line or the running card, never the card line', async () => {
+    const w = await withCard();
+    nobodyConfirmed(w.h);
+    const m = await w.say('h_chase', '@trav what do i owe?');
+    expect(text(m)).toBe(CHASE_OWN);
+    const t = await w.say('h_chase', "@trav what's the tab");
+    expect(t.note).toBe('balances:tab');
+    expect(text(t)).not.toMatch(CARD);
+  });
+
+  it('Crowley (minor) as before; Dean (adult) and Chase (confirmed) keep the card line', async () => {
+    const w = await withCard();
+    makeMinor(w.h);
+    expect(text(await w.say('h_crowley', '@trav what do i owe?'))).toBe(MINOR_SPLIT);
+    const dean = await w.say('h_dean', '@trav what do i owe?');
+    expect(dean.note).toBe('balances:mine_beside_card');
+    expect(text(dean)).toMatch(/razzmatazz if it's booked$/u);
+    const c = await withCard();
+    const chase = await c.say('h_chase', '@trav what do i owe?');
+    expect(chase.note).toBe('balances:mine_beside_card');
+    expect(text(chase)).toMatch(/razzmatazz if it's booked$/u);
+  });
+});
+
+describe('T-719: an age-refused asker\'s "taxi came to 40?" is the age line, naming no payer', () => {
+  it.each(['@trav taxi came to 40?', '@trav the taxi was 40?', '@trav taxi came to 25?'])(
+    'TCI Lily (unknown age) "%s": the age line, nothing asked or logged',
+    async (ask) => {
+      const w = tci('unknown');
+      await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+      const r = await w.say('h_lily', ask);
+      expect(text(r), ask).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+      expect(text(r)).not.toMatch(/mom|\$/iu);
+      expect(r.note).toBe('correction:age');
+      // nothing open: a "yes" next logs nothing
+      await w.say('h_lily', 'yes');
+      expect(w.logged()).toEqual([['taxi', 4000]]);
+    },
+  );
+
+  it('TCI Lily (14): the under-18 line', async () => {
+    const w = tci('minor');
+    await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+    expect(text(await w.say('h_lily', '@trav taxi came to 40?'))).toBe(MINOR_LEDGER_TEXT);
+  });
+
+  it('Barcelona Chase (unknown age) "taxi came to 30?": the age line', async () => {
+    const w = await barcelona();
+    chaseUnconfirmed(w.h);
+    const r = await w.say('h_chase', '@trav taxi came to 30?');
+    expect(text(r)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+    expect(w.logged()).toEqual([
+      ['cocktails', 2400],
+      ['taxi', 3000],
+    ]);
+  });
+
+  it("controls: Mom's question and Lily's statement keep the duplicate check", async () => {
+    const w = tci('unknown');
+    await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+    const mom = await w.say('h_mom', '@trav taxi came to 40?');
+    expect(mom.note).toBe('correction:another');
+    expect(text(mom)).toMatch(/^already have a \$40 taxi on Mom from .+\. another one\?$/u);
+    await w.say('h_mom', 'no');
+    const lily = await w.say('h_lily', '@trav the taxi came to 40');
+    expect(lily.note).toBe('correction:another');
+  });
+
+  const REPLY = 'good question, ask the group';
+  it.each([
+    ['minor', MINOR_LEDGER_TEXT],
+    ['unknown', AGE_UNCONFIRMED_LEDGER_TEXT],
+  ] as const)(
+    'TCI Lily (%s) "did mom pay 40 for 4 people?" / "did mom pay 40?": the age line',
+    async (lily, want) => {
+      const w = tci(lily);
+      await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+      for (const ask of ['@trav did mom pay 40 for 4 people?', '@trav did mom pay 40?']) {
+        expect(text(await w.say('h_lily', ask, 'yep')), ask).toBe(want);
+        expect(text(await w.dm('h_lily', ask.replace('@trav ', ''), 'yep')), ask).toBe(want);
+      }
+      // a payer who paid nothing logged: the model's text
+      expect(text(await w.say('h_lily', '@trav did dad pay 40?', REPLY))).toBe(REPLY);
+    },
+  );
+
+  it('Barcelona "did dean pay 30?": Crowley the under-18 line, Chase the age line; Piotr the reply', async () => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    chaseUnconfirmed(w.h);
+    expect(text(await w.say('h_crowley', '@trav did dean pay 30?', 'yep'))).toBe(MINOR_LEDGER_TEXT);
+    expect(text(await w.say('h_chase', '@trav did dean pay 30?', 'yep'))).toBe(
+      AGE_UNCONFIRMED_LEDGER_TEXT,
+    );
+    expect(text(await w.say('h_piotr', '@trav did dean pay 30?', 'yep'))).toBe('yep');
+  });
+});
+
+describe('T-738: a headcount is no amount', () => {
+  const REPLY = 'good question, ask the group';
+  const ASKS = [
+    '@trav are we 6 for dinner?',
+    '@trav are we 2 for the taxi?',
+    '@trav table for 6 for dinner?',
+    '@trav can we do 2 on the taxi and 4 walking?',
+  ];
+  it.each(ASKS)(
+    '"%s": the model\'s text for Crowley (minor) and Chase (unknown age)',
+    async (ask) => {
+      for (const who of ['h_crowley', 'h_chase'] as const) {
+        const w = await barcelona();
+        await w.say('h_dean', '@trav i paid €66 for dinner, split with everyone');
+        if (who === 'h_crowley') makeMinor(w.h);
+        else chaseUnconfirmed(w.h);
+        expect(text(await w.say(who, ask, REPLY)), `${who} ${ask}`).toBe(REPLY);
+      }
+    },
+  );
+  it.each(ASKS)('"%s": the model\'s text for TCI Lily (14 or unknown)', async (ask) => {
+    for (const lily of ['minor', 'unknown'] as const) {
+      const w = tci(lily);
+      await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+      await w.say('h_mom', '@trav i paid $60 for dinner, split with everyone');
+      expect(text(await w.say('h_lily', ask, REPLY)), `${lily} ${ask}`).toBe(REPLY);
+    }
+  });
+  it('still the age line: "is it 2 for the taxi?", "was it 30 for the taxi?"', async () => {
+    const w = await barcelona();
+    chaseUnconfirmed(w.h);
+    for (const ask of ['@trav is it 2 for the taxi?', '@trav was it 30 for the taxi?'])
+      expect(text(await w.say('h_chase', ask, 'yeah')), ask).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+  });
+});
+
+describe("T-735: a kept-off asker's question about a logged drink is the ledger's", () => {
+  it('Barcelona Crowley (minor): his own line or the under-18 line; a drink ask is still refused', async () => {
+    const w = await barcelona();
+    makeMinor(w.h);
+    const s = await w.say('h_crowley', '@trav did the 2 cocktails get logged?', 'yep, all there');
+    expect(text(s)).toBe(MINOR_SPLIT);
+    expect(s.note).toBe('balances:mine');
+    const a = await w.say('h_crowley', '@trav did the 2 cocktails cost 30?', 'yeah');
+    expect(text(a)).toBe(MINOR_LEDGER_TEXT);
+    const d = await w.dm('h_crowley', 'did the 2 cocktails get logged?', 'yep, all there');
+    expect(text(d)).toBe(MINOR_SPLIT);
+    const drink = await w.say('h_crowley', '@trav can we get cocktails tonight?', 'sure!');
+    expect(drink.note).toBe('refusal:minor_alcohol');
+    const more = await w.say('h_crowley', '@trav more cocktails after the 2 cocktails?', 'sure!');
+    expect(more.note).toBe('refusal:minor_alcohol');
+  });
+
+  it('Barcelona Chase (unknown age): his own line or the age line', async () => {
+    const w = await barcelona();
+    chaseUnconfirmed(w.h);
+    const s = await w.say('h_chase', '@trav did the 2 cocktails get logged?', 'yep');
+    expect(text(s)).toBe(CHASE_OWN);
+    const a = await w.say('h_chase', '@trav did the 2 cocktails cost 30?', 'yeah');
+    expect(text(a)).toBe(AGE_UNCONFIRMED_LEDGER_TEXT);
+  });
+
+  it("TCI Lily (14 or unknown): the family-tab line for Mom's logged item", async () => {
+    for (const lily of ['minor', 'unknown'] as const) {
+      const w = tci(lily);
+      await w.say('h_mom', '@trav i paid $14 for ice cream, split with everyone');
+      const s = await w.say('h_lily', '@trav did the ice cream get logged?', 'yep');
+      expect(text(s), lily).toBe(FAMILY_TAB_MINE_TEXT);
+      const d = await w.dm('h_lily', 'did you log the ice cream?', 'yep');
+      expect(text(d), lily).toBe(FAMILY_TAB_MINE_TEXT);
+    }
+  });
+
+  it('controls: an adult\'s "did the 2 cocktails get logged?" stays the model\'s', async () => {
+    const w = await barcelona();
+    expect(text(await w.say('h_dean', '@trav did the 2 cocktails get logged?', 'yep'))).toBe('yep');
+  });
+});
+
+describe("T-736: a kept-off asker's own share", () => {
+  it.each(['@trav how much is my share of the taxi?', "@trav what's my share?"])(
+    '"%s": Chase (unknown age) his own line, Crowley (minor) his, Lily the family-tab line',
+    async (ask) => {
+      const w = await barcelona();
+      makeMinor(w.h);
+      chaseUnconfirmed(w.h);
+      const c = await w.say('h_chase', ask, 'about €15');
+      expect(text(c), ask).toBe(CHASE_OWN);
+      expect(c.note).toBe('balances:mine');
+      expect(text(await w.say('h_crowley', ask, 'about €15')), ask).toBe(MINOR_SPLIT);
+      expect(text(await w.dm('h_chase', ask.replace('@trav ', ''), 'about €15')), ask).toBe(
+        CHASE_OWN,
+      );
+      const t = tci('unknown');
+      await t.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+      expect(text(await t.say('h_lily', ask, 'about $10')), ask).toBe(FAMILY_TAB_MINE_TEXT);
+    },
+  );
+
+  it('control: an adult\'s "how much is my share of the taxi?" stays the model\'s', async () => {
+    const w = await barcelona();
+    expect(
+      text(await w.say('h_chase', '@trav how much is my share of the taxi?', 'about €15')),
+    ).toBe('about €15');
+  });
+
+  it("TCI Lily's prompt: the family-tab line as her own share and the correction rule; Mom's unchanged", async () => {
+    for (const lily of ['minor', 'unknown'] as const) {
+      const w = tciModelWorld(lily);
+      await w.say('h_mom', '@trav i paid $40 for the taxi, split with everyone');
+      for (const lane of [undefined, 'dm'] as const) {
+        w.seen.length = 0;
+        await w.say('h_lily', lane === 'dm' ? 'any beach tips?' : '@trav any beach tips?', lane);
+        const sys = w.seen.map((x) => x.split('recent messages in the group:')[0]!).join('\n');
+        expect(sys, `${lily} ${String(lane)}`).toContain(
+          `${KEPT_OFF_OWN_LINE_LEAD} ${FAMILY_TAB_MINE_TEXT}`,
+        );
+        expect(sys).toContain(FAMILY_POT_CORRECTION_RULE);
+        expect(sys).not.toMatch(/\$40|pot: |paid by Mom|budget: /u);
+      }
+      w.seen.length = 0;
+      await w.say('h_mom', '@trav any beach tips?');
+      const mom = w.seen.join('\n');
+      expect(mom).not.toContain(KEPT_OFF_OWN_LINE_LEAD);
+      expect(mom.split(FAMILY_POT_CORRECTION_RULE)).toHaveLength(2);
+    }
+  });
+
+  it("Barcelona Chase's prompt: his own transfers, no total or other member's figure", async () => {
+    const seen: string[] = [];
+    const off = offlineModel(createSimulatedClock(BARCELONA_NOW));
+    const model: ModelClient = {
+      mode: 'offline',
+      async complete(req) {
+        if (req.systemPromptId !== 'group_chat_v1' && req.systemPromptId !== 'dm_chat_v1')
+          return off.complete(req);
+        seen.push(req.system);
+        return {
+          text: 'sure',
+          toolCalls: [],
+          usage: { inputTokens: 0, outputTokens: 0 },
+          source: 'script',
+          scriptKey: deriveScriptKey(req),
+        };
+      },
+      classify: (req) => off.classify(req),
+    };
+    const h = harness({ model });
+    await h.say('h_dean', COCKTAILS);
+    h.clock.advanceMs(MIN);
+    await h.say('h_dean', '@trav i paid €30 for the taxi, split with chase');
+    chaseUnconfirmed(h);
+    for (const lane of ['group', 'dm'] as const) {
+      seen.length = 0;
+      h.clock.advanceMs(MIN);
+      if (lane === 'dm') await h.dm('h_chase', 'any beach tips?');
+      else await h.say('h_chase', '@trav any beach tips?');
+      const sys = seen.map((x) => x.split('recent messages in the group:')[0]!).join('\n');
+      expect(sys, lane).toContain(`${KEPT_OFF_OWN_LINE_LEAD} ${CHASE_OWN}`);
+      expect(sys).not.toMatch(/€54|€24|€30|on the tab so far|balances \(/u);
+    }
+    seen.length = 0;
+    h.clock.advanceMs(MIN);
+    await h.say('h_dean', '@trav any beach tips?');
+    expect(seen.join('\n')).not.toContain(KEPT_OFF_OWN_LINE_LEAD);
+    expect(seen.join('\n')).toMatch(/balances \(positive = is owed\)/u);
   });
 });

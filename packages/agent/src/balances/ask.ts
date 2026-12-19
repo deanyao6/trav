@@ -204,6 +204,20 @@ export function isShareAsk(text: string): boolean {
   return t.length > 0 && t.length <= 80 && SHARE_ASK.some((re) => re.test(t));
 }
 
+/** T-736: "how much is my share of the taxi", "what's my cut of dinner". */
+const SHARE_OF_ASK =
+  /^(?:what(?:'s| is)|how much is|how much's) my (?:share|cut|part|bit)(?: (?:of|for|on) (?:the |our |that |this |my )?[a-z][\w' &-]{0,30})?$/;
+
+/**
+ * T-736: a share ask, with or without what it is a share of ("what's my share", "how much is my
+ * share of the taxi"). Read only for a minor or an age-refused asker: their own line.
+ */
+export function isOwnShareAsk(text: string): boolean {
+  if (isShareAsk(text)) return true;
+  const t = normalize(text);
+  return t.length > 0 && t.length <= 80 && SHARE_OF_ASK.test(t);
+}
+
 /**
  * The ledger's running total, the same words the personal answer ends on.
  * T-385 r2: a bare total ask next to an open card gets this as text (the

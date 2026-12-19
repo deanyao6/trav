@@ -1349,6 +1349,14 @@ export function createCorrectionFlow(): CorrectionFlow {
         } catch {
           return undefined;
         }
+        // T-719: a question from a member the age rules keep off the ledger ("taxi came to 40?")
+        // is the age line, before the duplicate check (which names the logged one's payer and
+        // amount): nothing is asked, kept or logged. Their statement is unchanged.
+        if (
+          ageNo !== undefined &&
+          /\?[\s\p{Extended_Pictographic}\u{FE0F}]*$/u.test(input.text ?? '')
+        )
+          return say(ageNo.text, `correction:${ageNo.cause}`);
         const orNew = later(input, input.text ?? '');
         const e = same[0]!;
         // T-343 (r1): never the change half for a member who may not change the

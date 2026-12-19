@@ -14,7 +14,7 @@ import { formatMoney } from '@trav/core';
 import { echoLabel, sanitizeInline } from '../context/groupContext.js';
 import { commandText } from '../settings/parse.js';
 import { expensesBySubject } from './correction.js';
-import { isPluralLabel } from './ledgerClaim.js';
+import { asksLoggedAmount, asksPayerAmount, isPluralLabel } from './ledgerClaim.js';
 
 export interface ExpenseStatusAsk {
   /** `off`: is it still on the tab; `fix`: what it is on the tab now. */
@@ -144,6 +144,92 @@ export function parseExpenseStatusAsk(
     if (!tab && !named) return undefined;
     return { mode: shape.mode, subject: bare };
   }
+  return undefined;
+}
+
+const ON_TAB = String.raw`(?: (?:to|on|onto|in|into) (?:the |our |my )?(?:tab|ledger|bill|list))?`;
+/** T-735: "did the 2 cocktails get logged?", "did you log the taxi?", "is the taxi logged?". */
+const LOGGED_SHAPES: readonly RegExp[] = [
+  new RegExp(
+    String.raw`^(?:did|has|have) (?<s>.+?) (?:get|got|gotten|been|actually get) (?:logged|added|recorded|put down|put on)${ON_TAB}${WHEN}$`,
+  ),
+  new RegExp(
+    String.raw`^(?:did|have|has) ${YOU} ${ADV}(?:log|logged|add|added|record|recorded|put|put down|note|noted) (?<s>.+?)(?: down)?${ON_TAB}${WHEN}$`,
+  ),
+  new RegExp(
+    String.raw`^(?:is|are|was|were) (?<s>.+?) (?:already |actually )?(?:logged|added|recorded|noted)${ON_TAB}${WHEN}$`,
+  ),
+];
+
+/**
+ * T-735: a question whether one logged expense, named, got logged ("@trav did the 2 cocktails get
+ * logged?", "did you add the taxi to the tab?", "is the ice cream logged?"). Only a name on the tab
+ * now counts (`logged`: the trip's logged expenses); a pronoun, a person or a name not on the tab
+ * is not one. The loop reads it for a minor or an age-refused asker only (their own balance
+ * line): an adult's stays the model's, as before. Pure.
+ */
+export function asksLoggedStatus(
+  ask: string,
+  logged: readonly Expense[],
+  memberNames: readonly string[] = [],
+): boolean {
+  const t = commandText(ask, { dropEmoji: true })
+    .toLowerCase()
+    .replace(/[‘’]/gu, "'")
+    .replace(/^(?:(?:hey|so|ok|okay|wait|quick question|quick check|just checking)[,:]?\s+)+/u, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (t.length === 0 || t.length > 100) return false;
+  const onTab = logged.filter((e) => e.status === 'logged');
+  for (const re of LOGGED_SHAPES) {
+    const raw = re.exec(t)?.groups?.s?.trim();
+    if (raw === undefined || raw.length === 0 || raw.split(' ').length > 6) continue;
+    const bare = raw.replace(ARTICLE, '').trim();
+    if (PRONOUN.test(raw) || PRONOUN.test(bare)) continue;
+    if (NOT_AN_EXPENSE.test(bare) || NOT_AN_EXPENSE.test(raw)) continue;
+    if (memberNames.some((n) => n.length > 0 && (bare === n || bare.split(' ')[0] === n))) continue;
+    if (!/^[a-z0-9][a-z0-9 '&-]*$/u.test(bare)) continue;
+    // "the 2 cocktails" names "cocktails" logged from "2 cocktails €24"
+    const uncounted = bare.replace(/^\d+\s+/u, '');
+    if (expensesBySubject(onTab, bare).length > 0) return true;
+    if (
+      uncounted !== bare &&
+      uncounted.length > 0 &&
+      expensesBySubject(onTab, uncounted).length > 0
+    )
+      return true;
+  }
+  return false;
+}
+
+/** T-719: the display names of the logged expenses' payers (`asksPayerAmount`). */
+export function loggedPayerNames(logged: readonly Expense[], members: readonly Member[]): string[] {
+  return logged.flatMap((e) =>
+    e.paidBy.flatMap((p) => {
+      const who = members.find((m) => m.memberId === p.memberId);
+      return who === undefined ? [] : [who.displayName];
+    }),
+  );
+}
+
+/**
+ * T-735: a ledger question about a logged expense, as read for a minor or an age-refused asker
+ * before anything else answers it: `status` (where it stands, `parseExpenseStatusAsk`, or whether
+ * it got logged, `asksLoggedStatus`): their own balance line; `amount` (a figure put on it,
+ * `asksLoggedAmount`, or on what its payer paid, `asksPayerAmount`): the age line. `all`: the
+ * trip's expenses, logged and undone. Pure; the caller decides who is kept off.
+ */
+export function keptOffLedgerQuestion(
+  ask: string,
+  all: readonly Expense[],
+  members: readonly Member[],
+): 'status' | 'amount' | undefined {
+  const logged = all.filter((e) => e.status === 'logged');
+  const names = members.map((m) => m.displayName.toLowerCase());
+  if (parseExpenseStatusAsk(ask, all, names) !== undefined) return 'status';
+  if (asksLoggedStatus(ask, logged, names)) return 'status';
+  if (asksLoggedAmount(ask, logged) || asksPayerAmount(ask, loggedPayerNames(logged, members)))
+    return 'amount';
   return undefined;
 }
 
