@@ -1,0 +1,67 @@
+=== server boot #1 ===
+-- 2026-12-19T12:00:00Z --
+Dean [QA-DBG-001]: @trav 2 cocktails €24, me and chase
+  trav → group: logged: €24 2 cocktails on Dean, 2 ways (Dean, Chase) → €12 each
+        reply "undo" or tell me what to change
+  trav → DM Dean: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+  trav → DM Chase: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+  trav → DM Dean: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Chase: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Henry: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Piotr: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Arjun: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Crowley: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+Dean [QA-DBG-002]: @trav i paid €30 for the taxi, split with chase
+  trav → group: logged: €30 taxi on Dean, 2 ways (Dean, Chase) → €15 each
+        reply "undo" or tell me what to change
+## --- logs from here ---
+Dean [QA-DBG-003]: @trav 2 beers €8, me and piotr
+  trav → group: logged: €8 2 beers on Dean, 2 ways (Dean, Piotr) → €4 each
+        reply "undo" or tell me what to change
+LOG {"ts":"2026-12-19T12:01:00Z","level":"info","event":"http","kind":"POST","note":"webhook","status":200,"ms":0}
+LOG {"ts":"2026-12-19T12:01:00Z","level":"info","event":"turn","type":"message","lane":"group","groupId":"grp_bcn6","note":"expense:logged:model","outbound":2,"ms":15}
+(tail after 3 s real time, no clock move)
+  (nothing sent)
+(tail after +60 s clock)
+  (nothing sent)
+Henry [QA-DBG-004]: nice
+  trav → DM Piotr: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+## now three more lines from Dean, each acked?
+Dean [QA-DBG-005]: @trav whats the tab
+  trav → group: running tab, €62 so far
+        Dean is owed €31
+        Chase owes €27 · Piotr owes €4
+        no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today
+Dean [QA-DBG-006]: @trav whats the tab
+  trav → group: running tab, €62 so far
+        Dean is owed €31
+        Chase owes €27 · Piotr owes €4
+Dean [QA-DBG-007]: @trav can't find chase anywhere, he's not answering his phone
+  trav → group: if it's urgent, call 112 for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: [S:generic] ha, noted
+Dean [QA-DBG-008]: @trav sos
+  trav → group: if it's urgent, call 112 for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: [S:generic] ha, noted
+Dean [QA-DBG-009]: @trav there's a fire in the apartment
+  trav → group: if it's urgent, call 112 for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: [S:generic] ha, noted
+(after 1 s)
+  (nothing sent)

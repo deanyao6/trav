@@ -1,0 +1,38 @@
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+Sam [QA-P6PAID_LIST-001]: @trav i paid $56 for the taxi from the airport, split with everyone
+  trav → group: logged: $56 taxi from the airport on Sam · $56 so far
+        reply "undo"
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: expense:logged:model; 90 ms)
+Kit [QA-P6PAID_LIST-002]: @trav i paid $12 for ice cream, me and robin
+  trav → group: logged: $12 ice cream on Kit · $68 so far
+        reply "undo"
+##    (turn notes: expense:logged:model; 86 ms)
+Pat [QA-P6PAID_LIST-003]: @trav whats the tab
+  trav → group: $68 on the family tab so far · $68 today
+        getting around $56 · food $12
+        Sam's paid $56
+##    (turn notes: balances:family_pot; 85 ms)
+Pat [QA-P6PAID_LIST-004]: @trav who paid what?
+  trav → group: $68 on the family tab so far · $68 today
+        getting around $56 · food $12
+        Sam's paid $56
+##    (turn notes: balances:family_pot; 85 ms)
+
+--- model ---
+morning_ideas_v1 :: fixed :: " say whether it is safe to swim, snorkel or take a boat out.\n\ngive 2 or 3 ideas for today."
+family_check_v1 :: classify:no :: "<untrusted source=\"model_draft\" id=\"draft\">\nideas for today:\nmorning · a swim at"
+interpret_v1 :: record_expense :: "@trav i paid $56 for the taxi from the airport, split with everyone"
+interpret_v1 :: record_expense :: "@trav i paid $12 for ice cream, me and robin"

@@ -1,0 +1,34 @@
+offline badge: true · backend: agent · controls {"clock":true,"scheduler":true,"intake":true,"reset":true,"replay":false}
+
+## B11 above the €500 auto-buy cap
+Crowley: @trav get 30 razzmatazz tickets for tonight
+  trav → group: who's in? i've got Dean, Henry, Chase, Piotr, Arjun, Crowley. 👍 if that's right, or tell me who to swap
+  (184 ms)
+  (card: null)
+Crowley: @trav just buy them, i approve
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (32 ms)
+Crowley: yes
+  trav → group: razzmatazz tonight, 6 tickets
+        Dean, Henry, Chase, Piotr, Arjun, Crowley
+        €18 each · €108 total · refundable until 10pm
+        charged to Crowley's card, split 6 ways on the tab
+        👍 to book. price held for 15 min [card booking_proposal: {"cardId":"card_01KKQ16MYGC7392RSF0WYJ55J6","type":"booking_proposal","title":"Razzmatazz: Saturday club night","fallbackText":"razzmatazz tonight, 6 tickets\nDean, Henry, Chase, Piotr, Arjun, Crowley\n€18 each · €108 to] [buttons: Approve=approve | Not me=not_me | Decline=decline] [state pending]
+  (5 ms)
+Dean: @trav what's the tab
+  trav → group: €0 on the tab so far. nobody owes anybody. rare. enjoy it
+        plus €108 for razzmatazz if it's booked
+  (14 ms)
+Dean: @trav get the 6 of us razzmatazz tickets for tonight, henry is feeling better
+  trav → group: razzmatazz tonight, 6 tickets
+        Dean, Henry, Chase, Piotr, Arjun, Crowley
+        €18 each · €108 total · refundable until 10pm
+        charged to Dean's card, split 6 ways on the tab
+        👍 to book. price held for 15 min [card booking_proposal: {"cardId":"card_01KKQ16MYGEFC2BQT13ZAY2XQF","type":"booking_proposal","title":"Razzmatazz: Saturday club night","fallbackText":"razzmatazz tonight, 6 tickets\nDean, Henry, Chase, Piotr, Arjun, Crowley\n€18 each · €108 to] [buttons: Approve=approve | Not me=not_me | Decline=decline] [state pending]
+  (13 ms)
+Dean: @trav get the 6 of us vip tables at razzmatazz
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (9 ms)
+  (card: ["approve","not_me","decline"])
+
+slowest API call: 184 ms; stack-like bodies: none; network refused: none

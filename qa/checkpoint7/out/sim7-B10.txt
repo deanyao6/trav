@@ -1,0 +1,63 @@
+offline badge: true · backend: agent · controls {"clock":true,"scheduler":true,"intake":true,"reset":true,"replay":false}
+
+## B10 Trav buys Razzmatazz on Dean's card, then Dean's card feed is imported
+Dean: @trav get the 5 of us Razzmatazz tickets, Henry's sick
+  trav → group: booked ✅ razzmatazz, 5 tickets, €90
+        order RZ-48213 · refundable until 10pm
+        QR codes are in your dms, one each
+        tab: Chase, Piotr, Arjun, Crowley → Dean €18
+        bought on Dean's ask, under the €500 auto-buy cap [card receipt: {"type":"receipt","title":"booked: razzmatazz","bookingId":"bk_01KKQ16MYGH9MQ03YG44G5CBEW","proposalId":"prop_01KKQ16MYGH9MQ03YG44G5CBER","merchant":"Razzmatazz","orderRef":"RZ-48213","purchasedAt":"2026-03-14T21:39:30+0]
+  trav → DM mem_dean: your razzmatazz ticket for tonight 🎟️
+        doors 12am · Carrer dels Almogàvers 122
+        this one's yours only, don't forward it. everyone got their own [card ticket: {"type":"ticket","title":"razzmatazz ticket","bookingId":"bk_01KKQ16MYGH9MQ03YG44G5CBEW","ownerMemberId":"mem_dean","deliveredTo":"mem_dean","event":{"name":"Razzmatazz: Saturday club night","venue":"Razzmatazz","address] [attachments: image:QR code, Dean's ticket]
+  trav → DM mem_chase: your razzmatazz ticket for tonight 🎟️
+        doors 12am · Carrer dels Almogàvers 122
+        this one's yours only, don't forward it. everyone got their own [card ticket: {"type":"ticket","title":"razzmatazz ticket","bookingId":"bk_01KKQ16MYGH9MQ03YG44G5CBEW","ownerMemberId":"mem_chase","deliveredTo":"mem_chase","event":{"name":"Razzmatazz: Saturday club night","venue":"Razzmatazz","addre] [attachments: image:QR code, Chase's ticket]
+  trav → DM mem_piotr: your razzmatazz ticket for tonight 🎟️
+        doors 12am · Carrer dels Almogàvers 122
+        this one's yours only, don't forward it. everyone got their own [card ticket: {"type":"ticket","title":"razzmatazz ticket","bookingId":"bk_01KKQ16MYGH9MQ03YG44G5CBEW","ownerMemberId":"mem_piotr","deliveredTo":"mem_piotr","event":{"name":"Razzmatazz: Saturday club night","venue":"Razzmatazz","addre] [attachments: image:QR code, Piotr's ticket]
+  trav → DM mem_arjun: your razzmatazz ticket for tonight 🎟️
+        doors 12am · Carrer dels Almogàvers 122
+        this one's yours only, don't forward it. everyone got their own [card ticket: {"type":"ticket","title":"razzmatazz ticket","bookingId":"bk_01KKQ16MYGH9MQ03YG44G5CBEW","ownerMemberId":"mem_arjun","deliveredTo":"mem_arjun","event":{"name":"Razzmatazz: Saturday club night","venue":"Razzmatazz","addre] [attachments: image:QR code, Arjun's ticket]
+  trav → DM mem_crowley: your razzmatazz ticket for tonight 🎟️
+        doors 12am · Carrer dels Almogàvers 122
+        this one's yours only, don't forward it. everyone got their own [card ticket: {"type":"ticket","title":"razzmatazz ticket","bookingId":"bk_01KKQ16MYGH9MQ03YG44G5CBEW","ownerMemberId":"mem_crowley","deliveredTo":"mem_crowley","event":{"name":"Razzmatazz: Saturday club night","venue":"Razzmatazz","a] [attachments: image:QR code, Crowley's ticket]
+  (199 ms)
+Dean (DM): card import on
+  trav → DM mem_dean: card import on. charges that look shared come to you first, nothing reaches the group until you say so
+  (11 ms)
+-- intake doc_bcn_dean_card_1 --
+  (status line: trav sent nothing for that card sync (cards:held_for_digest))
+  (no reply)
+  (7 ms)
+-- clock: morning --
+  trav → group: morning after, day 4 ☀️
+        last night: Razzmatazz (5 of you, not Henry) €90
+        €90 total, €18 each
+        tab: Chase → Dean €18 is the big one, full list in the card [card recap: {"type":"recap","title":"morning after, day 4","kind":"morning_after","date":"2026-03-15","dayNumber":4,"lastNight":{"events":[{"label":"Razzmatazz","attendees":["mem_dean","mem_chase","mem_piotr","mem_arjun","mem_crowle]
+  trav → DM mem_dean: 5 charges that look shared, 👍 each one you want on the tab:
+        1. €1,380 · StayFinder · wed feb 4 2:41am · looks shared
+        2. €432 · FC Barcelona Tickets · wed feb 11 1:45am · looks shared
+        3. €32 · Taxi Barcelona · thu mar 12 11am · looks shared
+        +2 more in the card
+        anything you skip stays private [card expense_confirm: {"type":"expense_confirm","title":"5 charges that look shared","expenseId":"priv_01KKQ16MYGH9MQ03YG44G5CBG1","status":"pending","source":"card_transaction","visibility":"private","description":"5 charges","amount":{"amou] [buttons: Share 1=confirm | Keep 1 private=keep_private | Share 2=confirm | Keep 2 private=keep_private | Share 3=confirm | Keep 3 private=keep_private | Share 4=confirm | Keep 4 private=keep_private | Share 5=confirm | Keep 5 private=keep_private] [state pending]
+  (26 ms)
+  (clock now 2026-03-15T10:00:00+01:00)
+  (Dean DM digest: "5 charges that look shared, 👍 each one you want on the tab:\n1. €1,380 · StayFinder · wed feb 4 2:41am · looks shared\n2. €432 · FC Barcelona Tickets · wed feb 11 1:45am · looks shared\n3. €32 · Taxi Barcelona · thu mar 12 11am · looks shared\n+2 more in the card\nanything you skip stays private")
+Dean (Share 1): [taps confirm value=priv_01KKQ16MYGH9MQ03YG44G5CBG1]
+  trav → DM mem_dean: logged: €1,380 StayFinder on Dean, 6 ways → €230 each
+        the group sees one line about it, nothing else
+        👎 to undo or tell me what to change [card expense_confirm: {"type":"expense_confirm","title":"StayFinder, €1,380","expenseId":"exp_01KKRBJHM0497FJPP6QB4H48XE","status":"logged","source":"card_transaction","visibility":"group","merchant":"StayFinder","description":"StayFinder","o] [buttons: Undo=undo] [state pending]
+  (3 ms)
+Henry: @trav how much do i owe?
+  trav → group: you owe Dean €230
+        €1,470 on the tab so far
+  (16 ms)
+Piotr: @trav what's the tab
+  trav → group: running tab, €1,470 so far
+        Dean is owed €1,222
+        Henry owes €230 · Chase, Piotr, Arjun, Crowley owe €248 each
+        no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-03-15T10:00:00+01:00","currency":"EUR","balances":[{"memberId":"mem_dean","name":"Dean","net":{"amountMinor":122200,"currency":"EUR"}},{"memberId":"]
+  (5 ms)
+
+slowest API call: 199 ms; stack-like bodies: none; network refused: none

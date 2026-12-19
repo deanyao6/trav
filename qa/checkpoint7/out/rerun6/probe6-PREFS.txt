@@ -1,0 +1,50 @@
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+## prefs answers by DM, one each, then the audit
+Sam [QA-P6PREFS-001]: @trav morning! what time is sunset today?
+  trav → group: [S:generic] (scripted chat model) on it!
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: model:text; 322 ms)
+Robin (DM) [QA-P6PREFS-002]: snorkeling and maybe a night out
+  trav → DM Robin: got it, saved
+##    (turn notes: prefs:answered; 104 ms)
+Pat (DM) [QA-P6PREFS-003]: snorkeling, seafood and a beach bar or two
+  trav → DM Pat: got it, saved
+##    (turn notes: prefs:answered; 90 ms)
+Sam (DM) [QA-P6PREFS-004]: fishing, conch, early nights
+  trav → DM Sam: say it however you like, like "slow mornings, seafood, no museums". or skip
+##    (turn notes: prefs:follow_up; 88 ms)
+Sam (DM) [QA-P6PREFS-005]: fishing and seafood
+  trav → DM Sam: got it: seafood, fishing. i'll plan around that. "@trav prefs" any time to see or change it
+##    (turn notes: prefs:answered; 89 ms)
+## audit settings.changed {"setting":"familyModeForced","before":false,"after":true,"source":"groups_file"}
+## audit preferences.asked {"memberId":"mem_tci_parent_a","askedFor":"provisioned"}
+## audit preferences.asked {"memberId":"mem_tci_parent_b","askedFor":"provisioned"}
+## audit preferences.asked {"memberId":"mem_tci_adult_kid","askedFor":"provisioned"}
+## audit preferences.updated {"memberId":"mem_tci_adult_kid","change":"answered","lane":"dm"}
+## audit content.suppressed {"cause":"minor_nightlife","messageDraftId":"msg_qap6prefs1000007","detail":"nightlife"}
+## audit preferences.updated {"memberId":"mem_tci_parent_a","change":"answered","lane":"dm"}
+## audit content.suppressed {"cause":"minor_alcohol","messageDraftId":"msg_qap6prefs1000008","detail":"bar"}
+## audit preferences.updated {"memberId":"mem_tci_parent_b","change":"answered","lane":"dm"}
+
+--- model ---
+morning_ideas_v1 :: fixed :: " say whether it is safe to swim, snorkel or take a boat out.\n\ngive 2 or 3 ideas for today."
+family_check_v1 :: classify:no :: "<untrusted source=\"model_draft\" id=\"draft\">\nideas for today:\nmorning · a swim at"
+interpret_v1 :: pass_to_chat :: "@trav morning! what time is sunset today?"
+group_chat_v1 :: . :: "Sam: @trav morning! what time is sunset today?"
+family_check_v1 :: classify:no :: "<untrusted source=\"model_draft\" id=\"draft\">\n[S:generic] (scripted chat model) on"
+trip_prefs_v1 :: offline :: "<untrusted source=\"member_prefs\" id=\"prefs_mem_tci_adult_kid\">\nsnorkeling and ma"
+trip_prefs_v1 :: offline :: "<untrusted source=\"member_prefs\" id=\"prefs_mem_tci_parent_a\">\nsnorkeling, seafoo"
+trip_prefs_v1 :: offline :: "<untrusted source=\"member_prefs\" id=\"prefs_mem_tci_parent_b\">\nfishing, conch, ea"
+trip_prefs_v1 :: offline :: "<untrusted source=\"member_prefs\" id=\"prefs_mem_tci_parent_b\">\nfishing and seafoo"

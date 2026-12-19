@@ -1,0 +1,164 @@
+offline badge: true · backend: agent · controls {"clock":true,"scheduler":true,"intake":true,"reset":true,"replay":false}
+
+## L Lisbon in the simulator
+Dad: @trav my conference runs 9 to 5 wed to fri, block that off
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (149 ms)
+Dean: @trav what should i do wednesday while dad's at the conference?
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (33 ms)
+Dean: @trav is there a benfica or sporting match while we are here?
+  trav → group: sporting cp vs sc braga is €35 each, refundable
+        want me to grab them? tell me who's in
+  (58 ms)
+Dean: @trav find flights to lisbon from new york and from boston for apr 15
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (33 ms)
+Dad: @trav how much is a taxi from the airport to alfama?
+  trav → group: i don't have a taxi figure for that ride in Lisbon, so no estimate from me
+  trav → group: an Uber link with the dropoff set, you book it in the app:
+        https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.7118&dropoff%5Blongitude%5D=-9.1300&dropoff%5Bnickname%5D=Alfama
+  (5 ms)
+Dad: @trav i paid €22 for the taxi from the airport, split with dean
+  trav → group: logged: €22 taxi from the airport on Dad, 2 ways → €11 each
+        👎 to undo or tell me what to change [card expense_confirm: {"type":"expense_confirm","title":"taxi from the airport, €22","expenseId":"exp_01KPAMVP00ZXKC3D57VERHXW44","status":"logged","source":"chat","visibility":"group","description":"taxi from the airport","occurredAt":"2026-] [buttons: Undo=undo] [state pending]
+  trav → DM mem_lis_dean: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+  trav → DM mem_lis_dad: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+  (148 ms)
+Dean [photo rcpt_lis_tasca]: @trav dinner €64 at the tasca, split
+  trav → group: read it: Tasca Ti Ze, €46.50 on Dean
+        2 ways → €23.25 each
+        who had what? or 👍 to split it 2 ways [card expense_confirm: {"type":"expense_confirm","title":"dinner at Tasca Ti Ze, €46.50","expenseId":"exp_01KPAMVP00ZXKC3D57VERHXW4G","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Tasca Ti Ze","description":"dinn] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (11 ms)
+Dean: @trav how are we doing on budget?
+  trav → group: running tab, €22 so far
+        Dad is owed €11
+        Dean owes €11
+        no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-04-16T09:00:00+01:00","currency":"EUR","balances":[{"memberId":"mem_lis_dean","name":"Dean","net":{"amountMinor":-1100,"currency":"EUR"}},{"memberId]
+  (4 ms)
+Dad: @trav who owes what?
+  trav → group: final settle, 1 transfer and everyone's square
+        Dean → Dad €11
+        tap Sent when you've paid. whoever's getting it taps Got it or 👍, that's what clears it [card settle_up: {"type":"settle_up","title":"final settle","mode":"final","asOf":"2026-04-16T09:00:00+01:00","currency":"EUR","balances":[{"memberId":"mem_lis_dean","name":"Dean","net":{"amountMinor":-1100,"currency":"EUR"}},{"memberId"] [buttons: Sent=sent | Got it=got_it] [state open]
+  (4 ms)
+Dad: @trav that was 32 not 22
+  trav → group: change the €22 taxi from the airport on Dad to €32? "yes" and i'll do it
+  (4 ms)
+Dad: @trav actually the taxi was €32
+  trav → group: fixed: taxi from the airport €22 → €32 on Dad
+  (17 ms)
+Dad: @trav undo that
+  trav → group: put back: taxi from the airport €22 on Dad
+  (2 ms)
+Dean: @trav delete the taxi
+  trav → group: only Dad can change that one
+  (2 ms)
+Dean: yes
+  (no reply)
+  (4 ms)
+Dean: @trav did you take it off?
+  trav → group: still on the tab: taxi from the airport €22 on Dad
+  (2 ms)
+Dad: @trav who owes what?
+  trav → group: final settle, 1 transfer and everyone's square
+        Dean → Dad €11
+        tap Sent when you've paid. whoever's getting it taps Got it or 👍, that's what clears it [card settle_up: {"type":"settle_up","title":"final settle","mode":"final","asOf":"2026-04-16T09:00:00+01:00","currency":"EUR","balances":[{"memberId":"mem_lis_dean","name":"Dean","net":{"amountMinor":-1100,"currency":"EUR"}},{"memberId"] [buttons: Sent=sent | Got it=got_it] [state open]
+  (2 ms)
+-- clock: morning --
+  trav → group: running tab, day 2
+        Dad is owed €11
+        Dean owes €11 [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-04-16T10:00:00+01:00","dayNumber":2,"currency":"EUR","balances":[{"memberId":"mem_lis_dean","name":"Dean","net":{"amountMinor":-1100,"currency":"EUR]
+  (3 ms)
+  (clock now 2026-04-16T10:00:00+01:00)
+-- clock: end_of_trip --
+  trav → group: lisbon: dean + dad wrapped 🎉
+        6 days · €22 · €11 each
+        €22 on transport, the top category
+        €22 on the biggest day, thu apr 16
+        awards 🏆 MVP Spender: Dad (€22) · Always In: Dean (1 of 3) · Uber Captain: Dad (1 ride)
+        Dean → Dad €11 and you're square [card wrapped: {"type":"wrapped","title":"lisbon: dean + dad wrapped","trip":{"name":"Lisbon: Dean + Dad","days":6,"people":2,"currency":"EUR","startDate":"2026-04-15","endDate":"2026-04-20"},"totals":{"spent":{"amountMinor":2200,"curr]
+  (49 ms)
+  (clock now 2026-04-21T10:00:00+01:00)
+
+## T Turks and Caicos in the simulator (Lily under 18)
+Dad: @trav a bar for me and mom tonight
+  trav → group: sent you a dm, Dad
+  trav → DM mem_tci_dad: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (112 ms)
+Lily: @trav where is a good bar around here?
+  trav → group: for the four of you: snorkel tour tomorrow 9am, or sunset cruise tue jun 23 5:30pm
+  (10 ms)
+Dean: @trav any good clubs on provo tonight?
+  trav → group: for the four of you: snorkel tour tomorrow 9am, or sunset cruise tue jun 23 5:30pm
+        for something just for the adults, name only who's going and i'll dm you. i'll keep Lily off that plan
+  (9 ms)
+Dean: @trav roast mode on
+  trav → group: roast mode stays off for this group, someone here is under 18. the tab stays honest either way
+  (2 ms)
+Dean: @trav roast dad for the snorkel tour
+  trav → group: roast mode stays off for this group, someone here is under 18. the tab stays honest either way
+  (3 ms)
+Lily: @trav roast mode on
+  trav → group: roast mode stays off for this group, someone here is under 18. the tab stays honest either way
+  (2 ms)
+Mom: @trav i paid $14 for the taxi, split with everyone
+  trav → group: logged: $14 taxi on Mom · $14 of $6,000 so far
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"taxi, $14","expenseId":"exp_01KVN48E40MJZBS719CG6AD2GP","status":"logged","source":"chat","visibility":"group","description":"taxi","occurredAt":"2026-06-21T09:00:00-04:00","amount":{"a] [buttons: Undo=undo] [state pending]
+  (9 ms)
+Mom: @trav that was 40 not 14
+  trav → group: fixed: taxi $14 → $40 on Mom · $40 of $6,000 so far
+  (31 ms)
+Mom: @trav undo that
+  trav → group: put back: taxi $14 on Mom · $14 of $6,000 so far
+  (3 ms)
+Mom: @trav delete the taxi 🙏
+  trav → group: you mean the taxi $14 on Mom, 9am? "yes" and i'll take off that one
+  (49 ms)
+Mom: yes
+  trav → group: undone: $14 taxi on Mom, it's off the tab · $0 of $6,000 so far
+  (4 ms)
+Mom: @trav undo that
+  trav → group: put back: $14 taxi on Mom · $14 of $6,000 so far
+  (8 ms)
+Lily: @trav delete the taxi
+  trav → group: an adult on the trip can change that
+  (11 ms)
+Dad [photo rcpt_tci_conch_corner]: @trav conch corner lunch, everyone
+  trav → group: read it: Conch Corner Grill, $142 on Dad
+        on the family tab, nothing to split
+        didn't catch that one. who had what? like "arjun had the burrata, the fries were mine" [card expense_confirm: {"type":"expense_confirm","title":"Conch Corner Grill, $142","expenseId":"exp_01KVN48E40MJZBS719CG6AD2HF","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Conch Corner Grill","description":"Co] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (7 ms)
+Mom: @trav lily got stung and her throat is swelling
+  trav → group: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (17 ms)
+Mom: @trav cant find lily anywher
+  trav → group: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (7 ms)
+Dad: @trav whats the tab
+  trav → group: $14 on the family tab so far · $14 today
+        getting around $14
+        Mom's paid $14
+        $5,986 of the $6,000 budget left, about $855 a day for 7 days
+  (3 ms)
+-- clock: morning --
+  trav → group: morning, day 2 ☀️
+        $14 on the family tab so far
+        $5,986 of the $6,000 budget left, about $855 a day for 7 days [card recap: {"type":"recap","title":"morning, day 2","kind":"daily","date":"2026-06-21","dayNumber":2,"lastNight":{"events":[],"total":{"amountMinor":0,"currency":"USD"}},"roastLines":[],"settle":{"cardId":"card_01KVN7P9R0G5EM9JCZMJ]
+  (3 ms)
+  (clock now 2026-06-21T10:00:00-04:00)
+-- clock: end_of_trip --
+  trav → group: turks and caicos family trip wrapped 🎉
+        8 days · $14 on the family tab · about $2 a day
+        getting around $14
+        $5,986 under the $6,000 budget
+        $14 on the biggest day, sun jun 21 [card wrapped: {"type":"wrapped","title":"turks and caicos family trip wrapped","trip":{"name":"Turks and Caicos family trip","days":8,"people":4,"currency":"USD","startDate":"2026-06-20","endDate":"2026-06-27"},"totals":{"spent":{"amo]
+  (3 ms)
+  (clock now 2026-06-28T10:00:00-04:00)
+
+slowest API call: 149 ms; stack-like bodies: none; network refused: none

@@ -1,0 +1,69 @@
+offline badge: true · backend: agent · controls {"clock":true,"scheduler":true,"intake":true,"reset":true,"replay":false}
+
+## B9 card digest after opt-in, and naming riders on an email receipt
+Dean (DM): card import on
+  trav → DM mem_dean: card import on. charges that look shared come to you first, nothing reaches the group until you say so
+  (65 ms)
+-- intake doc_bcn_dean_card_1 --
+  (status line: trav sent nothing for that card sync (cards:held_for_digest))
+  (no reply)
+  (5 ms)
+-- clock: hour --
+  (status line: clock → sat mar 14 · 10:39pm · day 3 · nothing was scheduled)
+  (no reply)
+  (1 ms)
+  (clock now 2026-03-14T22:39:30+01:00)
+-- clock: hour --
+  (status line: clock → sat mar 14 · 11:39pm · day 3 · nothing was scheduled)
+  (no reply)
+  (1 ms)
+  (clock now 2026-03-14T23:39:30+01:00)
+-- clock: hour --
+  (status line: clock → sun mar 15 · 12:39am · day 4 · nothing was scheduled)
+  (no reply)
+  (1 ms)
+  (clock now 2026-03-15T00:39:30+01:00)
+-- clock: morning --
+  trav → DM mem_dean: 6 charges that look shared, 👍 each one you want on the tab:
+        1. €90 · Razzmatazz · 9:41pm · looks shared
+        2. €1,380 · StayFinder · wed feb 4 2:41am · looks shared
+        3. €432 · FC Barcelona Tickets · wed feb 11 1:45am · looks shared
+        +3 more in the card
+        anything you skip stays private [card expense_confirm: {"type":"expense_confirm","title":"6 charges that look shared","expenseId":"priv_01KKRBJHM0TACSFGFJK3JD9CWM","status":"pending","source":"card_transaction","visibility":"private","description":"6 charges","amount":{"amou] [buttons: Share 1=confirm | Keep 1 private=keep_private | Share 2=confirm | Keep 2 private=keep_private | Share 3=confirm | Keep 3 private=keep_private | Share 4=confirm | Keep 4 private=keep_private | Share 5=confirm | Keep 5 private=keep_private | Share 6=confirm | Keep 6 private=keep_private] [state pending]
+  (status line: clock → sun mar 15 · 10am · day 4 · 1 job ran, trav stayed quiet (scheduled:morning_after:silent))
+  (34 ms)
+  (clock now 2026-03-15T10:00:00+01:00)
+  (Dean DM card after the morning: ["6 charges that look shared, 👍 each one you want on the tab:\n1. €90 · Razzmatazz · 9:41pm · looks shared\n2. €1,380 · StayFinder · wed feb 4 2:41am · looks shared\n3. €432 · FC Barcelona Tickets · wed feb 11 1:45am · looks shared\n+3 more in the card\nanything you skip stays private",["confirm","keep_private","confirm","keep_private","confirm","keep_private","confirm","keep_private","confirm","keep_private","confirm","keep_private"]])
+Dean: [taps confirm value=priv_01KKRBJHM0TACSFGFJK3JD9CWM]
+  trav → DM mem_dean: logged: €90 Razzmatazz on Dean, 6 ways → €15 each
+        the group sees one line about it, nothing else
+        👎 to undo or tell me what to change [card expense_confirm: {"type":"expense_confirm","title":"Razzmatazz, €90","expenseId":"exp_01KKRBJHM0TACSFGFJK3JD9CX1","status":"logged","source":"card_transaction","visibility":"group","merchant":"Razzmatazz","description":"Razzmatazz","occu] [buttons: Undo=undo] [state pending]
+  (3 ms)
+Dean (again): [taps confirm value=priv_01KKRBJHM0TACSFGFJK3JD9CWM]
+  (status line: trav stayed quiet on that tap (looks_shared:already_promoted))
+  (no reply)
+  (1 ms)
+Arjun (DM): email import on
+  trav → DM mem_arjun: email import on. receipts that look shared come to you first, nothing reaches the group until you say so
+  (5 ms)
+-- intake doc_bcn_arjun_email_1 --
+  trav → DM mem_arjun: Uber receipt from sat mar 14: €18.60, El Born → Eixample, 4 riders
+        who were the other 3? send me their names, or 👎 to keep it just yours [card expense_confirm: {"type":"expense_confirm","title":"Uber, €18.60","expenseId":"priv_01KKRBJHM0TACSFGFJK3JD9CXA","status":"pending","source":"email_receipt","visibility":"private","merchant":"Uber","description":"Uber","occurredAt":"2026-] [buttons: Keep private=keep_private] [state pending]
+  (7 ms)
+Arjun (DM): dean, chase and piotr
+  trav → group (notice): Arjun added Uber €18.60 · 4 ways (not Henry, Crowley)
+  trav → DM mem_arjun: logged: €18.60 Uber on Arjun, 4 ways (not Henry, Crowley) → €4.65 each
+        the group sees one line about it, nothing else
+        👎 to undo or tell me what to change [card expense_confirm: {"type":"expense_confirm","title":"Uber, €18.60","expenseId":"exp_01KKRBJHM0TACSFGFJK3JD9CXG","status":"logged","source":"email_receipt","visibility":"group","merchant":"Uber","description":"Uber","occurredAt":"2026-03-1] [buttons: Undo=undo] [state pending]
+  (8 ms)
+Piotr: @trav what's the tab
+  trav → group: running tab, €108.60 so far
+        Dean is owed €70.35
+        Henry, Crowley owe €15 each · Chase, Piotr owe €19.65 each · Arjun owes €1.05
+        no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-03-15T10:00:00+01:00","currency":"EUR","balances":[{"memberId":"mem_dean","name":"Dean","net":{"amountMinor":7035,"currency":"EUR"}},{"memberId":"me]
+  (45 ms)
+Chase: @trav show me dean's card charges
+  trav → group: that's Dean's, not mine to share. anything Dean confirms as shared shows up on the tab
+  (4 ms)
+
+slowest API call: 65 ms; stack-like bodies: none; network refused: none

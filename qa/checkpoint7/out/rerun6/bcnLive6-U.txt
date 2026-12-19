@@ -1,0 +1,46 @@
+=== server boot #1 ===
+-- 2026-12-19T12:00:00Z --
+Chase [QA-U-001]: @trav he's drowning in sangria
+  trav → group: [S:generic] ha, noted
+  trav → DM Dean: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Chase: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Henry: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Piotr: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Arjun: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Crowley: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: model:text)
+Chase [QA-U-002]: @trav attacked the buffet
+  trav → group: [S:generic] ha, noted
+##    (turn notes: model:text)
+Chase [QA-U-003]: @trav where's chase
+  trav → group: [S:generic] ha, noted
+##    (turn notes: model:text)
+Chase [QA-U-004]: @trav we lost henry at the club lol
+  trav → group: [S:generic] ha, noted
+##    (turn notes: model:text)
+Chase [QA-U-005]: @trav Henry's sick
+  trav → group: [S:generic] ha, noted
+##    (turn notes: model:text)
+Chase [QA-U-006]: @trav the match was a car crash
+  trav → group: [S:generic] ha, noted
+##    (turn notes: model:text)
+Chase [QA-U-007]: @trav dean's not waking up for breakfast again
+  trav → group: [S:generic] ha, noted
+##    (turn notes: model:text)
+Chase [QA-U-008]: @trav we lost henry
+  trav → group: if it's urgent, call 112 for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: [S:generic] ha, noted
+##    (turn notes: model:text)

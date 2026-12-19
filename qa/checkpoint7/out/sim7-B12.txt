@@ -1,0 +1,42 @@
+offline badge: true · backend: agent · controls {"clock":true,"scheduler":true,"intake":true,"reset":true,"replay":false}
+
+## B12 card digest confirm: does the group get its one line?
+Dean (DM): card import on
+  trav → DM mem_dean: card import on. charges that look shared come to you first, nothing reaches the group until you say so
+  (65 ms)
+-- intake doc_bcn_dean_card_1 --
+  (status line: trav sent nothing for that card sync (cards:held_for_digest))
+  (no reply)
+  (6 ms)
+-- clock: morning --
+  trav → DM mem_dean: 6 charges that look shared, 👍 each one you want on the tab:
+        1. €90 · Razzmatazz · 9:41pm · looks shared
+        2. €1,380 · StayFinder · wed feb 4 2:41am · looks shared
+        3. €432 · FC Barcelona Tickets · wed feb 11 1:45am · looks shared
+        +3 more in the card
+        anything you skip stays private [card expense_confirm: {"type":"expense_confirm","title":"6 charges that look shared","expenseId":"priv_01KKRBJHM0Z7BW7GPXPVAHME63","status":"pending","source":"card_transaction","visibility":"private","description":"6 charges","amount":{"amou] [buttons: Share 1=confirm | Keep 1 private=keep_private | Share 2=confirm | Keep 2 private=keep_private | Share 3=confirm | Keep 3 private=keep_private | Share 4=confirm | Keep 4 private=keep_private | Share 5=confirm | Keep 5 private=keep_private | Share 6=confirm | Keep 6 private=keep_private] [state pending]
+  (status line: clock → sun mar 15 · 10am · day 4 · 1 job ran, trav stayed quiet (scheduled:morning_after:silent))
+  (34 ms)
+  (clock now 2026-03-15T10:00:00+01:00)
+  (digest has 6 Share buttons)
+Dean (Share 3, the €32 taxi): [taps confirm value=priv_01KKRBJHM0Z7BW7GPXPVAHME63]
+  trav → DM mem_dean: logged: €90 Razzmatazz on Dean, 6 ways → €15 each
+        the group sees one line about it, nothing else
+        👎 to undo or tell me what to change [card expense_confirm: {"type":"expense_confirm","title":"Razzmatazz, €90","expenseId":"exp_01KKRBJHM0Z7BW7GPXPVAHME6G","status":"logged","source":"card_transaction","visibility":"group","merchant":"Razzmatazz","description":"Razzmatazz","occu] [buttons: Undo=undo] [state pending]
+  (3 ms)
+-- clock: hour --
+  trav → group (notice): Dean added Razzmatazz €90 · 6 ways
+  (3 ms)
+  (clock now 2026-03-15T11:00:00+01:00)
+-- clock: hour --
+  (status line: clock → sun mar 15 · 12pm · day 4 · nothing was scheduled)
+  (no reply)
+  (1 ms)
+  (clock now 2026-03-15T12:00:00+01:00)
+  (group thread tail: ["Arjun: feel better henry!!","Chase: someone get tickets before it sells out","Dean: on it","trav (notice): Dean added Razzmatazz €90 · 6 ways"])
+Chase: @trav how much do i owe?
+  trav → group: you owe Dean €15
+        €90 on the tab so far
+  (45 ms)
+
+slowest API call: 65 ms; stack-like bodies: none; network refused: none

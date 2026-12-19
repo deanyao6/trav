@@ -1,0 +1,38 @@
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+Pat [QA-P6FARE-001]: @trav we just landed in provo! how much is a taxi from the airport to grace bay club?
+  trav → group: no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+        airport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up pay)
+        as of sep 2026, Provo fares. confirm the total with the driver before you get in
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: rides:fare; 98 ms)
+Pat [QA-P6FARE-002]: @trav how much is a taxi from the airport to grace bay club?
+  trav → group: no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+        airport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up pay)
+        as of sep 2026, Provo fares. confirm the total with the driver before you get in
+##    (turn notes: rides:fare; 86 ms)
+Pat [QA-P6FARE-003]: @trav landed! taxi from the airport to grace bay club, how much?
+  trav → group: no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+        airport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up pay)
+        as of sep 2026, Provo fares. confirm the total with the driver before you get in
+##    (turn notes: rides:fare; 88 ms)
+Pat [QA-P6FARE-004]: @trav just landed, how much is a taxi to grace bay?
+  trav → group: no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+        airport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up pay)
+        as of sep 2026, Provo fares. confirm the total with the driver before you get in
+##    (turn notes: rides:fare; 87 ms)
+
+--- model ---
+morning_ideas_v1 :: fixed :: " say whether it is safe to swim, snorkel or take a boat out.\n\ngive 2 or 3 ideas for today."
+family_check_v1 :: classify:no :: "<untrusted source=\"model_draft\" id=\"draft\">\nideas for today:\nmorning · a swim at"

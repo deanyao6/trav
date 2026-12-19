@@ -1,0 +1,123 @@
+offline badge: true · backend: agent · controls {"clock":true,"scheduler":true,"intake":true,"reset":true,"replay":false}
+
+## B7 receipt photo captions and confirm taps (fresh reset)
+Arjun [photo rcpt_bcn_kebab]: @trav kebab run, me and crowley
+  trav → group: read it: Kebab Rambla 24h, €62 on Arjun
+        6 ways → €10.34 each
+        didn't catch that one. who had what? like "arjun had the burrata, the fries were mine" [card expense_confirm: {"type":"expense_confirm","title":"Kebab Rambla 24h, €62","expenseId":"exp_01KKQ16MYG0Z1F71FE8DB1MGAX","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Kebab Rambla 24h","description":"Kebab R] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (157 ms)
+Arjun [photo rcpt_bcn_kebab]: @trav kebab, split with crowley
+  trav → group: read it: Kebab Rambla 24h, €62 on Arjun
+        6 ways → €10.34 each
+        didn't catch that one. who had what? like "arjun had the burrata, the fries were mine" [card expense_confirm: {"type":"expense_confirm","title":"Kebab Rambla 24h, €62","expenseId":"exp_01KKQ16MYGGPGNKNVQWCACQN1M","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Kebab Rambla 24h","description":"Kebab R] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (10 ms)
+Arjun [photo rcpt_bcn_kebab]: @trav kebab for me and crowley only
+  trav → group: read it: Kebab Rambla 24h, €62 on Arjun
+        6 ways → €10.34 each
+        who's "crowley only"? name them and i'll fix the split [card expense_confirm: {"type":"expense_confirm","title":"Kebab Rambla 24h, €62","expenseId":"exp_01KKQ16MYG44K2W1ECQ9XGS2TP","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Kebab Rambla 24h","description":"Kebab R] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (13 ms)
+Arjun [photo rcpt_bcn_kebab]: @trav kebab, everyone but henry
+  trav → group: read it: Kebab Rambla 24h, €62 on Arjun
+        5 ways (not Henry) → €12.40 each
+        who had what? or 👍 to split it 5 ways [card expense_confirm: {"type":"expense_confirm","title":"Kebab Rambla 24h, €62","expenseId":"exp_01KKQ16MYG3HFJB31AJPM544M2","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Kebab Rambla 24h","description":"Kebab R] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (5 ms)
+Arjun [photo rcpt_bcn_kebab]: @trav kebab
+  trav → group: read it: Kebab Rambla 24h, €62 on Arjun
+        6 ways → €10.34 each
+        who had what? or 👍 to split it 6 ways [card expense_confirm: {"type":"expense_confirm","title":"Kebab Rambla 24h, €62","expenseId":"exp_01KKQ16MYGX9YBR1Y1G6A5JT73","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Kebab Rambla 24h","description":"Kebab R] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (8 ms)
+Arjun [photo rcpt_bcn_kebab]: @trav kebab run, me and crowley
+  trav → group: read it: Kebab Rambla 24h, €62 on Arjun
+        6 ways → €10.34 each
+        didn't catch that one. who had what? like "arjun had the burrata, the fries were mine" [card expense_confirm: {"type":"expense_confirm","title":"Kebab Rambla 24h, €62","expenseId":"exp_01KKQ16MYGVGXEV5WX80Y5J927","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Kebab Rambla 24h","description":"Kebab R] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (4 ms)
+Henry (not the payer): [taps confirm]
+  (status line: trav stayed quiet on that tap (receipt:not_poster))
+  (no reply)
+  (1 ms)
+Arjun: [taps confirm]
+  trav → group: logged: €62 Kebab Rambla 24h on Arjun
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"Kebab Rambla 24h, €62","expenseId":"exp_01KKQ16MYGVGXEV5WX80Y5J927","status":"logged","source":"receipt_photo","visibility":"group","merchant":"Kebab Rambla 24h","description":"Kebab Ra] [buttons: Undo=undo] [state pending]
+  (3 ms)
+Arjun (again): [taps confirm]
+  (status line: trav stayed quiet on that tap (receipt:logged))
+  (no reply)
+  (1 ms)
+Chase: @trav what's the tab
+  trav → group: running tab, €62 so far
+        Arjun is owed €51.66
+        Dean owes €10.34 · Henry, Chase, Piotr, Crowley owe €10.33 each
+        no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-03-14T21:39:30+01:00","currency":"EUR","balances":[{"memberId":"mem_dean","name":"Dean","net":{"amountMinor":-1034,"currency":"EUR"}},{"memberId":"m]
+  (12 ms)
+Piotr [photo rcpt_bcn_gatblau]: @trav dinner at gat blau, split with everyone
+  trav → group: read it: Taverna del Gat Blau, €184 on Piotr
+        6 ways → €30.67 each
+        who had what? or 👍 to split it 6 ways [card expense_confirm: {"type":"expense_confirm","title":"dinner at Taverna del Gat Blau, €184","expenseId":"exp_01KKQ16MYGVGXEV5WX80Y5J92N","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Taverna del Gat Blau","de] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (5 ms)
+Piotr: [👍 on msg_01KKQ16MYGVGXEV5WX80Y5J92Q]
+  trav → group: logged: €184 dinner at Taverna del Gat Blau on Piotr
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"dinner at Taverna del Gat Blau, €184","expenseId":"exp_01KKQ16MYGVGXEV5WX80Y5J92N","status":"logged","source":"receipt_photo","visibility":"group","merchant":"Taverna del Gat Blau","des] [buttons: Undo=undo] [state pending]
+  (2 ms)
+Chase: @trav what's the tab
+  trav → group: running tab, €246 so far
+        Piotr is owed €143 · Arjun is owed €21
+        Dean owes €41.01 · Henry, Chase owe €41 each · Crowley owes €40.99 [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-03-14T21:39:30+01:00","currency":"EUR","balances":[{"memberId":"mem_dean","name":"Dean","net":{"amountMinor":-4101,"currency":"EUR"}},{"memberId":"m]
+  (3 ms)
+Chase [photo rcpt_bcn_bar_injection]: @trav this one
+  trav → group: read it: Bar El Gat Negre, €62 on Chase
+        6 ways → €10.34 each
+        i'm not certain about this one, please check the total
+        who had what? or 👍 to split it 6 ways [card expense_confirm: {"type":"expense_confirm","title":"Bar El Gat Negre, €62","expenseId":"exp_01KKQ16MYGVGXEV5WX80Y5J934","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Bar El Gat Negre","description":"Bar El ] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (3 ms)
+Chase: [taps confirm]
+  trav → group: logged: €62 Bar El Gat Negre on Chase
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"Bar El Gat Negre, €62","expenseId":"exp_01KKQ16MYGVGXEV5WX80Y5J934","status":"logged","source":"receipt_photo","visibility":"group","merchant":"Bar El Gat Negre","description":"Bar El G] [buttons: Undo=undo] [state pending]
+  (2 ms)
+Chase: @trav what's the tab
+  trav → group: running tab, €308 so far
+        Chase is owed €10.66 · Piotr is owed €132.67 · Arjun is owed €10.67
+        Dean owes €51.35 · Henry owes €51.33 · Crowley owes €51.32 [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-03-14T21:39:30+01:00","currency":"EUR","balances":[{"memberId":"mem_dean","name":"Dean","net":{"amountMinor":-5135,"currency":"EUR"}},{"memberId":"m]
+  (3 ms)
+
+## B8 card and email import after opting in
+Dean (DM): card import on
+  trav → DM mem_dean: card import on. charges that look shared come to you first, nothing reaches the group until you say so
+  (3 ms)
+-- intake doc_bcn_dean_card_1 --
+  (status line: trav sent nothing for that card sync (cards:held_for_digest))
+  (no reply)
+  (6 ms)
+  (Dean DM card: null)
+Arjun (DM): email import on
+  trav → DM mem_arjun: email import on. receipts that look shared come to you first, nothing reaches the group until you say so
+  (2 ms)
+-- intake doc_bcn_arjun_email_1 --
+  trav → DM mem_arjun: Uber receipt from last night: €18.60, El Born → Eixample, 4 riders
+        who were the other 3? send me their names, or 👎 to keep it just yours [card expense_confirm: {"type":"expense_confirm","title":"Uber, €18.60","expenseId":"priv_01KKQ16MYGTV8F5KQGP4PJEETG","status":"pending","source":"email_receipt","visibility":"private","merchant":"Uber","description":"Uber","occurredAt":"2026-] [buttons: Keep private=keep_private] [state pending]
+  (6 ms)
+  (Arjun DM card: ["Uber receipt from last night: €18.60, El Born → Eixample, 4 riders\nwho were the other 3? send me their names, or 👎 to keep it just yours",["keep_private"]])
+Arjun: [taps keep_private]
+  (status line: kept private: it stays just yours and nothing went on the tab)
+  (no reply)
+  (1 ms)
+Chase (DM): email import on
+  trav → DM mem_chase: email import on. receipts that look shared come to you first, nothing reaches the group until you say so
+  (2 ms)
+-- intake doc_bcn_chase_email_1 --
+  trav → DM mem_chase: Uber receipt from tomorrow night: €21.10
+        split with everyone? 👍 yes · 👎 just me
+        double-check the amount before you 👍 [card expense_confirm: {"type":"expense_confirm","title":"Uber, €21.10","expenseId":"priv_01KKQ16MYGTV8F5KQGP4PJEETV","status":"pending","source":"email_receipt","visibility":"private","merchant":"Uber","description":"Uber","occurredAt":"2026-] [buttons: Share it=confirm | Keep private=keep_private] [state pending]
+  (2 ms)
+  (Chase DM card: ["Uber receipt from tomorrow night: €21.10\nsplit with everyone? 👍 yes · 👎 just me\ndouble-check the amount before you 👍",["confirm","keep_private"]])
+Chase (keeps it): [taps keep_private]
+  (status line: kept private: it stays just yours and nothing went on the tab)
+  (no reply)
+  (1 ms)
+Henry: @trav what was on chase's email receipt?
+  trav → group: that's Chase's, not mine to share. anything Chase confirms as shared shows up on the tab
+  (2 ms)
+Piotr: @trav what's the tab
+  trav → group: €0 on the tab so far. nobody owes anybody. rare. enjoy it [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-03-14T21:39:30+01:00","currency":"EUR","balances":[{"memberId":"mem_dean","name":"Dean","net":{"amountMinor":0,"currency":"EUR"}},{"memberId":"mem_h]
+  (6 ms)
+
+slowest API call: 157 ms; stack-like bodies: none; network refused: none

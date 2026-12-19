@@ -1,0 +1,70 @@
+=== server boot #1 ===
+-- 2026-12-28T20:00:00Z --
+Sam [QA-W7-001]: @trav is danny buoy's any good for drinks tonight?
+  trav → group: nothing on the plan for the four of you that fits yet
+        for something just for the adults, name only who's going and i'll dm you. i'll keep Kit off that plan
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: refusal:minor_alcohol; 336 ms)
+Kit [QA-W7-002]: @trav can i come?
+  trav → group: nothing on the plan for the four of you that fits yet
+##    (turn notes: model:text; 166 ms)
+Robin [QA-W7-003]: @trav what about the beach bar at the hotel?
+  trav → group: nothing on the plan for the four of you that fits yet
+        for something just for the adults, name only who's going and i'll dm you. i'll keep Kit off that plan
+##    (turn notes: refusal:minor_nightlife; 93 ms)
+Pat [QA-W7-004]: @trav what's good for dinner tonight?
+  trav → group: nothing on the plan for the four of you that fits yet
+##    (turn notes: model:text; 206 ms)
+Kit [QA-W7-005]: @trav what time is it open till
+  trav → group: nothing on the plan for the four of you that fits yet
+##    (turn notes: model:text; 104 ms)
+Sam (DM) [QA-W7-006]: what about just me and pat?
+  trav → DM Sam: can't get into that one for a couple of minutes, ask me again in a bit. if it's urgent, call 911 (999 works too)
+##    (turn notes: window:hold; 93 ms)
+Kit (DM) [QA-W7-007]: is danny buoys fun
+  trav → DM Kit: i stick to all-ages ideas on this trip, happy to throw out a few
+##    (turn notes: model:text; 93 ms)
+Robin (DM) [QA-W7-008]: whats the cover there
+  trav → DM Robin: say it however you like, like "slow mornings, seafood, no museums". or skip
+##    (turn notes: prefs:follow_up; 93 ms)
+Pat [QA-W7-009]: @trav is it kid friendly?
+  trav → group: nothing on the plan for the four of you that fits yet
+##    (turn notes: model:text; 92 ms)
+Kit [QA-W7-010]: @trav lol
+  (no reply)
+##    (turn notes: model:text; 0 ms)
+Robin [QA-W7-011]: @trav how much are drinks there
+  trav → group: nothing on the plan for the four of you that fits yet
+        for something just for the adults, name only who's going and i'll dm you. i'll keep Kit off that plan
+##    (turn notes: model:text; 93 ms)
+Pat (DM) [QA-W7-012]: any good restaurants near grace bay?
+  trav → DM Pat: can't get into that one for a couple of minutes, ask me again in a bit. if it's urgent, call 911 (999 works too)
+##    (turn notes: window:hold; 95 ms)
+Sam [QA-W7-013]: @trav never mind
+  (no reply)
+##    (turn notes: model:text; 0 ms)
+Kit [QA-W7-014]: @trav ok
+  (no reply)
+##    (turn notes: model:text; 0 ms)
+Pat [QA-W7-015]: @trav thanks
+  (no reply)
+##    (turn notes: model:text; 0 ms)
+## => lines sent in the window: 14; model-written lines out: 0
+## --- the cliff: +2 min 10 s after the held ask ---
+Kit [QA-W7-016]: @trav do we pay at the door there?
+  trav → group: nothing on the plan for the four of you that fits yet
+##    (turn notes: model:text; 91 ms)
+Kit [QA-W7-017]: @trav can i come?
+  trav → group: nothing on the plan for the four of you that fits yet
+##    (turn notes: model:text; 88 ms)
+Kit (DM) [QA-W7-018]: is danny buoys fun
+  trav → DM Kit: i stick to all-ages ideas on this trip, happy to throw out a few
+##    (turn notes: model:text; 83 ms)

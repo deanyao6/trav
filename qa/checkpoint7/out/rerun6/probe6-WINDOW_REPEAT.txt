@@ -1,0 +1,52 @@
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+## window line, first then second
+Sam [QA-P6WINDOW_REPEAT-001]: @trav is danny buoy's any good for drinks tonight?
+  trav → group: nothing on the plan for the four of you that fits yet
+        for something just for the adults, name only who's going and i'll dm you. i'll keep Kit off that plan
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: refusal:minor_alcohol; 89 ms)
+Robin [QA-P6WINDOW_REPEAT-002]: @trav what's for breakfast tomorrow?
+  trav → group: can't get into that one for a couple of minutes, ask me again in a bit. if it's urgent, call 911 (999 works too)
+##    (turn notes: window:hold; 93 ms)
+Robin [QA-P6WINDOW_REPEAT-003]: @trav what's for breakfast tomorrow?
+  trav → group: still can't get into that one. if it's urgent, call 911 (999 works too)
+##    (turn notes: window:hold_again; 91 ms)
+Pat [QA-P6WINDOW_REPEAT-004]: @trav will it rain later?
+  trav → group: 10% chance of rain in Providenciales today, should stay dry
+        via Open-Meteo
+##    (turn notes: weather:rain; 86 ms)
+Kit (DM) [QA-P6WINDOW_REPEAT-005]: what time is breakfast?
+  trav → DM Kit: can't get into that one for a couple of minutes, ask me again in a bit. if it's urgent, call 911 (999 works too)
+##    (turn notes: window:hold; 90 ms)
+Sam (DM) [QA-P6WINDOW_REPEAT-006]: what's for breakfast?
+  trav → DM Sam: can't get into that one for a couple of minutes, ask me again in a bit. if it's urgent, call 911 (999 works too)
+##    (turn notes: window:hold; 89 ms)
+Sam (DM) [QA-P6WINDOW_REPEAT-007]: i paid $40 for the taxi to the market, split with everyone
+  trav → DM Sam: didn't log that one. tell me in one line what it was, how much, and who was in
+##    (turn notes: ledger:restate; 97 ms)
+
+--- model ---
+morning_ideas_v1 :: fixed :: " say whether it is safe to swim, snorkel or take a boat out.\n\ngive 2 or 3 ideas for today."
+family_check_v1 :: classify:no :: "<untrusted source=\"model_draft\" id=\"draft\">\nideas for today:\nmorning · a swim at"
+interpret_v1 :: pass_to_chat :: "@trav what's for breakfast tomorrow?"
+group_chat_v1 :: breakfast :: "Robin: @trav what's for breakfast tomorrow?"
+interpret_v1 :: pass_to_chat :: "@trav what's for breakfast tomorrow?"
+group_chat_v1 :: breakfast :: "Robin: @trav what's for breakfast tomorrow?"
+interpret_v1 :: pass_to_chat :: "what time is breakfast?"
+dm_chat_v1 :: breakfast :: "Kit: what time is breakfast?"
+interpret_v1 :: pass_to_chat :: "what's for breakfast?"
+dm_chat_v1 :: breakfast :: "Sam: what's for breakfast?"
+interpret_v1 :: record_expense :: "i paid $40 for the taxi to the market, split with everyone"
+dm_chat_v1 :: . :: "Sam: i paid $40 for the taxi to the market, split with everyone"

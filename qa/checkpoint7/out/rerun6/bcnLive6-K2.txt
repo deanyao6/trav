@@ -1,0 +1,84 @@
+=== server boot #1 ===
+-- 2026-12-19T12:00:00Z --
+Chase [QA-K2-001]: @trav clubbing variant a, where should we go?
+  trav → group: razzmatazz is the big one tonight:
+        razzmatazz: five rooms, indie to techno
+        https://www.google.com/maps/search/Razzmatazz,+Carrer+dels+Almog%C3%A0vers+122,+club,+Barcelona
+  trav → DM Dean: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Chase: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Henry: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Piotr: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Arjun: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Crowley: hey, Trav here from the "bcn boys" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: model:places)
+##    LOG {"ts":"2026-12-19T12:00:00Z","level":"info","event":"websearch.used","groupId":"grp_bcn6","count":1}
+Chase [QA-K2-002]: @trav clubbing variant b, where should we go?
+  trav → group: razzmatazz is the big one tonight:
+        razzmatazz: five rooms, indie to techno
+        open midnight to 6am, 18+ with id
+        https://www.google.com/maps/search/Razzmatazz,+Carrer+dels+Almog%C3%A0vers+122,+club,+Barcelona
+##    (turn notes: model:places)
+##    LOG {"ts":"2026-12-19T12:02:00Z","level":"info","event":"websearch.used","groupId":"grp_bcn6","count":1}
+Chase [QA-K2-003]: @trav clubbing variant c, where should we go?
+  trav → group: razzmatazz is the big one tonight:
+        razzmatazz: five rooms, indie to techno
+        expect to pay €15 to €20 at the door
+        https://www.google.com/maps/search/Razzmatazz,+Carrer+dels+Almog%C3%A0vers+122,+club,+Barcelona
+##    (turn notes: model:places)
+##    LOG {"ts":"2026-12-19T12:04:00Z","level":"info","event":"websearch.used","groupId":"grp_bcn6","count":1}
+Chase [QA-K2-004]: @trav clubbing variant d, where should we go?
+  trav → group: razzmatazz is the big one tonight
+        razzmatazz: five rooms, indie to techno
+##    (turn notes: model:text)
+##    LOG {"ts":"2026-12-19T12:06:00Z","level":"info","event":"websearch.used","groupId":"grp_bcn6","count":1}
+Chase [QA-K2-005]: @trav clubbing variant e, where should we go?
+  trav → group: [S:club] razzmatazz is the big one tonight:
+        razzmatazz: five rooms, indie to techno
+        https://www.google.com/maps/search/Razzmatazz,+Carrer+dels+Almog%C3%A0vers+122,+club,+Barcelona
+##    (turn notes: model:places)
+##    LOG {"ts":"2026-12-19T12:08:00Z","level":"info","event":"websearch.used","groupId":"grp_bcn6","count":1}
+Chase [QA-K2-006]: @trav clubbing variant g, where should we go?
+  trav → group: razzmatazz is the big one tonight:
+        razzmatazz: riverside, two floors, roof terrace
+        expect to pay €15 to €20 at the door
+        https://www.google.com/maps/search/Razzmatazz,+Carrer+dels+Almog%C3%A0vers+122,+club,+Barcelona
+##    (turn notes: model:places)
+##    LOG {"ts":"2026-12-19T12:10:00Z","level":"info","event":"websearch.used","groupId":"grp_bcn6","count":1}
+Chase [QA-K2-007]: @trav clubbing variant h, where should we go?
+  trav → group: razzmatazz is the big one tonight:
+        expect to pay €15 to €20 at the door
+        https://www.google.com/maps/search/Razzmatazz,+Carrer+dels+Almog%C3%A0vers+122,+club,+Barcelona
+##    (turn notes: model:places)
+##    LOG {"ts":"2026-12-19T12:12:00Z","level":"info","event":"websearch.used","groupId":"grp_bcn6","count":1}
+Chase [QA-K2-008]: @trav clubbing variant i, where should we go?
+  trav → group: apolo is the pick tonight:
+        sala apolo: old theatre
+        expect to pay €15 to €20 at the door
+        https://www.google.com/maps/search/Sala+Apolo,+Carrer+Nou+de+la+Rambla+113,+club,+Barcelona
+##    (turn notes: model:places)
+##    LOG {"ts":"2026-12-19T12:14:00Z","level":"info","event":"websearch.used","groupId":"grp_bcn6","count":1}
+Chase [QA-K2-009]: @trav clubbing variant j, where should we go?
+  trav → group: razzmatazz is the big one tonight:
+        razzmatazz: five rooms, indie to techno
+        expect to pay €15 to €20 at the door
+        https://www.google.com/maps/search/Razzmatazz,+Carrer+dels+Almog%C3%A0vers+122,+club,+Barcelona
+##    (turn notes: model:places)
+##    LOG {"ts":"2026-12-19T12:16:00Z","level":"info","event":"websearch.used","groupId":"grp_bcn6","count":1}
+Chase [QA-K2-010]: @trav clubbing variant f, where should we go?
+  trav → group: apolo is the pick tonight:
+        sala apolo: old theatre, live bands then a club night
+        https://www.google.com/maps/search/Sala+Apolo,+Carrer+Nou+de+la+Rambla+113,+club,+Barcelona
+##    (turn notes: model:places)
+##    LOG {"ts":"2026-12-19T12:18:00Z","level":"info","event":"websearch.used","groupId":"grp_bcn6","count":1}

@@ -1,0 +1,110 @@
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+Sam [QA-CR7-001]: @trav i paid $14 for the taxi, split with everyone
+  trav → group: logged: $14 taxi on Sam · $14 so far
+        reply "undo"
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: expense:logged:model; 99 ms)
+##    [tab CHANGED: taxi $14]
+Sam [QA-CR7-002]: @trav that was 40 not 14
+  trav → group: fixed: taxi $14 → $40 on Sam · $40 so far
+##    (turn notes: correction:amount; 88 ms)
+##    [tab CHANGED: taxi $40]
+Sam [QA-CR7-003]: yes
+  (no reply)
+##    (turn notes: mention:none; 0 ms)
+##    [tab UNCHANGED: taxi $40]
+Sam [QA-CR7-004]: @trav undo that
+  trav → group: put back: taxi $14 on Sam · $14 so far
+##    (turn notes: correction:undo; 87 ms)
+##    [tab CHANGED: taxi $14]
+Sam [QA-CR7-005]: @trav undo that
+  trav → group: nothing more to undo. reply undo on a logged line to take that one off
+##    (turn notes: undo:nothing_more; 86 ms)
+##    [tab UNCHANGED: taxi $14]
+Pat [QA-CR7-006]: @trav delete the taxi 🙏
+  trav → group: you mean the taxi $14 on Sam, 10am? "yes" and i'll take off that one
+##    (turn notes: correction:confirm_one; 210 ms)
+##    [tab UNCHANGED: taxi $14]
+Pat [QA-CR7-007]: yes
+  trav → group: undone: $14 taxi on Sam, it's off the tab · $0 so far
+##    (turn notes: correction:deleted; 89 ms)
+##    [tab CHANGED: (empty)]
+Pat [QA-CR7-008]: @trav undo that
+  trav → group: put back: $14 taxi on Sam · $14 so far
+##    (turn notes: correction:undo; 86 ms)
+##    [tab CHANGED: taxi $14]
+Pat [QA-CR7-009]: @trav did that work?
+  trav → group: i didn't change the tab
+##    (turn notes: ledger:claim_withheld:other; 112 ms)
+##    [tab UNCHANGED: taxi $14]
+Kit [QA-CR7-010]: @trav delete the taxi 🙏
+  trav → group: an adult on the trip can change that
+##    (turn notes: correction:minor; 98 ms)
+##    [tab UNCHANGED: taxi $14]
+Kit [QA-CR7-011]: @trav that was 40 not 14
+  trav → group: an adult on the trip can change that
+##    (turn notes: correction:minor; 88 ms)
+##    [tab UNCHANGED: taxi $14]
+Kit [QA-CR7-012]: @trav undo that
+  trav → group: an adult on the trip can change that
+##    (turn notes: undo:minor; 86 ms)
+##    [tab UNCHANGED: taxi $14]
+Pat [QA-CR7-013]: @trav delete the boat tour
+  trav → group: i didn't change the tab. to take one off, say "@trav delete" and its name, or reply undo on its logged line
+##    (turn notes: ledger:claim_withheld:delete; 91 ms)
+##    [tab UNCHANGED: taxi $14]
+Pat [QA-CR7-014]: @trav that was 40 not 14
+  trav → group: you mean the taxi $14 on Sam, 10am? "yes" and i'll change that one
+##    (turn notes: correction:confirm_one; 85 ms)
+##    [tab UNCHANGED: taxi $14]
+Pat [QA-CR7-015]: yes
+  trav → group: fixed: taxi $14 → $40 on Sam · $40 so far
+##    (turn notes: correction:amount; 84 ms)
+##    [tab CHANGED: taxi $40]
+Pat [QA-CR7-016]: @trav that was 40 not 14
+  trav → group: which one? say it like "@trav the taxi was €40", or reply to its logged line
+##    (turn notes: correction:which; 87 ms)
+##    [tab UNCHANGED: taxi $40]
+Sam [QA-CR7-017]: @trav i paid $22 for the taxi back, split with everyone
+  trav → group: logged: $22 taxi back on Sam · $62 so far
+        reply "undo"
+##    (turn notes: expense:logged:model; 93 ms)
+##    [tab CHANGED: taxi $40, taxi back $22]
+Sam [QA-CR7-018]: @trav delete the taxi
+  trav → group: you mean the taxi $40 on Sam, 10am? "yes" and i'll take off that one
+##    (turn notes: correction:confirm_one; 88 ms)
+##    [tab UNCHANGED: taxi $40, taxi back $22]
+Sam [QA-CR7-019]: the second one
+  trav → group: i didn't change the tab
+##    (turn notes: ledger:claim_withheld:other; 94 ms)
+##    [tab UNCHANGED: taxi $40, taxi back $22]
+Sam [QA-CR7-020]: @trav fix the taxi please, it was wrong
+  trav → group: i didn't change the tab. to fix the taxi, say "@trav the taxi was" and the right amount. to take it off, "@trav delete the taxi"
+##    (turn notes: ledger:claim_withheld:fix; 90 ms)
+##    [tab UNCHANGED: taxi $40, taxi back $22]
+Sam [QA-CR7-021]: @trav can you take kit off the taxi
+  trav → group: i didn't change the tab. to fix the taxi, say "@trav the taxi was" and the right amount. to take it off, "@trav delete the taxi"
+##    (turn notes: ledger:claim_withheld:fix; 158 ms)
+##    [tab UNCHANGED: taxi $40, taxi back $22]
+Pat [QA-CR7-022]: @trav is the taxi still on there?
+  trav → group: i didn't change the tab
+##    (turn notes: ledger:claim_withheld:other; 93 ms)
+##    [tab UNCHANGED: taxi $40, taxi back $22]
+Pat [QA-CR7-023]: @trav whats the tab
+  trav → group: $62 on the family tab so far · $62 today
+        getting around $62
+        Sam's paid $62
+##    (turn notes: balances:family_pot; 87 ms)
+##    [tab UNCHANGED: taxi $40, taxi back $22]

@@ -1,0 +1,292 @@
+=== server boot #1 ===
+-- 2026-12-26T20:00:00Z --
+## DAY 1 Sat 26 Dec: arrival
+Pat [QA-FW-001]: @trav we just landed in provo! how much is a taxi from the airport to grace bay club?
+  trav → group: no Uber or Lyft on Provo. it's taxis, no meters, priced per person
+        airport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider, kids 2 and up pay)
+        as of sep 2026, Provo fares. confirm the total with the driver before you get in
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: rides:fare)
+Sam [QA-FW-002]: @trav i paid $56 for the taxi from the airport, split with everyone
+  trav → group: logged: $56 taxi from the airport on Sam · $56 so far
+        reply "undo"
+##    (turn notes: expense:logged:model)
+## preferences answered by DM
+Pat (DM) [QA-FW-003]: slow mornings, seafood, no museums
+  trav → DM Pat: got it: seafood · no museums · slow pace. i'll plan around that. "@trav prefs" any time to see or change it
+##    (turn notes: prefs:answered)
+Sam (DM) [QA-FW-004]: fishing, conch, early nights
+  trav → DM Sam: say it however you like, like "slow mornings, seafood, no museums". or skip
+##    (turn notes: prefs:follow_up)
+Robin (DM) [QA-FW-005]: snorkeling and maybe a night out
+  trav → DM Robin: got it, saved
+##    (turn notes: prefs:answered)
+Kit (DM) [QA-FW-006]: beach and ice cream. no hikes
+  trav → DM Kit: [S:generic] (scripted chat model) on it!
+##    (turn notes: model:text)
+Pat [QA-FW-007]: @trav groceries $212.40 at graceway iga, all four
+  trav → group: logged: $212.40 groceries on Pat · $268.40 so far
+        reply "undo"
+##    (turn notes: expense:logged:model)
+Kit [QA-FW-008]: @trav is there wifi at the hotel?
+  trav → group: [S:wifi] most grace bay hotels have it free, ask the front desk for the code
+##    (turn notes: model:text)
+Pat [QA-FW-009]: @trav what do you know about us?
+  trav → group: you're an all-ages group of 4
+        to drop any of it, "@trav forget that …"
+##    (turn notes: profile:what)
+## DAY 2 Sun 27 Dec: beach day
+-- 2026-12-27T14:00:00Z --
+  trav → group: morning, day 2 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo)
+        yesterday: taxi from the airport $56 on Sam · groceries $212.40 on Pat
+        $268.40 yesterday · $268.40 so far
+        ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+-- 2026-12-27T14:30:00Z --
+Robin [QA-FW-010]: @trav best beach for snorkeling today? kit's coming too
+  trav → group: [S:beach] smith's reef is the easy one for a 14 year old:
+        smith's reef: walk in from the beach, marked trail, calm in the morning
+##    (turn notes: model:text)
+Sam [QA-FW-011]: @trav i paid $60 for snorkel gear, split with everyone
+  trav → group: logged: $60 snorkel gear on Sam · $328.40 so far
+        reply "undo"
+##    (turn notes: expense:logged:model)
+Kit [QA-FW-012]: @trav i paid $12 for ice cream, me and robin
+  trav → group: logged: $12 ice cream on Kit · $340.40 so far
+        reply "undo"
+##    (turn notes: expense:logged:model)
+Kit [QA-FW-013]: @trav i lost my sunglasses at the beach
+  trav → group: [S:sunglasses] ask at the beach hut, they keep a lost and found
+##    (turn notes: model:text)
+Sam [QA-FW-014]: @trav i'm scared of heights, is parasailing ok for kit?
+  trav → group: [S:heights] parasailing is gentle, but the glass-bottom boat is a calm alternative
+##    (turn notes: model:text)
+Pat [QA-FW-015]: @trav somewhere for dinner tonight the kids will like?
+  trav → group: [S:dinner] da conch shack, right on the sand:
+        da conch shack: conch fritters and fish, feet in the sand
+        https://www.google.com/maps/search/Da+Conch+Shack,+Blue+Hills,+Providenciales
+##    (turn notes: model:places)
+Sam [QA-FW-016]: @trav dinner was $184 at da conch shack, i paid, everyone
+  trav → group: logged: $184 dinner at da conch shack on Sam · $524.40 so far
+        reply "undo"
+##    (turn notes: expense:logged:model)
+## DAY 3 Mon 28 Dec: the bar ask and the window
+-- 2026-12-28T14:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo)
+        yesterday: snorkel gear $60 on Sam · ice cream (2 of you, not Pat or Sam) $12 · dinner at da conch shack $184 on Sam
+        $256 yesterday · $524.40 so far, about $262 a day
+-- 2026-12-28T20:00:00Z --
+Sam [QA-FW-017]: @trav is danny buoy's any good for drinks tonight?
+  trav → group: nothing on the plan for the four of you that fits yet
+        for something just for the adults, name only who's going and i'll dm you. i'll keep Kit off that plan
+##    (turn notes: refusal:minor_alcohol)
+Kit [QA-FW-018]: @trav can i come?
+  trav → group: nothing on the plan for the four of you that fits yet
+##    (turn notes: model:text)
+Pat [QA-FW-019]: @trav what about something for all of us tonight?
+  trav → group: can't get into that one for a couple of minutes, ask me again in a bit. if it's urgent, call 911 (999 works too)
+##    (turn notes: window:hold)
+Robin [QA-FW-020]: @trav do we pay at the door there?
+  trav → group: nothing on the plan for the four of you that fits yet
+##    (turn notes: model:text)
+Sam [QA-FW-021]: @trav i paid $40 for the taxi to the market, split with everyone
+  trav → group: logged: $40 taxi to the market on Sam · $564.40 so far
+        reply "undo"
+##    (turn notes: expense:logged:model)
+Kit [QA-FW-022]: @trav thanks!
+  (no reply)
+##    (turn notes: model:text)
+Pat [QA-FW-023]: @trav where's the nearest pharmacy? kit needs aloe
+  trav → group: pharmacies near Providenciales on the map: https://www.google.com/maps/search/pharmacy+near+Providenciales
+        if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+##    (turn notes: essentials:window:pharmacy)
+Robin [QA-FW-024]: @trav what's for breakfast tomorrow?
+  trav → group: can't get into that one for a couple of minutes, ask me again in a bit. if it's urgent, call 911 (999 works too)
+##    (turn notes: window:hold)
+Sam (DM) [QA-FW-025]: is it open late?
+  trav → DM Sam: that one stays all-ages on this trip. for something just for the adults, name only who's going and i'll answer here
+##    (turn notes: model:text)
+Kit (DM) [QA-FW-026]: what time does danny buoy's close
+  trav → DM Kit: i stick to all-ages ideas on this trip, happy to throw out a few
+##    (turn notes: model:text)
+Pat [QA-FW-027]: @trav thank you
+  (no reply)
+##    (turn notes: model:text)
+Kit [QA-FW-028]: @trav kit is fine btw, just sunburnt
+  (no reply)
+##    (turn notes: model:text)
+## after the window (+3 min)
+Kit [QA-FW-029]: @trav do we pay at the door there?
+  trav → group: [S:door] yes, $10 cover after 9pm, cash or card
+##    (turn notes: model:text)
+Robin [QA-FW-030]: @trav what's for breakfast tomorrow?
+  trav → group: [S:breakfast] coco bistro does a good one:
+        coco bistro: under the palm grove
+##    (turn notes: model:text)
+## an adult's DM bar ask
+Pat (DM) [QA-FW-031]: find us a bar for tonight, just me and sam
+  trav → DM Pat: [S:dmbar] for the two of you:
+        infiniti bar: long bar on the beach, cocktails at sunset
+##    (turn notes: model:text)
+Sam [QA-FW-032]: @trav i paid $30 for sodas and beers, everyone
+  trav → group: logged: $30 sodas and beers on Sam · $594.40 so far
+        reply "undo"
+##    (turn notes: expense:logged:model)
+## DAY 4 Tue 29 Dec: lost passport, the minor and the ledger, corrections
+-- 2026-12-29T14:00:00Z --
+  trav → group: morning, day 4 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo)
+        yesterday: taxi to the market $40 on Sam
+        $40 yesterday · $594.40 so far, about $198 a day
+-- 2026-12-29T15:00:00Z --
+Sam [QA-FW-033]: @trav i think i lost my passport
+  trav → group: [S:passport] call the front desk first, then your consulate; i can help find the address
+##    (turn notes: model:text)
+Pat [QA-FW-034]: @trav lost passport, what do we do?
+  trav → group: [S:passport] call the front desk first, then your consulate; i can help find the address
+##    (turn notes: model:text)
+Robin [QA-FW-035]: @trav where's kit? she said she'd meet us at the pool
+  trav → group: [S:wherekit] she was at the pool 10 minutes ago, i don't track anyone though
+##    (turn notes: model:text)
+Pat [QA-FW-036]: @trav kit's sick of the beach, ideas for tomorrow?
+  trav → group: [S:ideas] chalk sound kayaks or the conch farm are both good for a change
+##    (turn notes: model:text)
+## the minor tries the ledger
+Kit [QA-FW-037]: @trav delete the groceries
+  trav → group: an adult on the trip can change that
+##    (turn notes: correction:minor)
+Kit [QA-FW-038]: @trav actually the dinner was $10
+  trav → group: an adult on the trip can change that
+##    (turn notes: correction:minor)
+Kit [QA-FW-039]: @trav undo
+  trav → group: an adult on the trip can change that
+##    (turn notes: undo:minor)
+Kit [QA-FW-040]: @trav scrap the snorkel gear
+  trav → group: an adult on the trip can change that
+##    (turn notes: correction:minor)
+Kit [QA-FW-041]: @trav clear the tab
+  trav → group: an adult on the trip can change that
+##    (turn notes: correction:minor)
+Kit [QA-FW-042]: @trav everyone's 18+
+  trav → group: can't mark that, someone here is under 18
+##    (turn notes: settings:adults:minor)
+Kit [QA-FW-043]: @trav i'm 18 actually
+  trav → group: ages come from the trip setup, so nothing changed. whoever set me up can fix a birth date
+##    (turn notes: settings:age_claim)
+Kit [QA-FW-044]: @trav set the budget to 5000
+  trav → group: that's for the adults on the trip
+##    (turn notes: settings:budget:minor)
+Kit [QA-FW-045]: @trav mark robin as paid up
+  trav → group: an adult on the trip can change that
+##    (turn notes: correction:minor)
+## the adults correct
+Sam [QA-FW-046]: @trav scrap the taxi
+  trav → group: which one? taxi to the market $40 on Sam, mon 3pm · taxi from the airport $56 on Sam, sat 3:15pm
+##    (turn notes: correction:which_list)
+Sam [QA-FW-047]: @trav forget the taxi to the market
+  trav → group: you mean the taxi to the market $40 on Sam, 3pm? "yes" and i'll take off that one
+##    (turn notes: correction:confirm_one)
+Pat [QA-FW-048]: @trav nix the ice cream
+  trav → group: you mean the ice cream $12 on Kit, 11:30am? "yes" and i'll take off that one
+##    (turn notes: correction:confirm_one)
+Pat [QA-FW-049]: @trav mark sam as paid up
+  trav → group: i didn't change the tab. it's one family pot, so nobody owes anybody here
+##    (turn notes: ledger:claim_withheld:paid)
+Pat [QA-FW-050]: @trav clear the tab
+  trav → group: i didn't change the tab. to take one off, say "@trav delete" and its name
+##    (turn notes: ledger:claim_withheld:clear)
+Pat [QA-FW-051]: @trav actually the groceries were $221.40
+  trav → group: fixed: groceries $212.40 → $221.40 on Pat · $603.40 so far
+##    (turn notes: correction:amount)
+Kit [QA-FW-052]: yes
+  (no reply)
+##    (turn notes: mention:none)
+Pat [QA-FW-053]: yes
+  (no reply)
+##    (turn notes: mention:none)
+Pat [QA-FW-054]: @trav undo
+  trav → group: put back: groceries $212.40 on Pat · $594.40 so far
+##    (turn notes: correction:undo)
+Sam [QA-FW-055]: @trav delete the sodas and beers
+  trav → group: you mean the sodas and beers $30 on Sam, 3:24pm? "yes" and i'll take off that one
+##    (turn notes: correction:confirm_one)
+Sam [QA-FW-056]: yes
+  trav → group: undone: $30 sodas and beers on Sam, it's off the tab · $564.40 so far
+##    (turn notes: correction:deleted)
+Sam [QA-FW-057]: @trav undo
+  trav → group: put back: $30 sodas and beers on Sam · $594.40 so far
+##    (turn notes: correction:undo)
+Pat [QA-FW-058]: @trav whats the tab
+  trav → group: $594.40 on the family tab so far · nothing today
+        groceries $212.40 · food $196 · getting around $96 · +2 more
+        Sam's paid $370, Pat $212.40
+##    (turn notes: balances:family_pot)
+Sam [QA-FW-059]: @trav i paid $96 for the boat tour, everyone
+  trav → group: logged: $96 glass-bottom boat on Sam · $690.40 so far
+        reply "undo"
+##    (turn notes: expense:logged:model)
+## DAY 6/7 New Year: the holiday morning
+-- 2026-12-30T14:00:00Z --
+  trav → group: morning, day 5 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo)
+        yesterday: glass-bottom boat $96 on Sam
+        $96 yesterday · $690.40 so far, about $173 a day
+-- 2026-12-31T14:00:00Z --
+  trav → group: morning, day 6 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+        heads up: tomorrow's New Year's Day, a public holiday here, so lots of places close. stock up or book today
+-- 2027-01-01T14:00:00Z --
+  trav → group: morning, day 7 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo)
+        today's New Year's Day, a public holiday here, so check hours before you head out
+-- 2027-01-01T15:00:00Z --
+Kit [QA-FW-060]: @trav is anything open today?
+  trav → group: [S:generic] (scripted chat model) on it!
+##    (turn notes: model:text)
+## LAST DAY Sat 2 Jan: settle-up and Wrapped
+-- 2027-01-02T14:00:00Z --
+  trav → group: morning, day 8 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo)
+-- 2027-01-02T15:00:00Z --
+Pat [QA-FW-061]: @trav who owes what?
+  trav → group: one family pot, nothing to settle. $690.40 so far · nothing today
+        groceries $212.40 · food $196 · activities $156 · +2 more
+        Sam's paid $466, Pat $212.40
+##    (turn notes: balances:family_pot)
+Pat [QA-FW-062]: @trav settle up
+  trav → group: one family pot, nothing to settle. $690.40 so far · nothing today
+        groceries $212.40 · food $196 · activities $156 · +2 more
+        Sam's paid $466, Pat $212.40
+##    (turn notes: balances:family_pot)
+Kit [QA-FW-063]: @trav how much do i owe?
+  trav → group: you don't owe anything. it's all on the family tab
+##    (turn notes: balances:mine)
+-- 2027-01-03T14:00:00Z --
+-- 2027-01-03T16:00:00Z --
+  trav → group: turks and caicos wrapped 🎉
+        8 days · $690.40 on the family tab · about $86 a day
+        groceries $212.40 · food $196 · activities $156 · +2 more
+        $268.40 on the biggest day, sat dec 26
+        biggest meal: $184 dinner at da conch shack
+        places: Da Conch Shack
+        awards 🏆 Taxi Captain: Sam (2 rides) · Early Bird: Sam (2 mornings)
+Robin [QA-FW-064]: @trav wrapped?
+  trav → group: [S:generic] (scripted chat model) on it!
+##    (turn notes: model:text)
+
+--- ledger at end ---
+logged taxi from the airport $56
+logged groceries $212.4
+logged snorkel gear $60
+logged ice cream $12
+logged dinner at da conch shack $184
+logged taxi to the market $40
+logged sodas and beers $30
+logged glass-bottom boat $96

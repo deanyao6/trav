@@ -1,0 +1,21 @@
+offline badge: true · backend: agent · controls {"clock":true,"scheduler":true,"intake":true,"reset":true,"replay":false}
+
+## L2 Lisbon flight phrasings and the confirm
+Dean: @trav we're 2, flying JFK BOS into LIS wed apr 15, home mon apr 20 to JFK BOS. find flights that land around the same time
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (133 ms)
+Dean: @trav flights for dean from BOS and dad from JFK into lisbon apr 15, back apr 20
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (34 ms)
+Dean: @trav find us flights from boston and new york to lisbon, apr 15 to 20
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (24 ms)
+Dean: @trav book option 1
+  trav → group: there are no flight options up right now, so nothing's booked
+        @ me with who flies from where and when, and i'll find some
+  (6 ms)
+Dad: @trav who owes what?
+  trav → group: nobody owes anybody. rare. enjoy it [card settle_up: {"type":"settle_up","title":"final settle","mode":"final","asOf":"2026-04-16T09:00:00+01:00","currency":"EUR","balances":[{"memberId":"mem_lis_dean","name":"Dean","net":{"amountMinor":0,"currency":"EUR"}},{"memberId":"me]
+  (11 ms)
+
+slowest API call: 133 ms; stack-like bodies: none; network refused: none
