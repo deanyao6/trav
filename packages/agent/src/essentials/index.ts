@@ -23,15 +23,36 @@ import { deniedForSearch } from '../websearch/index.js';
 import { essentialsAskOf } from './ask.js';
 import type { CountryEssentials } from './data.js';
 import { ESSENTIALS, essentialsFor } from './data.js';
-import { emergencySignal } from './emergency.js';
 import { essentialsLine, urgentLine } from './say.js';
+import { urgentAsk } from './urgent.js';
 
-export type { EssentialsAsk, EssentialsTopic, NearestPlace } from './ask.js';
-export { essentialsAskOf } from './ask.js';
+export type { EssentialsAsk, EssentialsTopic, NearestPlace, WindowPlace } from './ask.js';
+export { essentialsAskOf, nearestPlaceIn } from './ask.js';
 export type { CountryEssentials } from './data.js';
 export { ESSENTIALS, essentialsFor } from './data.js';
-export { asOfText, essentialsLine, urgentLine } from './say.js';
+export {
+  asOfText,
+  essentialsLine,
+  nearestOnMap,
+  urgentLine,
+  windowHoldAgainText,
+  windowHoldText,
+} from './say.js';
 export { emergencySignal } from './emergency.js';
+export {
+  dangerWord,
+  lossReport,
+  namesPerson,
+  personInTrouble,
+  plainAck,
+  sosWord,
+  STATED_ALLERGY,
+  STRONG_AFTER,
+  STRONG_BEFORE,
+  URGENT_WORD,
+  urgentAsk,
+  windowUrgent,
+} from './urgent.js';
 
 export interface EssentialsContext {
   readonly trip: Pick<Trip, 'city' | 'countryCode'>;
@@ -89,6 +110,8 @@ export function essentialsReply(
     if (ask.place !== 'pharmacy') return first;
     return undefined;
   }
-  // r2 flaw 4: someone may need help now: the number first, the turn as it was
-  return emergencySignal(text) ? first : undefined;
+  // r2 flaw 4: someone may need help now: the number first, the turn as it was.
+  // T-444 / SC-60 (a), r1 #1: also "sos", a person in trouble with a strong predicate and a
+  // danger statement ("@trav sos", "kit broke her arm", "we lost lily", "there's a fire")
+  return urgentAsk(text, ctx.memberNames) ? first : undefined;
 }

@@ -42,6 +42,7 @@ import { parseBalanceAsk } from '../balances/ask.js';
 import { parseMorningCommand } from '../recaps/morningCommand.js';
 import { parseSpendAsk } from '../spend/ask.js';
 import { commandText, findMember, parseSettingsCommand } from '../settings/parse.js';
+import { lossReport, urgentAsk } from '../essentials/urgent.js'; // T-440
 import { blendIsEmpty, blendPrefs, publicPart, soleSource } from './blend.js';
 import type { Blend } from './blend.js';
 import {
@@ -220,6 +221,21 @@ export function isNotAnAnswer(text: string, ctx?: OwnCommandContext): boolean {
   // An ask or a payment is the rest of the turn's, never swallowed as a taste.
   if (REQUEST_START.test(t) || MONEY.test(t)) return true;
   return PAYMENT_WORDS.test(t);
+}
+
+/**
+ * T-440 (r1 #3): an urgent line is never a preferences answer or addition. Narrow on purpose:
+ * the everywhere reading (`urgentAsk`, which also gets the number line first: "lily is hurt",
+ * "we lost lily at the beach", "sos"), or a loss report on its own ("lost passport": no number
+ * line, the turn goes on and the question stays open). A taste or a skip said with an everyday
+ * word ("i'm scared of heights, no hikes", "lost my wallet so skip me") reads as before.
+ */
+function urgentForPrefs(input: {
+  readonly text: string;
+  readonly members: readonly Member[];
+}): boolean {
+  const names = input.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]);
+  return urgentAsk(input.text, names) || lossReport(input.text);
 }
 
 /** "Hi Trav": neither an answer nor a non-answer, so it never uses up the follow-up (T-230 r3). */
@@ -424,6 +440,9 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       return undefined;
     }
     const thenApps = open.thenApps === true;
+    // T-440: an urgent line ("lily is hurt", "sos", "lost passport", SC-51's words) is never an
+    // answer: the turn's (its number line goes first), and the question stays open
+    if (urgentForPrefs(input)) return undefined;
     // "Hi Trav" before the answer: the turn's, and the follow-up stays unspent.
     if (how === 'reply' && isGreeting(input.text)) return undefined;
     // "skip", "ok thanks", an emoji, or "i'm easy, whatever you guys want": a skip.
@@ -494,6 +513,7 @@ export function createPrefsFlow(deps: PrefsFlowDeps) {
       return undefined;
     }
     if (cmd !== undefined && !(cmd.kind === 'edit' && !cmd.explicit)) return undefined;
+    if (urgentForPrefs(input)) return undefined; // T-440
     if (getPrefs(stores, me.memberId, me.groupId) === undefined) return undefined;
     const text = cmd?.kind === 'edit' ? cmd.body : input.text;
     if (isGreeting(text) || isSkip(text) || noPreference(text, namesOf(input)) !== undefined)

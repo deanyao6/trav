@@ -145,3 +145,6 @@ If you want the typed line back in family mode, say so; the gates would still ig
 
 ## SC-51: round cap, one change after the last review (2026-12-19)
 After a held bar ask in a family chat, Trav sends no model-written answer to anyone for 2 minutes (code answers such as the tab, a pharmacy or a fare still go). The last review left one must-fix (urgent short messages were silent in that window); it was fixed as the reviewer prescribed but that change has had no review round of its own. Costs: breakfast or weather asks in those 2 minutes get the family options line. Say if you want the window shorter.
+
+## Urgent lines without @trav (2026-12-19)
+An urgent line in the group that does not name Trav ("lily is missing" with no @trav) gets no reply from Trav, inside or outside the window, as before SC-60. Trav only reads lines aimed at it. Say if you want the strong urgent shapes answered with the emergency number even when Trav is not named.
