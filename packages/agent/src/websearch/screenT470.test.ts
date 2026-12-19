@@ -928,7 +928,8 @@ describe('T-470: web screen lane 2', () => {
       }
     }
     expect(n).toBeGreaterThan(1500);
-  });
+    // T-570: heavy under load (3.4 to 8 s alone at load 23)
+  }, 30_000);
   it('T-479: a marker that is not plain place text holds a relaxed answer', () => {
     for (const answer of RELAXED) expect(replyWithholdPattern(answer), answer).toBeUndefined();
     for (const marker of HOSTILE_MARKERS)
