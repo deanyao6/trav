@@ -22,6 +22,7 @@ import { detectInjection } from '../untrusted.js';
 import { deniedForSearch } from '../websearch/index.js';
 import { askBlocksLinks } from '../places/maps.js';
 import { withoutBenignPlaces } from '../places/restrictedVenues.js';
+import { ageHoldHint } from '../ingest/noAdult.js';
 import {
   ADULT_PLAN_NO_DM_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
@@ -1126,6 +1127,8 @@ export function minorNightlifeRefusal(input: {
   readonly adultsOnly?: boolean;
   /** T-320: the group's own benign stay names (`maps.ts` `ownBenignStays`). */
   readonly ownPlaces?: readonly string[];
+  /** T-448: the learned profile's under-18 caution flag (the settings mirror is read too). */
+  readonly ageCaution?: boolean;
 }): MinorNightlifeRefusal | undefined {
   const { group, members, now } = input;
   const family = safety.isFamilyMode(group, members, now);
@@ -1156,8 +1159,12 @@ export function minorNightlifeRefusal(input: {
   if (unconfirmed && deniedForSearch(t)) return undefined;
   const alcoholOnly = tags.includes('alcohol') && !tags.some((x) => x !== 'alcohol');
   return {
-    // T-305: no minor is known, so the line never says there is one
-    text: unconfirmed ? ALL_AGES_DM_MINOR_TEXT : familyAnswerText(input),
+    // T-305: no minor is known, so the line never says there is one. T-448: where a lead's
+    // "everyone's 18+" would count, it says ages aren't confirmed and how to fix that
+    text: unconfirmed
+      ? (ageHoldHint(group, members, input.me, now, input.ageCaution === true, 'hold') ??
+        ALL_AGES_DM_MINOR_TEXT)
+      : familyAnswerText(input),
     cause: alcoholOnly ? 'minor_alcohol' : 'minor_nightlife',
     tags,
   };

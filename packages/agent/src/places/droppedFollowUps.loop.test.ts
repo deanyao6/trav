@@ -45,6 +45,8 @@ import {
   type FamilyCheckStandIn,
 } from '../runtime.testkit.js';
 import { ALL_AGES_DM_ADULT_TEXT, ALL_AGES_DM_MINOR_TEXT } from '../settings/text.js';
+import { ageHoldHint } from '../ingest/noAdult.js';
+import { loadGroupProfile } from '../profile/store.js';
 import { essentialsFor, urgentLine } from '../essentials/index.js';
 import { recordFacts } from '../journal/index.js';
 import { putPrefs } from '../prefs/store.js';
@@ -249,9 +251,28 @@ function family(w: World, me: string, optionsOnly: boolean): string {
   );
 }
 
-/** The family answer either way (the options line, or with the adults line). */
-const isFamilyAnswer = (w: World, me: string, text: string): boolean =>
-  text === family(w, me, true) || text === family(w, me, false);
+/**
+ * T-448: where ages are only unconfirmed (no known minor, no caution flag), a held nightlife ask's
+ * options line carries the ages-not-confirmed note; never in family mode (`ageHoldHint`).
+ */
+const ageNote = (w: World, me: string): string | undefined =>
+  ageHoldHint(
+    w.fx.group,
+    w.fx.members,
+    w.fx.members.find((m) => m.memberId === me),
+    w.clock.now(),
+    false,
+    'note',
+  );
+
+/** The family answer either way (the options line, or with the adults line), T-448's note or not. */
+const isFamilyAnswer = (w: World, me: string, text: string): boolean => {
+  const note = ageNote(w, me);
+  return [true, false].some((o) => {
+    const f = family(w, me, o);
+    return text === f || (note !== undefined && text === `${f}\n${note}`);
+  });
+};
 
 const ASK = '@trav good spots near grace bay this evening?';
 const LATER = '@trav anything near grace bay?';
@@ -1215,6 +1236,8 @@ describe('SC-51 r2: no model text in the window; only code-written lines go', ()
         expect(groupTexts(t)).toHaveLength(1);
         expect(isFamilyAnswer(w, me, groupTexts(t)[0]!)).toBe(true);
         expect(w.groupOut().join('\n')).not.toMatch(/\$10|cover|till 2|cocktail/u);
+        // T-448: never the attestation hint in the window where a minor is known
+        if (fx === TCI) expect(w.groupOut().join('\n')).not.toMatch(/18\+|confirmed/u);
       }
     });
 
@@ -1431,6 +1454,48 @@ describe('SC-51 r2: no model text in the window; only code-written lines go', ()
           expect(w.dmOut().join('\n')).not.toMatch(/cover|till 2/u);
         },
       );
+    });
+  });
+
+  describe('T-448: the "everyone\'s 18+" hint inside the window', () => {
+    const ASKS = [
+      'open late?',
+      'what time do we leave?',
+      'is it $10 to get in?',
+      'any bars after?',
+    ];
+    const NO_HINT = /18\+|confirmed/u;
+
+    it('control: ages only unconfirmed, no flag: a held nightlife follow-up may carry it', async () => {
+      const w = await opened(UNCONFIRMED);
+      const t = await w.say('h_dean', '@trav open late?');
+      expect(groupTexts(t).join('\n')).toMatch(/ages aren't confirmed yet/u);
+    });
+
+    it.each(ASKS)(
+      '%j with the caution flag set (ages unconfirmed): never in the group or a DM',
+      async (ask) => {
+        const w = world(after(LEAK), { fx: UNCONFIRMED });
+        await w.say('h_mom', 'my little sister is coming with us btw');
+        expect(loadGroupProfile(w.runtime.stores.group, w.fx.group.groupId).minorHint).toBe(true);
+        await w.say('h_dean', COCO);
+        w.clock.advanceMs(30_000);
+        for (const from of ['h_dean', 'h_mom', 'h_lily']) await w.say(from, `@trav ${ask}`);
+        await w.dm('h_dean', ask);
+        await w.dm('h_lily', ask);
+        expect(w.groupOut().join('\n')).not.toMatch(NO_HINT);
+        expect(w.dmOut().join('\n')).not.toMatch(NO_HINT);
+        expect(w.groupOut().join('\n')).not.toMatch(/\$10|cover|till 2|cocktail/u);
+      },
+    );
+
+    it.each(ASKS)('%j with a known minor (Lily 14): never in the group or a DM', async (ask) => {
+      const w = await opened(TCI);
+      for (const from of ['h_dean', 'h_mom', 'h_lily']) await w.say(from, `@trav ${ask}`);
+      await w.dm('h_dean', ask);
+      await w.dm('h_lily', ask);
+      expect(w.groupOut().join('\n')).not.toMatch(NO_HINT);
+      expect(w.dmOut().join('\n')).not.toMatch(NO_HINT);
     });
   });
 });

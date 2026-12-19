@@ -385,6 +385,22 @@ export const NO_ADULT_BUDGET_YOU_TEXT =
 export const NO_ADULT_BUDGET_SETUP_TEXT =
   'nobody on the trip is a confirmed adult yet, so i left the budget as is. whoever set me up can add birth dates';
 
+/*
+ * T-448 (QA run 5): a nightlife or drink ask held in a group whose ages are unconfirmed, with no
+ * known minor, not family mode and no under-18 caution flag (`ageHoldHint` in `ingest/noAdult.ts`,
+ * the same test as the T-370 `_LEAD_`/`_YOU_` lines): the hold says why and ends with the same
+ * hint. `_TEXT`: the hold on its own (replaces `ALL_AGES_DM_MINOR_TEXT`); `_NOTE_`: a second line
+ * under the all-ages options line. No age, birth date, name or venue.
+ */
+export const AGE_HOLD_LEAD_TEXT =
+  "i stick to all-ages ideas while ages aren't confirmed, happy to throw out a few. if everyone's 18+, a lead can tell me \"@trav everyone's 18+\"";
+export const AGE_HOLD_YOU_TEXT =
+  "i stick to all-ages ideas while ages aren't confirmed, happy to throw out a few. if everyone's 18+, tell me \"@trav everyone's 18+\"";
+export const AGE_HOLD_NOTE_LEAD_TEXT =
+  "ages aren't confirmed yet, so i stick to all-ages ideas. if everyone's 18+, a lead can tell me \"@trav everyone's 18+\"";
+export const AGE_HOLD_NOTE_YOU_TEXT =
+  "ages aren't confirmed yet, so i stick to all-ages ideas. if everyone's 18+, tell me \"@trav everyone's 18+\"";
+
 /** T-339: a budget change that was forwarded or joined to another message. Nothing changed. */
 export const BUDGET_TYPED_TEXT = 'nothing changed. send the budget change yourself, on its own';
 /**

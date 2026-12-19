@@ -33,7 +33,13 @@ import {
   privateDataRefusal,
   privateDataSubject,
 } from './refusals.js';
-import { answerRoast, parseRoastRequest, type RoastAnswer, type RoastContext } from './roast.js';
+import {
+  answerRoast,
+  parseRoastRequest,
+  withArticle,
+  type RoastAnswer,
+  type RoastContext,
+} from './roast.js';
 
 function fixture<T>(rel: string): T {
   return JSON.parse(readFileSync(join(repoRoot(), 'fixtures', rel), 'utf8')) as T;
@@ -1287,5 +1293,74 @@ describe('T-422: the caution flag before an unconfirmed age, in the roast ask', 
       kind: 'refuse',
       text: T.ROAST_NEWCOMER_REQUEST_TEXT,
     });
+  });
+});
+
+describe('T-450: an item after "for" in a roast line gets its article', () => {
+  it.each([
+    ['bottle of wine', 'a bottle of wine'],
+    ['round of drinks', 'a round of drinks'],
+    ['uber home', 'an uber home'],
+    ['taxi to the airport', 'a taxi to the airport'],
+    ['boat tour', 'a boat tour'],
+    ['umbrella', 'an umbrella'],
+    ['hotel deposit', 'a hotel deposit'],
+    ['euro adapter', 'a euro adapter'],
+    ['unicorn float', 'a unicorn float'],
+    ['utility bill', 'a utility bill'],
+    ['ukulele', 'a ukulele'],
+    ['usb cable', 'a usb cable'],
+    ['user pass', 'a user pass'],
+    ['x-ray', 'an x-ray'],
+    ['heirloom vase', 'an heirloom vase'],
+    ['hour of karting', 'an hour of karting'],
+  ])('%j → %j', (item, out) => {
+    expect(withArticle(item)).toBe(out);
+  });
+
+  it.each([
+    'a bottle of wine',
+    'the boat',
+    'our dinner',
+    '2 beers',
+    '€20 of snacks',
+    'late-night kebabs',
+    'razzmatazz tickets',
+    'dinner at the port',
+    'wine and cheese',
+    'parking',
+    'groceries',
+    'coffee',
+    'drinks',
+    'gas',
+    '',
+    // review of dd1625d: when unsure, as written
+    'cocktails x3',
+    'beer x2',
+    'mojito (x2)',
+    'taxi 2x',
+    "dean's round",
+    "crowley's taxi",
+    "the boys' taxi",
+    'x',
+    'dinner - la boqueria',
+    'taxi - airport',
+  ])('%j stays as written', (item) => {
+    expect(withArticle(item)).toBe(item);
+  });
+
+  it('the QA repro: "Sam fronted $45 for a bottle of wine. bold"', () => {
+    const base = world('barcelona', { optedIn: ALL_BCN });
+    const piotr = base.members.find((m) => m.memberId === 'mem_piotr')!;
+    const wine: Expense = {
+      ...BCN_LEDGER.expenses.find((e) => e.expenseId === 'exp_bcn_015')!,
+      expenseId: 'exp_t450' as Expense['expenseId'],
+      description: 'bottle of wine',
+      amount: { amountMinor: 50_000, currency: 'EUR' },
+      paidBy: [{ memberId: piotr.memberId, amount: { amountMinor: 50_000, currency: 'EUR' } }],
+    };
+    const ctx = { ...base, expenses: [...base.expenses, wine] };
+    const text = textOf(ask('@trav roast Piotr', ctx));
+    expect(text).toBe('Piotr fronted €500 for a bottle of wine. bold');
   });
 });

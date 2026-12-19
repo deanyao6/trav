@@ -1240,6 +1240,7 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
             ...(ctx.adultsOnly === true ? { adultsOnly: true } : {}),
             // T-320: the family's own hotel (the trip's lodging) is not a night out
             ownPlaces: benignPlaceNamesOf(stores.group, ctx.trip),
+            ageCaution: cautionOn(ctx), // T-448: no attestation hint while the flag is set
           });
     // T-312: with an invisible character between two letters, the text keeping it is read
     // too (the tagger reads it deleted and as a space; a hotel's name never matches across it)

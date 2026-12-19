@@ -229,6 +229,45 @@ export function withAgeCautionMirror(
   return { ...group, settings: { ...group.settings, profileAgeCaution: true } };
 }
 
+/**
+ * T-423: the same repair for a scheduled job (Morning After, recaps, Wrapped,
+ * notices), which reads the group from the store rather than from a turn. The
+ * loop wraps every job in this: a mirror a stale write dropped is put back in
+ * the store before the job's roast and nightlife gates read it (only ever on).
+ * Review of 5abe1ba: when the profile can't be read, the job runs cautioned:
+ * the mirror is set for the length of the job and taken off afterwards (only
+ * if this set it and the profile still doesn't say so), so nothing sticks
+ * from a transient failure.
+ */
+export async function withJobAgeCaution<T>(
+  store: Pick<GroupStore, 'runtime' | 'groups'>,
+  groupId: Group['groupId'],
+  run: () => Promise<T>,
+): Promise<T> {
+  const g = store.groups.get(groupId);
+  if (g === undefined || g.settings.profileAgeCaution === true) return run();
+  let hint: boolean | 'unreadable';
+  try {
+    hint = loadGroupProfile(store, groupId).minorHint;
+  } catch {
+    hint = 'unreadable';
+  }
+  if (hint === false) return run();
+  mirrorAgeCaution(store, groupId, true);
+  if (hint === true) return run();
+  try {
+    return await run();
+  } finally {
+    let still: boolean;
+    try {
+      still = loadGroupProfile(store, groupId).minorHint;
+    } catch {
+      still = false; // still unreadable: the next turn reads it as set (withAgeCautionMirror)
+    }
+    if (!still) mirrorAgeCaution(store, groupId, false);
+  }
+}
+
 function emptyObs(): ProfileObservation {
   return {
     kinds: [],

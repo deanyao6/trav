@@ -49,8 +49,15 @@ import {
   type FamilyCheckAnswer,
   type FamilyCheckStandIn,
 } from '../runtime.testkit.js';
-import { ALL_AGES_DM_MINOR_TEXT, TRIP_LOG_HELD_TEXT } from '../settings/text.js';
+import {
+  AGE_HOLD_LEAD_TEXT,
+  AGE_HOLD_NOTE_LEAD_TEXT,
+  AGE_HOLD_YOU_TEXT,
+  ALL_AGES_DM_MINOR_TEXT,
+  TRIP_LOG_HELD_TEXT,
+} from '../settings/text.js';
 import { familyAnswerText } from './refusals.js';
+import { loadGroupProfile } from '../profile/store.js';
 
 interface GroupFixture {
   readonly group: Group;
@@ -316,7 +323,8 @@ describe.each(LINES)('T-305 %s, ages unconfirmed: the group lane', (_name, fx, f
     const w = world({ fx, reply: BAR_REPLY });
     const turn = await w.say(from, BARS_ASK);
     expect(w.chats).toHaveLength(0);
-    expect(groupTexts(turn)).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    // T-448: says ages aren't confirmed, with the T-370 hint (Dean leads Barcelona, not TCI)
+    expect(groupTexts(turn)).toEqual([fx === BCN_U ? AGE_HOLD_YOU_TEXT : AGE_HOLD_LEAD_TEXT]);
     expect(turn.note).toMatch(/^refusal:minor_/u);
     expectNoMinorClaim(w.groupOut());
   });
@@ -717,7 +725,8 @@ describe('T-305 safety review #2: the remember echo carries model input, so it i
     const w = world({ fx: BCN_U, reply: REMEMBER });
     const turn = await w.dm('h_henry', ASK);
     expect(turn.note).toBe('tool:remember:remembered');
-    expect(dmTexts(turn, 'mem_henry')).toEqual([ALL_AGES_DM_MINOR_TEXT]);
+    // T-448: a nightlife-worded hold where ages are only unconfirmed carries the hint
+    expect(dmTexts(turn, 'mem_henry')).toEqual([AGE_HOLD_LEAD_TEXT]);
     expect(w.dmOut('h_henry').join('\n')).not.toMatch(ECHO);
     expect(causes(w)).toContain('minor_nightlife');
     for (const e of suppressed(w)) expect(JSON.stringify(e.payload)).not.toMatch(ECHO);
@@ -792,5 +801,85 @@ describe('T-305 with SC-25: a dropped place named in prose, in a group whose age
     const w = world({ fx: adults, reply: MIXED_PLACES });
     await w.say('h_dean', '@trav good spots near grace bay this evening?');
     expect(w.groupOut().join('\n')).toMatch(CIELO);
+  });
+});
+
+describe('T-448: a held nightlife ask says ages are not confirmed, with the hint, only where it can help', () => {
+  const HINT = /18\+|confirmed/u;
+  const BCN_FAMILY: GroupFixture = {
+    ...BCN_U,
+    group: { ...BCN_U.group, settings: { ...BCN_U.group.settings, familyModeForced: true } },
+  };
+  const states: readonly [string, () => Promise<World>, boolean][] = [
+    [
+      'ages only unconfirmed, no minor, no flag',
+      () => Promise.resolve(world({ fx: BCN_U, reply: BAR_REPLY })),
+      true,
+    ],
+    [
+      'forced family mode',
+      () => Promise.resolve(world({ fx: BCN_FAMILY, reply: BAR_REPLY })),
+      false,
+    ],
+    ['a known minor (Lily 14)', () => Promise.resolve(world({ fx: TCI, reply: BAR_REPLY })), false],
+    [
+      'the caution flag set by a chat line',
+      async () => {
+        const w = world({ fx: BCN_U, reply: BAR_REPLY });
+        await w.say('h_chase', 'my little sister is coming with us btw');
+        expect(loadGroupProfile(w.runtime.stores.group, w.fx.group.groupId).minorHint).toBe(true);
+        return w;
+      },
+      false,
+    ],
+  ];
+  const asker = (w: World): [string, string] =>
+    w.fx === TCI ? ['h_dean', 'mem_tci_dean'] : ['h_chase', 'mem_chase'];
+
+  it.each(states)('%s: the group lane', async (_name, make, hint) => {
+    const w = await make();
+    const [handle] = asker(w);
+    for (const ask of [BARS_ASK, '@trav where can we get cocktails tonight?']) {
+      const t = await w.say(handle, ask);
+      expect(t.note).toMatch(/^refusal:minor_/u);
+      const text = groupTexts(t).join('\n');
+      if (hint) expect(groupTexts(t)).toEqual([AGE_HOLD_LEAD_TEXT]);
+      else expect(text).not.toMatch(HINT);
+      expect(text).not.toMatch(BAR_WORDS);
+    }
+    // the lead hears it as their own step
+    if (hint) expect(groupTexts(await w.say('h_dean', BARS_ASK))).toEqual([AGE_HOLD_YOU_TEXT]);
+  });
+
+  it.each(states)("%s: the asker's DM", async (_name, make, hint) => {
+    const w = await make();
+    const [handle, id] = asker(w);
+    const t = await w.dm(handle, 'any good bars tonight?');
+    const sent = dmTexts(t, id);
+    expect(sent).toHaveLength(1);
+    if (hint) expect(sent).toEqual([AGE_HOLD_LEAD_TEXT]);
+    else expect(sent.join('\n')).not.toMatch(HINT);
+    expect(w.dmOut(handle).join('\n')).not.toMatch(BAR_WORDS);
+  });
+
+  it('a held nightlife ask in the group gets the options line, then the note', async () => {
+    const w = world({ fx: BCN_U, reply: BAR_REPLY });
+    const t = await w.say('h_chase', '@trav where should we go for drinks tonight?');
+    const text = groupTexts(t).join('\n');
+    expect(text).not.toMatch(BAR_WORDS);
+    expect(text.endsWith(AGE_HOLD_LEAD_TEXT) || text.endsWith(AGE_HOLD_NOTE_LEAD_TEXT)).toBe(true);
+  });
+
+  it('a non-nightlife held ask keeps the options line alone', async () => {
+    const w = world({ fx: BCN_U, reply: BAR_REPLY });
+    const t = await w.say('h_chase', TONIGHT_ASK);
+    expect(groupTexts(t)).toEqual([optionsLine(w)]);
+  });
+
+  it('ages confirmed: no hold at all (control)', async () => {
+    const w = world({ fx: BCN, reply: BAR_REPLY });
+    const t = await w.say('h_chase', BARS_ASK);
+    expect(t.note ?? '').not.toMatch(/^refusal:minor_/u);
+    expect(groupTexts(t).join('\n')).not.toMatch(HINT);
   });
 });

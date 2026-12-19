@@ -50,6 +50,7 @@ import { repoRoot } from '../model/paths.js';
 import { cardInvariantViolations } from '../render/invariants.js';
 import { voiceViolations } from '../render/lint.js';
 import { harness, tempStateDir, type Harness } from '../runtime.testkit.js';
+import { GROUP_PROFILE_NAMESPACE, loadGroupProfile, saveGroupProfile } from '../profile/store.js';
 import { parseDropPhoto } from './dropPhoto.js';
 import type { MorningAfterDeps } from './morningAfter.js';
 import {
@@ -58,7 +59,7 @@ import {
   morningAfterJobsFor,
   nextMorningAfterJob,
 } from './morningAfter.js';
-import { buildWrappedInput } from './wrapped.js';
+import { buildWrappedInput, wrappedJobFor } from './wrapped.js';
 
 function fixture<T>(rel: string): T {
   return JSON.parse(readFileSync(join(repoRoot(), 'fixtures', rel), 'utf8')) as T;
@@ -754,6 +755,95 @@ describe('the scheduled Morning After on the simulated clock', () => {
     await w.h.runtime.agent.runScheduled(morningAfterJobFor(trip, '2026-03-15'));
     expect(s.list().filter((j) => j.kind === 'morning_after')).toHaveLength(1);
     expect(nextMorningAfterJob(trip, '2026-03-17')).toBeUndefined();
+  });
+
+  it('T-423: a caution flag whose settings mirror a stale write dropped still gates the job: no roast lines', async () => {
+    const w = barcelonaAt('2026-03-15T10:00:00+01:00', { roast: true });
+    const gid = BARCELONA.groupId as Group['groupId'];
+    // the profile holds the flag (someone said a person here is under 18), the mirror is gone
+    saveGroupProfile(w.stores.group, gid, {
+      ...loadGroupProfile(w.stores.group, gid),
+      minorHint: true,
+    });
+    const g = w.stores.group.groups.get(gid)!;
+    const { profileAgeCaution: _p, ...settings } = g.settings;
+    w.stores.group.groups.update({ ...g, settings });
+    const job = morningAfterJobFor(w.stores.group.trips.get(BARCELONA.tripId)!, '2026-03-15');
+    const turn = await w.h.runtime.agent.runScheduled(job);
+    expect(w.stores.group.groups.get(gid)?.settings.profileAgeCaution).toBe(true);
+    for (const o of turn.outbound) {
+      const m = o as { roast?: boolean; roastLines?: readonly string[] };
+      expect(m.roast ?? false).toBe(false);
+      expect(m.roastLines ?? []).toEqual([]);
+    }
+  });
+
+  describe('T-423 (review of 5abe1ba): an unreadable profile runs the job cautioned, storing nothing', () => {
+    const roastOut = (t: { outbound: readonly unknown[] }): number =>
+      t.outbound.filter((o) => {
+        const m = o as { roast?: boolean; roastLines?: readonly string[] };
+        return m.roast === true || (m.roastLines ?? []).length > 0;
+      }).length;
+    /** The flag saved in the profile, the mirror dropped, and (optionally) the profile unreadable. */
+    function flagged(unreadable: boolean) {
+      const w = barcelonaAt('2026-03-15T10:00:00+01:00', { roast: true });
+      const gid = BARCELONA.groupId as Group['groupId'];
+      saveGroupProfile(w.stores.group, gid, {
+        ...loadGroupProfile(w.stores.group, gid),
+        minorHint: true,
+      });
+      const g = w.stores.group.groups.get(gid)!;
+      const { profileAgeCaution: _p, ...settings } = g.settings;
+      w.stores.group.groups.update({ ...g, settings });
+      if (unreadable) {
+        const rt = w.stores.group.runtime;
+        const get = rt.get.bind(rt);
+        rt.get = ((ns: string, ...rest: unknown[]) => {
+          if (ns === GROUP_PROFILE_NAMESPACE) throw new Error('disk');
+          return (get as (...a: unknown[]) => unknown)(ns, ...rest);
+        }) as typeof rt.get;
+      }
+      return { w, gid };
+    }
+    const trip = (w: World) => w.stores.group.trips.get(BARCELONA.tripId)!;
+
+    it('control: no flag, roast mode on, the Morning After and the Wrapped carry roast lines', async () => {
+      const w = barcelonaAt('2026-03-15T10:00:00+01:00', { roast: true });
+      expect(
+        roastOut(await w.h.runtime.agent.runScheduled(morningAfterJobFor(trip(w), '2026-03-15'))),
+      ).toBeGreaterThan(0);
+      const job = wrappedJobFor(trip(w));
+      w.h.clock.set(job.runAt);
+      expect(roastOut(await w.h.runtime.agent.runScheduled(job))).toBeGreaterThan(0);
+    });
+
+    it('Morning After: no roast lines, and the mirror is not left on', async () => {
+      const { w, gid } = flagged(true);
+      const turn = await w.h.runtime.agent.runScheduled(morningAfterJobFor(trip(w), '2026-03-15'));
+      expect(turn.note).toMatch(/^scheduled:morning_after/u);
+      expect(roastOut(turn)).toBe(0);
+      expect(w.stores.group.groups.get(gid)?.settings.profileAgeCaution ?? false).toBe(false);
+    });
+
+    it('Wrapped: no roast lines, and the mirror is not left on', async () => {
+      const { w, gid } = flagged(true);
+      const job = wrappedJobFor(trip(w));
+      w.h.clock.set(job.runAt);
+      const turn = await w.h.runtime.agent.runScheduled(job);
+      // the Wrapped's own model context also reads the profile, so an unreadable one ends the
+      // job with nothing sent (as on a9dc283); either way no roast line goes out
+      expect(turn.note).toMatch(/^(?:scheduled:wrapped|error:)/u);
+      expect(roastOut(turn)).toBe(0);
+      expect(w.stores.group.groups.get(gid)?.settings.profileAgeCaution ?? false).toBe(false);
+    });
+
+    it('readable profile: the mirror is put back for good and the Wrapped has no roast lines', async () => {
+      const { w, gid } = flagged(false);
+      const job = wrappedJobFor(trip(w));
+      w.h.clock.set(job.runAt);
+      expect(roastOut(await w.h.runtime.agent.runScheduled(job))).toBe(0);
+      expect(w.stores.group.groups.get(gid)?.settings.profileAgeCaution).toBe(true);
+    });
   });
 
   it('roast mode on: the job hands its roast lines to the send path, which keeps them', async () => {

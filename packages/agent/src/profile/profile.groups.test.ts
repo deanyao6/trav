@@ -457,6 +457,106 @@ describe('lane round 2: under-18 age shapes set the flag and block the occasion'
   });
 });
 
+describe('T-426 / T-425: plural kin with ages, and "my 2nd birthday here"', () => {
+  const dean = member('dean', 'Dean');
+  const chase = member('chase', 'Chase');
+  const roster = [dean, chase];
+  const read = (text: string) => readProfileMessage({ text, sender: dean, members: roster });
+
+  it.each([
+    'the kids are 8 and 11',
+    '@trav the kids are 8, 11 and 14',
+    'my daughters are 9, 12, and 15',
+    'the twins are both 12',
+    'the kids are all under 10',
+    'the boys are under 18',
+    'our kids are 6 & 9',
+    'the girls are 16 and 19',
+    'the kids are minors',
+    'the boys are underage',
+    'the kids are in middle school',
+    'my sister is a teenager',
+    "they're teens",
+    'the kids are toddlers',
+    "the kids are 8 and 11, we'll need a family room",
+    'the grandkids will be 7 and 10 next year',
+    // lane age-2 round 2
+    'the kids, 8 and 11, are coming',
+    'we have two kids (8 and 11)',
+    'the children are aged 6 and 9',
+    'the grandkids will be 7 and 10 by then',
+  ])('sets the flag: %s', (text) => {
+    expect(read(text).minorHint).toBe(true);
+  });
+
+  it.each([
+    'the kids are 25 and 27',
+    'the boys are 2 hours away',
+    'the girls are 10 minutes out',
+    'tickets are 8 and 11 euros',
+    'the boys are 30 and 32',
+    'my sons are 21 and 24',
+    'the girls are both 19',
+    'the boys are 5 and 6 minutes away',
+    'the kids are 3 beers in',
+    "we're all teenagers at heart",
+    'the boys are under 21 euros a head',
+    '@trav my 2nd birthday here',
+    'our 4th birthday abroad together',
+    'my 5th birthday overseas',
+    // round 2: units after "under N", figures of speech
+    'they are under 10 mins out',
+    'the kids are all under 10 minutes away',
+    "she's under 5 foot",
+    "they're teens at heart",
+    "they're teenagers at heart lol",
+    "he's a teenager in spirit",
+    'the kids, 2 hours away, are fine',
+    'tickets for the kids (8 and 11 euros)',
+    'the kids (2 of them) are with mum',
+  ])('no flag: %s', (text) => {
+    expect(read(text).minorHint).toBe(false);
+  });
+
+  it.each(['@trav my 2nd birthday here', 'my 5th birthday overseas'])(
+    'T-425: the birthday is still learned: %s',
+    (text) => {
+      expect(read(text).occasions.map((o) => o.value)).toEqual(['birthday']);
+    },
+  );
+
+  it.each([
+    "@trav my kid's 8th birthday in barcelona",
+    'her 15th birthday here',
+    'my 8th birthday',
+    // both reviews of 5abe1ba: only 1st-5th + here/abroad/away/overseas is a count
+    'my 16th birthday in barcelona!',
+    'my 16th birthday in barcelona!!',
+    'my 16th birthday here',
+    'my 16th birthday on the beach',
+    'my 17th birthday abroad, mom said yes',
+    'my 15th birthday with my parents',
+    'celebrating my 16th birthday at razzmatazz',
+    'our 15th birthday together',
+    'my 13th birthday at the beach',
+    'my 17th birthday with you guys',
+    'my 12th birthday on a boat',
+    'my 14th bday here',
+    'our 16th birthday abroad',
+    'celebrating my 15th birthday in style',
+    'its my 16th birthday in 2 days',
+    'my 10th birthday here',
+    'my 6th birthday here',
+    'my 9th birthday here',
+    // accepted false set (an adult's count of birthdays somewhere, with "in")
+    '@trav my 3rd birthday in barcelona',
+    'my 2nd birthday on the road',
+  ])('T-425 keeps the age where it is one: %s', (text) => {
+    expect(read(text).minorHint).toBe(true);
+    expect(read(text).occasions).toEqual([]);
+  });
+});
+
 describe('T-304 r2: the caution flag', () => {
   const dean = member('dean', 'Dean');
   const chris = member('chris', 'Chris');

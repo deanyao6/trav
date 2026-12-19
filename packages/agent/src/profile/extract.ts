@@ -566,6 +566,8 @@ const AGE_WORDS: Readonly<Record<string, number>> = {
   seventeen: 17,
 };
 const AGE_NUM = String.raw`(\d{1,2}|${Object.keys(AGE_WORDS).join('|')})`;
+/** `AGE_NUM` without the capture group (lists of ages, T-426). */
+const AGE_NUM_SRC = String.raw`(?:\d{1,2}|${Object.keys(AGE_WORDS).join('|')})`;
 const ageOf = (raw: string): number => AGE_WORDS[raw] ?? Number(raw);
 
 /** Words that put a number in brackets or commas without it being an age ("gate (12)", "table, 12,"). */
@@ -649,17 +651,68 @@ const JOKING = /\b(?:jk|j\/k|just\s+kidding|kidding)\b/u;
 const YOUNG_WHO = String.raw`(?:kid|kiddo|child|son|daughter|stepson|stepdaughter|sister|brother|sis|bro|sibling|niece|nephew|cousin|grandson|granddaughter|grandkid|grandchild|baby|boy|girl|teen|teenager|little one|youngest|oldest|eldest)`;
 const NOT_A_PERSON_OWNER = String.raw`(?:bar|bars|restaurant|club|pub|cafe|café|shop|store|company|business|brand|blog|podcast|hotel|place|venue|band|festival|show|event|app|website|site|church|school|team)`;
 const YOUNG_ORDINAL = new RegExp(
-  String.raw`(?:(?<!\b${NOT_A_PERSON_OWNER})'s|\b(?:my|our|his|her|their|your))\s+(?:\p{L}+\s+)?(\d{1,2})(?:st|nd|rd|th)\s+(?:birthday|bday|b-day)\b`,
+  String.raw`(?:(?<!\b${NOT_A_PERSON_OWNER})'s|\b(my|our|his|her|their|your))\s+(\p{L}+\s+)?(\d{1,2})(?:st|nd|rd|th)\s+(?:birthday|bday|b-day)\b(\s+(?:here|abroad|away|overseas)\b)?`,
   'gu',
 );
 const SWEET_16 = /\bsweet\s+(?:16|sixteen)\b/u;
 
+/**
+ * T-426: plural kin nouns with one or more ages ("the kids are 8 and 11",
+ * "the twins are both 12", "my daughters are 9, 12 and 15"), "under N" ("the
+ * kids are all under 10") and "a teenager" / "teens" / "toddlers" after a kin
+ * word or a pronoun. Caution only: any age under 18 SETS the flag. `AGE_AFTER`
+ * keeps units out ("the boys are 2 hours away", "tickets are 8 and 11 euros").
+ */
+const KIDS_PLURAL = String.raw`(?:kids|kiddos|children|boys|girls|sons|daughters|twins|triplets|nieces|nephews|grandkids|grandchildren|grandsons|granddaughters|siblings|sisters|brothers|cousins|little ones|teens|teenagers|stepkids|stepsons|stepdaughters)`;
+const ARE = String.raw`(?:\s+are|'re|\s+will\s+be|\s+turn|\s+are\s+turning|\s+just\s+turned|\s+turned)`;
+const AGE_LIST = String.raw`${AGE_NUM_SRC}(?:\s*(?:,|and|&|,\s*and)\s*${AGE_NUM_SRC})*`;
+const KIDS_AGES = new RegExp(
+  String.raw`\b${KIDS_PLURAL}${ARE}\s+(?:both\s+|all\s+|only\s+|just\s+|aged\s+)*(${AGE_LIST})\b(?:${AGE_AFTER}|(?=\s+by\s+(?:then|now|the\s+trip|summer)\b))`,
+  'gu',
+);
+/** Round 2 of lane age-2: "the kids, 8 and 11, are coming", "we have two kids (8 and 11)". */
+const KIDS_ASIDE = new RegExp(
+  String.raw`\b${KIDS_PLURAL}\s*(?:,\s*(${AGE_LIST})\s*(?:,|$)|\(\s*(${AGE_LIST})(?:\s*(?:years?|yrs?)(?:\s+old)?|\s*y\/?o)?\s*\))`,
+  'gu',
+);
+const KIDS_UNDER = new RegExp(
+  String.raw`\b(?:${KIDS_PLURAL}|${YOUNG_WHO}|she|he|they)(?:\s+is|'s|${ARE})\s+(?:both\s+|all\s+|still\s+|only\s+|just\s+)*under\s+(\d{1,2})\b${AGE_AFTER}`,
+  'gu',
+);
+const KIDS_TEEN = new RegExp(
+  String.raw`\b(?:${KIDS_PLURAL}|${YOUNG_WHO}|she|he|they)(?:\s+is|'s|${ARE})\s+(?:both\s+|all\s+|still\s+|only\s+|just\s+)*(?:a\s+)?(?:teenagers?|teens?|toddlers?|preteens?|tweens?)\b(?!\s+(?:at\s+heart|in\s+spirit)\b)`,
+  'u',
+);
+
 function youngAgeShape(t: string): boolean {
   if (SWEET_16.test(t)) return true;
   for (const m of t.matchAll(YOUNG_ORDINAL)) {
-    const n = Number(m[1]);
+    const n = Number(m[3]);
+    // T-425 (narrowed by both reviews): only "my"/"our" directly before a 1st to 5th birthday
+    // followed by here / abroad / away / overseas counts birthdays spent away ("my 2nd birthday
+    // here"); every other ordinal under 18 sets the flag, as before ("my 3rd birthday in
+    // barcelona" too: an accepted false set; "my 16th birthday here" always)
+    const own = (m[1] === 'my' || m[1] === 'our') && m[2] === undefined;
+    if (own && m[4] !== undefined && n <= 5) continue;
     if (Number.isFinite(n) && n >= 1 && n < 18) return true;
   }
+  for (const m of t.matchAll(KIDS_AGES)) {
+    for (const a of (m[1] ?? '').split(/\s*(?:,|and|&)\s*/u)) {
+      const n = ageOf(a.trim());
+      if (Number.isFinite(n) && n >= 0 && n < 18) return true;
+    }
+  }
+  for (const m of t.matchAll(KIDS_ASIDE)) {
+    for (const a of (m[1] ?? m[2] ?? '').split(/\s*(?:,|and|&)\s*/u)) {
+      const n = ageOf(a.trim());
+      if (Number.isFinite(n) && n >= 0 && n < 18) return true;
+    }
+  }
+  for (const m of t.matchAll(KIDS_UNDER)) {
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n >= 1 && n <= 18) return true;
+  }
+  if (KIDS_TEEN.test(t)) return true;
   const who = new RegExp(
     String.raw`\b${YOUNG_WHO}(?:'s)?(?:\s+is|\s+just\s+turned|\s+turned|\s+turns|\s+is\s+turning|'s\s+turning|\s+will\s+be|\s+will\s+turn)\s+(?:only\s+|just\s+)?${AGE_NUM}\b${AGE_AFTER}` +
       String.raw`|\bi(?:'?m|\s+am|\s+turn|\s+just\s+turned|\s+turned|\s+am\s+turning|'m\s+turning|'ll\s+be|\s+will\s+be|\s+will\s+turn)\s+(?:only\s+|just\s+)?${AGE_NUM}\b${AGE_AFTER}`,

@@ -216,6 +216,7 @@ import {
 } from './ingest/email.js';
 import { answerShare, matchShareAnswer, whichCharge, type ShareMatch } from './ingest/pending.js';
 import { LEFT_LOOKBACK_MIN } from './ingest/riders.js';
+import { ageHoldHint } from './ingest/noAdult.js'; // T-448
 import {
   importOffText,
   intakeDocument as screenDocument,
@@ -2618,6 +2619,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     );
   }
 
+  /** T-448: the profile's under-18 caution flag; an unreadable profile counts as set (fail closed). */
+  function cautionFlagOrUnreadable(group: Group): boolean {
+    try {
+      return groupProfile.profileMinorHint(stores.group, group);
+    } catch {
+      return true;
+    }
+  }
+
   /**
    * T-240 / T-277: a turn whose every draft the all-ages screen held is never
    * silence: in a DM the all-ages DM line, in a family-mode group the family
@@ -2663,6 +2673,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (r.lane !== 'dm' && !family && !unconfirmed && !force) return [];
     if (held.kind === 'journal') return send(r, [message(r, TRIP_LOG_HELD_TEXT)]);
     if (held.kind === 'tastes') return send(r, [message(r, TASTES_HELD_TEXT)]);
+    // T-448: a held nightlife or drink ask where ages are only unconfirmed says why, with the
+    // T-370 hint, only where a lead's "everyone's 18+" would count (never family mode, a known
+    // minor or the caution flag: `ageHoldHint`, which reads the profile's flag and the mirror)
+    const ageHint = (form: 'hold' | 'note'): string | undefined =>
+      unconfirmed && nightlifeOrDrinkAsk(held.text, ownStaysOf(r))
+        ? ageHoldHint(r.group, r.members, me, r.now, cautionFlagOrUnreadable(r.group), form)
+        : undefined;
     if (r.lane === 'dm')
       return send(r, [
         message(
@@ -2670,26 +2687,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           // SC-20 r2: the adults-only way exists only in family mode; elsewhere the neutral line
           family && isConfirmedAdultForAsk(me, r.now)
             ? ALL_AGES_DM_ADULT_TEXT
-            : ALL_AGES_DM_MINOR_TEXT,
+            : (ageHint('hold') ?? ALL_AGES_DM_MINOR_TEXT),
         ),
       ]);
-    return send(r, [
-      message(
-        r,
-        familyAnswerText(
-          {
-            group: r.group,
-            members: r.members,
-            trip: r.trip,
-            activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
-            now: r.now,
-            me,
-          },
-          // the adults line (DM routing) exists only in family mode
-          family && nightlifeOrDrinkAsk(held.text, ownStaysOf(r)) ? {} : { optionsOnly: true },
-        ),
-      ),
-    ]);
+    const options = familyAnswerText(
+      {
+        group: r.group,
+        members: r.members,
+        trip: r.trip,
+        activities: r.trip === null ? [] : stores.group.trips.listActivities(r.trip.tripId),
+        now: r.now,
+        me,
+      },
+      // the adults line (DM routing) exists only in family mode
+      family && nightlifeOrDrinkAsk(held.text, ownStaysOf(r)) ? {} : { optionsOnly: true },
+    );
+    const note = family ? undefined : ageHint('note');
+    return send(r, [message(r, note === undefined ? options : `${options}\n${note}`)]);
   }
 
   /**
@@ -9743,7 +9757,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     let before: ReadonlySet<string> | undefined;
     try {
       before = snapshotAudit(job.groupId);
-      return await runScheduledJob(job);
+      // T-423: the caution flag's mirror is right (or, profile unreadable, on) while the job runs
+      return await groupProfile.withJobAgeCaution(stores.group, job.groupId, () =>
+        runScheduledJob(job),
+      );
     } catch (e) {
       const group = stores.group.groups.get(job.groupId);
       if (group === undefined) return silent(`error:${e instanceof TravError ? e.code : 'failed'}`);

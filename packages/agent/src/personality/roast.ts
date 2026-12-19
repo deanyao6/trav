@@ -469,6 +469,125 @@ function plural(word: string): string {
   return word.endsWith('s') ? word : `${word}s`;
 }
 
+/** Words that already make an item a determined phrase ("the wine", "2 beers", "our dinner"). */
+const DETERMINERS = new Set([
+  'a',
+  'an',
+  'the',
+  'my',
+  'our',
+  'your',
+  'his',
+  'her',
+  'their',
+  'its',
+  'this',
+  'that',
+  'these',
+  'those',
+  'some',
+  'any',
+  'each',
+  'every',
+  'all',
+  'both',
+  'another',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'few',
+  'several',
+  'more',
+  'half',
+]);
+
+/** Heads that read right bare after "for": meals, drinks and other mass nouns ("for dinner", "for wine"). */
+const BARE_HEADS = new Set([
+  'breakfast',
+  'brunch',
+  'lunch',
+  'dinner',
+  'supper',
+  'dessert',
+  'food',
+  'takeaway',
+  'takeout',
+  'delivery',
+  'coffee',
+  'tea',
+  'water',
+  'wine',
+  'beer',
+  'cava',
+  'sangria',
+  'champagne',
+  'prosecco',
+  'booze',
+  'gelato',
+  'pizza',
+  'sushi',
+  'paella',
+  'gas',
+  'petrol',
+  'fuel',
+  'parking',
+  'laundry',
+  'luggage',
+  'baggage',
+  'wifi',
+  'insurance',
+  'rent',
+  'cash',
+  'admission',
+  'entry',
+  'transport',
+  'transportation',
+  'stuff',
+  'everything',
+  'everyone',
+  'fun',
+]);
+
+const PREPOSITION =
+  /^(?:of|at|for|to|from|with|in|on|near|by|and|&|\+|before|after|during|via|plus)$/u;
+
+/** "u" and "eu" words said with a "you" or "w" sound take "a" ("a utility bill", "a euro adapter"). */
+const A_BEFORE = /^(?:uni|use|usa|usb|usu|uti|uku|ure|uri|ura|uro|ute|eu|one|once)/u;
+/** Words said with a vowel sound though spelled otherwise take "an" ("an x-ray", "an hour"). */
+const AN_BEFORE = /^(?:x-ray|heir|hour|honest|honou?r)/u;
+
+/**
+ * T-450 (QA run 5): an expense description after "for" in a roast line reads as written English:
+ * "bottle of wine" → "a bottle of wine", "uber home" → "an uber home". Left as written when it
+ * already has a determiner or a number, its head noun is plural ("late-night kebabs"), a gerund
+ * ("parking") or a meal or mass noun ("dinner at razzmatazz", "wine"), and, when unsure (review of
+ * dd1625d), with a quantity ("cocktails x3", "mojito (x2)"), a possessive ("dean's round"), a
+ * " - " suffix ("dinner - la boqueria") or a single character. Lowercase in, lowercase out.
+ */
+export function withArticle(item: string): string {
+  const trimmed = item.trim();
+  if (trimmed.length <= 1) return item;
+  if (/\s[-–—]\s/u.test(trimmed)) return item;
+  if (/(?:^|[\s(])(?:x\s?\d+|\d+\s?x)(?=$|[\s)])/u.test(trimmed)) return item;
+  const words = trimmed.split(/\s+/u);
+  const first = (words[0] ?? '').replace(/[^\p{L}\p{N}'-]/gu, '');
+  if (first.length === 0 || /^[\p{N}$€£¥]/u.test(words[0] ?? '') || DETERMINERS.has(first))
+    return item;
+  const end = words.findIndex((w, i) => i > 0 && PREPOSITION.test(w));
+  const chunk = words.slice(0, end === -1 ? words.length : end);
+  if (chunk.some((w) => /(?:'s|s')$/u.test(w))) return item; // possessive
+  const head = (chunk.at(-1) ?? '').replace(/[^\p{L}'-]/gu, '');
+  const last = head.split('-').at(-1) ?? head;
+  if (last.length === 0 || BARE_HEADS.has(last)) return item;
+  if (/s$/u.test(last) && !/(?:ss|us|is)$/u.test(last)) return item; // plural
+  if (last.length > 4 && /ing$/u.test(last)) return item; // gerund
+  const an = AN_BEFORE.test(first) || (/^[aeiou]/u.test(first) && !A_BEFORE.test(first));
+  return `${an ? 'an' : 'a'} ${item}`;
+}
+
 /** The date whose night an instant belongs to (before 5am counts as the night before). */
 function nightOf(iso: IsoDateTime, tz: string): string {
   const date = localDate(iso, tz);
@@ -525,7 +644,7 @@ function memberLine(
     const what = neutralDescription(one.description, ctx.members, false);
     if (what === null) return undefined;
     return {
-      text: `${formatMoney(one.amount)} for ${what.toLowerCase()} at ${formatClockTime(one.occurredAt, trip.timeZone)}, on ${name}. the tab remembers`,
+      text: `${formatMoney(one.amount)} for ${withArticle(what.toLowerCase())} at ${formatClockTime(one.occurredAt, trip.timeZone)}, on ${name}. the tab remembers`,
       topic: 'single',
     };
   };
@@ -554,7 +673,7 @@ function memberLine(
     const what = neutralDescription(biggest.description, ctx.members, false);
     if (what !== null) {
       return {
-        text: `${name} fronted ${formatMoney(biggest.amount)} for ${what.toLowerCase()}. bold`,
+        text: `${name} fronted ${formatMoney(biggest.amount)} for ${withArticle(what.toLowerCase())}. bold`,
         topic: 'biggest',
       };
     }
