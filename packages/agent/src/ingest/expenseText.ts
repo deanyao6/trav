@@ -111,6 +111,7 @@ import type {
 import { convertMoney, convertSplit, formatMoney, ledger, money, parseDecimal } from '@trav/core';
 import { echoLabel } from '../context/groupContext.js';
 import { isVerbUse } from '../roster/nameVerbs.js';
+import { foldAccents } from '../settings/parse.js';
 import { stripInvisible } from '../untrusted.js';
 import { liveConversionRoundsToZero } from './fxZero.js'; // T-261 r2
 
@@ -376,9 +377,12 @@ interface NameHit {
   readonly end: number;
 }
 
-function memberPattern(m: ParseMember): RegExp | undefined {
-  const name = m.displayName.trim().toLowerCase();
-  if (name.length === 0) return undefined;
+/** T-701: a member's name with its accents folded ("José" and "jose" are one name). */
+function foldedName(name: string): string {
+  return foldAccents(name.trim().toLowerCase());
+}
+
+function namePattern(name: string): RegExp {
   return new RegExp(`(?<![\\w])${escapeRe(name)}(?:'s|s')?(?![\\w])`, 'g');
 }
 
@@ -386,15 +390,27 @@ function memberPattern(m: ParseMember): RegExp | undefined {
  * Every member name in `low`, in order. A name that is also a verb in its
  * frame ("don't chase me for it", T-173) is not the member (`isVerbUse`);
  * `typed` (same offsets) keeps a capitalized "Chase" mid-sentence the name.
+ * T-701: the name and the text are compared accent-folded ("jose" is José);
+ * the name as written is matched too, so a fold that changes the length
+ * ("Ægir") still finds it. Offsets are always the text's own.
  */
 function findNames(low: string, members: readonly ParseMember[], typed?: string): NameHit[] {
   const hits: NameHit[] = [];
+  const folded = foldAccents(low);
+  const sameLength = folded.length === low.length;
   for (const m of members) {
-    const re = memberPattern(m);
-    if (re === undefined) continue;
-    for (const x of low.matchAll(re)) {
-      if (isVerbUse(low, x.index, x.index + x[0].length, typed)) continue;
-      hits.push({ memberId: m.memberId, start: x.index, end: x.index + x[0].length });
+    const raw = m.displayName.trim().toLowerCase();
+    if (raw.length === 0) continue;
+    const passes: [RegExp, string][] = [[namePattern(raw), low]];
+    if (sameLength) passes.push([namePattern(foldedName(raw)), folded]);
+    const seen = new Set<number>();
+    for (const [re, hay] of passes) {
+      for (const x of hay.matchAll(re)) {
+        if (seen.has(x.index)) continue;
+        seen.add(x.index);
+        if (isVerbUse(low, x.index, x.index + x[0].length, typed)) continue;
+        hits.push({ memberId: m.memberId, start: x.index, end: x.index + x[0].length });
+      }
     }
   }
   return hits.sort((a, b) => a.start - b.start);
@@ -405,7 +421,7 @@ function memberByWord(word: string, members: readonly ParseMember[]): MemberId |
     .trim()
     .toLowerCase()
     .replace(/'s$|s'$/, '');
-  const hits = members.filter((m) => m.displayName.trim().toLowerCase() === w);
+  const hits = members.filter((m) => foldedName(m.displayName) === foldAccents(w));
   return hits.length === 1 ? hits[0]!.memberId : undefined;
 }
 
@@ -1756,39 +1772,8 @@ function parseExpenseTextInner(text: string, ctx: ExpenseTextContext): ExpenseTe
   if (/(?:\+|\bplus)\s*(?:the |a |an )?(?:tips?|tax|vat|service|gratuity)\b/.test(low))
     return { kind: 'unsure', reason: 'unstated_extra' };
   // "dinner €84 + €10 tip", "€84 for dinner plus €10 tip": one total (r1 #6).
-  // The second figure folds in only when nothing describes it as its own thing.
-  const EXTRA = /^\s*(?:(?:the|a|an)\s+)?(?:tips?|tax|vat|service(?: charge)?|gratuity|fees?)\b/;
-  for (let i = totals.length - 1; i > 0; i -= 1) {
-    const a = totals[i - 1]!;
-    const b = totals[i]!;
-    const gap = low.slice(a.end, b.start);
-    const afterB = low.slice(b.end);
-    // "84 for dinner and 10 tip", "…and tipped 10": the extra folds in too (r2 #3)
-    const tipJoin = /\btipped\s*$/.test(gap) || (/\band\s*$/.test(gap) && EXTRA.test(afterB));
-    if (!/(?:\+|\bplus)\s*$/.test(gap) && !tipJoin) continue;
-    const extraOnly = EXTRA.test(afterB) || /^\s*(?:$|[,;.!?)]|(?:for|on)\b)/.test(afterB);
-    if (!extraOnly) {
-      // "€84 + €20 cab": two things joined by a plus is past these rules
-      if (/^\s*(?:\+|plus)\s*$/.test(gap)) return { kind: 'unsure', reason: 'plus_two_things' };
-      continue; // "84 for dinner plus 20 for the cab": two expenses, split below
-    }
-    if (!/^\s*(?:\+|plus)\s*$/.test(gap) && /^\s*(?:for|on)\b/.test(afterB)) continue;
-    if (a.currency !== undefined && b.currency !== undefined && a.currency !== b.currency) {
-      return { kind: 'unsure', reason: 'mixed_currencies' };
-    }
-    const sum = centsToDecimal(decimalToCents(a.decimal) + decimalToCents(b.decimal));
-    const cur = a.currency ?? b.currency;
-    a.merged = true;
-    totals[i - 1] = {
-      ...a,
-      end: b.end,
-      decimal: sum,
-      ...(cur !== undefined ? { currency: cur } : {}),
-      explicit: a.explicit || b.explicit,
-    };
-    b.merged = true;
-    totals.splice(i, 1);
-  }
+  const folded = foldExtras(totals, low);
+  if (folded !== undefined) return { kind: 'unsure', reason: folded };
   // "…and he owes me 15 for the cab" beside another total is its own expense,
   // not a share of that one: past these rules (r1 #5).
   if (
@@ -2085,7 +2070,8 @@ function unknownInList(
     );
     const list = lead?.[2] ?? piece;
     const words = list.split(LIST_JOIN).map((w) => w.trim().replace(/'s$|s'$/, ''));
-    if (words.some((w) => !/^[a-z][a-z'-]*$/.test(w))) continue; // not a plain list of words
+    // not a plain list of words (T-701: a letter with an accent is still a letter)
+    if (words.some((w) => !/^\p{L}[\p{L}'-]*$/u.test(w))) continue;
     const unknown = words.filter((w) => !isKnown(w) && !NOT_A_PERSON.has(w) && !/^\d/.test(w));
     if (unknown.length === 0) continue;
     if (unknown.some((w) => WORD_NUMBERS[w] !== undefined)) continue; // "for two"
@@ -2176,6 +2162,51 @@ const CAPTION_ABSENT =
   /(\s*(?:,|\band\b|&)\s*)?\b([a-z]+)(?:'s|\s+is|\s+was|\s+has)?\s+(?:sick|ill|out|home|asleep|bailed|not coming|isn'?t coming|staying in|stayed (?:in|home)|didn'?t come|skipped(?: it)?|not in)\b/g;
 
 /**
+ * "dinner €84 + €10 tip", "€84 for dinner plus €10 tip": one total (r1 #6).
+ * The second figure folds in only when nothing describes it as its own thing.
+ * Folds `totals` in place; returns why not when the figures are past these
+ * rules. T-690: a receipt caption's `statedAmount` reads its total this way too.
+ */
+function foldExtras(
+  totals: AmountTok[],
+  low: string,
+): 'plus_two_things' | 'mixed_currencies' | undefined {
+  const EXTRA = /^\s*(?:(?:the|a|an)\s+)?(?:tips?|tax|vat|service(?: charge)?|gratuity|fees?)\b/;
+  for (let i = totals.length - 1; i > 0; i -= 1) {
+    const a = totals[i - 1]!;
+    const b = totals[i]!;
+    const gap = low.slice(a.end, b.start);
+    const afterB = low.slice(b.end);
+    // "84 for dinner and 10 tip", "…and tipped 10": the extra folds in too (r2 #3)
+    const tipJoin = /\btipped\s*$/.test(gap) || (/\band\s*$/.test(gap) && EXTRA.test(afterB));
+    if (!/(?:\+|\bplus)\s*$/.test(gap) && !tipJoin) continue;
+    const extraOnly = EXTRA.test(afterB) || /^\s*(?:$|[,;.!?)]|(?:for|on)\b)/.test(afterB);
+    if (!extraOnly) {
+      // "€84 + €20 cab": two things joined by a plus is past these rules
+      if (/^\s*(?:\+|plus)\s*$/.test(gap)) return 'plus_two_things';
+      continue; // "84 for dinner plus 20 for the cab": two expenses, split below
+    }
+    if (!/^\s*(?:\+|plus)\s*$/.test(gap) && /^\s*(?:for|on)\b/.test(afterB)) continue;
+    if (a.currency !== undefined && b.currency !== undefined && a.currency !== b.currency) {
+      return 'mixed_currencies';
+    }
+    const sum = centsToDecimal(decimalToCents(a.decimal) + decimalToCents(b.decimal));
+    const cur = a.currency ?? b.currency;
+    a.merged = true;
+    totals[i - 1] = {
+      ...a,
+      end: b.end,
+      decimal: sum,
+      ...(cur !== undefined ? { currency: cur } : {}),
+      explicit: a.explicit || b.explicit,
+    };
+    b.merged = true;
+    totals.splice(i, 1);
+  }
+  return undefined;
+}
+
+/**
  * T-596: the one amount words state ("dinner €64 at the tasca"), as a chat
  * expense reads it. Per-person figures ("€10 each"), asides in parentheses
  * and refunds don't count; two or more figures are not one total.
@@ -2187,10 +2218,14 @@ export function statedAmount(text: string, ctx: ExpenseTextContext): DraftAmount
   const names = findNames(low, ctx.members, orig.length === low.length ? orig : undefined);
   const scan: Scan = { orig, low, ctx, names, amounts: scanAmounts(low, ctx.members) };
   assignRoles(scan);
-  const totals = scan.amounts.filter(
-    (t) => t.role === 'total' && !t.each && !t.inParens && !t.negative && t.explicit,
+  const figures = scan.amounts.filter(
+    (t) => t.role === 'total' && !t.each && !t.inParens && !t.negative,
   );
+  // T-690: "dinner €52 plus €5 tip" is one total (€57), read as a chat expense reads it
+  if (foldExtras(figures, low) !== undefined) return undefined;
+  const totals = figures.filter((t) => t.explicit);
   if (totals.length !== 1) return undefined;
+  const merged = totals[0]!.merged === true;
   // r1 #6: a figure that prices a part ("the €12 burrata was mine", "tip was
   // €5", "€12 of it was wine") is a claim, not a competing total
   const t0 = totals[0]!;
@@ -2201,7 +2236,9 @@ export function statedAmount(text: string, ctx: ExpenseTextContext): DraftAmount
   if (/^\s*(?:of\s+(?:it|that|this|the\s+\w+)|for\s+(?:the|my|his|her|a|an)\s+\w+)\b/.test(after))
     return undefined;
   // r2 A: "€5 tip" is the tip; "€52 with tip", "€50 incl tip" is a total that includes it
+  // (T-690: a folded "€52 plus €5 tip" ends on the tip's own figure, so its word is no part)
   if (
+    !merged &&
     /^\s*(?:(?!(?:with|incl|inc|including|plus|after)\b)\w+\s+)?(?:tips?|tax|vat|iva|service|gratuity|was mine|were mine)\b/.test(
       after,
     )
@@ -2211,7 +2248,7 @@ export function statedAmount(text: string, ctx: ExpenseTextContext): DraftAmount
     /\b(?:tips?|tipped|tax|vat|iva|service|gratuity|had|ordered|got|drank|ate)\b/.test(clauseBefore)
   )
     return undefined;
-  const t = totals[0]!;
+  const t = t0;
   return { decimal: t.decimal, ...(t.currency !== undefined ? { currency: t.currency } : {}) };
 }
 
