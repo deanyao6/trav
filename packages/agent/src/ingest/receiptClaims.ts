@@ -48,6 +48,12 @@ export interface ClaimContext {
   readonly roster?: (clauses: readonly string[], payer: MemberId) => RosterRead;
   /** T-589: a first name from this chat for the "who had what?" example (default: none). */
   readonly exampleName?: string;
+  /**
+   * T-702: the words are a photo's caption, where "pints for me and crowley"
+   * says who's in on the receipt (like "kebab for me and crowley only"), not
+   * who had the pints. Card replies keep reading it as a claim.
+   */
+  readonly caption?: boolean;
 }
 
 export type RosterRead =
@@ -183,9 +189,20 @@ function resolvePeople(
       continue;
     }
     const norm = normalizeWords(p);
-    const hit = ctx.members.filter(
-      (m) => normalizeWords(m.displayName) === norm || firstName(m.displayName) === norm,
+    // round 1 review (T-701): a name as written wins over one that only matches
+    // with accents folded ("jose" is Jose, not José, when both are here)
+    const raw = p.trim().toLowerCase();
+    const exact = ctx.members.filter(
+      (m) =>
+        m.displayName.trim().toLowerCase() === raw ||
+        (m.displayName.trim().toLowerCase().split(/\s+/)[0] ?? '') === raw,
     );
+    const hit =
+      exact.length > 0
+        ? exact
+        : ctx.members.filter(
+            (m) => normalizeWords(m.displayName) === norm || firstName(m.displayName) === norm,
+          );
     if (hit.length !== 1) return { ok: false, what: p0 };
     ids.push(hit[0]!.memberId);
   }
@@ -266,7 +283,7 @@ const WAS = /^(.+?) (?:was for|were for|is for|are for|was|were|is|are|for|on) (
 const REST_WORDS = /^(?:everything|everything else|it all|all of it|the rest|rest|the lot)$/;
 
 function itemOps(itemPhrase: string, people: PeopleResult, ctx: ClaimContext): Clause {
-  if (!people.ok) return { kind: 'question', question: whoQuestion(people.what) };
+  if (!people.ok) return askWho(people.what);
   const phrase = itemPhrase.trim();
   if (REST_WORDS.test(phrase)) return { kind: 'ops', ops: [{ op: 'rest', people: people.ref }] };
   const m = matchLines(phrase, ctx.lines);
@@ -302,7 +319,7 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
     if (m !== null) {
       const p = people(m[1]!);
       const who = ids(p);
-      if (who === undefined) return { kind: 'question', question: whoQuestion(m[1]!) };
+      if (who === undefined) return askWho(m[1]!);
       return { kind: 'ops', ops: [{ op: 'no_drinks', memberIds: who }], subject: who };
     }
   }
@@ -313,7 +330,7 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
       const who = ids(p);
       if (who === undefined) {
         if (p.ok) break; // "everyone wasn't there" is not an exclusion
-        return { kind: 'question', question: whoQuestion(m[1]!) };
+        return askWho(m[1]!);
       }
       return { kind: 'ops', ops: [{ op: 'exclude', memberIds: who }], subject: who };
     }
@@ -325,7 +342,7 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
       const who = ids(p);
       if (who !== undefined && who.length === 1)
         return { kind: 'ops', ops: [{ op: 'payer', memberId: who[0]! }], subject: who };
-      if (!p.ok && re !== PAYER[2]) return { kind: 'question', question: whoQuestion(m[1]!) };
+      if (!p.ok && re !== PAYER[2]) return askWho(m[1]!);
     }
   }
   {
@@ -341,7 +358,7 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
     if (m !== null) {
       const p = people(m[1]!);
       const who = ids(p);
-      if (who === undefined) return { kind: 'question', question: whoQuestion(m[1]!) };
+      if (who === undefined) return askWho(m[1]!);
       const lm = matchLines(m[2]!, ctx.lines);
       // "Crowley only had water" with no water on the receipt: Crowley had nothing on it.
       const lineIds = lm.kind === 'lines' ? lm.lineIds : [];
@@ -358,7 +375,7 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
     const m = re.exec(c);
     if (m !== null) {
       const p = people(m[1]!);
-      if (!p.ok) return { kind: 'question', question: whoQuestion(m[1]!) };
+      if (!p.ok) return askWho(m[1]!);
       return { kind: 'ops', ops: [{ op: 'rest', people: p.ref }] };
     }
   }
@@ -437,6 +454,71 @@ function parseOne(c: string, ctx: ClaimContext, last: readonly MemberId[] | unde
   return direct;
 }
 
+/** "pints for me and crowley": a thing, then "for", then two or more people. */
+const CAPTION_FOR = /^([a-z][a-z' -]*?) for (.+)$/;
+const NOT_A_CAPTION_THING =
+  /^(?:the|my|our|his|her|their|your|that|this|those|these)\b|\b(?:was|were|is|are|paid|split|shared|had|got|ordered)$/;
+/** Words the claim grammar reads as a group of drink lines ("drinks", "the wine"). */
+const DRINK_CATEGORY =
+  /\b(?:drinks?|alcohol|booze|bar|wines?|vino|beers?|pints?|cocktails?|shots?)\b/;
+/** Words the claim grammar reads as a group of lines ("drinks", "dessert"): always a claim. */
+const CATEGORY_THING = new RegExp(
+  `${DRINK_CATEGORY.source}|\\b(?:desserts?|food|meal|mains|tapas|plates|dishes)\\b`,
+);
+
+/**
+ * Round 1 review (T-702 with T-629): "pints for me and crowley", "drinks for
+ * …": a drink, or a group of drink lines, then "for" and people. The receipt
+ * flow never reads such a clause as who's in when it names a minor.
+ */
+export function drinkForPeople(clause: string): boolean {
+  const thing = captionForThing(clause);
+  return thing !== undefined && (DRINK_CATEGORY.test(thing) || isDrinkLine(thing));
+}
+
+/** The "<thing>" of a "<thing> for <people>" clause, else `undefined`. */
+export function captionForThing(clause: string): string | undefined {
+  // any thing at all ("g&ts", "night out"): this reader fails closed
+  return /^(.+?)\s+for\s+(.+)$/.exec(clause.trim().toLowerCase())?.[1]?.trim();
+}
+
+/** A clause about the rest of the bill ("the rest for everyone", "rest split evenly"). */
+const REST_CLAUSE = /^(?:the |all the )?rest\b|^everything(?: else)?\b|\beverything else\b/;
+
+/**
+ * T-702: in a caption, "<thing> for <two or more people>" is who's in on the
+ * receipt, read by the roster reader, only when the thing is no line on the
+ * receipt, no drink and no group of lines, and no other clause claims a line
+ * or the rest (round 1 review). Anything else is a claim, as before: "vermut
+ * for chase and piotr", "drinks for me and henry", "lemonade for lily and
+ * dean". One person ("kebab for crowley", T-628) is left as it was.
+ */
+function captionFor(
+  c: string,
+  ctx: ClaimContext,
+  last: readonly MemberId[] | undefined,
+  others: readonly string[],
+): boolean {
+  if (ctx.caption !== true || ctx.roster === undefined) return false;
+  const m = CAPTION_FOR.exec(c);
+  if (m === null) return false;
+  const thing = m[1]!.trim();
+  if (NOT_A_CAPTION_THING.test(thing) || CATEGORY_THING.test(thing) || isDrinkLine(thing))
+    return false;
+  if (matchLines(thing, ctx.lines).kind !== 'none') return false;
+  const p = resolvePeople(m[2]!, ctx, last);
+  if (!p.ok || p.ref.kind !== 'members' || p.ref.ids.length < 2) return false;
+  // another clause that claims a line or the rest keeps this one a claim too
+  return !others.some((o) => {
+    if (REST_CLAUSE.test(o)) return true;
+    const r = parseOne(o, ctx, last);
+    return (
+      r.kind === 'ops' &&
+      r.ops.some((op) => op.op === 'claim' || op.op === 'rest' || op.op === 'only')
+    );
+  });
+}
+
 /**
  * A member's words → claim ops, or the one question Trav needs answered.
  * Clauses that name nobody and no line are counted as `noise`.
@@ -459,7 +541,20 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
   let last: readonly MemberId[] | undefined;
   /** Clauses the claim grammar couldn't place, in order (T-585: maybe who's in). */
   const leftover: { readonly c: string; readonly r: Clause }[] = [];
-  for (const c of clauses) {
+  for (const [i, c] of clauses.entries()) {
+    if (
+      captionFor(
+        c,
+        ctx,
+        last,
+        clauses.filter((_, j) => j !== i),
+      )
+    ) {
+      // the claim reading stays, for when the roster reader won't take it (a drink
+      // or a non-occasion for a minor: round 2 review), so it asks the same way
+      leftover.push({ c, r: parseOne(c, ctx, last) });
+      continue;
+    }
     const r = parseOne(c, ctx, last);
     if (r.kind === 'ops') {
       ops.push(...r.ops);
@@ -544,6 +639,22 @@ function quoted(s: string): string {
   return t.length > 30 ? `${t.slice(0, 30).trim()}…` : t;
 }
 
+/**
+ * T-660: a figure ("5", "€5", "8pm", "2") is never a person: "tip was €5",
+ * "2 for 1" and "table for 2" are not asked about as who's "€5".
+ */
+const FIGURE =
+  /^(?:[€$£]\s?)?\d+(?:[.,:]\d+)*\s?(?:€|\$|£|eur|euros?|usd|dollars?|bucks|quid|pm|am|ish|k)?$/;
+
+export function isFigure(what: string): boolean {
+  return FIGURE.test(what.trim().toLowerCase().replace(/\s+/g, ' '));
+}
+
+/** The who's-"X" question, or nothing to ask when X is a figure (T-660). */
+function askWho(what: string): Clause {
+  return isFigure(what) ? { kind: 'unknown' } : { kind: 'question', question: whoQuestion(what) };
+}
+
 function whoQuestion(what: string): string {
   return `who's "${quoted(what)}"? name them and i'll fix the split`;
 }
@@ -617,15 +728,35 @@ function namedIn(ops: readonly ClaimOp[]): MemberId[] {
 }
 
 export type ApplyResult =
-  | { readonly kind: 'state'; readonly state: ClaimState }
+  | {
+      readonly kind: 'state';
+      readonly state: ClaimState;
+      /** T-629: a claim `refuse` turned down; it changed nothing. */
+      readonly refused?: true;
+    }
   | { readonly kind: 'question'; readonly question: string };
+
+/**
+ * T-629: a claim the caller won't take ("the vermut was for everyone" with a
+ * minor at the table): given who it resolved to and the lines, true ⇒ the op
+ * is skipped and the result says so.
+ */
+export type ClaimRefusal = (
+  who: readonly MemberId[],
+  target:
+    | { readonly lineIds: readonly string[] }
+    /** T-720: a rest claim: every line but these (the ones already claimed). */
+    | { readonly restExcept: readonly string[] },
+) => boolean;
 
 /** Applies one message's ops, in order, to the receipt's claim state. */
 export function applyClaims(
   state: ClaimState,
   ops: readonly ClaimOp[],
   order: readonly MemberId[],
+  refuse?: ClaimRefusal,
 ): ApplyResult {
+  let refused = false;
   let s: ClaimState = state;
   const named = namedIn(ops);
   const resolve = (ref: PeopleRef): readonly MemberId[] | undefined =>
@@ -664,6 +795,10 @@ export function applyClaims(
         const who = resolve(o.people);
         if (who === undefined || who.length === 0)
           return { kind: 'question', question: countQuestion(o.people) };
+        if (refuse?.(who, { lineIds: o.lineIds }) === true) {
+          refused = true;
+          break;
+        }
         const claims = { ...s.claims };
         for (const id of o.lineIds) claims[id] = inOrder(who, order);
         s = { ...s, claims, excluded: without(s.excluded, who), itemInfo: true };
@@ -692,6 +827,13 @@ export function applyClaims(
         const who = resolve(o.people);
         if (who === undefined || who.length === 0)
           return { kind: 'question', question: countQuestion(o.people) };
+        const claimed = Object.entries(s.claims)
+          .filter(([, v]) => v.length > 0)
+          .map(([k]) => k);
+        if (refuse?.(who, { restExcept: claimed }) === true) {
+          refused = true;
+          break;
+        }
         s = { ...s, rest: inOrder(who, order), excluded: without(s.excluded, who), itemInfo: true };
         break;
       }
@@ -708,7 +850,7 @@ export function applyClaims(
       }
     }
   }
-  return { kind: 'state', state: s };
+  return { kind: 'state', state: s, ...(refused ? { refused: true as const } : {}) };
 }
 
 function countQuestion(ref: PeopleRef): string {
