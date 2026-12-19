@@ -637,11 +637,6 @@ describe('SC-60 (b), SC-63, T-442: the window line', () => {
 });
 
 /**
- * Stack seam (age lane T-448 × SC-60/T-442): the unlock hint may follow a venue refusal or the
- * options line in an age-unconfirmed group, but never rides on, or goes out in the same turn as,
- * the number line alone or the window lines. In the family group (a known minor) no hint at all.
- */
-/**
  * Stack seam (lane-corrections-2 SC-61 × SC-51/SC-60 window × T-448): a tab status ask inside the
  * window gets the ledger line from code, in the family group and the age-unconfirmed group; no
  * model text, no window line, no T-448 hint. The taxi is logged by the parser (offline reading).
@@ -658,17 +653,29 @@ describe('stack seam: a tab status ask in the window gets the ledger line', () =
       const logged = await w.say('h_dad', '@trav i paid $30 for the taxi, split with everyone');
       expect(logged.note).toBe('expense:logged');
       w.clock.advanceMs(60_000);
-      await w.say('h_dean', COCO);
+      // the bar ask is held or refused (never the model's "coco is fun"), so the window opens
+      const coco = await w.say('h_dean', COCO);
+      expect(group(coco)).toHaveLength(1);
+      expect(group(coco)).not.toContain('coco is fun');
       w.clock.advanceMs(30_000);
       const t = await w.say(who, ask);
       expect(msgs(t).map((m) => m.text)).toEqual([TAXI_ON]);
       expect(t.note).toBe('ledger:status:off');
       expect(TAXI_ON).not.toMatch(/18\+|confirmed/iu);
       noModelText(w);
+      // the window really is open: Dean's next ask (no ledger in it) gets the window line
+      const next = await w.say('h_dean', "@trav what's for breakfast?");
+      expect(group(next)).toEqual([WINDOW]);
+      expect(next.note).toBe('window:hold');
     });
   });
 });
 
+/**
+ * Stack seam (age lane T-448 × SC-60/T-442): the unlock hint may follow a venue refusal or the
+ * options line in an age-unconfirmed group, but never rides on, or goes out in the same turn as,
+ * the number line alone or the window lines. In the family group (a known minor) no hint at all.
+ */
 describe('stack seam: the T-448 hint stays off the number line and the window lines', () => {
   const HINT = /18\+|confirmed/iu;
   /** Every text the turn sent, group and DMs. */

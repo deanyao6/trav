@@ -112,6 +112,7 @@ export {
   stillOnTabText,
 } from './ingest/ledgerStatus.js'; // SC-61 r3
 export {
+  AGE_CLAIM_TEXT, // T-505
   NO_ADULT_BUDGET_LEAD_TEXT,
   NO_ADULT_BUDGET_SETUP_TEXT,
   NO_ADULT_BUDGET_YOU_TEXT,

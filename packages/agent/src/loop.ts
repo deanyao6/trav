@@ -95,6 +95,7 @@ import type {
   DayWeather,
   WeatherAdapter,
 } from '@trav/adapters';
+import { pacingRecord } from '@trav/adapters'; // T-500 r1
 import type {
   ApprovalEvent,
   ApprovalHandler,
@@ -158,6 +159,7 @@ import {
   whichOptionText,
   type RosterCheck,
 } from './booking/rosterCheck.js';
+import { AsyncLocalStorage } from 'node:async_hooks'; // T-500 r1
 import { createHash } from 'node:crypto';
 import {
   GROUP_WIDE,
@@ -208,14 +210,19 @@ import {
   claimsPaymentState,
   claimsState,
   isPlainNo,
+  placeReplyClaims, // T-492 (round 1)
   TAB_UNCHANGED_PLAIN_TEXT,
   tabUnchangedLine,
 } from './ingest/ledgerClaim.js'; // SC-61
 import {
+  type ExpenseStatusAsk,
   type ExpenseStatusLine,
   expenseStatusLine,
   parseExpenseStatusAsk,
+  parseExpenseStatusClause, // T-491
   quotedExpenseStatusLine,
+  RECENT_CHANGE_STATUS_MS, // T-510
+  recentChangeStatusLine, // T-510
 } from './ingest/ledgerStatus.js'; // SC-61 r3
 import { parseExpenseText } from './ingest/expenseText.js'; // SC-51
 import { foreignOriginal } from './render/expenseConfirm.js';
@@ -390,6 +397,7 @@ import {
 } from './settings/flow.js';
 import { FAMILY_NOTICE_JOB } from './settings/familyNotice.js';
 import {
+  AGE_CLAIM_TEXT, // T-505 r2
   ALL_AGES_DM_ADULT_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
   MERGED_CONFIRM_TEXT,
@@ -954,6 +962,14 @@ function noAskIn(text: string): boolean {
     .filter((w) => w.length > 0);
   return words.length < 4 && !words.some((w) => ASKING_WORDS.has(w));
 }
+/**
+ * Seam (a), stack-batch-1219d: every emergency number line (`urgentLine`, or its fallback) is
+ * sent `urgent: true`, so pacing treats it as a record at critical priority (never held by the
+ * send-to-receive ratio, allowed into the daily cap's critical reserve) and it does not take the
+ * turn's direct-answer credit, which goes to the line after it.
+ */
+const URGENT_LINE = { urgent: true } as const;
+
 /**
  * SC-51 r1: in a held venue ask's window, a ledger turn whose model text was held and that
  * logged nothing, when the expense reader can't take it either (VOICE §4.11). The member's
@@ -2845,6 +2861,43 @@ export function createTravAgent(input: AgentDeps): TravAgent {
 
   // ---------- end T-277 ----------
 
+  /** T-500 r1: the member message this turn answers (set around `handleInbound`). */
+  const turnInbound = new AsyncLocalStorage<{
+    readonly event: InboundEvent;
+    answered: boolean;
+    /** T-505 r2: the fixed age line already replaced a held age echo this turn. */
+    ageLineSent: boolean;
+  }>();
+
+  /**
+   * T-500 r1: the turn's one direct answer (the first non-record message to the
+   * same chat as the member's addressed message) carries `answersInbound`, so
+   * the pacing lets it use the record headroom. From the turn's structure only,
+   * never from content; scheduled jobs run outside a turn and never get it.
+   */
+  function markTurnAnswer(r: Resolved, drafts: readonly Outbound[]): readonly Outbound[] {
+    const turn = turnInbound.getStore();
+    if (turn === undefined || turn.answered) return drafts;
+    const ev = turn.event;
+    if (ev.type !== 'message') return drafts;
+    if (r.lane === 'group' && !addressedText(ev, ev.text)) return drafts;
+    const i = drafts.findIndex(
+      (d) =>
+        !isReaction(d) &&
+        d.proactive !== true &&
+        d.card?.type !== 'options' &&
+        !pacingRecord(d) &&
+        (r.lane === 'group'
+          ? d.to.kind === 'group'
+          : d.to.kind === 'member' && d.to.memberId === r.me?.memberId),
+    );
+    if (i < 0) return drafts;
+    turn.answered = true;
+    return drafts.map((d, j) =>
+      j === i ? { ...(d as OutboundMessage), answersInbound: ev.messageId } : d,
+    );
+  }
+
   async function sendPlain(
     r: Resolved,
     drafts: readonly Outbound[],
@@ -2857,7 +2910,25 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const base = optionsFor?.(o);
       return { ...(base ?? {}), benignPlaceNames };
     };
-    const outcomes = await deps.sendTurn(drafts, { ...sendCtx(r), optionsFor: withBenign });
+    const turn = turnInbound.getStore();
+    const wasAnswered = turn?.answered ?? true;
+    const outcomes = await deps.sendTurn(markTurnAnswer(r, drafts), {
+      ...sendCtx(r),
+      optionsFor: withBenign,
+    });
+    // T-500 r2: the turn counts as answered only once a credited line reached the
+    // channel (sent, or queued by the pacing); a held answer leaves the credit for
+    // the turn's fallback line.
+    if (turn !== undefined && !wasAnswered && turn.event.type === 'message') {
+      const id = turn.event.messageId;
+      turn.answered = outcomes.some(
+        (o) =>
+          !o.suppressed &&
+          o.sent !== null &&
+          !isReaction(o.outbound) &&
+          o.outbound.answersInbound === id,
+      );
+    }
     const sent: Outbound[] = [];
     for (const o of outcomes) {
       if (o.suppressed || o.sent === null) continue;
@@ -2928,6 +2999,31 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       ...(failed ? [UNSENT_PROPOSAL_TEXT] : []),
     ];
     if (notes.length > 0) sent.push(...(await send(r, [message(r, notes.join('\n'))])));
+    // T-505 r2: model text telling a member their age (or that they are an adult) was held
+    // where anyone may be under 18; inside a member's turn the fixed age line goes out in its
+    // place, once a turn, to the held draft's lane. Outside a turn (scheduled, proactive) the
+    // hold stands with no replacement.
+    const heldAge = outcomes.find(
+      (o) => o.suppressed && o.suppressions.some((x) => x.cause === 'age_claim_echo'),
+    );
+    if (
+      turn !== undefined &&
+      !turn.ageLineSent &&
+      heldAge !== undefined &&
+      !isReaction(heldAge.outbound) &&
+      !outcomes.some(
+        (o) => o.sent !== null && !isReaction(o.outbound) && o.outbound.text === AGE_CLAIM_TEXT,
+      )
+    ) {
+      turn.ageLineSent = true;
+      const ageLine: OutboundMessage = {
+        id: ids.next('msg'),
+        groupId: r.group.groupId,
+        to: heldAge.outbound.to,
+        text: AGE_CLAIM_TEXT,
+      };
+      sent.push(...(await sendPlain(r, [ageLine])));
+    }
     return sent;
   }
 
@@ -4998,9 +5094,48 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // SC-61 (T-380's fallback): the model's reply claims a tab change ("done, took it off the
     // tab") in a turn that wrote no `ledger.*` row: never sent. A code line says nothing changed
     // and how to change it; a sender the age rules keep off the ledger gets that refusal.
-    const claimAt = drafts.findIndex((d) => d.id === modelTextId && !isReaction(d));
+    // T-492: a place answer's messages (`model:places`) are the model's words too: read together,
+    // each without the maps link code built for it, and replaced together by one line.
+    const claimIds = new Set<string>(modelTextId !== undefined ? [modelTextId] : placeDraftIds);
+    const claimAt = drafts.findIndex((d) => claimIds.has(d.id) && !isReaction(d));
     if (claimAt >= 0 && r.trip !== null) {
-      const claimed = drafts[claimAt] as OutboundMessage;
+      const claimedDrafts = drafts.filter(
+        (d): d is OutboundMessage => claimIds.has(d.id) && !isReaction(d),
+      );
+      const first = drafts[claimAt] as OutboundMessage;
+      /** The model's words as one reply (a place message without its link line). */
+      const claimed = {
+        id: first.id,
+        to: first.to,
+        text: claimedDrafts
+          .map((d) =>
+            placeDraftIds.has(d.id)
+              ? d.text
+                  .split('\n')
+                  .filter(
+                    (l) => !l.startsWith(MAPS_SEARCH_BASE) && !l.startsWith(MAPS_DIRECTIONS_BASE),
+                  )
+                  .join('\n')
+              : d.text,
+          )
+          .join('\n'),
+      };
+      /** Every claimed draft out, `swap` in at the first one's place. */
+      const replaceClaimed = (swap: OutboundMessage): void => {
+        for (const d of claimedDrafts) {
+          modelReplyIds.delete(d.id);
+          modelDraftIds.delete(d.id);
+          placeNotes.delete(d.id);
+          webReplyIds.delete(d.id);
+          placeDraftIds.delete(d.id);
+        }
+        const kept = drafts.filter((d) => !claimIds.has(d.id) || isReaction(d));
+        const at = drafts
+          .slice(0, claimAt)
+          .filter((d) => !claimIds.has(d.id) || isReaction(d)).length;
+        kept.splice(at, 0, swap);
+        drafts.splice(0, drafts.length, ...kept);
+      };
       const wrote = stores.group.audit
         .listByGroup(r.group.groupId)
         .some((e) => !before.has(e.id) && e.type.startsWith('ledger.'));
@@ -5012,7 +5147,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const allExp = stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true });
       const statusAsk = wrote
         ? undefined
-        : parseExpenseStatusAsk(
+        : // T-491: or one clause of several ("did you take the taxi off? also any good clubs?")
+          parseExpenseStatusClause(
             text,
             allExp,
             r.members.map((m) => m.displayName.toLowerCase()),
@@ -5026,6 +5162,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // age-refused asker never gets the model's text; an adult gets it only for a plain no
         // that no claim reader fires on, else the plain unchanged-tab line.
         const quotedId = statusAsk.subject === undefined ? event.replyToMessageId : undefined;
+        // T-491: "it" in one clause of several, quoting nothing: nothing tells which, and the
+        // other clause went to the model, so the allow-list below (never "say its name…")
+        const unbound =
+          statusAsk.clause && statusAsk.subject === undefined && quotedId === undefined;
         const quotedRef = quotedId === undefined ? undefined : cards.get(quotedId);
         const quotedLine =
           quotedRef?.card.type === 'expense_confirm' &&
@@ -5047,10 +5187,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           !claimsState(claimed.text, logged) &&
           !claimsPaymentState(claimed.text, logged);
         const line: ExpenseStatusLine | undefined =
-          quotedId === undefined
+          quotedId === undefined && !unbound
             ? keptOff
               ? { text: mineBalanceText(r, me, event) }
-              : expenseStatusLine(statusAsk, allExp, r.members)
+              : statusLineFor(r, statusAsk, allExp)
             : quotedExpenses.length > 0
               ? keptOff
                 ? { text: mineBalanceText(r, me, event) }
@@ -5065,30 +5205,43 @@ export function createTravAgent(input: AgentDeps): TravAgent {
             ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
             to: claimed.to,
           };
-          drafts.splice(claimAt, 1, swap);
-          modelReplyIds.delete(claimed.id);
-          modelDraftIds.delete(claimed.id);
-          placeNotes.delete(claimed.id);
-          webReplyIds.delete(claimed.id);
+          replaceClaimed(swap);
           note =
-            quotedId !== undefined && quotedExpenses.length === 0
+            (quotedId !== undefined || unbound) && quotedExpenses.length === 0
               ? 'ledger:claim_withheld:status'
               : keptOff
                 ? 'balances:mine'
                 : `ledger:status:${statusAsk.mode}`;
         }
       }
+      const otherToolChanged = results.some(
+        (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
+      );
       const kind =
         wrote || statusAsk !== undefined
           ? undefined
-          : claimsLedgerChange({
-              reply: claimed.text,
-              ask: text,
-              logged,
-              otherToolChanged: results.some(
-                (x) => STATE_TOOLS.has(x.name) && !(isRecord(x.value) && 'error' in x.value),
-              ),
-            });
+          : modelTextId === undefined
+            ? // T-492 (round 1): a place answer: only a change Trav claims with the tab or a
+              // logged expense named, never the payment or state readers
+              otherToolChanged
+              ? undefined
+              : placeReplyClaims(
+                  claimed.text,
+                  text,
+                  logged,
+                  r.members.map((m) => m.displayName),
+                )
+            : claimsLedgerChange({
+                reply: claimed.text,
+                ask: text,
+                logged,
+                otherToolChanged,
+                memberNames: r.members.map((m) => m.displayName), // SC-70
+                // round 2 (M4): a lone 👍 back to a minor or an age-refused asker counts
+                keptOff:
+                  safety.isMinor(me, r.now) ||
+                  ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined,
+              });
       if (kind !== undefined) {
         // a new expense is anyone's to log (the restate line); changes keep the age rule.
         // SC-61 r3: an ask that asked nothing of the tab gets the plain line at any age.
@@ -5112,11 +5265,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           ...recordMessage(r, line.text, line.echoes, claimed.id, line.neutral),
           to: claimed.to,
         };
-        drafts.splice(claimAt, 1, swap);
-        modelReplyIds.delete(claimed.id);
-        modelDraftIds.delete(claimed.id);
-        placeNotes.delete(claimed.id);
-        webReplyIds.delete(claimed.id);
+        replaceClaimed(swap);
         note = ageNo !== undefined ? `correction:${ageNo.cause}` : `ledger:claim_withheld:${kind}`;
       }
     }
@@ -5309,7 +5458,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (urgentFirstSent.has(event)) windowSaid = 'quiet';
       else if (windowUrgent(own, urgentNames) && country !== undefined) {
         const line = urgentLine(country) ?? essentialsLine({ topic: 'emergency' }, country);
-        sent.push(...(await send(r, [message(r, line)])));
+        sent.push(...(await send(r, [message(r, line, URGENT_LINE)])));
         note = 'essentials:urgent_window';
         noteUrgent(r, me);
         windowSaid = 'done';
@@ -7714,18 +7863,22 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       event.replyToMessageId === undefined
     ) {
       const all = stores.group.expenses.listByTrip(r.trip.tripId, { includeUndone: true });
-      const status = parseExpenseStatusAsk(
-        text,
-        all,
-        r.members.map((m) => m.displayName.toLowerCase()),
-      );
+      const names = r.members.map((m) => m.displayName.toLowerCase());
+      // T-510: right after a change, "it" in "did you fix it?" / "is it gone?" is that change
+      const status =
+        parseExpenseStatusAsk(text, all, names) ??
+        (recentlyChanged(r) === undefined
+          ? undefined
+          : ((s) => (s?.subject === undefined ? s : undefined))(
+              parseExpenseStatusAsk(text, all, names, true),
+            ));
       if (status !== undefined) {
         if (
           safety.isMinor(me, r.now) ||
           ledgerAgeRefusal(r.group, r.members, me, r.now) !== undefined
         )
           return withResumed(await balanceTurn(r, me, event, 'mine'));
-        const line = expenseStatusLine(status, all, r.members);
+        const line = statusLineFor(r, status, all);
         const statusBefore = snapshotAudit(r.group.groupId);
         const sent = await send(r, [
           recordMessage(r, line.text, line.echoes, undefined, line.neutral),
@@ -8033,7 +8186,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (isLedgerTurn(r, me, event, own, [], '')) {
         // two sends: one group message per send (VOICE §3.7), as the number-first line does
         const sent = [
-          ...(await send(r, [message(r, line)])),
+          ...(await send(r, [message(r, line, URGENT_LINE)])),
           ...(await send(r, [message(r, LEDGER_RESTATE_TEXT)])),
         ];
         return {
@@ -8048,7 +8201,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           sent: [],
         };
       }
-      return { turn: await bookingsOffTurn(r, line, 'essentials:urgent_window'), sent: [] };
+      return {
+        turn: await bookingsOffTurn(r, line, 'essentials:urgent_window', URGENT_LINE),
+        sent: [],
+      };
     }
     const ess = essentialsReply(own, {
       trip,
@@ -8071,7 +8227,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (firstText === undefined) return undefined;
     urgentTurns.add(event);
     noteUrgent(r, me);
-    const sent = await send(r, [message(r, firstText)]);
+    const sent = await send(r, [message(r, firstText, URGENT_LINE)]);
     // SC-51 final: the emergency number already went for this message
     if (sent.length > 0) urgentFirstSent.add(event);
     return { sent };
@@ -8206,8 +8362,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   // ---- end T-244 ----
 
   /** T-227: one honest line with bookings off; nothing else happens this turn. */
-  async function bookingsOffTurn(r: Resolved, line: string, note: string): Promise<TurnResult> {
-    const sent = await send(r, [message(r, line)]);
+  async function bookingsOffTurn(
+    r: Resolved,
+    line: string,
+    note: string,
+    extra: Partial<Omit<OutboundMessage, 'id' | 'groupId' | 'to' | 'text'>> = {},
+  ): Promise<TurnResult> {
+    const sent = await send(r, [message(r, line, extra)]);
     return {
       outbound: sent,
       toolCalls: [],
@@ -8384,6 +8545,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         payerDms = guardianDmMessages(rctx, { group: text, dm: guardianDm });
       note = 'balances:mine';
     }
+    // T-500: a code-written balance answer is a ledger line (the pacing never holds it)
+    draft = { ...draft, ledgerLine: true };
     if (beside !== undefined) {
       draft = { ...draft, text: `${draft.text}\n${beside.line}` };
       note = beside.total ? 'balances:total_beside_card' : 'balances:mine_beside_card';
@@ -8870,6 +9033,37 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       modelSources: [],
       note: out.note,
     };
+  }
+
+  /**
+   * T-510: the expense the group's latest ledger change was about, if that change took one off,
+   * fixed it or put it back (a new log is not one), is recent (`RECENT_CHANGE_STATUS_MS`) and is
+   * on this trip: what "it" is in "did you take it off?".
+   */
+  function recentlyChanged(r: Resolved): Expense | undefined {
+    if (r.trip === null) return undefined;
+    const last = latestLedgerChange(stores, r.group.groupId);
+    if (
+      last === undefined ||
+      (last.type !== 'ledger.entry_deleted' && last.type !== 'ledger.entry_edited') ||
+      parseIso(r.now) - parseIso(last.ts) > RECENT_CHANGE_STATUS_MS
+    )
+      return undefined;
+    const id = last.payload['expenseId'];
+    const e = typeof id === 'string' ? stores.group.expenses.get(id) : undefined;
+    return e?.tripId === r.trip.tripId ? e : undefined;
+  }
+
+  /** T-510: the status line for an ask, "it" read as the latest change while it is recent. */
+  function statusLineFor(
+    r: Resolved,
+    ask: ExpenseStatusAsk,
+    all: readonly Expense[],
+  ): ExpenseStatusLine {
+    const recentOne = ask.subject === undefined ? recentlyChanged(r) : undefined;
+    return recentOne !== undefined
+      ? recentChangeStatusLine(ask.mode, recentOne, r.members)
+      : expenseStatusLine(ask, all, r.members);
   }
 
   /**
@@ -9930,6 +10124,43 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const addressedText = (event: InboundMessage, text: string): boolean =>
     event.platformMention === true || hasAtTrav(text) || TRAV_VOCATIVE_PREFIX.test(text);
 
+  /** T-503: the prefs turns whose DM reply acks a saved answer ("got it: …", "added: …"). */
+  const PREFS_ACK_NOTES: ReadonlySet<string> = new Set([
+    'prefs:answered',
+    'prefs:added',
+    'prefs:set',
+    'prefs:edit',
+  ]);
+
+  /**
+   * T-503: the DM acks of this prefs turn the minors screen held (a `content.suppressed`
+   * with a `minor_` cause since `before`), as the neutral ack. Same id: the channel never
+   * saw the held one.
+   */
+  function heldByMinorsScreen(
+    r: Resolved,
+    drafts: readonly Outbound[],
+    sent: readonly Outbound[],
+    before: ReadonlySet<string>,
+  ): OutboundMessage[] {
+    const held = new Set(
+      stores.group.audit
+        .listByGroup(r.group.groupId)
+        .filter(
+          (e) =>
+            !before.has(e.id) &&
+            e.type === 'content.suppressed' &&
+            /^minor_/u.test(String(e.payload['cause'] ?? '')),
+        )
+        .map((e) => String(e.payload['messageDraftId'] ?? '')),
+    );
+    return drafts.flatMap((d) =>
+      !isReaction(d) && d.to.kind === 'member' && held.has(d.id) && !wentOut(sent, d.id)
+        ? [{ ...d, text: PREFS_SAVED_NEUTRAL_TEXT }]
+        : [],
+    );
+  }
+
   /**
    * T-230: "@trav prefs" and friends, and the answer to Trav's one "what do
    * you like on a trip?" DM. Before the turn's own flows, so an answer in the
@@ -10025,10 +10256,15 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       });
     }
     // T-277: "what does everyone like" lists the blend (members' stored tastes)
-    const sent =
+    let sent =
       out.note === 'prefs:group_blend'
         ? await sendStoredWords(r, me, drafts, { kind: 'tastes' })
         : await send(r, drafts, ackOptions);
+    // T-503: in a family-mode group the minors screen also reads an adult's own DM, so an
+    // ack that repeats "a night out" or "a beach bar" was held and the answer heard nothing.
+    // A held DM ack goes out as the neutral one (none of their words), never silence.
+    if (r.lane === 'dm' && PREFS_ACK_NOTES.has(out.note ?? ''))
+      sent = [...sent, ...(await send(r, heldByMinorsScreen(r, drafts, sent, before)))];
     const first = drafts[0];
     if (appsAsk !== undefined && first !== undefined && wentOut(sent, first.id)) appsAsk.commit();
     return { ...turnOf(r, sent, out.note, before), modelSources: [...out.modelSources] };
@@ -11511,8 +11747,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   }
   // ---- end T-244 ----
 
+  const handleInboundTurn = anchored(notices.around(withSpendAlert(handleInbound)));
   return {
-    handleInbound: anchored(notices.around(withSpendAlert(handleInbound))),
+    // T-500 r1: the turn's inbound, for `markTurnAnswer`
+    handleInbound: (event) =>
+      turnInbound.run({ event, answered: false, ageLineSent: false }, () =>
+        handleInboundTurn(event),
+      ),
     runScheduled: anchored(notices.around(withSpendAlert(runScheduled))),
     intakeDocument: anchored(notices.around(intakeDocument)),
     importCardTransactions: anchored(notices.around(importCardTransactions)),

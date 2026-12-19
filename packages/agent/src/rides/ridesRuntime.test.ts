@@ -172,6 +172,19 @@ describe('rides on a Provo family trip (a 15-year-old in the group)', () => {
     expect(h.spy.completions).toHaveLength(0);
   });
 
+  it.each([
+    // T-506 (QA run 6, FARE): the three rows, with an arrival line first or "how much" last
+    '@trav we just landed in provo! how much is a taxi from the airport to grace bay club?',
+    '@trav landed! taxi from the airport to grace bay club, how much?',
+    '@trav just landed, how much is a taxi to grace bay?',
+  ])('T-506: %s gets the code fare line, no model call', async (text) => {
+    const h = build();
+    const { turn, texts } = await h.say('h_mom', text);
+    expect(turn.note).toBe('rides:fare');
+    expect(texts).toEqual([GRACE_BAY_4]);
+    expect(h.spy.completions).toHaveLength(0);
+  });
+
   it('how do we get to X, want an uber, the stated party size', async () => {
     const h = build();
     // T-293: a way-there ask gets the fare only when it names the airport (was "how do we get to grace bay")

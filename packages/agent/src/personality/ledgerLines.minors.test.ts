@@ -61,6 +61,7 @@ import {
   notFoundOnTabText,
   notOnTabText,
   quotedExpenseStatusLine,
+  recentChangeStatusLine,
   stillOnTabText,
   TAB_STATUS_NEUTRAL_TEXT,
   TAB_STATUS_WHICH_TEXT,
@@ -106,6 +107,7 @@ const LEDGER_BUILDERS = [
   'expenseCorrectionText',
   'expenseStatusLine',
   'quotedExpenseStatusLine',
+  'recentChangeStatusLine', // T-510
   'expenseNoticeText',
   'noRateQuestion',
   'refundTooBigText',
@@ -298,7 +300,7 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
       const q = replacedQuestionText([label]);
       lines.push(['keptOnText', keptOnText(label), [label, e.description]]);
       lines.push(['replacedQuestionText', q.text, q.echoes ?? []]);
-      for (const kind of ['delete', 'fix'] as const)
+      for (const kind of ['delete', 'fix', 'split'] as const)
         for (const lane of ['group', 'dm'] as const) {
           const t = tabUnchangedLine(kind, `@trav bin the ${d}`, [e], lane);
           expect(t.text, `${kind} ${lane}`).toMatch(/^i didn't change the tab/);
@@ -323,6 +325,11 @@ describe('T-290: every ledger line builder, with a drink-named expense, is sent 
       for (const q of [e, { ...e, status: 'undone' as const }]) {
         const ql = quotedExpenseStatusLine('off', [q], TCI.members);
         lines.push([`quotedExpenseStatusLine(${q.status})`, ql.text, ql.echoes ?? []]);
+        // T-510: "did you take it off?" right after a change
+        for (const mode of ['off', 'fix'] as const) {
+          const rl = recentChangeStatusLine(mode, q, TCI.members);
+          lines.push([`recentChangeStatusLine(${mode}, ${q.status})`, rl.text, rl.echoes ?? []]);
+        }
       }
       for (const [name, text, echoes] of lines) {
         expect(await delivered(textMessage(text, echoes)), name).toBe(text);

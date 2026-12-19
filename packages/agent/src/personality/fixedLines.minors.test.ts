@@ -136,6 +136,7 @@ const NOT_CALLED = [
   'expenseStatusLine',
   'stillOnTabText',
   'quotedExpenseStatusLine', // review r3 (B)
+  'recentChangeStatusLine', // T-510: needs an expense; swept in ledgerLines.minors.test.ts
   'classifyApprovalText',
   'closestSlotText',
   'correctionByLine',

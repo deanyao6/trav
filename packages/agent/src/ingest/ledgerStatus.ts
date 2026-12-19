@@ -14,6 +14,7 @@ import { formatMoney } from '@trav/core';
 import { echoLabel, sanitizeInline } from '../context/groupContext.js';
 import { commandText } from '../settings/parse.js';
 import { expensesBySubject } from './correction.js';
+import { isPluralLabel } from './ledgerClaim.js';
 
 export interface ExpenseStatusAsk {
   /** `off`: is it still on the tab; `fix`: what it is on the tab now. */
@@ -110,7 +111,7 @@ export function parseExpenseStatusAsk(
    */
   replyBound = false,
 ): ExpenseStatusAsk | undefined {
-  const t = commandText(ask)
+  const t = commandText(ask, { dropEmoji: true })
     .replace(/[‘’]/gu, "'")
     .replace(/^(?:(?:hey|so|ok|okay|wait|quick question|quick check|just checking)[,:]?\s+)+/u, '')
     .replace(/\s+/gu, ' ')
@@ -137,6 +138,54 @@ export function parseExpenseStatusAsk(
     const named = expensesBySubject(all, bare).length > 0;
     if (!tab && !named) return undefined;
     return { mode: shape.mode, subject: bare };
+  }
+  return undefined;
+}
+
+/**
+ * T-491: the ask's clauses, for an ask that is a status ask in one of several ("did you take
+ * the taxi off? also any good clubs tonight?", "any good clubs tonight? did you take it off?").
+ * Cut at a sentence end (? ! ; a newline, or a full stop before a space) and before a comma'd
+ * "also / and / plus / btw / oh and". Each clause is read alone by `parseExpenseStatusAsk`
+ * (its own `commandText` drops the "@trav" and a leading "also" / "and").
+ */
+export function askClauses(ask: string): string[] {
+  return ask
+    .split(/(?<=[?!])|\.(?=\s)|[;\n]|,\s*(?=(?:also|and|plus|btw|oh\s+and)\b)/u)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+}
+
+const CLAUSE_TAB = /\b(?:tab|ledger|bill|list|expenses)\b/u;
+// round 2: the delete verbs too ("did you delete the taxi? also…"); never a logged name alone
+const CLAUSE_TAKE =
+  /\b(?:take|took|taken|knock|knocked|remov\w*|delet\w*|scrap\w*|wipe[sd]?|nix\w*|ditch\w*|drop\w*|clear\w*|rid)\b/u;
+
+/**
+ * T-491: the ask as a whole, else the first of its clauses (`askClauses`) that is a status
+ * ask. Same arguments as `parseExpenseStatusAsk`; `clause` says the hit was one clause of
+ * several (the post-model claim hook replaces the whole reply then). Round 1: such a clause
+ * counts only with a tab word or a take / knock-off verb in it, or as "it" in a quote-reply.
+ */
+export function parseExpenseStatusClause(
+  ask: string,
+  all: readonly Expense[],
+  memberNames: readonly string[] = [],
+  replyBound = false,
+): (ExpenseStatusAsk & { readonly clause: boolean }) | undefined {
+  const whole = parseExpenseStatusAsk(ask, all, memberNames, replyBound);
+  if (whole !== undefined) return { ...whole, clause: false };
+  const parts = askClauses(ask);
+  if (parts.length < 2) return undefined;
+  for (const part of parts) {
+    const hit = parseExpenseStatusAsk(part, all, memberNames, replyBound);
+    if (hit === undefined) continue;
+    // round 1: one clause of several is a status ask only with the tab or a take-off verb in it
+    // ("is breakfast off today?", "did you change dinner?" are about the plan); "it" in a
+    // quote-reply ("is it gone?") still means the quoted line
+    const t = part.toLowerCase();
+    if (CLAUSE_TAB.test(t) || CLAUSE_TAKE.test(t) || (replyBound && hit.subject === undefined))
+      return { ...hit, clause: true };
   }
   return undefined;
 }
@@ -204,6 +253,36 @@ export function quotedExpenseStatusLine(
     echoes: [...new Set(live.flatMap((e) => [echoLabel(e.description), e.description]))],
     neutral: TAB_STATUS_NEUTRAL_TEXT,
   };
+}
+
+/** T-510: how long after a ledger change "did you take it off?" means that change. */
+export const RECENT_CHANGE_STATUS_MS = 5 * 60 * 1000;
+
+/** T-510: "yes, the taxi €30 is off the tab". */
+export function offTabText(what: string, amount: string): string {
+  // round 1 (V8): "the cocktails €24 are off the tab"
+  return `yes, the ${what} ${amount} ${isPluralLabel(what) ? 'are' : 'is'} off the tab`;
+}
+
+/**
+ * T-510: "it" in a status ask right after a change (`RECENT_CHANGE_STATUS_MS`) is the expense
+ * that change was about, read from the ledger now: off the tab ("yes, the taxi €30 is off the
+ * tab"; a fix ask: "no taxi on the tab now"), or where it stands on it.
+ */
+export function recentChangeStatusLine(
+  mode: 'off' | 'fix',
+  changed: Expense,
+  members: readonly Member[],
+): ExpenseStatusLine {
+  if (changed.status !== 'logged' && mode === 'off') {
+    const what = echoLabel(changed.description);
+    return {
+      text: offTabText(what, formatMoney(changed.amount)),
+      echoes: [...new Set([what, changed.description])],
+      neutral: TAB_STATUS_NEUTRAL_TEXT,
+    };
+  }
+  return quotedExpenseStatusLine(mode, [changed], members);
 }
 
 /** The code answer to an `ExpenseStatusAsk`, from the trip's expenses. */

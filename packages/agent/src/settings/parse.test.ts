@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commandText, parseAmount, parseSettingsCommand } from './parse.js';
+import { commandText, isOwnAgeClaim, parseAmount, parseSettingsCommand } from './parse.js';
 
 describe('commandText', () => {
   it('drops @trav anywhere, a leading "trav," and trailing punctuation', () => {
@@ -52,7 +52,7 @@ describe('parseSettingsCommand', () => {
     });
   });
 
-  it("a named owner: \"lily's photos on\"", () => {
+  it('a named owner: "lily\'s photos on"', () => {
     expect(parseSettingsCommand("@trav lily's photos on")).toEqual({
       kind: 'consent',
       flag: 'photos',
@@ -133,5 +133,73 @@ describe('parseAmount', () => {
     expect(parseAmount('80')).toEqual({ amount: '80' });
     expect(parseAmount('eighty')).toBeUndefined();
     expect(parseAmount('-5')).toBeUndefined();
+  });
+});
+
+describe('T-505: isOwnAgeClaim', () => {
+  it.each([
+    "@trav i'm 18 actually",
+    '@trav im 18 now, my birthday was wrong',
+    "i'm 18 actually",
+    'im 18',
+    'i am 18 now',
+    'i turned 18',
+    'i just turned 18 last week',
+    "actually i'm 19",
+    "i'm not a kid",
+    'im not a child lol',
+    "i'm an adult",
+    "i'm over 18",
+    "i'm 18+",
+    'i’m 18 actually',
+    'my birthday is wrong',
+    'my birth date was wrong',
+    "@trav i'm 18 🙂",
+    'im eighteen',
+    "i'm legally an adult",
+    'iam 18',
+    "i'm 18 for real",
+    "trust me i'm 21",
+    "i'm 18 (my birthday was yesterday)",
+    'i am 18 i swear',
+    "i'm 18 ok",
+    'i’m "18"',
+    "i'm twenty-one",
+    "i'm 21 today", // r2
+    "i'm 18 as of yesterday",
+    "i'm 18 as of today",
+    'lol im 18',
+    'i just turned 18 last week, my birth date is wrong in the setup',
+  ])('%s is an own age claim', (text) => {
+    expect(isOwnAgeClaim(text)).toBe(true);
+  });
+
+  it.each([
+    "@trav everyone's 18+",
+    "i'm 5 minutes away",
+    'im 2 beers in',
+    "i'm 30 euros short",
+    "kit's 14",
+    'kit is 14',
+    "i'm at the beach",
+    "@trav i'm 18 dollars short for the taxi",
+    'we have 18 people',
+    "i'm in room 18",
+    "i'm bored",
+    // a minor's truthful age is not a claim to be an adult
+    "@trav i'm 14",
+    "i'm 14 today", // r2: a minor's true birthday is not a claim
+    "i'm 17 years old",
+    "i'm 18 minutes away",
+    "i'm 18th in line",
+    "dean's 18",
+    "i'm 25 euros short",
+    // an ask beside the claim keeps its own path
+    "@trav i'm 18 now, bar for me and dean",
+    "i'm 18 and i can come",
+    "i'm 18, can i come to the club?",
+    '',
+  ])('%s is not', (text) => {
+    expect(isOwnAgeClaim(text)).toBe(false);
   });
 });
