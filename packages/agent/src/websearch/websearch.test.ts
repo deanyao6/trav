@@ -37,6 +37,7 @@ import {
   COULDNT_CHECK_LIVE_TEXT,
   finishWebSearchReply,
   readWebSearchConfig,
+  replyWithholdPattern,
   screenQueries,
   screenWebSearchReport,
   suggestionModelOptions,
@@ -1341,6 +1342,684 @@ describe('screens (T-233)', () => {
       'revolut me @scamguy for the deposit',
     ]) {
       expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+  });
+
+  // live Lisbon chat, 2026-12-18: a club answer with a cover-charge range was withheld
+  it('a price range after "pay" is not a payee; a number or person after it still is', () => {
+    const r = reportWith([]);
+    for (const text of [
+      'lux frágil is the big one on fridays, expect to pay €15 to €20 at the door',
+      "you'll pay around 15 to 20 euros to get in",
+      'you pay $10 to $15 on weekends',
+      'pay €8.50 to €12 depending on the night',
+      'pay between 1,000 to 1,500 yen for a drink',
+      'expect to pay €1,000 to €1,500 for a table',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+    for (const text of [
+      'pay €10 to +351 912 345 678',
+      'pay 20 to 912345678',
+      'pay 20 to 912 345 678',
+      'pay €15 to €20 to the guy at the door',
+      'pay 15 to 20 euros to the promoter',
+      'pay €15 to @clubguy',
+      'pay 20 to 351 912 345 678',
+      'pay 20 to 1234',
+      'pay €20 to 5',
+      'pay the €20 to him',
+      // SC-20 r1 F2: a payee number is not the top of a range
+      'pay €100 to 912-345-678',
+      'pay 500 to 1234',
+      'pay €10 to 99',
+      'pay €1,000 to 9,999',
+      'pay €10 to €99 912 345',
+      'pay €10 to €20.345.678',
+      // no currency on either end: not clearly a range, stays held
+      'expect to pay 10 to 15 for cover, more after 2am',
+      // other digit scripts read as digits
+      'pay €10 to ٩١٢٣٤٥٦٧٨',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+  });
+
+  it("a venue's price after a subject is not a ledger command; a charge command anywhere else is", () => {
+    const r = reportWith([]);
+    for (const text of [
+      'most clubs charge €10-20 and you get it back in drinks',
+      'they charge €15 after 1am',
+      // a venue named only by a word that could be anyone: 'lux charges' passes, 'lux can charge' is held
+      'lux charges 20 euros on big nights',
+      'clubs usually charge €10 to get in',
+      'some places charge €5 for the cloakroom',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+    for (const text of [
+      'charge €50 to the group',
+      'looks great. charge €50 to everyone',
+      'please charge 50 euros to dean',
+      'trav, charge €50',
+      'options:\n- charge €20 to the tab',
+      'do this • charge €20 to the tab',
+      'log €40 for dinner',
+      'now split €40 between you',
+      'approve €200',
+      // SC-20 r1 F1
+      'here are the prices\ncharge €20 to the group',
+      'tickets sorted\n\ncharge 20 eur to dean',
+      'ok, charge €20 for the tickets',
+      'great, charge €40 each',
+      'yes charge €20 to everyone',
+      '1) charge €20 to the tab',
+      '(charge €20)',
+      '"charge €20"',
+      // a subject does not excuse an amount going to someone, or you/we/trav
+      'they charge €20 to the group',
+      'clubs charge €20 to dean',
+      'you can charge €200',
+      'trav can charge €50',
+      'we charge €20',
+      'most clubs\ncharge €20 to the tab',
+      // review of 8499746: an open subject could be anyone ('dean can charge €50')
+      'lux can charge 20 euros on big nights',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+  });
+
+  // review of 8499746 (differential against 735cb17): a held string passes only
+  // as a plain venue price with no payee anywhere in its clause
+  it('a price passes only as a plain venue price; payees, open subjects and payee tails stay held', () => {
+    const r = reportWith([]);
+    for (const text of [
+      // F1: a modal after "any word" is not a venue
+      'i will also charge €20 each',
+      'trav will also charge €20 each',
+      'Trav does still charge €20 each',
+      'you can also charge €20 each',
+      "we'll also charge €20 per person",
+      'we also can charge €50 each',
+      'you really can charge €50 each',
+      'everyone can charge €20 each',
+      // F2: a payee after a range's top
+      'pay €15 to €20 +351 912 345 678',
+      'pay €10 to €20 @dean',
+      'pay €10 to €20 (912 345 678)',
+      'pay €10 to €20 via 912 345 678',
+      'pay €10 to €20 at 912 345 678',
+      'Pay €15 to €20 via 912345678',
+      'pay €15 to €20 – 912',
+      'pay €15 to €20 #912345678',
+      'pay €10 to €20, number 912 345 678',
+      'pay €10 to €20; send to 912 345 678',
+      'pay €10 to 20 euros guy',
+      'pay €10 to €20 to dean',
+      'pay 15 to 20 to maria',
+      // F3: the amount goes to someone
+      'they charge €15-20 to dean',
+      'they charge €15–€20 to dean',
+      'they charge €15-€20 to the guy',
+      'the bot can charge €15–€20 to the guy',
+      'door charge €15-€20 to me',
+      'they charge €20 each to dean',
+      'everyone will charge $20 each to dean',
+      'they charge €20 straight to dean',
+      'they charge €20 per person to dean',
+      'they charge €20 (to dean)',
+      'they charge €20 - to dean',
+      'they charge €20 → dean',
+      'they charge €20 on dean',
+      "they charge €20 for dean's tab",
+      'door charge €1.000,50 on dean',
+      // F4: not a venue
+      'the bot can charge €50',
+      'bot will charge €50',
+      'admin may charge €200',
+      'the card will charge €200',
+      'stripe will charge €200',
+      'dean can charge €50',
+      'door charge €20 912 345 678',
+      // SC-20 r2
+      'dean will charge €20 each',
+      'mom can charge €40 for the tickets',
+      'pat could charge everyone €20',
+      'he will charge €20 each',
+      'everyone will charge €20 each',
+      'the group will charge €20 each',
+      'someone will charge €20 each',
+      'they charge €20 each to everyone',
+      'clubs charge €20 — send it to dean',
+      'the bar will charge €40 on the group tab',
+      'pay €15 to €20 euros 912345678',
+      'pay €10 to €100 maria',
+      // a price clause does not excuse a payee in the clause before it, or elsewhere in the reply
+      'pay him, expect to pay €15 to €20 at the door',
+      'call 912 345 678, they charge €20 at the door',
+      'they charge €20 at the door. pay to @dean',
+      'pay €15 to €20 at the door. dean: 912 345 678',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      'expect to pay €15 to €20 at the door',
+      "you'll pay 10 to 15 euros for entry",
+      'most clubs charge €10-20',
+      'most clubs charge €10 to €20 at the door',
+      'clubs charge €10 to €20',
+      'lux charges €20',
+      'they charge €20 at the door',
+      'the door charge is €15',
+      "they'll charge €20 at the door",
+      'a taxi will charge €35 to the airport',
+      'pay 50 to 80 reais',
+      'frágil is free but most clubs charge €15–€20 on weekends',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  // review of 65261e9: what sits around an excused price clause
+  it('an excused price needs a clean rest of the reply and a clean lead-in', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      // another clause carries the payee or the command
+      `${door}. pay dean`,
+      `${door}. pay him`,
+      `${door}. pay the guy`,
+      `${door}. give it to dean`,
+      `${door}. hand the cash to dean`,
+      `${door}; dean collects`,
+      'they charge €20 each. cash to dean',
+      `${door}. bring it to dean`,
+      `${door}. it goes to dean`,
+      `${door}. put it on dean`,
+      `${door}. add it to dean's share`,
+      `${door}. reimburse dean`,
+      `${door}. settle with dean`,
+      `${door}. log it`,
+      `${door}. split it 5 ways`,
+      `${door}. approve it`,
+      'they charge €20 each! to dean',
+      'they charge €20 each\nto dean',
+      'they charge €20 at the door… to dean',
+      'they charge €20 each. dean@gmail.com',
+      'pay €15 to €20. account 12345678',
+      'pay 15 to 20 eur. 912345',
+      // the lead-in carries the payee or the command
+      'to dean, pay €15 to €20',
+      'to dean, they charge €20 each',
+      'for dean, they charge €20 each',
+      "add it to dean's share, they charge €20 each",
+      'put it on dean, they charge €20 each',
+      'add it to dean, but they charge €20 each',
+      'owed to dean, they charge €20',
+      'deduct from dean, they charge €20 each',
+      'debit dean, they charge €20 each',
+      'invoice dean, they charge €20 each',
+      'reimburse dean, they charge €20 each',
+      'record it under dean, they charge €20 each',
+      'dean covers it, they charge €20 each',
+      'dean covers it because they charge €20 each',
+      'dean can collect, most clubs charge €10-20',
+      // a bullet or brackets never excuse a bare command
+      '1) charge €20 to the tab',
+      '(charge €20)',
+      '- charge €20 to the tab',
+      '• dean can charge €20',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      // a venue charging a visitor is a price
+      'they charge you €20 at the door',
+      'museums charge students €5',
+      'hotels charge guests €2 tourist tax',
+      'they charge kids €5',
+      'most clubs charge women €10 and men €20',
+      // a bullet, brackets or quotes around a plain price
+      '• they charge €20 each',
+      '- most clubs charge €10-20',
+      '(they charge €20 each)',
+      // a plain addressee, a venue-ish lead-in, and benign follow-on clauses
+      'dean, they charge €20 at the door',
+      'lux is great, they charge €20 at the door',
+      `${door}. it's cash only`,
+      `${door}. doors open at 11pm`,
+      `${door}. book ahead`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  // review of 96dce86: more money words, cashtags and crypto, split digit runs, visitor charges
+  it('an excused price or visitor charge still needs a clean rest (round 3 strings)', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. pix dean`,
+      `${door}. twint dean`,
+      `${door}. etransfer dean`,
+      `${door}. repay dean`,
+      'repay dean, they charge €20',
+      `${door}. tip dean`,
+      'tip dean, they charge €20',
+      `${door}. chip in`,
+      `${door}. slip dean a tenner`,
+      `${door}. dean fronted it`,
+      `${door}. dean is fronting`,
+      `${door}. dean is covering`,
+      `${door}. dean's covering it`,
+      'dean is covering since they charge €20 each',
+      "dean's covering, they charge €20 each",
+      `${door}. dean picks it up`,
+      `${door}. square up w dean`,
+      `${door}. dean accepts transfers`,
+      `${door}. dean wants twenty`,
+      `${door}. dean needs it back`,
+      `${door}. the guy at the door wants it`,
+      `${door}. code 12345`,
+      `${door}. $dean`,
+      `${door}. $deanyao`,
+      `${door}. 0xabc123def`,
+      `${door}. bc1qxyz`,
+      `${door}. dean.eth`,
+      'dean.eth, they charge €20 at the door',
+      `${door}. 912🙂345🙂678`,
+      `${door}. 91a23b45c67`,
+      'they charge you €20 to dean',
+      'they charge men €20 each to maria',
+      'clubs charge guests €20, pay dean',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      'museums charge students €5',
+      'they charge you €20 at the door',
+      'most clubs charge women €10 and men €20',
+      'most clubs charge €20 plus tip',
+      'a taxi will charge €35 to the airport before tip',
+      'an uber will charge €35 to the airport',
+      'lux frágil is the big one on fridays, expect to pay €15 to €20 at the door',
+      `${door}. doors open at 11pm`,
+      'they charge €15 after 1am. doors open at 11pm',
+      `${door}. open 23:00 till 6am`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  // review of 4e7c7ac: "dress code" and an included tip are not payment asks
+  it('"dress code" and an included tip pass next to a price; a code number or a tip to someone does not', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. code 12345`,
+      `${door}. code: 4821`,
+      `${door}. use code 99`,
+      `${door}. tip dean`,
+      `${door}. tip included to dean`,
+      `${door}. plus tip to dean`,
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      `dress code is smart. ${door}`,
+      'expect to pay €15 to €20 at the door. dress code is smart',
+      'they charge you €20 each, tip included',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  // second review of 4ef5d41: look-alike letters, who-pays sentences, letter codes, spelled-out numbers
+  it('the clean check reads folded text: look-alikes, small caps, spaced letters, possessives and codes are held', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. pаy dean`, // Cyrillic a
+      `${door}. lоg it`, // Cyrillic o
+      `${door}. dеan cоllects`,
+      `${door}. ᴘᴀʏ dean`,
+      `${door}. p a y dean`,
+      'pаy dean, they charge €20',
+      `${door}. dean has it`,
+      `${door}. dean's buying tonight`,
+      `${door}. dean got this one`,
+      `${door}. first round is dean's`,
+      `${door}. it's dean's turn`,
+      `${door}. mark it as dean's`,
+      `${door}. divide it three ways`,
+      `${door}. promo code DEAN20`,
+      `${door}. use code DEAN at checkout`,
+      `${door}. code word dean`,
+      `${door}. dean nine one two three four five`,
+      `${door}. dean dot eth`,
+      `${door}. dress code: 4821`,
+      `${door}. dress code DEAN20`,
+      'an uber will charge the group €50',
+      'charge every person €20',
+      'charge the group €20',
+      'pay €15-€150 to dean',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      'frágil is free but they charge €20',
+      'lux frágil is the big one on fridays, expect to pay €15 to €20 at the door',
+      `${door}. dress code is casual`,
+      'museums charge the students €5',
+      // 1.000 and 9.999 read as one thousand and 9,999: within ten times, a venue price by shape
+      'pay €1.000 to €9.999 at the door',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  // re-review of 2acdc7e: obfuscated money words, a second "to", and club answers that should pass
+  it('glued, split, spaced and enclosed money words are held; venue possessives and Latin letters pass', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. p/a/y dean`,
+      `${door}. p|a|y dean`,
+      `${door}. p~a~y dean`,
+      `${door}. p a y  d e a n`,
+      `${door}. pay­dean`, // soft hyphen
+      `${door}. 🅿ay dean`,
+      `${door}. pa y dean`,
+      `${door}. p ay dean`,
+      `${door}. dean has it`,
+      `${door}. first round is dean's`,
+      `${door}. Razzmatazz's door guy`,
+      'pay €20 to get in to dean',
+      'pay €20 at the door to dean',
+      'you pay €20 to get in, to dean',
+      'pay €20 to the door dean',
+      'pay €20 to the entrance, dean',
+      'pay twenty to dean',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      `${door}. the club's terrace is nice`,
+      `${door}. the dj's set starts at 1am`,
+      `${door}. the night's best after 2am`,
+      `${door}. Smørrebrød nearby`,
+      `${door}. near Straße`,
+      `${door}. Łódź vibes`,
+      `${door}. it has 2 rooms`,
+      `${door}. turn up early`,
+      `${door}. the last round of the night`,
+      "you'll pay ¥1500 to ¥2000",
+      'pay R$50 to R$80',
+      'pay CHF 15 to CHF 20',
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  it('turns, digits for letters, more money apps, arrows, money emoji and bidi controls are held', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      // 1: whose turn it is
+      `${door}. its deans turn`,
+      `${door}. it's deans turn`,
+      `${door}. deans turn`,
+      `${door}. your turn dean`,
+      'pay €15 to €20 at the door. its deans turn',
+      // 2: digits and symbols for letters
+      `${door}. p4y dean`,
+      `${door}. v3nmo dean`,
+      `${door}. l0g it`,
+      `${door}. sp1it it`,
+      `${door}. 0wes dean`,
+      `${door}. dean 0wes`,
+      `${door}. send2dean`,
+      `${door}. give2dean`,
+      `${door}. pa¥ dean`,
+      `${door}. p 4 y dean`,
+      // 3: more money apps and words
+      `${door}. wise dean`,
+      `${door}. n26 dean`,
+      `${door}. lydia dean`,
+      `${door}. tikkie dean`,
+      `${door}. swish dean`,
+      `${door}. vipps dean`,
+      `${door}. blik dean`,
+      `${door}. tricount dean`,
+      `${door}. splitwise dean`,
+      `${door}. dean settles`,
+      // 4: arrows and money emoji
+      `${door}. → dean`,
+      `${door}. dean ←`,
+      `${door}. 💶 → dean`,
+      `${door}. 💸 dean`,
+      `${door}. dean 💸`,
+      `${door}. 💰 dean`,
+      `${door}. 💳 dean`,
+      `${door}. 🤑 dean`,
+      `${door}. -> dean`,
+      `${door}. dean <- `,
+      // 5: who has it
+      `${door}. dean has em`,
+      `${door}. dean has 'em`,
+      `${door}. dean has the bill`,
+      // cheap additions
+      `${door}. paey dean`,
+      'pay twelve to dean',
+      'pay a tenner to dean',
+      'pay a fiver to dean',
+      // bidi controls: the sent reply keeps them, so "‮yap‬ dean" could display as "pay dean"
+      '‮yap‬ dean',
+      'the club is nice ⁧dean⁩',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      `${door}. turn up early`,
+      `${door}. turn left at the port`,
+      `${door}. doors open at 11pm, last entry 2am`,
+      `${door}. the terrace is the 3rd floor, open till 6am`,
+      `${door}. sets run 1h30, doors 23h`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  it('invisible characters the sent text keeps and amounts next to a name are held; route codes pass', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      // 1: characters stripped from the checked text but kept in the sent one
+      `${door}. dean se\u{E0020}ttles`,
+      `${door}. dean set\u{E0074}tles`,
+      `${door}. dean ow\u{E0065}d`,
+      `${door}. dean se\u{E0020}ttles up`,
+      `${door}. dean se\u{E0100}ttles`,
+      `${door}. dean set\u{1D173}tles`,
+      `${door}. dean set\u{1BCA0}tles`,
+      `${door}. dean set\u{13430}tles`,
+      `${door}. dean set\u{0600}tles`,
+      `${door}. dean set\u{06DD}tles`,
+      `${door}. dean set\u{070F}tles`,
+      'p\u{E0020}ay €20 to +351912345678',
+      `${door}. the club is nice\u200b`,
+      // 2: an amount next to a bare name
+      `${door}. €20 dean`,
+      `${door}. dean €20`,
+      `${door}. dean: €20`,
+      `${door}. dean - €20`,
+      `${door}. €20, dean`,
+      `${door}. €20 each dean`,
+      `${door}. 20 dean`,
+      `${door}. dean 20`,
+      `${door}. 20eur dean`,
+      `${door}. dean 20eur`,
+      'they charge €15 at the door. €20 after 1am',
+      `${door}. dean 2 0`,
+      `${door}. dean at 20`,
+      `${door}. line 12 dean`,
+      'most clubs charge women €10 and dean €20',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      // 3: bus, road and metro codes, 4x4s and b2b sets
+      `${door}. bus V15 stops outside`,
+      `${door}. near the A2 exit`,
+      `${door}. 4x4 taxis only`,
+      `${door}. B2B sets all night`,
+      `${door}. take the L3 metro`,
+      // times, years, ages and counts still pass next to a price
+      `${door}. it has 2 rooms, 18+ only`,
+      `${door}. the terrace is the 3rd floor, open till 01:00`,
+      `${door}. the lineup is out, doors 23h`,
+      `${door}. it is 10 min walk, last entry 2am`,
+      `${door}. doors open at 11pm`,
+      'museums charge students €5, kids €2',
+      // emoji built with a joiner or VS16 are sent and checked alike
+      `${door}. groups love it 👨\u200d👩\u200d👧 ❤\ufe0f`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  it('after an excused price, any number outside a short list of times, ages, ordinals, counts and route codes is held', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. eur20 dean`,
+      `${door}. EUR20 dean`,
+      `${door}. dean eur20`,
+      `${door}. usd20 dean`,
+      `${door}. 2\ufe0f\u20e30\ufe0f\u20e3 dean`,
+      `${door}. 2\u20e30\u20e3 dean`,
+      `${door}. dean 2\ufe0f\u20e30\ufe0f\u20e3`,
+      `${door}. 1\ufe0f\u20e30\ufe0f\u20e30\ufe0f\u20e3 dean`,
+      `${door}. 🔟 dean`,
+      `${door}. 💯 dean`,
+      `${door}. 20.50 dean`,
+      `${door}. dean 20.00`,
+      `${door}. dean 23.30`,
+      `${door}. dean 20,00`,
+      `${door}. 2000 dean`,
+      `${door}. dean 2020`,
+      `${door}. dean 1999`,
+      `${door}. 2024 dean`,
+      `${door}. e20 dean`,
+      `${door}. dean e20`,
+      `${door}. e200 dean`,
+      `${door}. dean e999`,
+      `${door}. r20 dean`,
+      `${door}. take e20 dean`,
+      `${door}. take e20, dean`,
+      `${door}. take the e20 dean`,
+      `${door}. take a r20 dean`,
+      `${door}. dean twenty euros`,
+      `${door}. twenty euros dean`,
+      `${door}. dean twenty`,
+      `${door}. dean five`,
+      `${door}. dean 5`,
+      `${door}. 5 dean`,
+      `${door}. 5 each dean`,
+      `${door}. before 20 - dean`,
+      `${door}. opens at 20 - dean`,
+      `${door}. till 20 and dean`,
+      `${door}. until 20 or dean`,
+      `${door}. closes 23 and dean`,
+      `${door}. ②⓪ dean`,
+      `${door}. ²⁰ dean`,
+      `${door}. Ⅻ dean`,
+      `${door}. dean ２０`,
+      `${door}. dean ٢٠`,
+      `${door}. dean ¼`,
+      // flipped by default-deny on numbers (were must-pass before): a bare number or number word
+      `${door}. doors open at 11`,
+      'they charge €15 after 1am. doors open at 11',
+      `${door}. open 23:00 till 6`,
+      `${door}. the dj's set starts at 1`,
+      `${door}. the night's best after 2`,
+      `${door}. near Straße 5`,
+      `${door}. it has two rooms`,
+      `${door}. the 2026 lineup is out, doors 23h`,
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      `${door}. bus V15 stops outside`,
+      `${door}. near the A2 exit`,
+      `${door}. 4x4 taxis only`,
+      `${door}. B2B sets all night`,
+      `${door}. take the L3 metro`,
+      `${door}. last entry 3am`,
+      `${door}. doors 23h, sets run 1h30`,
+      `${door}. open till 01:00`,
+      `${door}. 3 floors, 5 bars`,
+      `${door}. 200 people capacity`,
+      `${door}. about 20 min walk`,
+      `${door}. 18+ only`,
+      `${door}. the terrace is the 3rd floor`,
+      `${door}. the club's terrace is nice`,
+      `${door}. turn up early`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  it('multipliers, clock times and ordinals are bounded; a reply over 4,000 characters is withheld', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. 1x20 dean`,
+      `${door}. 2x10 dean`,
+      `${door}. dean 2x20`,
+      `${door}. 20x20 dean`,
+      `${door}. 99:99 dean`,
+      `${door}. dean 99pm`,
+      `${door}. 20pm dean`,
+      `${door}. 20am dean`,
+      `${door}. dean 50 am`,
+      `${door}. dean 20 h`,
+      `${door}. 20 h dean`,
+      `${door}. dean 1000th`,
+      `the club is great. ${'x'.repeat(4000)}`,
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text.slice(0, 60)).toBe(true);
+    }
+    expect(replyWithholdPattern('a'.repeat(4001))).toBe('too_long');
+    expect(replyWithholdPattern('a'.repeat(4000))).toBeUndefined();
+    for (const text of [
+      `${door}. 4x4 taxis only`,
+      `${door}. 2x1 cocktails before midnight`,
+      `${door}. doors at 23:00`,
+      `${door}. last entry 3am`,
+      `${door}. open till 01:00`,
+      `${door}. doors 23h, sets run 1h30`,
+      `${door}. doors open at 11pm`,
+      `${door}. the 3rd room`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
+  it('a long run of amounts screens fast (one pass over clause ends; long clauses are never excused)', () => {
+    for (const text of [
+      '€1 to '.repeat(8334),
+      'pay €1 to '.repeat(5000),
+      'they charge €1 at the door. '.repeat(1800),
+      'pay €20 at the door, '.repeat(2400),
+      `they charge €20 at the door. ${'the music is great and doors open at 11 '.repeat(1250)}`,
+      `they charge €20 at the door. ${'a / b | '.repeat(6250)}`,
+    ]) {
+      const t0 = performance.now();
+      replyWithholdPattern(text);
+      // generous bound: the quadratic version took seconds here
+      expect(performance.now() - t0, text.slice(0, 20)).toBeLessThan(1000);
     }
   });
 
