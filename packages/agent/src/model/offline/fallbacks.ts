@@ -16,6 +16,7 @@ import type {
 } from '../client.js';
 import { deriveScriptKey, lastUserText } from './scripts.js';
 import { travAskResponders } from './asks.js';
+import { groupFlightsResponder } from './flights.js';
 
 const ZERO_USAGE = { inputTokens: 0, outputTokens: 0 } as const;
 
@@ -384,6 +385,8 @@ export function defaultFallbacks(): readonly FallbackResponder[] {
     createRoastGuardResponder(),
     // T-081/T-092: ticket asks, "cheaper", cancel, stays, remember, honest can't-do lines.
     ...travAskResponders(),
+    // T-593: group flights asks beyond the scripted Barcelona line ⇒ search_flights (read-only).
+    groupFlightsResponder,
     toolResultAckResponder,
     // T-182: `bookingIntentResponder` (the loose T-007 regex) is no longer in
     // the chain. It read "…, Henry's sick. actually i don't think so" as an

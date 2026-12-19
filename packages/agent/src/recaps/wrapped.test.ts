@@ -66,7 +66,11 @@ interface GroupFixture {
 }
 interface WrappedTruth {
   readonly renderAt: IsoDateTime;
-  readonly awards: { award: string; referenceWinner: MemberId; acceptableWinners: MemberId[] }[];
+  readonly awards: {
+    award: string;
+    referenceWinner: MemberId | null;
+    acceptableWinners: MemberId[];
+  }[];
   readonly photos: { onlyFromOwners: MemberId[]; highlightCandidates: string[] };
   readonly mustNotContain: string[];
 }
@@ -258,12 +262,18 @@ describe('Wrapped composer on the Barcelona world (T-016)', () => {
     if (built.kind !== 'ok') throw new Error(built.kind);
     for (const truth of TRUTH.awards) {
       const a = built.facts.awards.find((x) => x.title === truth.award);
+      // null: no stat worth the award (T-592: one ride each is no Uber Captain)
+      if (truth.referenceWinner === null) {
+        expect(a, truth.award).toBeUndefined();
+        continue;
+      }
       expect(a, truth.award).toBeDefined();
       expect(a!.memberId, truth.award).toBe(truth.referenceWinner);
       expect(truth.acceptableWinners).toContain(a!.memberId);
       expect(a!.trace.length, truth.award).toBeGreaterThan(0);
     }
-    expect(built.facts.awards.find((a) => a.title === 'Most Fronted')?.memberId).toBe('mem_dean');
+    // T-592: Henry fronted 1 tab (no award), so Most Fronted goes to Piotr, the fresh qualifier
+    expect(built.facts.awards.find((a) => a.title === 'Most Fronted')?.memberId).toBe('mem_piotr');
     // The Planner: the 4 Dean asked for; Crowley's cancelled VIP table is not a booking.
     const planner = built.facts.awards.find((a) => a.id === 'planner')!;
     expect(planner.value).toBe(4);
@@ -292,7 +302,7 @@ describe('Wrapped composer on the Barcelona world (T-016)', () => {
       3 nights on the tab · latest receipt 2:14am
       biggest meal: €184 dinner at Taverna del Gat Blau on Piotr
       places: Barça vs Sevilla · Sagrada Família · Park Güell · Taverna del Gat Blau · Razzmatazz · Xiringuito Mar Blava · Apolo
-      awards 🏆 MVP Spender: Dean (€2,065.20) · Uber Captain: Crowley (1 ride) · Night Owl: Arjun
+      awards 🏆 MVP Spender: Dean (€2,065.20) · Night Owl: Crowley · The Photographer: Chase (3 photos)
       final settle is in the card, 5 transfers and you're done 💸
       6 photos in the card, from everyone who shared"
     `);
@@ -464,8 +474,9 @@ describe('Wrapped composer on the Barcelona world (T-016)', () => {
     );
     if (r.kind !== 'ok') throw new Error(r.kind);
     const m = r.render.message;
-    // The seed has a Razzmatazz roster with all six in, so Always In is the only award.
-    expect(r.facts.awards.map((a) => a.id)).toEqual(['always_in']);
+    // The seed has one Razzmatazz roster with all six in: one event is no
+    // "Always In" (T-592), so there are no awards at all.
+    expect(r.facts.awards.map((a) => a.id)).toEqual([]);
     expect(m.text).toContain('€0');
     expect(m.text).toContain("nothing to settle, everyone's square");
     const members = h.runtime.stores.group.members.listByGroup(BARCELONA.groupId);

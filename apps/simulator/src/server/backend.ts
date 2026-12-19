@@ -314,13 +314,16 @@ export function createChannelBackend(options: ChannelBackendOptions): ChannelBac
 
   /**
    * A card document needs the runtime's card sync and the charge it stands
-   * for to have happened (T-067); an email needs the document intake.
+   * for to have happened (T-067); an email needs the document intake and to
+   * have arrived (T-597: a receipt for a ride after the simulator clock is a
+   * ride that hasn't happened yet).
    */
+  const arrived = (d: DemoDocument): boolean =>
+    d.availableAt === undefined || parseIso(d.availableAt) <= parseIso(clocks.now(d.groupId));
   const canFeed = (d: DemoDocument): boolean =>
-    d.kind === 'card'
-      ? services?.syncCard !== undefined &&
-        (d.availableAt === undefined || parseIso(d.availableAt) <= parseIso(clocks.now(d.groupId)))
-      : services?.intakeDocument !== undefined;
+    (d.kind === 'card'
+      ? services?.syncCard !== undefined
+      : services?.intakeDocument !== undefined) && arrived(d);
   const feeds = services?.intakeDocument !== undefined || services?.syncCard !== undefined;
 
   function intakeOffers(): Map<string, Record<string, IntakeOffer[]>> {
@@ -492,9 +495,17 @@ export function createChannelBackend(options: ChannelBackendOptions): ChannelBac
             const doc = documents.find((d) => d.docId === docId);
             if (!doc) throw new TravError('not_found', `no demo document ${docId}`);
             if (!canFeed(doc)) {
-              const notYet = doc.kind === 'card' && services?.syncCard !== undefined;
-              throw notYet
-                ? new TravError('invalid_argument', `${docId}: that charge hasn't happened yet`)
+              const wired =
+                doc.kind === 'card'
+                  ? services?.syncCard !== undefined
+                  : services?.intakeDocument !== undefined;
+              throw wired
+                ? new TravError(
+                    'invalid_argument',
+                    doc.kind === 'card'
+                      ? `${docId}: that charge hasn't happened yet`
+                      : `${docId}: that email hasn't arrived yet`,
+                  )
                 : new TravError(
                     'not_implemented',
                     `this backend cannot feed ${doc.kind} documents`,

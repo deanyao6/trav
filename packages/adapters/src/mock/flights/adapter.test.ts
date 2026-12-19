@@ -9,7 +9,12 @@ import type {
 } from '../../interfaces/flights.js';
 import { createMockFlights } from './adapter.js';
 import type { MockFlightsAdapter } from './adapter.js';
-import { loadMockFlightInventory } from './inventory.js';
+import {
+  BUNDLED_FLIGHT_INVENTORIES,
+  loadBundledFlightInventory,
+  loadMockFlightInventory,
+  mergeFlightInventories,
+} from './inventory.js';
 
 /**
  * Pinned-value tests use the T-029-a-owned Duffel wire-shape fixture so they do
@@ -220,6 +225,41 @@ describe('search', () => {
         expect(parseIso(o.expiresAt)).toBeGreaterThan(clock.nowMs());
       }
     }
+  });
+
+  it('T-593: the default airline also flies Lisbon (Boston and New York, refundable and not); Barcelona is unchanged', async () => {
+    const lisbon = loadMockFlightInventory('lisbon');
+    expect(BUNDLED_FLIGHT_INVENTORIES).toEqual(['barcelona', 'lisbon']);
+    const all = loadBundledFlightInventory();
+    expect(all.templates).toHaveLength(
+      loadMockFlightInventory('barcelona').templates.length + lisbon.templates.length,
+    );
+    const adapter = createMockFlights({ clock });
+    for (const t of lisbon.travelers) {
+      const offers = unwrap(
+        await adapter.search({
+          slices: [
+            { origin: t.origin, destination: 'LIS', departureDate: '2026-04-15' },
+            { origin: 'LIS', destination: t.returnTo, departureDate: '2026-04-20' },
+          ],
+          passengers: [{ memberId: t.memberId, type: 'adult' }],
+        }),
+      );
+      expect(offers.length, t.origin).toBe(3);
+      expect(offers.some((o) => o.conditions.refundBeforeDeparture.allowed)).toBe(true);
+      expect(offers.some((o) => !o.conditions.refundBeforeDeparture.allowed)).toBe(true);
+      // every flight out leaves on the 15th, local (never the day before the trip)
+      for (const o of offers)
+        expect(o.slices[0]!.segments[0]!.departingAt.slice(0, 10), o.offerId).toBe('2026-04-15');
+      for (const o of offers) expect(o.totalAmount.currency).toBe('EUR');
+    }
+    // a Barcelona search finds only Barcelona flights, as before
+    const bcn = unwrap(await adapter.search(deanSearch()));
+    expect(bcn.every((o) => o.slices[0]!.destination === 'BCN')).toBe(true);
+    expect(bcn).toHaveLength(4);
+    // two inventories with one template id: refused
+    expect(() => mergeFlightInventories([lisbon, lisbon])).toThrow(/two inventories/);
+    expect(() => mergeFlightInventories([])).toThrow(/no flight inventories/);
   });
 
   it('rejects malformed requests with invalid_request', async () => {

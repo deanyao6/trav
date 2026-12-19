@@ -108,6 +108,9 @@ const COUNT_AWARDS: ReadonlySet<AwardId> = new Set<AwardId>([
 /** Ride expenses (fixture rule): transport category and a ride word in the description or merchant. */
 export const RIDE_RE = /\b(uber|lyft|taxi|cab|bolt|cabify|tuk[- ]?tuk)\b/i;
 
+/** Ride-hailing apps among the rides (T-592): the rest (taxi, cab, tuk-tuk) are taxis. */
+export const RIDE_HAIL_RE = /\b(uber|lyft|bolt|cabify)\b/i;
+
 export interface PlannerBooking {
   readonly bookingId: BookingId;
   /** Who asked Trav for it (the proposal's `requestedBy`). */
@@ -367,6 +370,23 @@ function evidenceFor(
   }
 }
 
+/**
+ * The rides award's title (T-509, T-592): "Taxi Captain" where there is no
+ * ride-hailing, or when most of the winner's rides were taxis ("taxi from the
+ * airport"); "Uber Captain" otherwise.
+ */
+function ridesTitle(tally: Tally, expenses: readonly Expense[], input: WrappedAwardsInput): string {
+  if (input.noRideHailing === true) return NO_RIDE_HAIL_RIDES_TITLE;
+  let hailed = 0;
+  let taxis = 0;
+  for (const e of expenses) {
+    if (!tally.trace.includes(e.expenseId)) continue;
+    if (RIDE_HAIL_RE.test(`${e.description} ${e.merchantDisplay ?? ''}`)) hailed += 1;
+    else taxis += 1;
+  }
+  return taxis > hailed ? NO_RIDE_HAIL_RIDES_TITLE : AWARD_TITLES.uber_captain;
+}
+
 /** A booking a minor can be credited with: completed, all ages, nothing nightlife or alcohol. */
 function pickable(b: PlannerBooking): boolean {
   if (b.status !== 'confirmed' && b.status !== 'partially_refunded') return false;
@@ -415,23 +435,27 @@ export function computeAwards(input: WrappedAwardsInput): WrappedAwardsResult {
     // No debt-flavoured award on one family pot: nobody "fronted" anything
     // (T-226 r3 #5). Standings still list it, for evals.
     if (input.familyPot === true && DEBT_FLAVOURED.has(id)) continue;
-    const fresh = ranked.find((m) => !given.has(m));
-    const winner = fresh ?? ranked[0];
+    // A stat has to be worth celebrating before it can win (VOICE Wrapped
+    // notes; T-226 r3 #5 on a family pot; T-592 and T-125 on every trip):
+    // - a count award needs at least 2 ("Uber Captain: Dad (1 ride)" is a non-award);
+    // - Always In means in for every event, and there must be more than one
+    //   ("Always In: Chase (1 of 1)" and "Always In: Dean (1 of 3)" are non-awards).
+    // The one-per-person rule then runs over the members who qualify.
+    const qualifies = (m: MemberId): boolean => {
+      const v = tally.get(m)?.value ?? 0;
+      if (COUNT_AWARDS.has(id) && v < 2) return false;
+      if (id === 'always_in') return input.rosters.length >= 2 && v >= input.rosters.length;
+      return true;
+    };
+    const qualified = ranked.filter(qualifies);
+    const fresh = qualified.find((m) => !given.has(m));
+    const winner = fresh ?? qualified[0];
     if (winner === undefined) continue;
-    // VOICE Wrapped notes: a count award needs a count worth celebrating (at
-    // least 2): "Uber Captain: Dad (1 ride)" is a non-award and is dropped.
-    // Applied on a family pot (T-226 r3 #5); friends trips keep the T-016
-    // fixture's winners until VOICE VC-9 is taken up on its own.
-    if (input.familyPot === true && COUNT_AWARDS.has(id) && (tally.get(winner)?.value ?? 0) < 2)
-      continue;
     given.add(winner);
     const w = tally.get(winner)!;
     awards.push({
       id,
-      title:
-        id === 'uber_captain' && input.noRideHailing === true
-          ? NO_RIDE_HAIL_RIDES_TITLE
-          : AWARD_TITLES[id],
+      title: id === 'uber_captain' ? ridesTitle(w, expenses, input) : AWARD_TITLES[id],
       memberId: winner,
       value: w.value,
       evidence: evidenceFor(id, w, input, expenses),

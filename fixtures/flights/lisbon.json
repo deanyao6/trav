@@ -1,0 +1,356 @@
+{
+  "_meta": {
+    "description": "Mock flight inventory for the Lisbon trip (Dean + Dad, Wed 2026-04-15 to Mon 2026-04-20), from Boston and New York (T-593). Same Duffel-like shape as barcelona.json: amounts are decimal strings PER PASSENGER; local wall-clock times plus IANA zones. Every flight out leaves on the 15th (day flights land that evening, the late ones the next morning).",
+    "fictional": "All carriers, flight numbers and prices are invented. Carrier codes use an X prefix and do not refer to real airlines. Airports are real places only.",
+    "source": "T-593"
+  },
+  "provider": "mock-flights",
+  "currency": "EUR",
+  "default_offer_ttl_minutes": 30,
+  "carriers": [
+    {
+      "iata_code": "XA",
+      "name": "Larkspur Atlantic"
+    },
+    {
+      "iata_code": "XB",
+      "name": "Bluefin Air"
+    },
+    {
+      "iata_code": "XC",
+      "name": "Tidewater Peninsular"
+    },
+    {
+      "iata_code": "XD",
+      "name": "Cobalt Coast Airlines"
+    }
+  ],
+  "travelers": [
+    {
+      "member_id": "mem_lis_dean",
+      "name": "Dean",
+      "origin": "BOS",
+      "return_to": "BOS"
+    },
+    {
+      "member_id": "mem_lis_dad",
+      "name": "Dad",
+      "origin": "JFK",
+      "return_to": "JFK"
+    }
+  ],
+  "outbound_date": "2026-04-15",
+  "return_date": "2026-04-20",
+  "offers": [
+    {
+      "id": "bos-lis-1",
+      "owner": "XA",
+      "base_amount": "462.00",
+      "tax_amount": "86.00",
+      "total_amount": "548.00",
+      "conditions": {
+        "refund_before_departure": {
+          "allowed": true,
+          "penalty_amount": "75.00"
+        },
+        "change_before_departure": {
+          "allowed": true,
+          "penalty_amount": "0.00"
+        }
+      },
+      "payment_requirements": {
+        "requires_instant_payment": false
+      },
+      "slices": [
+        {
+          "segments": [
+            {
+              "origin": "BOS",
+              "destination": "LIS",
+              "departing_at": "2026-04-15T07:10:00",
+              "departure_time_zone": "America/New_York",
+              "arriving_at": "2026-04-15T18:50:00",
+              "arrival_time_zone": "Europe/Lisbon",
+              "marketing_carrier": "XA",
+              "operating_carrier": "XA",
+              "flight_number": "XA218"
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "origin": "LIS",
+              "destination": "BOS",
+              "departing_at": "2026-04-20T11:30:00",
+              "departure_time_zone": "Europe/Lisbon",
+              "arriving_at": "2026-04-20T13:45:00",
+              "arrival_time_zone": "America/New_York",
+              "marketing_carrier": "XA",
+              "operating_carrier": "XA",
+              "flight_number": "XA219"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bos-lis-2",
+      "owner": "XC",
+      "base_amount": "384.00",
+      "tax_amount": "78.00",
+      "total_amount": "462.00",
+      "conditions": {
+        "refund_before_departure": {
+          "allowed": false
+        },
+        "change_before_departure": {
+          "allowed": true,
+          "penalty_amount": "60.00"
+        }
+      },
+      "payment_requirements": {
+        "requires_instant_payment": false
+      },
+      "slices": [
+        {
+          "segments": [
+            {
+              "origin": "BOS",
+              "destination": "LIS",
+              "departing_at": "2026-04-15T18:40:00",
+              "departure_time_zone": "America/New_York",
+              "arriving_at": "2026-04-16T06:20:00",
+              "arrival_time_zone": "Europe/Lisbon",
+              "marketing_carrier": "XC",
+              "operating_carrier": "XC",
+              "flight_number": "XC402"
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "origin": "LIS",
+              "destination": "BOS",
+              "departing_at": "2026-04-20T15:10:00",
+              "departure_time_zone": "Europe/Lisbon",
+              "arriving_at": "2026-04-20T17:25:00",
+              "arrival_time_zone": "America/New_York",
+              "marketing_carrier": "XC",
+              "operating_carrier": "XC",
+              "flight_number": "XC403"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bos-lis-3",
+      "owner": "XB",
+      "base_amount": "508.00",
+      "tax_amount": "88.00",
+      "total_amount": "596.00",
+      "conditions": {
+        "refund_before_departure": {
+          "allowed": true,
+          "penalty_amount": "50.00"
+        },
+        "change_before_departure": {
+          "allowed": true,
+          "penalty_amount": "0.00"
+        }
+      },
+      "payment_requirements": {
+        "requires_instant_payment": false
+      },
+      "slices": [
+        {
+          "segments": [
+            {
+              "origin": "BOS",
+              "destination": "LIS",
+              "departing_at": "2026-04-15T08:30:00",
+              "departure_time_zone": "America/New_York",
+              "arriving_at": "2026-04-15T20:10:00",
+              "arrival_time_zone": "Europe/Lisbon",
+              "marketing_carrier": "XB",
+              "operating_carrier": "XB",
+              "flight_number": "XB330"
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "origin": "LIS",
+              "destination": "BOS",
+              "departing_at": "2026-04-20T11:30:00",
+              "departure_time_zone": "Europe/Lisbon",
+              "arriving_at": "2026-04-20T13:45:00",
+              "arrival_time_zone": "America/New_York",
+              "marketing_carrier": "XB",
+              "operating_carrier": "XB",
+              "flight_number": "XB331"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jfk-lis-1",
+      "owner": "XA",
+      "base_amount": "484.00",
+      "tax_amount": "88.00",
+      "total_amount": "572.00",
+      "conditions": {
+        "refund_before_departure": {
+          "allowed": true,
+          "penalty_amount": "75.00"
+        },
+        "change_before_departure": {
+          "allowed": true,
+          "penalty_amount": "0.00"
+        }
+      },
+      "payment_requirements": {
+        "requires_instant_payment": false
+      },
+      "slices": [
+        {
+          "segments": [
+            {
+              "origin": "JFK",
+              "destination": "LIS",
+              "departing_at": "2026-04-15T07:00:00",
+              "departure_time_zone": "America/New_York",
+              "arriving_at": "2026-04-15T18:50:00",
+              "arrival_time_zone": "Europe/Lisbon",
+              "marketing_carrier": "XA",
+              "operating_carrier": "XA",
+              "flight_number": "XA226"
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "origin": "LIS",
+              "destination": "JFK",
+              "departing_at": "2026-04-20T12:15:00",
+              "departure_time_zone": "Europe/Lisbon",
+              "arriving_at": "2026-04-20T14:50:00",
+              "arrival_time_zone": "America/New_York",
+              "marketing_carrier": "XA",
+              "operating_carrier": "XA",
+              "flight_number": "XA227"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jfk-lis-2",
+      "owner": "XD",
+      "base_amount": "377.00",
+      "tax_amount": "78.00",
+      "total_amount": "455.00",
+      "conditions": {
+        "refund_before_departure": {
+          "allowed": false
+        },
+        "change_before_departure": {
+          "allowed": true,
+          "penalty_amount": "60.00"
+        }
+      },
+      "payment_requirements": {
+        "requires_instant_payment": false
+      },
+      "slices": [
+        {
+          "segments": [
+            {
+              "origin": "JFK",
+              "destination": "LIS",
+              "departing_at": "2026-04-15T17:30:00",
+              "departure_time_zone": "America/New_York",
+              "arriving_at": "2026-04-16T05:20:00",
+              "arrival_time_zone": "Europe/Lisbon",
+              "marketing_carrier": "XD",
+              "operating_carrier": "XD",
+              "flight_number": "XD514"
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "origin": "LIS",
+              "destination": "JFK",
+              "departing_at": "2026-04-20T16:00:00",
+              "departure_time_zone": "Europe/Lisbon",
+              "arriving_at": "2026-04-20T18:35:00",
+              "arrival_time_zone": "America/New_York",
+              "marketing_carrier": "XD",
+              "operating_carrier": "XD",
+              "flight_number": "XD515"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jfk-lis-3",
+      "owner": "XB",
+      "base_amount": "443.00",
+      "tax_amount": "86.00",
+      "total_amount": "529.00",
+      "conditions": {
+        "refund_before_departure": {
+          "allowed": true,
+          "penalty_amount": "50.00"
+        },
+        "change_before_departure": {
+          "allowed": true,
+          "penalty_amount": "0.00"
+        }
+      },
+      "payment_requirements": {
+        "requires_instant_payment": false
+      },
+      "slices": [
+        {
+          "segments": [
+            {
+              "origin": "JFK",
+              "destination": "LIS",
+              "departing_at": "2026-04-15T09:30:00",
+              "departure_time_zone": "America/New_York",
+              "arriving_at": "2026-04-15T21:20:00",
+              "arrival_time_zone": "Europe/Lisbon",
+              "marketing_carrier": "XB",
+              "operating_carrier": "XB",
+              "flight_number": "XB342"
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "origin": "LIS",
+              "destination": "JFK",
+              "departing_at": "2026-04-20T09:45:00",
+              "departure_time_zone": "Europe/Lisbon",
+              "arriving_at": "2026-04-20T12:20:00",
+              "arrival_time_zone": "America/New_York",
+              "marketing_carrier": "XB",
+              "operating_carrier": "XB",
+              "flight_number": "XB343"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

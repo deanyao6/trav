@@ -364,6 +364,28 @@ describe('T-158: a clarify roster never lists someone the member excluded', () =
     expect(r.kind).toBe('clarify');
   });
 
+  it('T-594 (QA run 7): a count bigger than the chat is said, never dropped without a word', () => {
+    const all =
+      "who's in? i've got Dean, Crowley, Ava, Chase, Leo, Henry. 👍 if that's right, or tell me who to swap";
+    const r = party({ quantity: 30 });
+    expect(question(r)).toBe(`you said 30, but there are 6 of you here\n${all}`);
+    // the same question otherwise: what a 👍 confirms and the problem are unchanged
+    expect(r).toMatchObject({
+      problems: ['quantity_not_roster'],
+      confirmable: { attendees: order },
+    });
+    expect(question(party({ quantity: 7 }))).toBe(
+      `you said 7, but there are 6 of you here\n${all}`,
+    );
+    // exactly the chat: no question; fewer: the plain who's-in, as before
+    expect(party({ quantity: 6 })).toEqual({ kind: 'party', attendees: order });
+    expect(question(party({ quantity: 4 }))).toBe(all);
+    // someone named out: the chat count, and the list without them
+    expect(question(party({ quantity: 30, excludedNames: ['Henry'] }))).toBe(
+      "you said 30, but there are 6 of you here\nwho's in? i've got Dean, Crowley, Ava, Chase, Leo. 👍 if that's right, or tell me who to swap",
+    );
+  });
+
   it('nobody left: a plain question, never an empty list', () => {
     const q = question(
       party({ quantity: 1, excludedNames: ['Dean', 'Crowley', 'Ava', 'Chase', 'Leo', 'Henry'] }),

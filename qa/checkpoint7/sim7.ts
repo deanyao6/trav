@@ -215,6 +215,8 @@ const parts: Record<string, () => Promise<void>> = {
       const yes = la.actions.find((a) => /share|yes|split/i.test(a)) ?? la.actions[0]!;
       await tap(BCN, 'h_arjun', 'Arjun', la.id, yes);
     }
+    // T-597: Chase's email (Sunday's ride, received Mon 10:29am) arrives once the clock is past it
+    for (const step of ['morning', 'morning', 'hour'] as const) await clock(BCN, step);
     await intake(BCN, 'doc_bcn_chase_email_1');
     s = await st();
     dc = cards(s, BCN, 'mem_chase');
@@ -321,6 +323,8 @@ const parts: Record<string, () => Promise<void>> = {
       await tap(BCN, 'h_arjun', 'Arjun', ae.id, yes);
     }
     await say(BCN, 'h_chase', 'Chase', 'email import on', { lane: 'dm' });
+    // T-597: Chase's email (Sunday's ride, received Mon 10:29am) arrives once the clock is past it
+    for (const step of ['morning', 'morning', 'hour'] as const) await clock(BCN, step);
     await intake(BCN, 'doc_bcn_chase_email_1');
     s = await st();
     const ce = cards(s, BCN, 'mem_chase').at(-1);

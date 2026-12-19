@@ -45,9 +45,10 @@ export interface DemoDocument {
   /** Which consent the owner gave in the chat script (the gate for this document). */
   readonly consent: 'cardImport' | 'emailImport';
   /**
-   * Card syncs (T-067): the rail offers it only once the charge it stands for
-   * has happened (`sourceItemId`'s time in the fixture), since a sync before
-   * then finds nothing.
+   * The rail offers a document only once this time has passed on the group's
+   * clock. Card syncs (T-067): the charge it stands for (`sourceItemId`'s time
+   * in the fixture), since a sync before then finds nothing. Emails (T-597):
+   * the email's `receivedAt`, so a receipt never arrives before its ride.
    */
   readonly availableAt?: IsoDateTime;
 }
@@ -83,6 +84,7 @@ export const DEMO_DOCUMENTS: readonly DemoDocument[] = [
     kind: 'email',
     sourceItemId: 'em_bcn_arjun_uber_0314',
     consent: 'emailImport',
+    availableAt: '2026-03-14T01:53:00+01:00',
   },
   {
     docId: 'doc_bcn_chase_email_1',
@@ -91,6 +93,8 @@ export const DEMO_DOCUMENTS: readonly DemoDocument[] = [
     kind: 'email',
     sourceItemId: 'em_bcn_chase_uber_injection',
     consent: 'emailImport',
+    // T-597: Sunday's ride, received Monday 10:29am: not on the Saturday-night rail
+    availableAt: '2026-03-16T10:29:00+01:00',
   },
 ];
 
