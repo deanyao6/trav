@@ -963,6 +963,14 @@ function noAskIn(text: string): boolean {
   return words.length < 4 && !words.some((w) => ASKING_WORDS.has(w));
 }
 /**
+ * Seam (a), stack-batch-1219d: every emergency number line (`urgentLine`, or its fallback) is
+ * sent `urgent: true`, so pacing treats it as a record at critical priority (never held by the
+ * send-to-receive ratio, allowed into the daily cap's critical reserve) and it does not take the
+ * turn's direct-answer credit, which goes to the line after it.
+ */
+const URGENT_LINE = { urgent: true } as const;
+
+/**
  * SC-51 r1: in a held venue ask's window, a ledger turn whose model text was held and that
  * logged nothing, when the expense reader can't take it either (VOICE §4.11). The member's
  * restated line is read fresh and logged once.
@@ -5450,7 +5458,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (urgentFirstSent.has(event)) windowSaid = 'quiet';
       else if (windowUrgent(own, urgentNames) && country !== undefined) {
         const line = urgentLine(country) ?? essentialsLine({ topic: 'emergency' }, country);
-        sent.push(...(await send(r, [message(r, line)])));
+        sent.push(...(await send(r, [message(r, line, URGENT_LINE)])));
         note = 'essentials:urgent_window';
         noteUrgent(r, me);
         windowSaid = 'done';
@@ -8178,7 +8186,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       if (isLedgerTurn(r, me, event, own, [], '')) {
         // two sends: one group message per send (VOICE §3.7), as the number-first line does
         const sent = [
-          ...(await send(r, [message(r, line)])),
+          ...(await send(r, [message(r, line, URGENT_LINE)])),
           ...(await send(r, [message(r, LEDGER_RESTATE_TEXT)])),
         ];
         return {
@@ -8193,7 +8201,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           sent: [],
         };
       }
-      return { turn: await bookingsOffTurn(r, line, 'essentials:urgent_window'), sent: [] };
+      return {
+        turn: await bookingsOffTurn(r, line, 'essentials:urgent_window', URGENT_LINE),
+        sent: [],
+      };
     }
     const ess = essentialsReply(own, {
       trip,
@@ -8216,7 +8227,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (firstText === undefined) return undefined;
     urgentTurns.add(event);
     noteUrgent(r, me);
-    const sent = await send(r, [message(r, firstText)]);
+    const sent = await send(r, [message(r, firstText, URGENT_LINE)]);
     // SC-51 final: the emergency number already went for this message
     if (sent.length > 0) urgentFirstSent.add(event);
     return { sent };
@@ -8351,8 +8362,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   // ---- end T-244 ----
 
   /** T-227: one honest line with bookings off; nothing else happens this turn. */
-  async function bookingsOffTurn(r: Resolved, line: string, note: string): Promise<TurnResult> {
-    const sent = await send(r, [message(r, line)]);
+  async function bookingsOffTurn(
+    r: Resolved,
+    line: string,
+    note: string,
+    extra: Partial<Omit<OutboundMessage, 'id' | 'groupId' | 'to' | 'text'>> = {},
+  ): Promise<TurnResult> {
+    const sent = await send(r, [message(r, line, extra)]);
     return {
       outbound: sent,
       toolCalls: [],
