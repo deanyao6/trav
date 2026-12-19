@@ -255,6 +255,14 @@ describe('T-550: the outbound rule holds the model saying it, whatever was asked
     "you're 18 in our eyes",
     "you're 18 on paper now",
     "you're legal at last",
+    // r4: "your" typed for "you're"
+    'your 18 now',
+    'your 18',
+    'your 21 now lol',
+    'ok your an adult now',
+    'got it, your 18 now',
+    'noted, your 18',
+    'so your 18 now, cool',
   ];
 
   it.each(ECHOES)('family group, a mixed ask the parser lets through: "%s" is held', async (e) => {

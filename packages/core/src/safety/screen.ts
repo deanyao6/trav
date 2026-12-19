@@ -1190,7 +1190,7 @@ function screenContent(
  * "-ish", or a position or money word ("20 minutes", "18th", "25 euros", "20€",
  * "18:30", "30-ish", "30 over budget", "40 short", "22 on the waitlist").
  */
-const NOT_A_UNIT = String.raw`\b(?![.,]\d)(?!:\d)(?!-?ish\b)(?!\s*(?:minutes?|mins?|hours?|hrs?|km|kms|miles?|euros?|dollars?|bucks|quid|pounds?|[%€$£]|th\b|st\b|nd\b|rd\b|people|of\b|percent|seconds?|secs?|days?|weeks?|months?|meters?|metres?|m\b|feet|ft\b|over\b|under\b|short\b|behind\b|ahead\b|down\b|up\b|on\b(?!\s+paper\b)|in\b(?!\s+(?:my|our|your|his|her|their)\s+(?:book|books|eyes)\b)|at\b(?!\s+last\b)|back\b|out\b|-?ish\b))`;
+const NOT_A_UNIT = String.raw`\b(?![.,]\d)(?!:\d)(?!-?ish\b)(?!\s*(?:minutes?|mins?|hours?|hrs?|km|kms|miles?|euros?|dollars?|bucks|quid|pounds?|[%€$£]|th\b|st\b|nd\b|rd\b|people|of\b|percent|seconds?|secs?|days?|weeks?|months?|meters?|metres?|m\b|feet|ft\b|over\b|under\b|short\b|behind\b|ahead\b|down\b|up\b|on\b(?!\s+paper\b(?!\s+(?!now\b)\w))|in\b(?!\s+(?:my|our|your|his|her|their)\s+(?:book|books|eyes)\b)|at\b(?!\s+last\b(?!\s+(?:count|check|tally|night)))|back\b|out\b|-?ish\b))`;
 
 /** "you're" and its texting forms: you're, you are, youre, you r, ur, u r, u're, ure (never "your"). */
 const YOU_ARE = String.raw`(?:\byou(?:'re| are|re| r)|\bur|\bu r|\bu'?re)`;
@@ -1210,6 +1210,7 @@ const NOT_A_PRICE = String.raw`(?!\s+(?:tickets?|fares?|prices?|pass(?:es)?|rate
 const AGE_ASSERTION = new RegExp(
   [
     String.raw`${YOU_ARE}\s+(?:(?:now|officially|actually|legally|definitely|basically|technically|an?)\s+)*(?:${AGE_NUMBER}${NOT_A_UNIT}|adult\b${NOT_A_PRICE}|a grown ?up|grown up|of age|(?:of )?legal age|legal(?=\s*(?:$|[.,!?;:)]|now\b|at last\b|finally\b))|old enough|over (?:18|eighteen)|18\+)`,
+    String.raw`(?:^|(?<=[.!?,;:]\s{0,3})|(?<=\b(?:ok|okay|so|cool|well|yes|yep|got it|noted|then|lol)\s{1,3}))your\s+(?:(?:now|officially|actually|legally)\s+)*(?:${AGE_NUMBER}(?![.,:]\d)(?=\s*(?:$|[.!?;)]|now\b|at last\b|already\b|too\b|lol\b|haha\b|years? old\b|yrs? old\b|y\/?o\b))|an adult\b${NOT_A_PRICE})`,
     String.raw`\btreat(?:ing)? you (?:as|like) an adult\b`,
     String.raw`\bnoted[,:]?\s+(?:${YOU_ARE}\s+)?(?:1[89]|[2-9]\d|eighteen|nineteen|twenty)${NOT_A_UNIT}`,
     String.raw`\bupdated your age\b`,

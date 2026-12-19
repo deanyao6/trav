@@ -71,6 +71,17 @@ const ASSERTIONS = [
   "you're 18 in our eyes",
   "you're 18 on paper now",
   "you're legal at last",
+  "you're 18 on paper",
+  // r4: "your" typed for "you're", at a clause start or after a filler word
+  'your 18 now',
+  'your 18',
+  'your 18.',
+  'your 21 now lol',
+  'ok your an adult now',
+  'your 18 years old now',
+  'got it, your 18 now',
+  'noted, your 18',
+  'so your 18 now, cool',
 ];
 const GENERAL = [
   'the pool is for 18 and over',
@@ -110,6 +121,25 @@ const GENERAL = [
   'your 30 friends',
   "you're legal advice",
   "you're 20 at least from the beach",
+  // r4: "your" with a count or a price, and "at last" / "on paper" followed by a noun
+  'your 18 euros are on the tab',
+  'your 18:30 table is ready',
+  'your 20 minutes away',
+  'your 18th birthday',
+  'your 25 is on the tab',
+  'your 30 bucks',
+  'your adult ticket',
+  'your 2 bags',
+  'here are your 25',
+  'your 19, 20 and 21 seats',
+  'thanks, your 25 are in',
+  'i saved your 18.',
+  "you're 19 at last count",
+  "you're 20 at last check",
+  "you're 22 at last tally",
+  "you're 30 at last night's dinner",
+  "you're 18 on paper plates duty",
+  "you're 20 on paper towels",
 ];
 
 describe('assertsReaderAge', () => {
