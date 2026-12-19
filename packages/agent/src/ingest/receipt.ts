@@ -693,8 +693,11 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       ) {
         const list =
           spec.kind === 'list' ? spec.ids : o.planRoster.filter((id) => !spec.ids.includes(id));
-        onRefused?.(list.filter(noDrinks), list);
-        return { kind: 'none' };
+        if (onRefused === undefined) return { kind: 'none' };
+        onRefused(list.filter(noDrinks), list);
+        // T-754 round 3: the thrown-away clauses say nothing; the other claims
+        // stand for when who's in is answered
+        return { kind: 'refused', consumed };
       }
       /** "everyone", "all of us", "the 6 of us": the table the receipt came with. */
       const everyone: RosterRead = {
@@ -2075,6 +2078,14 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     // inside the poster's refused one; anything else does nothing, as their "yes"
     if (guardian && (parse.kind !== 'ops' || !guardianAnswerOk(o, parse.ops, input)))
       return undefined;
+    /**
+     * T-785: once an answer is acted on, the guardians' turn and the refused list
+     * it was bounded by are over (a later block is the poster's to answer)
+     */
+    const answered = (): void => {
+      o.whoAnswerers = undefined;
+      o.refusedList = undefined;
+    };
     if (parse.kind === 'question') {
       if (!answering) return undefined;
       o.lastActivityAt = clock.now();
@@ -2086,6 +2097,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     }
     if (parse.rosterQuestion !== undefined) {
       o.blocked.who = parse.rosterQuestion;
+      answered();
       return again('receipt:who_is_in');
     }
     const allowed = allowedOps(
@@ -2104,6 +2116,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       if (!answering && !uncovered && !minorDrink) return undefined;
       // T-692: an item for a minor nobody can carry: the reason goes with the question
       if (uncovered) o.blocked.who = uncoveredWhoIsIn(o, input.members);
+      answered();
       return again('receipt:who_is_in');
     }
     const applied = applyClaims(
@@ -2123,10 +2136,7 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     o.state = { ...applied.state, itemInfo: hasItemInfo(ops) || applied.state.itemInfo };
     if (ops.some((op) => op.op === 'table')) o.listed = setsList(ops, o);
     o.blocked.who = uncovered ? uncoveredWhoIsIn(o, input.members) : undefined;
-    if (o.blocked.who === undefined) {
-      o.whoAnswerers = undefined;
-      o.refusedList = undefined;
-    }
+    answered();
     o.lastActivityAt = clock.now();
     const refusedDrink = minorDrink || applied.refused === true;
     const next = card(

@@ -81,6 +81,12 @@ export type RosterRead =
       /** Per clause: true when it was about who's in. */
       readonly consumed: readonly boolean[];
     }
+  /**
+   * T-754 round 3: the who's-in the words said was thrown away (the caller blocks
+   * on who's in); per clause, true for the clauses it threw away, which are then
+   * read as nothing, so the other claims stand.
+   */
+  | { readonly kind: 'refused'; readonly consumed: readonly boolean[] }
   | {
       readonly kind: 'ops';
       readonly ops: readonly ClaimOp[];
@@ -670,6 +676,8 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
     if (read.kind === 'question') {
       // one question at a time, and this one blocks the 👍: the other clauses wait for the answer
       rosterQuestion = read.question;
+      consumed = back(read.consumed);
+    } else if (read.kind === 'refused') {
       consumed = back(read.consumed);
     } else if (read.kind === 'ops') {
       ops.unshift(...read.ops);

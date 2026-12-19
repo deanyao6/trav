@@ -2882,3 +2882,77 @@ describe("T-741 round 2 (T-753): a guardian answers only inside the poster's ref
     expect(only(ok).text.split('\n')[1]).toBe("Dean €31 (Crowley's share) · Arjun €31");
   });
 });
+
+describe('T-754 round 3: a refused list read by the caption roster reader keeps the other claims', () => {
+  it('Barcelona Gat Blau, Crowley 14 (Dean): "rounds for me and crowley" beside "chase had the escalivada", answered "me and chase" ⇒ the escalivada on Chase, the rest 2 ways', async () => {
+    const want = { mem_chase: 9800, mem_arjun: 8600 };
+    for (const caption of [
+      '@trav rounds for me and crowley, chase had the escalivada',
+      '@trav dinner, chase had the escalivada, rounds for me and crowley',
+      // the claim path (T-742) lands the same
+      '@trav the rest for me and crowley, chase had the escalivada',
+    ]) {
+      const h = bcnMinor(true);
+      const r = await h.say('h_arjun', caption, { attachments: photo('rcpt_bcn_gatblau') });
+      await expectWhoIsInBlock(h, r);
+      const ok = await h.say('h_arjun', '@trav me and chase');
+      expect(ok.note).toBe('receipt:updated');
+      await h.tap('h_arjun', only(ok).id, 'confirm');
+      const e = expenses(h)[0]!;
+      // before: 2 ways, €92 each
+      expect(sharesOf(e)).toEqual(want);
+      expect(claimedBy(e)).toContain('mem_chase');
+      expect(drinkClaims(e).flat()).not.toContain('mem_crowley');
+      expect(sumsToTotal(e, ORDER)).toBe(true);
+    }
+  });
+
+  it('Turks and Caicos (family tab off): Mom "rounds for me and lily, dad had the snapper", answered "me and dad" ⇒ the snapper on Dad', async () => {
+    const { member, post, say, flow, base, logged } = fixtureFlow(
+      'turks-and-caicos',
+      '2026-06-21T19:45:00-04:00',
+      { familyTab: false },
+    );
+    const mom = member('mem_tci_mom');
+    const r = await post(
+      mom,
+      'rcpt_tci_conch_corner',
+      '@trav rounds for me and lily, dad had the snapper',
+    );
+    expect(r?.note).toBe('receipt:who_is_in');
+    const ok = say(mom, '@trav me and dad');
+    expect(ok?.note).toBe('receipt:updated');
+    const card = ok!.drafts[0] as OutboundMessage;
+    flow.answer({ ...base(mom), cardMessageId: card.id, intent: 'confirm' });
+    const [e] = logged();
+    const shares = tciShares(e!);
+    // before: $71 / $71, the snapper claim lost
+    expect(shares).not.toEqual({ mem_tci_mom: 7100, mem_tci_dad: 7100 });
+    expect(Object.keys(shares).sort()).toEqual(['mem_tci_dad', 'mem_tci_mom']);
+    expect(shares.mem_tci_dad! > shares.mem_tci_mom!).toBe(true);
+    expect(claimedBy(e!)).toEqual(['mem_tci_dad']);
+    expect(sumsToTotal(e!, TCI_ORDER)).toBe(true);
+  });
+});
+
+describe("T-785: a confirmer's answer ends the guardian's turn", () => {
+  it('Henry 15 with no guardian: after the poster answers "me, crowley and henry" (re-blocks on the uncovered share), Dean\'s "arjun and crowley" does nothing', async () => {
+    const h = bcnMinor(true);
+    const henry = h.runtime.stores.group.members.get('mem_henry')!;
+    const { guardianMemberId: _g, ...rest } = henry;
+    void _g;
+    h.runtime.stores.group.members.upsert({ ...rest, birthDate: '2011-01-01', ageBand: 'under18' });
+    const r = await h.say('h_arjun', '@trav rounds for me and crowley', {
+      attachments: photo('rcpt_bcn_bar_injection'),
+    });
+    expect(r.note).toBe('receipt:who_is_in');
+    const again = await h.say('h_arjun', '@trav me, crowley and henry');
+    expect(again.note).toBe('receipt:who_is_in');
+    const x = await h.say('h_dean', '@trav arjun and crowley');
+    // before: taken, the block cleared on Dean's word
+    expect(x.note ?? '').not.toMatch(/^receipt:/);
+    // the poster still answers
+    const ok = await h.say('h_arjun', '@trav me and crowley');
+    expect(ok.note).toBe('receipt:updated');
+  });
+});
