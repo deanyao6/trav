@@ -356,7 +356,7 @@ function nameWords(names: readonly string[] | undefined): string[] {
 
 /** "how do we get to belem from the hotel": directions, even when a hotel is named (r3). */
 const DIRECTIONS =
-  /\bhow (?:do|can|should|would) (?:we|i|you|people) (?:get|go) (?:to|from|there|back)\b|\bhow to get (?:to|from|there|back)\b|\bbest way to get\b/;
+  /\bhow (?:do|can|should|would) (?:we|i|you|people) (?:get|go) (?:to|from|there|back)\b|\bhow to get (?:to|from|there|back)\b|\bbest way to get\b|\bdirections (?:to|from)\b/;
 
 /** "what should dad and i do", "what can we do": an ideas ask the shared readers miss. */
 const WHAT_TO_DO = /\bwhat (?:should|can|could|shall) [^?.!\n]{1,24}\bdo\b/;

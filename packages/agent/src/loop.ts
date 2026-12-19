@@ -5932,6 +5932,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                   safety.groupAgeUnconfirmed(r.group, r.members, r.now),
                 askerAdult: isConfirmedAdultForAsk(me, r.now),
                 lane: r.lane,
+                stays: () => lodgingOf(r), // T-321: "from the airport to the hotel"
               },
             );
       // r2 #1: a line that fails the voice check is never sent (the turn is the one it was);

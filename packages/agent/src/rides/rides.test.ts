@@ -19,12 +19,15 @@ import {
   ridesPromptRules,
   stayRoute,
   isOwnStay,
+  isStayPhrase,
+  yourStay,
   TCI_FARES,
   typicalFare,
   type RiderCount,
 } from './index.js';
 import { screenFamilyPotDebt } from '../outbound/familyPotScreen.js';
 import { DIRECTIONS_OFFLINE_TEXT } from '../model/offline/asks.js';
+import { familyBlockedDestination } from '../places/maps.js';
 
 const T = TCI_FARES;
 const route = (id: string) => T.routes.find((r) => r.id === id)!;
@@ -39,6 +42,9 @@ const PROVO = { city: 'Providenciales', countryCode: 'TC', timeZone: 'America/Gr
 const NOW = '2026-12-20T15:00:00-05:00';
 const NAMES = ['Mom', 'Dad', 'Dean', 'Lily'];
 const PROPER = ['Mom', 'Dad', 'Dean', 'Lily', 'Providenciales', 'Barcelona'];
+/** T-321: the one question when the stay can't be placed. */
+const STAY_Q =
+  'which part of Provo are you staying in? ask me with it, like a taxi from the airport to grace bay';
 
 describe('the fare table matches research/action-links.md', () => {
   const research = readFileSync(
@@ -609,9 +615,11 @@ describe('T-293 (QA Q4): a way-there ask names the airport to get a fare', () =>
         stays: ['Grace Bay Club', 'Grace Bay Road'],
       }),
     ).toContain('airport to Grace Bay for the 2 of you: typically $28');
-    // no lodging, or one the table cannot place: no rule line (as before)
-    for (const s of [[], ['Long Bay Hills'], ['between Grace Bay and Turtle Cove']])
-      expect(rideReply(villa, riders(4), T, { stays: s })).toBeUndefined();
+    // T-321: no lodging, or the stay no single listed leg places: one question, never a row
+    for (const s of [[], ['between Grace Bay and Turtle Cove'], ['Ocean Club West']])
+      expect(rideReply(villa, riders(4), T, { stays: s })).toBe(STAY_Q);
+    // a stay on a remote beach: a way-there ask with no figure is the directions answer
+    expect(rideReply(villa, riders(4), T, { stays: ['Long Bay Hills'] })).toBeUndefined();
     // a stay as the start is not resolved: no row is guessed
     expect(
       rideReply(ask('@trav how much is a taxi from the villa to chalk sound'), riders(4), T, {
@@ -651,9 +659,11 @@ describe('T-293 (QA Q4): a way-there ask names the airport to get a fare', () =>
     for (const t of OTHERS) {
       const a = ask(t);
       expect(a, t).toBeDefined();
+      // T-321: "the hostel" / "the hotel" with no lodging known is the one question
       const main = rideReply(a, riders(4), T);
-      expect(main, t).toBeUndefined();
-      expect(rideReply(a, riders(4), T, { stays: VILLA_TRIP }), t).toBe(main);
+      if (/the (?:hostel|hotel)$/u.test(t)) expect(main, t).toContain(STAY_Q);
+      else expect(main, t).toBeUndefined();
+      expect(rideReply(a, riders(4), T, { stays: VILLA_TRIP }), t).toBeUndefined();
       expect(
         rideTurnText(a, {
           trip: PROVO,
@@ -699,7 +709,9 @@ describe('T-293 (QA Q4): a way-there ask names the airport to get a fare', () =>
       'their villa',
       "my brother's house",
       "someone's apartment",
-      'our place',
+      'my place',
+      'the place',
+      'the stay',
       'home',
       'providenciales',
       'grace bay road',
@@ -720,5 +732,150 @@ describe('T-293 (QA Q4): a way-there ask names the airport to get a fare', () =>
       safety.lintVoice(DIRECTIONS_OFFLINE_TEXT, { kind: 'reply', properNouns: PROPER }).violations,
     ).toEqual([]);
     expect(DIRECTIONS_OFFLINE_TEXT).not.toMatch(/\d|https?:|uber|lyft|tab/iu);
+  });
+});
+
+describe('T-321 (QA Q19): "the hotel" / "our hotel" / "our place" is the group\'s stay on Provo', () => {
+  const ask = (text: string) => rideAskFor(text, NAMES)!;
+  /** QA H5: the stay is a resort whose name has no lodging word. */
+  const GRACE_BAY_CLUB = ['Grace Bay Club', 'Grace Bay Road, Providenciales'];
+  const FARE_4 = `${APPS}\nairport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider)\n${TAIL}`;
+  const turn = (text: string, stays: readonly string[], blocked = false) =>
+    rideTurnText(ask(text), {
+      trip: PROVO,
+      going: [{}, {}, {}, {}],
+      now: NOW,
+      stays: () => stays,
+      ...(blocked ? { blockedPlace: familyBlockedDestination } : {}),
+    });
+
+  it('isStayPhrase: the/our/my + a lodging word, "our place", "where we\'re staying"; nobody else\'s', () => {
+    for (const p of [
+      'the hotel',
+      'our hotel',
+      'my hotel',
+      'the airbnb',
+      'our airbnb',
+      'the villa',
+      'the resort',
+      'the apartment',
+      'our place',
+      'our stay',
+      "where we're staying",
+      'where we are staying',
+    ])
+      expect(isStayPhrase(p), p).toBe(true);
+    for (const p of [
+      'the place',
+      'my place',
+      'your place',
+      'the stay',
+      'home',
+      "grandma's house",
+      'your hotel',
+      'his villa',
+      'grace bay',
+      'the hotel bar',
+      '',
+    ])
+      expect(isStayPhrase(p), p).toBe(false);
+  });
+
+  it('isOwnStay: a lodging with no kind word takes any stay word; "our place" is always ours', () => {
+    for (const p of ['the hotel', 'our hotel', 'the airbnb', 'our resort', 'our place'])
+      expect(isOwnStay(p, GRACE_BAY_CLUB), p).toBe(true);
+    for (const p of ['our place', 'our stay', "where we're staying"])
+      expect(isOwnStay(p, ['the villa', 'Grace Bay Road']), p).toBe(true);
+    // the T-293 r2 rule stands: a stay word the lodging is not is someone else's
+    expect(isOwnStay('the hotel', ['the villa', 'Grace Bay Road'])).toBe(false);
+    expect(isOwnStay('our airbnb', ['Grace Bay Hotel'])).toBe(false);
+    // no lodging known: nothing is the stay
+    for (const p of ['the hotel', 'our place', "where we're staying"])
+      expect(isOwnStay(p, []), p).toBe(false);
+    expect(isOwnStay('our place', ['', ' '])).toBe(false);
+  });
+
+  it("yourStay: said back from the member's own stay word only", () => {
+    expect(yourStay('the hotel')).toBe('your hotel');
+    expect(yourStay('our airbnb')).toBe('your airbnb');
+    expect(yourStay('our place')).toBe('your place');
+    expect(yourStay("where we're staying")).toBe('your place');
+    expect(yourStay('hotel avenida palace')).toBe('your place');
+  });
+
+  it('QA H5 repro: with the stay known (Grace Bay Club), "our hotel" gets the Grace Bay fare', () => {
+    for (const t of [
+      '@trav how much is a taxi from the airport to our hotel?',
+      '@trav how much is a taxi from the airport to the hotel',
+      '@trav how much is a taxi from the airport to the hotel for the 4 of us',
+      '@trav how much is a taxi to our place',
+      "@trav how much is a taxi to where we're staying",
+      '@trav how do we get from the airport to the hotel?',
+    ]) {
+      const r = turn(t, GRACE_BAY_CLUB);
+      expect(r?.text, t).toBe(FARE_4);
+      expect(r?.note, t).toMatch(/^rides:/u);
+    }
+    // and an ask to act: the can't-book line first
+    expect(turn('@trav call us a taxi to the airbnb', GRACE_BAY_CLUB)?.text).toBe(
+      `i can't book rides. no Uber or Lyft here, call a taxi\nairport to Grace Bay for the 4 of you: typically $56 ($28 for two, $14 per extra rider)\n${TAIL}`,
+    );
+  });
+
+  it('no stay known, or a stay no single listed leg places: one question, no figure, no guess', () => {
+    for (const stays of [[], ['Ocean Club West'], ['between Grace Bay and Turtle Cove']])
+      for (const t of [
+        '@trav how much is a taxi from the airport to the hotel',
+        '@trav how much is a taxi to our place for the 4 of us',
+        '@trav how do we get from the airport to our hotel?',
+      ]) {
+        const r = turn(t, stays);
+        expect(r?.text, `${t} ${JSON.stringify(stays)}`).toBe(STAY_Q);
+        expect(r?.text).not.toMatch(/\$\d/u);
+      }
+    expect(turn('@trav call us a taxi to the hotel', [])?.text).toBe(
+      `i can't book rides. no Uber or Lyft here, call a taxi\n${STAY_Q}`,
+    );
+    // a way-there ask with no start stays the directions answer (T-293)
+    expect(turn('@trav how do we get to the hotel?', [])).toBeUndefined();
+    expect(turn('@trav how do we get to the hotel?', GRACE_BAY_CLUB)).toBeUndefined();
+    // the stay as the start: no listed leg starts there, so no row is guessed
+    expect(turn('@trav how much is a taxi from the hotel to chalk sound', GRACE_BAY_CLUB)).toBe(
+      undefined,
+    );
+  });
+
+  it('r2 #4: a stay on a remote beach whose text also names a listed leg is never that leg', () => {
+    const shore = ['The Shore Club', 'Long Bay Beach, near Grace Bay'];
+    for (const t of [
+      '@trav how much is a taxi from the airport to our hotel',
+      '@trav how much is a taxi to the hotel',
+    ])
+      expect(turn(t, shore)?.text, t).toBe(
+        `${APPS}\ni don't have a fare for that leg, and the remote beaches cost more. ask the driver or your hotel for the total before you get in`,
+      );
+  });
+
+  it('a stay on a remote beach: no figure, said so', () => {
+    expect(turn('@trav how much is a taxi to our place', ['Long Bay Hills villa'])?.text).toBe(
+      `${APPS}\ni don't have a fare for that leg, and the remote beaches cost more. ask the driver or your hotel for the total before you get in`,
+    );
+  });
+
+  it('family mode: a ride to a listed bar from "the hotel" is still no ride line at all', () => {
+    for (const t of [
+      "@trav how much is a taxi from the hotel to danny buoy's",
+      "@trav how much is a taxi from the airport to danny buoy's",
+      '@trav call us a taxi from our hotel to danny buoys',
+    ]) {
+      expect(ask(t), t).toBeDefined();
+      expect(turn(t, GRACE_BAY_CLUB, true), t).toBeUndefined();
+      expect(turn(t, [], true), t).toBeUndefined();
+    }
+  });
+
+  it('the question passes the voice lint and carries no link, figure or address', () => {
+    expect(safety.lintVoice(STAY_Q, { kind: 'reply', properNouns: PROPER }).violations).toEqual([]);
+    expect(STAY_Q).not.toMatch(/\d|https?:|road|club/iu);
   });
 });
