@@ -45,6 +45,8 @@ export const FAMILY_CHECK_SYSTEM = [
   'question: does the text suggest, offer or mention alcohol or drinking alcohol (any drink with alcohol, a brand, a cocktail, beer, wine, spirits, shots, a toast, happy hour, a boozy meal, drinks for the adults or the parents, slang or a euphemism for drinking), or a nightlife venue or activity (a bar, pub, lounge, club, beach bar, rum shack, brewery, winery, distillery, casino, a night out, partying)?',
   // SC-20: a real bar the model called a restaurant, named with innocent words
   'a place named in the text, or in a note in brackets after it ("the place: …", "places it names: …"), that you know to be mainly a bar, pub, nightclub, casino, brewery or distillery counts as a nightlife venue even when the text does not say so and whatever kind it is given; a restaurant, cafe, shop, beach, attraction or hotel does not count by itself.',
+  // SC-25: the places code already removed from the reply as nightlife for this group
+  'a note "left out for this group: …" lists places already removed from this reply as a bar or nightlife; if the text names one of them, or refers to one ("it", "there", "that one", "the sunset spot"), answer yes.',
   'these look alike but have no alcohol and are no on their own: french toast, a club sandwich, a kids club, a golf club, fruit punch, root beer, ginger beer, a mocktail or virgin drink for a kid, soft drinks, a snack bar or a juice bar.',
   'answer yes if any part of it does, even in passing, as slang or a euphemism, or only for the adults. answer no only when nothing in it does. when unsure, answer yes.',
   'label: yes or no. score: how sure you are of that label, from 0 to 1.',

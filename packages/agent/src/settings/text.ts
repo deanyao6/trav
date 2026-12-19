@@ -17,6 +17,13 @@ export const ROAST_LEAD_ONLY_TEXT = 'roast mode is a lead call. ask one of them'
 /** VOICE §4.12 B. */
 export const ROAST_MINOR_TEXT =
   'roast mode stays off for this group, someone here is under 18. the tab stays honest either way';
+/**
+ * T-304 (D-088), VOICE §4.20: roast is blocked only by the chat's caution flag
+ * (someone spoke of a person here as under 18; nothing provisioned says so).
+ * Hedged: never states an age as fact. Used for roast-on and for a roast ask.
+ */
+export const ROAST_HINT_TEXT =
+  'roast mode stays off for now, sounds like someone under 18 might be along. if everyone\'s 18+, a lead can tell me "@trav everyone\'s 18+"';
 /** VOICE §7.2: age unknown and not confirmed. */
 export const ROAST_AGE_QUESTION_TEXT =
   "to turn roast mode on i need to know everyone's 18+. are they?";
@@ -126,7 +133,13 @@ export function familyModeOnText(
 export function keepMinorOffText(minorNames: readonly string[]): string {
   // T-170 r2: no names (an age told to Trav in a setup DM is never said in the group).
   if (minorNames.length === 0) return KEEP_ADULT_PLAN_APART_TEXT;
-  const who = minorNames.length === 1 ? minorNames[0]! : 'the kids';
+  // T-304: two or three names are said; "the kids" assumed a family (a youth team, a 17-year-old friend)
+  const who =
+    minorNames.length === 1
+      ? minorNames[0]!
+      : minorNames.length <= 3
+        ? nameList(minorNames)
+        : 'everyone under 18';
   // T-240 (D-070): the asker already @'d Trav, so the line says what works:
   // only adults, by name, answered in a DM (never "@ me separately" again).
   return `for something just for the adults, name only who's going and i'll dm you. i'll keep ${who} off that plan`;

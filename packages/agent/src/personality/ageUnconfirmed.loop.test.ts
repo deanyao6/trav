@@ -745,3 +745,47 @@ describe('T-305 safety review #2: the remember echo carries model input, so it i
     expect(suppressed(flagged)).toEqual([]);
   });
 });
+
+describe('T-305 with SC-25: a dropped place named in prose, in a group whose ages are unconfirmed', () => {
+  // SC-25's own hold (keyed on age-restricted) runs here; T-305 adds no second hold for it
+  const MIXED_PLACES =
+    'cielo for sunset, then Aziza for dinner:\n[map: Aziza, Grace Bay, restaurant]\ngreat with kids\n[map: Cielo, Grace Bay, bar]\nsunset views over the water';
+  const CIELO = /cielo/iu;
+
+  it('TCI with no birth dates: the prose naming the dropped bar is withheld, Aziza goes', async () => {
+    const w = world({ fx: TCI_U, reply: MIXED_PLACES });
+    await w.say('h_dean', '@trav good spots near grace bay this evening?');
+    const out = w.groupOut();
+    expect(out.join('\n')).not.toMatch(CIELO);
+    // (the model's own "great with kids" line goes; Trav adds no line of its own)
+    expect(out.join('\n')).toMatch(/great with kids/u);
+    const rows = suppressed(w).filter((e) => e.payload['detail'] === 'place_dropped');
+    expect(rows.map((e) => [e.payload['cause'], e.payload['proseLines']])).toEqual([
+      ['age_restricted', 1],
+    ]);
+  });
+
+  it('a follow-up naming the remembered bar is held too: the options line instead', async () => {
+    let n = 0;
+    const w = world({
+      fx: TCI_U,
+      reply: () =>
+        (n += 1) === 1 ? MIXED_PLACES : 'cielo is about a 5 minute walk from the hotel.',
+    });
+    await w.say('h_dean', '@trav good spots near grace bay this evening?');
+    w.clock.advanceMs(30_000);
+    const turn = await w.say('h_dean', '@trav how far is it from the hotel?');
+    expect(groupTexts(turn)).toEqual([optionsLine(w)]);
+    expect(w.groupOut().join('\n')).not.toMatch(CIELO);
+  });
+
+  it('control: the TCI adults (birth dates kept, no Lily) get the bar and its prose', async () => {
+    const adults: GroupFixture = {
+      ...TCI,
+      members: TCI.members.filter((m) => m.memberId !== 'mem_tci_lily'),
+    };
+    const w = world({ fx: adults, reply: MIXED_PLACES });
+    await w.say('h_dean', '@trav good spots near grace bay this evening?');
+    expect(w.groupOut().join('\n')).toMatch(CIELO);
+  });
+});

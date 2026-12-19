@@ -374,6 +374,78 @@ describe('roast consent: "roast me" / "stop roasting me" (SAFETY §2.6)', () => 
   });
 });
 
+// ---------- T-304: the learned profile's caution flag blocks roasts already on ----------
+
+describe('T-304: roast mode that was on before the chat caution flag fires', () => {
+  const HINT = 'my little sister is 12 and she is coming tomorrow';
+
+  it('a direct roast is refused with the hedged line while hinted; the stored setting stays; "everyone\'s 18+" restores it', async () => {
+    const h = harness();
+    razzNight(h);
+    h.clock.set('2026-03-15T11:00:00+01:00');
+    expect((await h.say('h_dean', '@trav roast mode on')).note).toBe('settings:roast_on');
+    optIn(h, 'mem_crowley');
+    await h.say('h_chase', HINT);
+    expect(group(h).settings.roastMode).toBe(true);
+    expect(group(h).settings.profileAgeCaution).toBe(true);
+    const refused = await h.say('h_arjun', '@trav roast Crowley for the ubers');
+    expect(only(refused).text).toBe(T.ROAST_HINT_TEXT);
+    expect(only(refused).roast).not.toBe(true);
+    expect(only(refused).text).not.toBe(T.ROAST_MINOR_TEXT);
+    expect(auditOf(h, 'roast.suppressed').at(-1)?.payload).toMatchObject({
+      cause: 'minor_in_group',
+    });
+    // a member cannot clear it; the lead's "everyone's 18+" does, and roasting works again
+    await h.say('h_chase', "@trav everyone's 18+");
+    expect(group(h).settings.profileAgeCaution).toBe(true);
+    await h.say('h_dean', "@trav everyone's 18+");
+    expect(group(h).settings.profileAgeCaution).toBeUndefined();
+    expect(group(h).settings.roastMode).toBe(true);
+    expect(only(await h.say('h_arjun', '@trav roast Crowley for the ubers')).roast).toBe(true);
+  });
+
+  it('Morning After carries no roast line while hinted (control: without the flag it does)', async () => {
+    const recap = async (hinted: boolean) => {
+      const h = harness();
+      onTab(
+        h,
+        'kebab',
+        'mem_piotr',
+        eur(6200),
+        '2026-03-15T02:07:00+01:00',
+        'late-night kebabs',
+        'food',
+      );
+      setRoastMode(h, true);
+      optIn(h, 'mem_piotr');
+      h.clock.set('2026-03-15T00:40:00+01:00');
+      await h.say('h_crowley', 'where is everyone');
+      h.clock.set('2026-03-15T09:00:00+01:00');
+      if (hinted) await h.say('h_henry', HINT);
+      const trip = h.runtime.stores.group.trips.get(TRIP)!;
+      const job = morningAfterJobFor(trip, '2026-03-15');
+      h.clock.set(job.runAt);
+      const r = await h.runtime.agent.runScheduled(job);
+      const card = r.outbound.find(
+        (o): o is OutboundMessage => !isReaction(o) && o.card?.type === 'recap',
+      );
+      expect(card).toBeDefined();
+      return card!;
+    };
+    const control = await recap(false);
+    expect(control.roast).toBe(true);
+    const hinted = await recap(true);
+    expect(hinted.roast).not.toBe(true);
+    expect(hinted.text).not.toContain('the tab remembers');
+  });
+
+  it('a provisioned minor keeps the plain minors line (TCI)', async () => {
+    const t = tci();
+    const r = await t.say('h_dean', '@trav roast mode on');
+    expect(only(r).text).toBe(T.ROAST_MINOR_TEXT);
+  });
+});
+
 // ---------- roast requests through the loop ----------
 
 describe('roast requests (VOICE §7.5) through the loop', () => {

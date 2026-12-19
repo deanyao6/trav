@@ -262,6 +262,8 @@ const ROAST_CAUSE: Readonly<Record<RoastBlockCause, SuppressionCause>> = {
   target_inactive: 'roast_target_inactive',
   trip_over: 'roast_trip_over',
   trip_not_started: 'roast_trip_not_started',
+  // T-304: the chat's caution flag is suppressed and audited as a minor in the group
+  age_hint: 'roast_minor_in_group',
 };
 
 /** SAFETY §2.2 payload `cause` for roast.suppressed; causes not listed here are content.suppressed. */

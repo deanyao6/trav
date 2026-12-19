@@ -57,6 +57,7 @@ import {
   REFUSE_PERSONAL_TEXT,
   ROAST_AGE_UNCONFIRMED_REQUEST_TEXT,
   ROAST_NEWCOMER_REQUEST_TEXT,
+  ROAST_HINT_TEXT,
   ROAST_MINOR_TEXT,
   ROAST_TRIP_NOT_STARTED_TEXT,
   ROAST_TRIP_OVER_TEXT,
@@ -260,6 +261,8 @@ export function answerRoast(req: RoastRequest, ctx: RoastContext): RoastAnswer {
     return refuse(ROAST_MINOR_TEXT, 'minor_in_group');
   }
   if (groupBlock === 'mode_off') return refuse(REFUSE_MODE_OFF_TEXT, 'mode_off');
+  // T-304: only the chat's caution flag (no provisioned minor): the hedged line
+  if (groupBlock === 'age_hint') return refuse(ROAST_HINT_TEXT, 'minor_in_group');
   if (groupBlock === 'age_unconfirmed') {
     // T-170: "everyone's 18+" can't cover a newcomer still in setup, so don't suggest it.
     if (ctx.members.some(isOnboardingPending))

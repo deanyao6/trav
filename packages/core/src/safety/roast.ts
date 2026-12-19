@@ -29,7 +29,12 @@ export type RoastBlockCause =
   | 'target_inactive'
   | 'trip_over'
   /** T-296: the trip's first day (trip-local) hasn't come yet. */
-  | 'trip_not_started';
+  | 'trip_not_started'
+  /**
+   * T-304 (D-088): someone in the chat spoke of a person here as under 18
+   * (`settings.profileAgeCaution`); nothing provisioned says so. Hedged wording.
+   */
+  | 'age_hint';
 
 export type RoastGate =
   { readonly allowed: true } | { readonly allowed: false; readonly cause: RoastBlockCause };
@@ -88,6 +93,7 @@ export function groupRoastBlock(
   // roasts even when their provisioned birth date says adult
   if (members.some(isOnboardingPending) || groupAgeUnconfirmed(group, members, now))
     return 'age_unconfirmed';
+  if (group.settings.profileAgeCaution === true) return 'age_hint'; // T-304
   return tripRoastBlock(trip, now);
 }
 

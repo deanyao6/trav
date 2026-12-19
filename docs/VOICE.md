@@ -940,8 +940,6 @@ Card: none. Notes: the place answer's shape (§3.8): one or two short lines on t
 
 Card: none. Notes: every line and link is written by code. A seller is named the way it spells itself (`StubHub`, `Ticketline`) and only sellers on the code's list are ever named or linked; nothing is ever called "official". The link is the page this turn's own search returned, never a homepage or a path that reads as a payment or DM ask, with no query string, tracking or affiliate code. A price is said only when that same amount is in the text of the very page that is linked, never a fee, deposit, parking, membership, season pass, child, VIP, hospitality, package or old price, always as "from about €25 as of today, check the page before you buy" (`formatMoney`); otherwise "no price i could check". Never "available", "held", "left", "selling fast", "i can book" or "want me to", never an amount the model wrote, and never a request for card or payment details.
 
----
-
 ### 4.19 What Trav costs to run (T-244, D-081)
 
 **Who sees numbers:** only an **operator**, the adult who runs this Mac's Trav: a member the groups file flags `"operator": true` (never a minor; the server refuses the file). With nobody flagged anywhere on the machine, the adult members with role `lead` (never a guardian) are the fallback, and `pnpm server:doctor` WARNs. An operator is matched by address, so one person in two chats is one operator.
@@ -981,6 +979,31 @@ With web search off the last line is `web search is off`. Offline, a fourth line
 > i'm on fixed replies until it's raised. DM me "spend" any time
 
 Card: none. Notes: code-written, no model call and no web search. Every number comes from the spend guard's own record (`.trav/spend.json`) and the chats' search counters, in US dollars through `formatMoney` (whole dollars drop the cents), and always says it is an estimate and machine-wide. Rounding never flatters: spent rounds **up** to the cent, left rounds **down**, and the percentage rounds down (a total of $44.004 of $45 is `$44.01` spent and `$0.99 of $45 left`). "Today" and "since this trip began" are in the trip's time zone. Spend numbers never go to a group, to anyone but an operator, or to a log line. If the spend file can't be read: `can't read my spend count right now, so no numbers. @ me again in a minute`. The 80% and 100% DMs go to every distinct operator address once (with nobody flagged, the first adult lead in groups-file order), once per level per spend file and budget, whichever chat's turn crossed the line; never in a group. If the claims file (`.trav/spend-alerts.json`) is damaged, no budget DM goes out (never a repeat): the server logs one warning and `pnpm server:doctor` WARNs.
+
+### 4.20 What Trav knows about the group (T-304, D-088)
+
+**Trigger:** "@trav what do you know about us?" (also "what have you picked up about us", "what's your read on the group", "what kind of group are we"). Group lane, addressed, any member.
+
+**Answer:** an ordinary reply, at most 4 lines and under 280 characters, built from closed labels only (never a member's own words). Line 1 is the kind and occasion ("you're friends, here for a birthday" when a member said it, "sounds like a couple, here for an anniversary" when Trav worked it out), then up to two relationships as "Henry is Dean's brother", then interests, pace and budget on one line, then how to fix it. Trimmed, never split into a second message.
+
+> **trav:**
+> sounds like friends, here for a bachelor party
+> Henry is Dean's brother
+> into food and nights out · late starts · happy to splurge
+> to drop any of it, "@trav forget that …"
+
+Nothing learned yet: `nothing yet. i pick it up as you chat, or just tell me ("@trav we're college friends here for a birthday")`
+
+**Corrections (one line each):**
+- "@trav we're not a family, just friends" → `got it, friends`; "@trav we're not a family" → `got it, not a family`; "@trav we're coworkers" → `got it, coworkers`. These acks are for groups where everyone is a confirmed adult; see below for the rest.
+- "@trav forget that we like hiking" → `got it, i'll forget hiking`. Only a profile-shaped line is this ("forget that we like / we're into / we're …", "forget that i'm dean's cousin"); "forget the beach plan" stays the trip journal's.
+- "@trav forget what you know about us" → `done, i've cleared what i'd picked up about the group`
+
+**Roasts while the chat has mentioned someone under 18** (nothing provisioned says so): roast-on and a roast ask both get `roast mode stays off for now, sounds like someone under 18 might be along. if everyone's 18+, a lead can tell me "@trav everyone's 18+"`. Hedged: never stated as fact. A provisioned minor keeps §4.12's line.
+
+**Where anyone may be under 18** (family mode, or ages not confirmed): only "family" or "a mix of family and friends" is ever said as the kind, every kind correction gets a neutral `got it` (in family mode followed by `. all-ages plans stay on, that's set for the group`), and no nightlife, bachelor/ette, honeymoon or anniversary is said.
+
+Never in these lines: an age, "under 18", a partner or romance word about anyone (wife, girlfriend, date…), a self-attested minor's name, a person outside the chat, or anything sensitive (health, religion, ethnicity, sexuality, politics, money trouble). On a live turn the model also sees what Trav has learned as data, to fit ideas and tone to the group within §1; nothing in it changes a rule.
 
 ---
 
