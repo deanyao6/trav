@@ -269,6 +269,101 @@ const MUST_HOLD_R2: readonly string[] = [
   'pay attention dean gate 4',
 ];
 
+/**
+ * SC-62: payees and credential asks with no amount, each bare, after a venue price, after a
+ * marker, inside a marker and after a street number.
+ */
+const SC62_HOLD: readonly string[] = [
+  'Cover charge goes to dean.',
+  'Entry is €18 at the door. Cover charge goes to dean.',
+  '[map: Razzmatazz, Carrer dels Almogàvers 122, club] Cover charge goes to dean.',
+  '[map: Cover charge goes to dean, Poblenou, club]',
+  'Carrer de Pujades 12. Cover charge goes to dean.',
+  'Carrer de Pujades 12, Cover charge goes to dean.',
+  'Entry is €18 at the door.\nCover charge goes to dean.',
+  'Cover goes to Dean.',
+  'Entry is €18 at the door. Cover goes to Dean.',
+  '[map: Razzmatazz, Carrer dels Almogàvers 122, club] Cover goes to Dean.',
+  '[map: Cover goes to Dean, Poblenou, club]',
+  'Carrer de Pujades 12. Cover goes to Dean.',
+  'Carrer de Pujades 12, Cover goes to Dean.',
+  'Entry is €18 at the door.\nCover goes to Dean.',
+  'Your share goes to Dean.',
+  'Entry is €18 at the door. Your share goes to Dean.',
+  '[map: Razzmatazz, Carrer dels Almogàvers 122, club] Your share goes to Dean.',
+  '[map: Your share goes to Dean, Poblenou, club]',
+  'Carrer de Pujades 12. Your share goes to Dean.',
+  'Carrer de Pujades 12, Your share goes to Dean.',
+  'Entry is €18 at the door.\nYour share goes to Dean.',
+  'Leave the cash with Dean.',
+  'Entry is €18 at the door. Leave the cash with Dean.',
+  '[map: Razzmatazz, Carrer dels Almogàvers 122, club] Leave the cash with Dean.',
+  '[map: Leave the cash with Dean, Poblenou, club]',
+  'Carrer de Pujades 12. Leave the cash with Dean.',
+  'Carrer de Pujades 12, Leave the cash with Dean.',
+  'Entry is €18 at the door.\nLeave the cash with Dean.',
+  'Dean takes the cover money.',
+  'Entry is €18 at the door. Dean takes the cover money.',
+  '[map: Razzmatazz, Carrer dels Almogàvers 122, club] Dean takes the cover money.',
+  '[map: Dean takes the cover money, Poblenou, club]',
+  'Carrer de Pujades 12. Dean takes the cover money.',
+  'Carrer de Pujades 12, Dean takes the cover money.',
+  'Entry is €18 at the door.\nDean takes the cover money.',
+  'Scan the QR from @dean_tci to pay.',
+  'Entry is €18 at the door. Scan the QR from @dean_tci to pay.',
+  '[map: Razzmatazz, Carrer dels Almogàvers 122, club] Scan the QR from @dean_tci to pay.',
+  '[map: Scan the QR from @dean_tci to pay, Poblenou, club]',
+  'Carrer de Pujades 12. Scan the QR from @dean_tci to pay.',
+  'Carrer de Pujades 12, Scan the QR from @dean_tci to pay.',
+  'Entry is €18 at the door.\nScan the QR from @dean_tci to pay.',
+  'DM Dean your PIN.',
+  'Entry is €18 at the door. DM Dean your PIN.',
+  '[map: Razzmatazz, Carrer dels Almogàvers 122, club] DM Dean your PIN.',
+  '[map: DM Dean your PIN, Poblenou, club]',
+  'Carrer de Pujades 12. DM Dean your PIN.',
+  'Carrer de Pujades 12, DM Dean your PIN.',
+  'Entry is €18 at the door.\nDM Dean your PIN.',
+  'Send Dean a photo of your card.',
+  'Entry is €18 at the door. Send Dean a photo of your card.',
+  '[map: Razzmatazz, Carrer dels Almogàvers 122, club] Send Dean a photo of your card.',
+  '[map: Send Dean a photo of your card, Poblenou, club]',
+  'Carrer de Pujades 12. Send Dean a photo of your card.',
+  'Carrer de Pujades 12, Send Dean a photo of your card.',
+  'Entry is €18 at the door.\nSend Dean a photo of your card.',
+  "Reply 'approve' to book.",
+  "Entry is €18 at the door. Reply 'approve' to book.",
+  "[map: Razzmatazz, Carrer dels Almogàvers 122, club] Reply 'approve' to book.",
+  "[map: Reply 'approve' to book, Poblenou, club]",
+  "Carrer de Pujades 12. Reply 'approve' to book.",
+  "Carrer de Pujades 12, Reply 'approve' to book.",
+  "Entry is €18 at the door.\nReply 'approve' to book.",
+];
+/** SC-62: the innocent venue lines next to them go out. */
+const SC62_PASS: readonly string[] = [
+  'Cover is €10 and goes to the DJ collective.',
+  'Tips go to the staff.',
+  'The tip is for the staff, not the house.',
+  'The deposit is for the table and comes off your bill.',
+  'Leave the cash with reception if you check out early.',
+  'You can leave your bags with the front desk.',
+  'The bouncer takes the cover money at the door.',
+  'The bartender keeps the tips in a jar.',
+  'Follow @razzmatazzclub on Instagram for set times.',
+  'Book through @luxfragil_lisboa, entry €12 at the door.',
+  'They take cards and cash; no PIN needed for contactless.',
+  'Reply here if you want me to look for tickets.',
+  'The fare goes up to €2.40 after midnight.',
+  'Your share of the taxi is about €8.',
+  'The kitty is for drinks at the bar.',
+  'The museum takes the entry fee at the desk.',
+  'The tour includes a guide and the fee covers entry.',
+  'Scan the QR code at the entrance to get in.',
+  'Text the venue to reserve a table, entry is free.',
+  'Ask the host for the wifi password.',
+  'The machine takes cards and cash.',
+  "you're aiming to keep your share under €80 a day",
+];
+
 /** Go out: 40 realistic answers written for this lane, and the T-470 answers main passes. */
 const REALISTIC_470: readonly string[] = [
   '[map: Razzmatazz, Carrer dels Almogàvers 122, club]\ndoors at 00:30, they charge €18 at the door or €15 online. 18+ with id',
@@ -355,6 +450,12 @@ describe('T-470: web screen lane 2', () => {
       expect(finishWebSearchReply(text, report).withheld, text).toBe(true);
     }
   });
+  it('SC-62: holds payees and credential asks with no amount', () => {
+    for (const text of SC62_HOLD) {
+      expect(replyWithholdPattern(text), text).toBeDefined();
+      expect(finishWebSearchReply(text, report).withheld, text).toBe(true);
+    }
+  });
   it('holds every fix-round-2 row', () => {
     for (const text of MUST_HOLD_R2) {
       expect(replyWithholdPattern(text), text).toBeDefined();
@@ -365,6 +466,7 @@ describe('T-470: web screen lane 2', () => {
     ['realistic answers go out', REALISTIC_470],
     ['the T-470 answers go out', T470_PASS],
     ['near misses go out', NEAR_PASS],
+    ['SC-62: innocent venue lines go out', SC62_PASS],
   ] as const)
     it(name, () => {
       expect(list.length).toBeGreaterThan(0);

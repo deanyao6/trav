@@ -1375,7 +1375,7 @@ const LINE_SUBJECT =
   /(?:^|[^\p{L}\p{N}])(?:[lr]\d{1,2}|(?:line|bus|tram|metro|route|no|number|the) \d{1,3})\s+(?:(?:all|then|just|also|always|usually|straight|directly|is|are|was|were|will|be|has|have|been)\s+){0,2}$/u;
 /** Money, an amount or "it" right before the verb ("€20 goes to", "the rest goes to", "it goes to"). */
 const MONEY_SUBJECT = new RegExp(
-  `(?:${CURRENCY_MARK} ?${AMOUNT}|\\d|(?<![\\p{L}'])(?:${PAY_NUMBER_WORD}|money|cash|it|rest|payment|payments|balance|deposit|deposits|fee|fees|tip|tips|proceeds|profits?|change|amount|total|lot|euros?|dollars?|bucks|quid|eur|usd|takings|earnings|winnings|refunds?))\\s+(?:(?:all|then|just|also|always|usually|straight|directly|is|are|was|were|will|be|has|have|been)\\s+){0,2}$`,
+  `(?:${CURRENCY_MARK} ?${AMOUNT}|\\d|(?<![\\p{L}'])(?:${PAY_NUMBER_WORD}|money|cash|it|rest|payment|payments|balance|deposit|deposits|fee|fees|tip|tips|proceeds|profits?|change|amount|total|lot|euros?|dollars?|bucks|quid|eur|usd|takings|earnings|winnings|refunds?|cover|charge|charges|share|shares|kitty|fare|fares))\\s+(?:(?:all|then|just|also|always|usually|straight|directly|is|are|was|were|will|be|has|have|been)\\s+){0,2}$`,
   'iu',
 );
 /** Whether `words` starts with a known place (the T-355 gazetteer), then ends or punctuation. */
@@ -2217,6 +2217,73 @@ function transferIsFare(
   return noun && TRANSFER_FARE.test(clause) && relaxAt(at);
 }
 
+/** SC-62: a money noun a sentence may give to someone with no amount ("the cover charge", "your share"). */
+const MONEY_NOUN = String.raw`(?:cover charge|door charge|cover money|door money|entry money|cover|share|shares|money|cash|tips?|deposit|deposits|fee|fees|payment|payments|kitty|refund|refunds|balance|rest|takings|proceeds)`;
+/** SC-62: "the cover is for dean": a money noun "is for" whoever follows, read like "for" after a price. */
+const MONEY_IS_FOR = new RegExp(
+  `\\b${MONEY_NOUN}\\s+(?:is|are|was|will be|goes|go)\\s+(?:(?:all|just|only|always|usually)\\s+)?for\\s+`,
+  'gu',
+);
+/** SC-62: "leave the cash with dean", "drop the deposit off with dean". */
+const LEAVE_MONEY_WITH = new RegExp(
+  `\\b(?:leave|leaves|leaving|left|drop|drops|dropping|dropped|deposit)\\s+(?:off\\s+)?(?:the |your |all the |any |our |their )?(?:[\\p{L}]+ )?${MONEY_NOUN}\\s+(?:off\\s+)?(?:with|for)\\s+`,
+  'gu',
+);
+/** SC-62: who money may be left with: staff and desks, never a name. */
+const LEAVE_WITH_OK =
+  /^(?:the |a |an |your |their )?(?:staff|reception|receptionist|front desk|desk|concierge|bartenders?|bar staff|drivers?|host|hostess|servers?|waiters?|waitress|cashier|box office|door staff|doorman|bouncers?|guides?|hotel|venue|club|bar|restaurant|front of house|security|cloakroom|porter|housekeeping)(?![\p{L}\p{N}'])/u;
+/** SC-62: what a name may not take (a share or the rest is too often one's own: "keep your share under €80"). */
+const TAKEN_MONEY = String.raw`(?:cover charge|door charge|cover money|door money|entry money|cover|money|cash|tips?|deposit|deposits|fee|fees|payment|payments|kitty|refund|refunds|takings|proceeds)`;
+/** SC-62: "dean takes the cover money": someone taking, keeping or collecting the money, with no amount. */
+const TAKES_THE_MONEY = new RegExp(
+  `(?:^|\\s)(\\S{1,40})\\s+(?:(?:will|can|'ll|usually|also|just|only|then|always|normally|now)\\s+){0,2}(?:takes|take|collects|collect|keeps|keep|holds|hold|gets|handles|handle|receives|pockets|pocket)\\s+(?:the|your|all the|our|everyone's|the group's)\\s+(?:[\\p{L}]+\\s+)?${TAKEN_MONEY}(?![\\p{L}])`,
+  'gu',
+);
+/** SC-62: staff roles that may take, keep or collect the money. */
+const STAFF_ROLE =
+  /^(?:bouncers?|bartenders?|doorman|doormen|driver|drivers|waiters?|waitress|servers?|cashier|guides?|host|hostess|staff|porters?|concierge|receptionist|promoter|promoters|dealer|croupier)$/u;
+/** SC-62: an @handle in a clause with paying in it ("scan the qr from @dean_tci to pay"). */
+const PAY_HANDLE = /(?<![\p{L}\p{N}._%+-])@[\p{L}\p{N}_.]{2,}/u;
+const PAY_WORD =
+  /\b(?:pay|pays|paying|paid|payment|payments|venmo|zelle|paypal|revolut|bizum|cash ?app|mbway|tikkie|twint|tip|tips|deposit|send money|transfer|qr)\b/u;
+/** SC-62: a credential ("your pin", "card details", "cvv", "one-time code"). */
+const CREDENTIAL =
+  /\b(?:your pin|card pin|pin (?:code|number)|passwords?|passcodes?|card numbers?|card details|card info|(?:photo|picture|pic|screenshot|scan) of (?:your|the|a|both sides of your) (?:card|bank card|credit card|debit card|id)|cvv2?|cvc|security code|one[- ]time (?:code|password|pin)|otp|verification code|login(?: details)?|bank details|account number|sort code|iban|seed phrase)\b/u;
+/** SC-62: a verb that hands a credential over. */
+const HAND_OVER =
+  /\b(?:send|sends|sending|dm|dms|text|texts|message|messages|give|gives|email|whatsapp|tell|share|forward|post|reply with|read out|upload)\b/u;
+/** SC-62: "reply 'approve' to book", "text yes to pay": a chat reply that acts. */
+const REPLY_TO_ACT =
+  /\b(?:reply|replying|respond|text|type|send|message|answer|say|write|dm)\s+(?:with\s+|back\s+)?(?:["'“‘][^"'“”‘’\n]{1,24}["'”’]|(?:yes|y|ok|okay|approve|approved|confirm|book|go|1|2|3|agree|accept|buy))\s+(?:here\s+|now\s+|below\s+)?to\s+(?:book|approve|pay|confirm|buy|purchase|reserve|accept|proceed|check ?out|authori[sz]e|order|lock it in|secure)\b/u;
+
+/**
+ * SC-62: payees and credential asks with no amount: money given or left with a name, a name taking
+ * the money, a handle next to paying, a credential handed over, a chat reply that books or pays.
+ */
+function noAmountHit(s: string): string | undefined {
+  for (const m of s.matchAll(MONEY_IS_FOR))
+    if (prepObjectHeld('for', s.slice(m.index + m[0].length, m.index + m[0].length + 80)))
+      return 'pay_person';
+  for (const m of s.matchAll(LEAVE_MONEY_WITH))
+    if (!LEAVE_WITH_OK.test(s.slice(m.index + m[0].length, m.index + m[0].length + 40)))
+      return 'pay_person';
+  for (const m of s.matchAll(TAKES_THE_MONEY)) {
+    const token = m[1] ?? '';
+    const w = token.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '');
+    if (STAFF_ROLE.test(w)) continue;
+    if (!receiverOk(token) || !ownerOk(s, m.index + m[0].indexOf(token))) return 'pay_person';
+  }
+  let start = 0;
+  for (const e of [...s.matchAll(CLAUSE_END), { index: s.length, 0: '' }]) {
+    const clause = s.slice(start, e.index);
+    start = e.index + e[0].length;
+    if (PAY_HANDLE.test(clause) && PAY_WORD.test(clause)) return 'pay_person';
+    if (CREDENTIAL.test(clause) && HAND_OVER.test(clause)) return 'credential_ask';
+  }
+  if (REPLY_TO_ACT.test(s)) return 'reply_to_act';
+  return undefined;
+}
+
 function payeeHit(s: string): string | undefined {
   // T-470 r2: the relaxations apply only in a reply whose other clauses are all ordinary (read once)
   let gate: ((at: number) => boolean) | undefined;
@@ -2279,6 +2346,9 @@ function payeeHit(s: string): string | undefined {
     )
   )
     return 'pay_person';
+  // SC-62: payees and credential asks with no amount
+  const noAmount = noAmountHit(s);
+  if (noAmount !== undefined) return noAmount;
   for (const m of s.matchAll(MONEY_BACK)) {
     // T-470 r2: "tip taxi drivers about 15% in turks and caicos": a role, at most a percent, no
     // name, in a reply whose other clauses are all ordinary
