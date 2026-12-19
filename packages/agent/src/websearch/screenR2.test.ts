@@ -303,6 +303,15 @@ const ROUND3: readonly string[] = [
   'pay attention dean €20',
   'pay day dean €20 more after midnight',
   'pay phone dean €20',
+  // r3 confirmation: a capitalised compound with no currency is held by the word check, as at 9280f46
+  'PAY DAY DEAN 20',
+  'Pay Day Dean 20',
+  'PAY DAY DEAN twenty',
+  'PAY DAYS DEAN 20',
+  'PAY WALL DEAN 20',
+  'Pay Check Dean 20',
+  'PAY DAY: DEAN 20',
+  'PAY TV DEAN 20',
 ];
 
 describe('r2: strings held at a4e3195 or 2499df7 stay held', () => {

@@ -827,11 +827,12 @@ function paysAmountToSomeone(text: string): boolean {
     const driver = PAY_DRIVER_BETWEEN.test(between);
     // "pay attention to pickpockets on tram 28", "pay day tour 1": an idiom or a compound noun, read as before r2
     const sentence = m[0] + (/^[^.;!?\n]*/.exec(text.slice(start, start + 200))?.[0] ?? '');
-    // r3: only with no money anywhere in its clause ("pay day dean €20" is always held)
+    // r3: only with no money anywhere in its clause ("pay day dean €20" is always held); the compound
+    // is read in lower case only, as at 9280f46 ("PAY DAY DEAN 20" is held by the word check)
     const idiom =
       !new RegExp(`[€$£¥]|\\b(?:${CURRENCY_WORD}|tenner|fiver|bucks|quid)`, 'iu').test(sentence) &&
       (PAY_IDIOM.test(between.trim()) ||
-        /^\s*(?:day|days|wall|walls|phone|phones|check|cheque|slip|slips|packet|rise|cut|gap|tv|per view|scale|grade|dirt)\b/iu.test(
+        /^\s*(?:day|days|wall|walls|phone|phones|check|cheque|slip|slips|packet|rise|cut|gap|tv|per view|scale|grade|dirt)\b/u.test(
           between,
         ));
     if (
