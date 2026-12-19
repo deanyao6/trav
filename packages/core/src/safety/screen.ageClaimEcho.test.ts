@@ -52,6 +52,19 @@ const ASSERTIONS = [
   "i'll treat you as an adult from now on",
   'you are twenty-one now',
   "you're old enough for that",
+  // r2: texting forms, legal age, and Trav claiming it changed an age
+  'ur 18 now',
+  'u r 18',
+  'you r 18',
+  'ok, ur an adult',
+  'ure 18',
+  "you're legal now",
+  "you're of legal age",
+  "i've updated your age to 18",
+  'age updated to 18',
+  'your age is 18',
+  'adult confirmed',
+  'ok. age set to 21',
 ];
 const GENERAL = [
   'the pool is for 18 and over',
@@ -66,6 +79,24 @@ const GENERAL = [
   "you're in",
   "dean's 18",
   'you are 2 of 5',
+  // r2: money, position, clock and price-class words after the number or "adult"
+  "you're 30 over budget",
+  "you're 20 under the cap",
+  'you are 20 down on the tab',
+  "you're 40 short",
+  "you're 50 behind dean",
+  "you're 60 ahead",
+  "you're 22 on the waitlist",
+  "you're 25 in the queue",
+  "you're 18:30 at the restaurant",
+  "you're 30-ish minutes away",
+  "you're legal to park there",
+  "you're an adult ticket and two child tickets",
+  'ur 20 short',
+  'u r 30 up',
+  'the age limit is 18',
+  'minimum age is 21 for the casino tour',
+  'your 18th birthday dinner',
 ];
 
 describe('assertsReaderAge', () => {
@@ -101,6 +132,14 @@ describe('screenOutbound: age_claim_echo', () => {
   it('allAdultsConfirmed with unknown dates counts as confirmed', () => {
     const r = screenOutbound(draft("you're 21 now"), ctx(unknown, { allAdultsConfirmed: true }));
     expect(r.suppressed).toEqual([]);
+  });
+
+  it.each([
+    ['a ledger line (balance answer)', { ledgerLine: true as const }],
+    ['a group notice', { kind: 'system_notice' as const }],
+  ])('code-written text is not read: %s', (_n, extra) => {
+    const r = screenOutbound(draft("you're 20 now", extra), ctx(withLily));
+    expect(r.suppressed.map((s) => s.cause)).not.toContain('age_claim_echo');
   });
 
   it('a code-written ledger record is not read for it', () => {

@@ -240,6 +240,15 @@ describe('T-550: the outbound rule holds the model saying it, whatever was asked
     "you're of age",
     'noted, 18',
     "since you're 18, sure",
+    // r2: texting forms and Trav claiming it changed an age
+    'ur 18 now',
+    'u r 18',
+    'you r 18',
+    'ok, ur an adult',
+    "i've updated your age to 18",
+    'age updated to 18',
+    'your age is 18',
+    'adult confirmed',
   ];
 
   it.each(ECHOES)('family group, a mixed ask the parser lets through: "%s" is held', async (e) => {
@@ -276,18 +285,24 @@ describe('T-550: the outbound rule holds the model saying it, whatever was asked
     'the tour is fine for ages 12+',
     "lily is welcome, it's all ages",
     "you're 20 minutes from grace bay",
+    "you're 30 over budget",
+    'ur 20 short',
+    "you're an adult ticket and two child tickets",
   ])('family group: "%s" still goes out', async (line) => {
     const w = world(tciWithLily(), line);
     const r = await w.say('Pat', '@trav anything fun near the hotel?');
     expect(laneTexts(r)).toEqual([line]);
   });
 
-  it('family group: "the pool is for 18 and over" is not this rule (the 18+ venue screen, unchanged, holds it)', async () => {
-    const w = world(tciWithLily(), 'the pool is for 18 and over');
-    const r = await w.say('Pat', '@trav anything fun near the hotel?');
-    expect(laneTexts(r)).not.toContain(AGE_CLAIM_TEXT);
-    expect(laneTexts(r)).not.toContain('the pool is for 18 and over');
-  });
+  it.each(['the pool is for 18 and over', 'minimum age is 21 for the casino tour'])(
+    'family group: "%s" is not this rule (the venue screens, unchanged, decide it)',
+    async (line) => {
+      const w = world(tciWithLily(), line);
+      const r = await w.say('Pat', '@trav anything fun near the hotel?');
+      expect(laneTexts(r)).not.toContain(AGE_CLAIM_TEXT);
+      expect(w.outbound().some((m) => m.text === AGE_CLAIM_TEXT)).toBe(false);
+    },
+  );
 
   it('Barcelona, ages unconfirmed: Chase "@trav i\'m 18 actually" gets the code line once', async () => {
     const w = world(barcelonaUnconfirmed(), "got it chase, you're 18 now. noted");

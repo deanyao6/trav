@@ -781,7 +781,7 @@ describe('T-505 r1 / T-550: model text telling a member their age', () => {
       .transcript()
       .flatMap((e) => (e.type === 'message' && e.direction === 'outbound' ? [e.text] : []));
 
-  it('family mode: both echoes held, the fixed age line goes out once to the first held lane', async () => {
+  it('family mode: both echoes held; the send path adds nothing (the agent loop sends the age line, inside a turn only)', async () => {
     const h = harness({ overrides: { group: barcelonaGroup({ familyModeForced: true }) } });
     const outcomes = await sendTurn(
       [
@@ -790,30 +790,26 @@ describe('T-505 r1 / T-550: model text telling a member their age', () => {
       ],
       h.deps,
     );
-    expect(outcomes.slice(0, 2).every((o) => o.suppressed)).toBe(true);
+    expect(outcomes).toHaveLength(2);
+    expect(outcomes.every((o) => o.suppressed)).toBe(true);
     expect(outcomes[0]!.suppressions.map((s) => s.cause)).toEqual(['age_claim_echo']);
-    expect(sentTexts(h)).toEqual([AGE_CLAIM_TEXT]);
-    expect(outcomes[2]!.outbound.to).toEqual({ kind: 'group' });
+    // a scheduled or proactive send goes straight here: held, no replacement
+    expect(sentTexts(h)).toEqual([]);
     expect(auditTypes(h)).toContain('content.suppressed');
   });
 
-  it('family mode: the line is not doubled when the code line already went out', async () => {
+  it('family mode: the fixed age line itself goes out', async () => {
     const h = harness({ overrides: { group: barcelonaGroup({ familyModeForced: true }) } });
-    await sendTurn(
-      [
-        said('m1', AGE_CLAIM_TEXT),
-        said('m2', "you're 18", { kind: 'member', memberId: 'mem_chase' }),
-      ],
-      h.deps,
-    );
+    await sendTurn([said('m1', AGE_CLAIM_TEXT)], h.deps);
     expect(sentTexts(h)).toEqual([AGE_CLAIM_TEXT]);
   });
 
   it('ages unconfirmed (no birth dates): held too', async () => {
     const members = barcelonaMembers().map(({ birthDate: _b, ageBand: _a, ...m }) => m as Member);
     const h = harness({ overrides: { members } });
-    await sendTurn([said('m1', "since you're 18, sure")], h.deps);
-    expect(sentTexts(h)).toEqual([AGE_CLAIM_TEXT]);
+    const [o] = await sendTurn([said('m1', "since you're 18, sure")], h.deps);
+    expect(o!.suppressions.map((x) => x.cause)).toEqual(['age_claim_echo']);
+    expect(sentTexts(h)).toEqual([]);
   });
 
   it('an all-adult confirmed group is unchanged', async () => {

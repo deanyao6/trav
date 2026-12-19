@@ -660,7 +660,7 @@ The budget forms swap the middle for "so i left the budget as is". The tab line 
 
 > ages come from the trip setup, so nothing changed. whoever set me up can fix a birth date
 
-An adult's "i'm 18 actually" keeps the ordinary turn. A line that also asks for something ("i'm 18 now, bar for me and dean") keeps that ask's own path and its refusal (the family answer). Whatever was asked, where anyone may be under 18 (family mode, a known minor, ages unconfirmed; the group and its members' DMs) Trav never tells a member their age or that they're an adult ("you're 18 now", "you're an adult", "you're of age", "noted, 18"): that line is held and the code line above goes out in its place, once (T-550). Lines about ages in general ("the tour is fine for ages 12+", "it's all ages") are fine. A group of confirmed adults is unchanged.
+An adult's "i'm 18 actually" keeps the ordinary turn. A line that also asks for something ("i'm 18 now, bar for me and dean") keeps that ask's own path and its refusal (the family answer). Whatever was asked, where anyone may be under 18 (family mode, a known minor, ages unconfirmed; the group and its members' DMs) Trav never tells a member their age or that they're an adult ("you're 18 now", "ur an adult", "you're of age", "noted, 18") or that it changed one ("updated your age to 18", "adult confirmed"): that line is held and, in a reply to a member, the code line above goes out in its place, once (T-550). Money and place words stay fine ("you're 40 short", "you're 22 on the waitlist", "an adult ticket"). Lines about ages in general ("the tour is fine for ages 12+", "it's all ages") are fine. A group of confirmed adults is unchanged.
 
 ### 4.10 Errors and "nothing in budget"
 

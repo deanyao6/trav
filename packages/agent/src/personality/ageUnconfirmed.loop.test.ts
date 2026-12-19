@@ -36,7 +36,13 @@ import {
 } from '@trav/core';
 import type { SimulatedClock } from '@trav/core';
 import { createMemoryStores } from '@trav/core/storage';
-import { createMockTickets, createSimulatorChannel, loadTicketInventory } from '@trav/adapters';
+import {
+  createMockTickets,
+  createSimulatorChannel,
+  loadTicketInventory,
+  withOutboundPacing,
+} from '@trav/adapters';
+import type { PacedChannel } from '@trav/adapters';
 import { BARCELONA_NOW, createTravRuntime, type TravRuntime } from '../compose.js';
 import { recordFacts } from '../journal/index.js';
 import type { TurnResult } from '../loop.js';
@@ -163,6 +169,7 @@ interface World {
   readonly check: FamilyCheckStandIn;
   readonly chats: CompletionRequest[];
   readonly fx: GroupFixture;
+  readonly paced: PacedChannel | undefined;
   say(from: string, text: string): Promise<TurnResult>;
   dm(from: string, text: string): Promise<TurnResult>;
   audit(): readonly AuditEvent[];
@@ -170,11 +177,15 @@ interface World {
   dmOut(handle: string): string[];
 }
 
+const EMPTY_TURN = { outbound: [] } as unknown as TurnResult;
+
 function world(o: {
   readonly fx: GroupFixture;
   readonly reply?: Reply;
   readonly answer?: FamilyCheckAnswer;
   readonly mode?: 'live' | 'offline';
+  /** T-500 r2: the strict pacing (no ratio room at all, the record headroom only). */
+  readonly paced?: boolean;
 }): World {
   const fx = o.fx;
   const now = fx.group.groupId === TCI.group.groupId ? TCI_NOW : BARCELONA_NOW;
@@ -203,8 +214,17 @@ function world(o: {
     chatModel(o.reply ?? NEUTRAL, now, chats, o.mode ?? 'live'),
     o.answer ?? 'no',
   );
+  const paced: PacedChannel | undefined =
+    o.paced === true
+      ? withOutboundPacing(channel, {
+          clock,
+          ratioAllowance: 0,
+          maxSendToReceiveRatio: 0,
+          recordHeadroom: 10,
+        })
+      : undefined;
   const runtime = createTravRuntime({
-    channel,
+    channel: paced ?? channel,
     clock,
     ids,
     stores,
@@ -224,6 +244,7 @@ function world(o: {
       }),
     },
     familyCheckTimeoutMs: 50,
+    ...(paced !== undefined ? { subscribe: true } : {}),
   });
   const outbound = (lane: 'group' | 'dm', handle?: string): string[] =>
     channel
@@ -241,11 +262,15 @@ function world(o: {
     check,
     chats,
     fx,
+    paced,
     async say(from, text) {
-      return runtime.agent.handleInbound(await channel.injectMessage({ from, text }));
+      const ev = await channel.injectMessage({ from, text });
+      // paced: the runtime is subscribed (the pacing counts the inbound) and already ran the turn
+      return paced !== undefined ? EMPTY_TURN : runtime.agent.handleInbound(ev);
     },
     async dm(from, text) {
-      return runtime.agent.handleInbound(await channel.injectMessage({ from, text, lane: 'dm' }));
+      const ev = await channel.injectMessage({ from, text, lane: 'dm' });
+      return paced !== undefined ? EMPTY_TURN : runtime.agent.handleInbound(ev);
     },
     audit: () => runtime.stores.group.audit.listByGroup(fx.group.groupId),
     groupOut: () => outbound('group'),
@@ -881,5 +906,37 @@ describe('T-448: a held nightlife ask says ages are not confirmed, with the hint
     const t = await w.say('h_chase', BARS_ASK);
     expect(t.note ?? '').not.toMatch(/^refusal:minor_/u);
     expect(groupTexts(t).join('\n')).not.toMatch(HINT);
+  });
+});
+
+describe('T-500 r2: a held answer leaves the direct-answer credit for its fallback line', () => {
+  it('group, Chase "what should we do tonight?": the draft is held, the options line goes out at once', async () => {
+    const w = world({ fx: BCN_U, reply: BAR_REPLY, paced: true });
+    await w.say('h_chase', TONIGHT_ASK);
+    expect(w.chats.length).toBeGreaterThan(0);
+    expect(causes(w)).toContain('minor_alcohol');
+    expect(w.groupOut()).toEqual([optionsLine(w)]);
+    expect(w.paced!.queue()).toEqual([]);
+  });
+
+  it.each(['any good bars tonight?', 'what should we do tonight?'])(
+    'DM, Chase "%s": the hold line goes out at once',
+    async (ask) => {
+      const w = world({ fx: BCN_U, reply: BAR_REPLY, paced: true });
+      await w.dm('h_chase', ask);
+      const out = w.dmOut('h_chase');
+      expect(out).toHaveLength(1);
+      expect(out.join('\n')).not.toMatch(BAR_WORDS);
+      expect(w.paced!.queue()).toEqual([]);
+    },
+  );
+
+  it('still one credited line per inbound: the second line of the turn waits for the ratio', async () => {
+    const w = world({ fx: BCN_U, reply: NEUTRAL, paced: true });
+    await w.say('h_chase', '@trav how far is the beach?');
+    await w.say('h_chase', '@trav and the old town?');
+    // two inbounds, two answers, nothing else from the model goes past a zero ratio
+    expect(w.groupOut()).toEqual([NEUTRAL, NEUTRAL]);
+    expect(w.paced!.stats().ratioLimit).toBe(0);
   });
 });

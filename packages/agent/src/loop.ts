@@ -391,6 +391,7 @@ import {
 } from './settings/flow.js';
 import { FAMILY_NOTICE_JOB } from './settings/familyNotice.js';
 import {
+  AGE_CLAIM_TEXT, // T-505 r2
   ALL_AGES_DM_ADULT_TEXT,
   ALL_AGES_DM_MINOR_TEXT,
   MERGED_CONFIRM_TEXT,
@@ -2836,7 +2837,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   // ---------- end T-277 ----------
 
   /** T-500 r1: the member message this turn answers (set around `handleInbound`). */
-  const turnInbound = new AsyncLocalStorage<{ readonly event: InboundEvent; answered: boolean }>();
+  const turnInbound = new AsyncLocalStorage<{
+    readonly event: InboundEvent;
+    answered: boolean;
+    /** T-505 r2: the fixed age line already replaced a held age echo this turn. */
+    ageLineSent: boolean;
+  }>();
 
   /**
    * T-500 r1: the turn's one direct answer (the first non-record message to the
@@ -2879,10 +2885,25 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const base = optionsFor?.(o);
       return { ...(base ?? {}), benignPlaceNames };
     };
+    const turn = turnInbound.getStore();
+    const wasAnswered = turn?.answered ?? true;
     const outcomes = await deps.sendTurn(markTurnAnswer(r, drafts), {
       ...sendCtx(r),
       optionsFor: withBenign,
     });
+    // T-500 r2: the turn counts as answered only once a credited line reached the
+    // channel (sent, or queued by the pacing); a held answer leaves the credit for
+    // the turn's fallback line.
+    if (turn !== undefined && !wasAnswered && turn.event.type === 'message') {
+      const id = turn.event.messageId;
+      turn.answered = outcomes.some(
+        (o) =>
+          !o.suppressed &&
+          o.sent !== null &&
+          !isReaction(o.outbound) &&
+          o.outbound.answersInbound === id,
+      );
+    }
     const sent: Outbound[] = [];
     for (const o of outcomes) {
       if (o.suppressed || o.sent === null) continue;
@@ -2953,6 +2974,31 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       ...(failed ? [UNSENT_PROPOSAL_TEXT] : []),
     ];
     if (notes.length > 0) sent.push(...(await send(r, [message(r, notes.join('\n'))])));
+    // T-505 r2: model text telling a member their age (or that they are an adult) was held
+    // where anyone may be under 18; inside a member's turn the fixed age line goes out in its
+    // place, once a turn, to the held draft's lane. Outside a turn (scheduled, proactive) the
+    // hold stands with no replacement.
+    const heldAge = outcomes.find(
+      (o) => o.suppressed && o.suppressions.some((x) => x.cause === 'age_claim_echo'),
+    );
+    if (
+      turn !== undefined &&
+      !turn.ageLineSent &&
+      heldAge !== undefined &&
+      !isReaction(heldAge.outbound) &&
+      !outcomes.some(
+        (o) => o.sent !== null && !isReaction(o.outbound) && o.outbound.text === AGE_CLAIM_TEXT,
+      )
+    ) {
+      turn.ageLineSent = true;
+      const ageLine: OutboundMessage = {
+        id: ids.next('msg'),
+        groupId: r.group.groupId,
+        to: heldAge.outbound.to,
+        text: AGE_CLAIM_TEXT,
+      };
+      sent.push(...(await sendPlain(r, [ageLine])));
+    }
     return sent;
   }
 
@@ -11479,7 +11525,9 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   return {
     // T-500 r1: the turn's inbound, for `markTurnAnswer`
     handleInbound: (event) =>
-      turnInbound.run({ event, answered: false }, () => handleInboundTurn(event)),
+      turnInbound.run({ event, answered: false, ageLineSent: false }, () =>
+        handleInboundTurn(event),
+      ),
     runScheduled: anchored(notices.around(withSpendAlert(runScheduled))),
     intakeDocument: anchored(notices.around(intakeDocument)),
     importCardTransactions: anchored(notices.around(importCardTransactions)),

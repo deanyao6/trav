@@ -1185,27 +1185,48 @@ function screenContent(
   return draft;
 }
 
-/** Not followed by a unit, an ordinal ending or a count noun ("20 minutes", "18th", "25 euros", "20€"). */
-const NOT_A_UNIT = String.raw`\b(?![.,]\d)(?!\s*(?:minutes?|mins?|hours?|hrs?|km|kms|miles?|euros?|dollars?|bucks|quid|pounds?|[%€$£]|th\b|st\b|nd\b|rd\b|people|of\b|percent|seconds?|secs?|days?|weeks?|months?|meters?|metres?|m\b|feet|ft\b))`;
+/**
+ * After an age: not a unit, an ordinal ending, a count noun, a clock time, an
+ * "-ish", or a position or money word ("20 minutes", "18th", "25 euros", "20€",
+ * "18:30", "30-ish", "30 over budget", "40 short", "22 on the waitlist").
+ */
+const NOT_A_UNIT = String.raw`\b(?![.,]\d)(?!:\d)(?!-?ish\b)(?!\s*(?:minutes?|mins?|hours?|hrs?|km|kms|miles?|euros?|dollars?|bucks|quid|pounds?|[%€$£]|th\b|st\b|nd\b|rd\b|people|of\b|percent|seconds?|secs?|days?|weeks?|months?|meters?|metres?|m\b|feet|ft\b|over\b|under\b|short\b|behind\b|ahead\b|down\b|up\b|on\b|in\b|at\b|back\b|out\b|-?ish\b))`;
+
+/** "you're" and its texting forms: you're, you are, youre, your, you r, ur, u r, u're, ure. */
+const YOU_ARE = String.raw`(?:\byou(?:'re| are|re|r| r)|\bur|\bu r|\bu'?re)`;
+const AGE_NUMBER = String.raw`(?:1[89]|[2-9]\d|eighteen|nineteen|twenty(?:[- ]?(?:one|two|three|four|five|six|seven|eight|nine))?|thirty|forty|fifty)`;
+/** "an adult ticket", "adult fare": a price class, not a person. */
+const NOT_A_PRICE = String.raw`(?!\s+(?:tickets?|fares?|prices?|pass(?:es)?|rates?|seats?|admissions?|entry|menus?|portions?|sizes?|wristbands?))`;
 
 /**
- * T-505 r1: words telling the reader their age or that they are an adult ("you're
- * 18", "you are 18 now", "you're an adult", "you're of age", "noted, 18", "since
- * you're 18", "i'll treat you as an adult"). Not a rule about ages in general:
- * "the pool is for 18 and over", "ages 12+", "it's all ages" are not this.
+ * T-505 r1 / r2: words telling the reader their age or that they are an adult
+ * ("you're 18", "you are 18 now", "ur an adult", "you're of age", "noted, 18",
+ * "since you're 18", "i'll treat you as an adult"), or that Trav changed an age
+ * ("i've updated your age to 18", "age updated to 18", "your age is 18",
+ * "adult confirmed"). Not a rule about ages in general: "the pool is for 18 and
+ * over", "ages 12+", "it's all ages", "the age limit is 18" are not this (the
+ * age_restricted screen decides venue rules).
  */
 const AGE_ASSERTION = new RegExp(
   [
-    String.raw`\byou(?:'re|’re| are|re|r)\s+(?:(?:now|officially|actually|legally|definitely|basically|technically|an?)\s+)*(?:(?:1[89]|[2-9]\d|eighteen|nineteen|twenty(?:[- ]?(?:one|two|three|four|five|six|seven|eight|nine))?|thirty|forty|fifty)${NOT_A_UNIT}|adult\b|an adult|a grown ?up|grown up|of age|legal\b|old enough|over (?:18|eighteen)|18\+)`,
+    String.raw`${YOU_ARE}\s+(?:(?:now|officially|actually|legally|definitely|basically|technically|an?)\s+)*(?:${AGE_NUMBER}${NOT_A_UNIT}|adult\b${NOT_A_PRICE}|a grown ?up|grown up|of age|(?:of )?legal age|legal(?=\s*(?:$|[.,!?;:)]|now\b))|old enough|over (?:18|eighteen)|18\+)`,
     String.raw`\btreat(?:ing)? you (?:as|like) an adult\b`,
-    String.raw`\bnoted[,:]?\s+(?:you're\s+)?(?:1[89]|[2-9]\d|eighteen|nineteen|twenty)${NOT_A_UNIT}`,
+    String.raw`\bnoted[,:]?\s+(?:${YOU_ARE}\s+)?(?:1[89]|[2-9]\d|eighteen|nineteen|twenty)${NOT_A_UNIT}`,
+    String.raw`\bupdated your age\b`,
+    String.raw`(?:\byour age|(?:^|(?<=[.!?,;:]\s{0,3}))age) (?:is|was|updated|set|changed)\b(?: (?:now|to|as))*\s+(?:1[89]|[2-9]\d|eighteen|nineteen|twenty)\b(?![.,:]\d)`,
+    String.raw`\badult(?: status)? (?:confirmed|verified|unlocked)\b`,
   ].join('|'),
   'iu',
 );
 
 /** T-505 r1: does the screen read this draft for an age assertion? Family mode, a known minor, or ages unconfirmed. */
 function ageClaimScreened(draft: OutboundMessage, ctx: ScreenContext): boolean {
-  if (draft.ledgerRecord !== undefined) return false;
+  // T-505 r2: never code-written text: ledger records and lines (balance answers), group
+  // notices, and code-rendered cards (recaps, Wrapped, receipts, tickets, settle-up, ...);
+  // an options card may carry the model's words and is read
+  if (draft.ledgerRecord !== undefined || draft.ledgerLine === true) return false;
+  if (draft.kind === 'system_notice') return false;
+  if (draft.card !== undefined && draft.card.type !== 'options') return false;
   return (
     isFamilyMode(ctx.group, ctx.members, ctx.now) ||
     groupHasMinor(ctx.members, ctx.now) ||

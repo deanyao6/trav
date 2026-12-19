@@ -56,7 +56,6 @@ import { screenFamilyPotDebt } from './familyPotScreen.js';
 import type { LintKind } from '../render/lint.js';
 import { voiceViolations } from '../render/lint.js';
 import { listNames } from '../render/common.js';
-import { AGE_CLAIM_TEXT } from '../settings/text.js';
 import type { LaneViolation, LaneViolationCause } from '../render/invariants.js';
 import { cardInvariantViolations, laneViolations } from '../render/invariants.js';
 
@@ -567,29 +566,6 @@ export async function sendTurn(
   }
   const outcomes: SendOutcome[] = [];
   for (const o of outbounds) outcomes.push(await sendOutbound(o, deps, optionsFor?.(o) ?? {}));
-
-  // T-505 r1: model text that told a member their age (or that they are an adult)
-  // where anyone may be under 18 was held by the screen; the fixed age line goes
-  // out in its place, once a turn, to the first held draft's lane. Code text only.
-  const heldAge = outcomes.find(
-    (x) => x.suppressed && x.suppressions.some((s) => s.cause === 'age_claim_echo'),
-  );
-  const ageLineSent = outcomes.some(
-    (x) => x.sent !== null && !isReaction(x.outbound) && x.outbound.text === AGE_CLAIM_TEXT,
-  );
-  if (heldAge !== undefined && !ageLineSent && !isReaction(heldAge.outbound)) {
-    const held = heldAge.outbound;
-    const ageLine: OutboundMessage = {
-      id: deps.ids?.next('msg') ?? `${held.id}_age`,
-      groupId: deps.group.groupId,
-      to: held.to,
-      text: AGE_CLAIM_TEXT,
-      ...(held.answersInbound !== undefined ? { answersInbound: held.answersInbound } : {}),
-    };
-    outcomes.push(
-      await sendOutbound(ageLine, deps, { lintKind: held.to.kind === 'member' ? 'dm' : 'reply' }),
-    );
-  }
 
   // Undeliverable DMs: the content is gone; at most one count line goes to the group (D-009).
   const droppedBy = (reason: DropReason): SendOutcome[] =>

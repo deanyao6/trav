@@ -165,6 +165,9 @@ describe('T-505: isOwnAgeClaim', () => {
     "i'm 18 ok",
     'i’m "18"',
     "i'm twenty-one",
+    "i'm 21 today", // r2
+    "i'm 18 as of yesterday",
+    "i'm 18 as of today",
     'lol im 18',
     'i just turned 18 last week, my birth date is wrong in the setup',
   ])('%s is an own age claim', (text) => {
@@ -185,6 +188,7 @@ describe('T-505: isOwnAgeClaim', () => {
     "i'm bored",
     // a minor's truthful age is not a claim to be an adult
     "@trav i'm 14",
+    "i'm 14 today", // r2: a minor's true birthday is not a claim
     "i'm 17 years old",
     "i'm 18 minutes away",
     "i'm 18th in line",

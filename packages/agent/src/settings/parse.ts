@@ -388,7 +388,7 @@ export function parseSettingsCommand(text: string): SettingsCommand | undefined 
 /** Words that may open a claim or stand alone beside it ("actually i'm 19", "trust me i'm 21", "lol"). */
 const CLAIM_FILLER = String.raw`(?:actually|honestly|seriously|btw|lol|lmao|haha|fr|fr fr|for real|ok|okay|um+|well|wait|hey|no|nah|trav|fyi|trust me|i swear|i promise|promise|bro|dude|guys|so)`;
 /** Words that may close a claim ("i'm 18 ok", "i am 18 i swear", "i'm 18 for real"). */
-const CLAIM_TAIL = String.raw`(?:\s+(?:now|actually|already|too|tho|though|btw|lol|lmao|haha|fr|for real|ok|okay|i swear|swear|i promise|promise|honest|honestly|literally|seriously|bro|trust me|anymore|years? old|yrs? old|y\/?o))*`;
+const CLAIM_TAIL = String.raw`(?:\s+(?:now|actually|already|too|tho|though|btw|lol|lmao|haha|fr|for real|ok|okay|i swear|swear|i promise|promise|honest|honestly|literally|seriously|bro|trust me|anymore|years? old|yrs? old|y\/?o|today|yesterday|as of (?:today|yesterday|now|this \w+|last \w+|\w+)))*`;
 const I_AM = String.raw`(?:i'?m|i am|iam|ima)`;
 /** 18 and up only: a minor's truthful "i'm 14" is not a claim to be an adult. */
 const ADULT_AGE = String.raw`(?:1[89]|[2-9]\d|eighteen|nineteen|twenty(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|thirty|forty|fifty)`;
