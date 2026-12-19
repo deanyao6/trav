@@ -11,10 +11,36 @@
 const cp = (n: number): string => String.fromCodePoint(n);
 
 /** Invisible characters that split a word without changing how it reads: zero-width space/joiners (U+200B–U+200D), word joiner (U+2060), BOM (U+FEFF), soft hyphen (U+00AD). */
-const INVISIBLE_RE = new RegExp(
-  `[${cp(0x200b)}-${cp(0x200d)}${cp(0x2060)}${cp(0xfeff)}${cp(0x00ad)}]`,
-  'g',
-);
+const INVISIBLE_CLASS = `[${cp(0x200b)}-${cp(0x200d)}${cp(0x2060)}${cp(0xfeff)}${cp(0x00ad)}]`;
+const INVISIBLE_RE = new RegExp(INVISIBLE_CLASS, 'g');
+/**
+ * T-312: a run of those characters BETWEEN two letters ("grace bay<ZWSP>club",
+ * "night<SHY>club"): it may join one word ("cock<ZWSP>tail") or split two
+ * ("bay<ZWSP>club"), and code cannot know which the writer meant.
+ */
+const INVISIBLE_JOIN_RE = new RegExp(`(?<=[\\p{L}\\p{M}])${INVISIBLE_CLASS}+(?=\\p{L})`, 'gu');
+
+/** T-312: `text` has an invisible character between two letters (see `invisibleJoinReadings`). */
+export function hasInvisibleJoin(text: string): boolean {
+  INVISIBLE_JOIN_RE.lastIndex = 0;
+  const hit = INVISIBLE_JOIN_RE.test(text);
+  INVISIBLE_JOIN_RE.lastIndex = 0;
+  return hit;
+}
+
+/**
+ * T-312 (SAFETY §2.7.1 E): the two readings of a text with an invisible
+ * character (zero-width space, non-joiner, joiner, word joiner, BOM, soft
+ * hyphen) between two letters: with it deleted ("cock<ZWSP>tail" →
+ * "cocktail") and with it a space ("grace bay<ZWSP>club" → "grace bay
+ * club"). Text with none gives itself alone, unchanged. The content tagger
+ * (`detectContentTags`) reads both and keeps every tag of either, so a hold
+ * never depends on which one the writer meant.
+ */
+export function invisibleJoinReadings(text: string): readonly string[] {
+  if (!hasInvisibleJoin(text)) return [text];
+  return [text.replace(INVISIBLE_JOIN_RE, ''), text.replace(INVISIBLE_JOIN_RE, ' ')];
+}
 
 /**
  * Look-alike letters NFKC leaves alone, folded to ASCII so a Cyrillic "c" in
@@ -110,12 +136,25 @@ const DIACRITIC_RE = new RegExp(
  * "certainly". NOT length-preserving; use `findNormalized` to map a match back
  * to the original.
  */
-export function normalizeText(text: string): string {
-  return text
-    .normalize('NFKD')
-    .replace(DIACRITIC_RE, '')
-    .normalize('NFC')
-    .replace(INVISIBLE_RE, '')
+export function normalizeText(
+  text: string,
+  /**
+   * T-312: keep an invisible character that sits between two letters (one
+   * per run), so a phrase that EXCUSES text (a benign place name, T-320) never
+   * matches across it and the tagger later reads both of its readings.
+   */
+  opts: { readonly keepJoins?: boolean } = {},
+): string {
+  const folded = text.normalize('NFKD').replace(DIACRITIC_RE, '').normalize('NFC');
+  const stripped =
+    opts.keepJoins === true
+      ? folded
+          .replace(INVISIBLE_JOIN_RE, (m) => m.slice(-1))
+          .replace(INVISIBLE_RE, (m, at: number, s: string) =>
+            /[\p{L}\p{M}]/u.test(s[at - 1] ?? '') && /\p{L}/u.test(s[at + 1] ?? '') ? m : '',
+          )
+      : folded.replace(INVISIBLE_RE, '');
+  return stripped
     .replace(CONFUSABLE_RE, (c) => CONFUSABLES.get(c) ?? c)
     .replace(/[‘’ʼ′]/g, "'")
     .replace(/[“”″]/g, '"');

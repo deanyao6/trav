@@ -90,6 +90,13 @@ export interface SettingsTurnContext {
    * person here as under 18). Only ever adds caution: roast mode stays off.
    */
   readonly ageCaution?: boolean;
+  /**
+   * T-312 (SAFETY §2.7.1 E): the message's own text with an invisible
+   * character between two letters kept (`stripInvisibleKeepingJoins`), when
+   * it has one: the family refusal reads it too, so both readings
+   * ("bay<ZWSP>club" deleted and as a space) are tagged.
+   */
+  readonly askJoinText?: string;
 }
 
 export interface SettingsOutcome {
@@ -1087,18 +1094,25 @@ export function createSettingsFlow(deps: SettingsFlowDeps): SettingsFlow {
     const subject = privateDataSubject(text, ctx.members, ctx.me, tabItems);
     if (subject !== undefined) return say(ctx, privateDataRefusal(subject), 'refusal:private_data');
     if (ctx.lane !== 'group' || ctx.trip === null) return undefined;
-    const nightlife = minorNightlifeRefusal({
-      group: groupNow(ctx),
-      members: ctx.members,
-      trip: ctx.trip,
-      activities: stores.group.trips.listActivities(ctx.trip.tripId),
-      me: ctx.me,
-      text,
-      now: ctx.now,
-      ...(ctx.adultsOnly === true ? { adultsOnly: true } : {}),
-      // T-320: the family's own hotel (the trip's lodging) is not a night out
-      ownPlaces: benignPlaceNamesOf(stores.group, ctx.trip),
-    });
+    const refuse = (ask: string): ReturnType<typeof minorNightlifeRefusal> =>
+      ctx.trip === null
+        ? undefined
+        : minorNightlifeRefusal({
+            group: groupNow(ctx),
+            members: ctx.members,
+            trip: ctx.trip,
+            activities: stores.group.trips.listActivities(ctx.trip.tripId),
+            me: ctx.me,
+            text: ask,
+            now: ctx.now,
+            ...(ctx.adultsOnly === true ? { adultsOnly: true } : {}),
+            // T-320: the family's own hotel (the trip's lodging) is not a night out
+            ownPlaces: benignPlaceNamesOf(stores.group, ctx.trip),
+          });
+    // T-312: with an invisible character between two letters, the text keeping it is read
+    // too (the tagger reads it deleted and as a space; a hotel's name never matches across it)
+    const nightlife =
+      refuse(text) ?? (ctx.askJoinText !== undefined ? refuse(ctx.askJoinText) : undefined);
     if (nightlife === undefined) return undefined;
     const msg = line(ctx, nightlife.text);
     audit(ctx, {

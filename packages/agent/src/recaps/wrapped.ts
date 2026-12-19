@@ -99,6 +99,13 @@ export interface WrappedComposeDeps {
    * out of Wrapped. Absent ⇒ the line goes as before (the keyword filter only).
    */
   readonly placesCheck?: (line: string) => Promise<boolean>;
+  /**
+   * T-311 (SC-25, SAFETY §2.7.1 E): the line names a place the age rules
+   * dropped and the group lane still remembers (any age-restricted group,
+   * family mode or not): true leaves the line out of Wrapped. Absent ⇒ no
+   * such check.
+   */
+  readonly placesNamesHeld?: (line: string) => boolean;
 }
 
 /** What the awards and photos were computed from, for tests, evals and the audit. */
@@ -327,10 +334,9 @@ export async function buildWrappedInput(
   const familyPot = ledger.isFamilyPot(trip);
   const journalPlaces = wrappedPlacesLine(stores, tripId, now, familyMode);
   const placesLine =
-    journalPlaces !== undefined &&
-    familyMode &&
-    deps.placesCheck !== undefined &&
-    !(await deps.placesCheck(journalPlaces))
+    journalPlaces === undefined ||
+    deps.placesNamesHeld?.(journalPlaces) === true || // T-311 (SC-25)
+    (familyMode && deps.placesCheck !== undefined && !(await deps.placesCheck(journalPlaces)))
       ? undefined
       : journalPlaces;
   const minorIds = members.filter((m) => safety.isMinor(m, now)).map((m) => m.memberId);

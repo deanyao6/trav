@@ -319,6 +319,18 @@ const CLUB_RESTRICTED_NEIGHBOURS: ReadonlySet<string> = new Set(
   ),
 );
 
+/**
+ * T-312 (review T-320 r3 #1): adult words the core tagger does not read on
+ * their own. A stay name that has one, once its club words are out, is never
+ * benign ("Club Sex Resort", "Vape Club Inn", "420 Club Resort"). A plural
+ * "s" is read too ("vapes").
+ */
+const STAY_ADULT_WORDS: ReadonlySet<string> = new Set(
+  'sex ecstasy molly cocaine 420 vape spirits burlesque nudist lust xxx erotic fetish cannabis weed hash'.split(
+    ' ',
+  ),
+);
+
 /** Words that may follow a stay's "club" ("X Club Resort", "X Club & Spa", "Ocean Club West"). */
 const CLUB_TAIL_WORDS: ReadonlySet<string> = new Set(
   'resort resorts hotel hotels suites villa villas inn lodge residences condos condo apartments spa & and west east north south'.split(
@@ -370,6 +382,10 @@ export function phraseFold(text: string): string {
  *    Resort"); and never next to a word that makes a restricted phrase with
  *    it (`CLUB_RESTRICTED_NEIGHBOURS`: "Strip Club Villa", "Club 18+ Resort",
  *    "Midnight Club Resort", "Players Club Resort");
+ *  - T-312: the name with every "club" taken out is not restricted to the
+ *    core tagger and has no word on `STAY_ADULT_WORDS` (sex, ecstasy, molly,
+ *    cocaine, 420, vape, spirits, burlesque, nudist, lust, xxx, erotic,
+ *    fetish, cannabis, weed, hash);
  *  - the full name with only those forgiven club words taken out reads as
  *    nothing bar-like or restricted (`restricted`: the caller's reading, the
  *    core tagger, the name shape, the ask reads and the venue lists);
@@ -409,6 +425,12 @@ export function ownStayNames(
       else ok = false;
     });
     if (!ok) continue;
+    // T-312: the name with every "club" taken out is restricted to the core tagger, or says
+    // an adult word ("Club Sex Resort", "Sex Club Resort", "Club Ecstasy Resort")
+    const noClub = words.filter((w) => !STAY_CLUB_WORDS.has(w) && w !== '&');
+    if (safety.isRestrictedContent(safety.detectContentTags(noClub.join(' ')))) continue;
+    if (noClub.some((w) => STAY_ADULT_WORDS.has(w) || STAY_ADULT_WORDS.has(w.replace(/s$/, ''))))
+      continue;
     // r2 #1: any other restricted word in the name rejects it: the core tagger reads the full
     // name with each "club" read as "inn" ("Vape Club Inn", "Club Sex Resort")
     const asInn = words.map((w) => (STAY_CLUB_WORDS.has(w) ? 'inn' : w)).join(' ');
@@ -534,7 +556,8 @@ export function withoutBenignPlaces(text: string, opts: BenignBlankOptions = {})
     .filter((f) => f.length > 0 && !keep.some((k) => k.includes(` ${venueFold(f)} `)));
   const re = phrasesRegex(forms);
   if (re === undefined) return text;
-  const norm = safety.normalizeText(text);
+  // T-312: an invisible character between two letters is kept: a name never matches across it
+  const norm = safety.normalizeText(text, { keepJoins: true });
   re.lastIndex = 0;
   if (!re.test(norm)) return text;
   re.lastIndex = 0;
@@ -1058,27 +1081,53 @@ function guardedNamed(
     const t = toks[i]!;
     if (!guarded.includes(t.fold)) continue;
     if (runsIntoPlace(norm, toks, i, 1, places)) continue;
-    if (capitalisedMid(norm, t)) return true;
     let j = i - 1;
     if (toks[j]?.fold === 'the') j -= 1;
-    if (GUARD_BEFORE.has(toks[j]?.fold ?? '')) return true;
-    if (GUARD_AFTER.has(toks[i + 1]?.fold ?? '')) return true;
+    const named =
+      capitalisedMid(norm, t) ||
+      GUARD_BEFORE.has(toks[j]?.fold ?? '') ||
+      GUARD_AFTER.has(toks[i + 1]?.fold ?? '');
+    if (!named) continue;
+    // T-311: a time, count, colour, sky or surface reading ("meet at seven", "dinner at
+    // seven tonight") is held only with a nightlife or drink word in the sentence
+    if (everydayReading(norm, toks, i, 1) && !nightTieBreak(norm, t)) continue;
+    return true;
   }
   return false;
 }
 
 /** r3: words right after a form that use it as a venue ("coco is fun", "seven opens at 9"). */
 const VENUE_AFTER: ReadonlySet<string> = new Set(
-  'is has does opens open closes gets stays was will tonight tomorrow later till until'.split(' '),
-);
-/** r3: words right before it ("try coco", "head to coco", "meet at coco"). */
-const VENUE_BEFORE: ReadonlySet<string> = new Set(['at', 'to', 'try', 'hit', 'visit']);
-/** After a word before: the form must end there ("at coco, then…"), not run on ("at Coco Bistro"). */
-const FORM_ENDS: ReadonlySet<string> = new Set(
-  'for with and or then after before first instead it on by around near so but if again too now today this tonight tomorrow later'.split(
+  // T-311: serves, pours, plays ("coco serves food till late")
+  'is has does opens open closes gets stays was will tonight tomorrow later till until serves pours plays'.split(
     ' ',
   ),
 );
+/** r3: words right before it ("try coco", "head to coco", "meet at coco"). */
+const VENUE_BEFORE: ReadonlySet<string> = new Set([
+  'at',
+  'to',
+  'try',
+  'hit',
+  'visit',
+  // T-311: list and coordinator positions ("pizza or coco", "dinner then coco", "we could do
+  // coco", "book coco", "love coco", "near coco"); "back to" is "to"
+  'or',
+  'and',
+  'then',
+  'do',
+  'book',
+  'love',
+  'near',
+]);
+/** After a word before: the form must end there ("at coco, then…"), not run on ("at Coco Bistro"). */
+const FORM_ENDS: ReadonlySet<string> = new Set(
+  'for with and or then after before first instead it on by around near so but if again too now today this tonight tomorrow later there'.split(
+    ' ',
+  ),
+);
+/** T-311: words right after a form at a sentence start that use it as a venue ("coco after dinner"). */
+const START_THEN: ReadonlySet<string> = new Set(['after', 'before', 'then', 'first', 'instead']);
 /** r3: nightlife or time-of-night words a `place` form also needs in its sentence. */
 const NIGHT_WORDS: ReadonlySet<string> = new Set(
   'lively tonight late drinks drink cocktail cocktails music dj party dancing rum beer shots nightlife bar'.split(
@@ -1086,30 +1135,278 @@ const NIGHT_WORDS: ReadonlySet<string> = new Set(
   ),
 );
 const NIGHT_PHRASES = ['open till', 'open until', 'open late', 'happy hour'];
+/**
+ * T-311: the nightlife or drink words that decide a sentence that reads both
+ * as a venue and as an everyday word, and that an area or lodging form needs:
+ * `NIGHT_WORDS` without "tonight" and "late" alone ("grace bay is lovely
+ * tonight", "seven is too late for the kids" are not a night out), plus "late
+ * night" and the core tagger's restricted words.
+ */
+const TIE_NIGHT_WORDS: ReadonlySet<string> = new Set(
+  [...NIGHT_WORDS].filter((w) => w !== 'tonight' && w !== 'late'),
+);
+const TIE_NIGHT_PHRASES = [...NIGHT_PHRASES, 'late night', 'till late', 'until late'];
 
-/** The sentence around `t` has a nightlife or time-of-night word. */
-function nightInSentence(norm: string, t: Tok): boolean {
+/**
+ * The sentence around the words `t` to `last` (from the last end mark before
+ * them to the next one after), as written; with `blank`, those words are
+ * spaces (the form's own "club" or "bar" never decides its sentence).
+ */
+function sentenceOf(norm: string, t: Tok, last: Tok = t, blank = false): string {
   const before = norm.slice(0, t.at);
   const start = Math.max(...['.', '!', '?', '\n', ';'].map((c) => before.lastIndexOf(c))) + 1;
-  const rest = norm.slice(t.end);
+  const rest = norm.slice(last.end);
   const ends = ['.', '!', '?', '\n', ';'].map((c) => rest.indexOf(c)).filter((x) => x >= 0);
-  const end = ends.length > 0 ? t.end + Math.min(...ends) : norm.length;
-  const f = ` ${venueFold(norm.slice(start, end))} `;
-  return (
-    [...NIGHT_WORDS].some((w) => f.includes(` ${w} `)) ||
-    NIGHT_PHRASES.some((p) => f.includes(` ${p} `))
-  );
+  const end = ends.length > 0 ? last.end + Math.min(...ends) : norm.length;
+  if (!blank) return norm.slice(start, end);
+  return `${norm.slice(start, t.at)} ${norm.slice(last.end, end)}`;
 }
 
 /**
- * r3 (SAFETY §2.7.1 E): a form that is not distinctive alone (`VenueForm`)
- * used as a venue: directly followed by "'s", is, has, does, opens, closes,
- * gets, stays, was, will, tonight, tomorrow, later, till, until or "at <time>";
- * directly after at, to, try, hit, visit (so "head to", "go to", "meet at"),
- * or "check out", where the form ends there; or written ALL CAPS. Never when
- * it runs on into a known area or lodging ("Blue Hills", "Seven Stars"). A
- * `place` form needs a nightlife word in its sentence too; a `member` form
- * counts only after try, hit, visit, head to, go to or check out.
+ * T-311: the sentence around `t` has a nightlife or drink word other than
+ * "tonight" or "late" alone (`TIE_NIGHT_WORDS`, "late night", "open late",
+ * "happy hour", or a restricted word to the core tagger).
+ */
+function nightTieBreak(norm: string, t: Tok, last: Tok = t): boolean {
+  const s = sentenceOf(norm, t, last, true);
+  const f = ` ${venueFold(s)} `;
+  return (
+    [...TIE_NIGHT_WORDS].some((w) => f.includes(` ${w} `)) ||
+    TIE_NIGHT_PHRASES.some((p) => f.includes(` ${p} `)) ||
+    safety.isRestrictedContent(safety.detectContentTags(s))
+  );
+}
+
+// ---------- T-311: everyday readings of a dropped name's everyday form ----------
+
+const NUMBER_WORDS: ReadonlySet<string> = new Set(
+  'one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty hundred'.split(
+    ' ',
+  ),
+);
+const COLOUR_WORDS: ReadonlySet<string> = new Set(
+  'pink blue red green gold golden silver black white yellow orange purple grey gray brown turquoise aqua azure teal indigo violet coral ivory'.split(
+    ' ',
+  ),
+);
+/** Before a number word: it is a clock time or a count ("at seven", "by seven", "six or seven"). */
+const TIME_BEFORE: ReadonlySet<string> = new Set(
+  'at by around till until before after from between past about til'.split(' '),
+);
+/** After a number word: a clock time or a count ("seven o'clock", "seven of us", "seven pm"). */
+const TIME_AFTER: ReadonlySet<string> = new Set(
+  'oclock am pm ish sharp thirty fifteen fortyfive of people kids adults guests nights days hours minutes mins hrs weeks rooms seats tickets'.split(
+    ' ',
+  ),
+);
+const MEALS: ReadonlySet<string> = new Set('breakfast brunch lunch dinner supper'.split(' '));
+/** Before a colour word: it describes ("is blue", "so blue", "looks blue"). */
+const COLOUR_BEFORE: ReadonlySet<string> = new Set(
+  'is are was were looks look looking looked so very too really super more most bright deep dark light pale all turned turns gone'.split(
+    ' ',
+  ),
+);
+/** In a colour word's sentence: it is the colour ("her favourite colour", "in the photos"). */
+const COLOUR_CONTEXT: ReadonlySet<string> = new Set(
+  'colour color colours colors favourite favorite shade shades hue photo photos pictures pics wear wearing wore dress shirt outfit paint painted look looks'.split(
+    ' ',
+  ),
+);
+/** Words after a colour word that are not a noun it describes. */
+const NOT_A_NOUN: ReadonlySet<string> = new Set([
+  ...FORM_ENDS,
+  ...VENUE_AFTER,
+  'are',
+  'a',
+  'an',
+  'the',
+  'is',
+  's',
+  'in',
+  'at',
+  'to',
+  'of',
+  'from',
+  'we',
+  'you',
+  'they',
+  'i',
+  'he',
+  'she',
+]);
+/** Before "the sunset" that make it a place, not the sky ("meet at the Sunset"). */
+const SKY_PLACE_BEFORE: ReadonlySet<string> = new Set(
+  'at to from called named try hit visit book'.split(' '),
+);
+/** "the deck has / is" + one of these: the surface, not a bar ("the deck is shaded"). */
+const DECK_THINGS: ReadonlySet<string> = new Set(
+  'shaded shady shade sunny sun wet dry slippery hot warm cool covered windy breezy chairs chair loungers lounger umbrellas umbrella tables table seats seating benches bench hammocks hammock cushions towels railings steps stairs wood wooden'.split(
+    ' ',
+  ),
+);
+const DECK_FILLER: ReadonlySet<string> = new Set(
+  'a an the some lots lot of plenty great comfy nice big so very nicely fully partly in too really'.split(
+    ' ',
+  ),
+);
+/** In a "somewhere" sentence: the indefinite place, not a bar named Somewhere. */
+const INDEFINITE_CONTEXT: ReadonlySet<string> = new Set(
+  'nowhere anywhere everywhere elsewhere than'.split(' '),
+);
+
+/** The word folds of `toks` from `i` to `j` (exclusive), skipping none. */
+const foldAt = (toks: readonly Tok[], i: number): string => toks[i]?.fold ?? '';
+
+/**
+ * T-311 (SAFETY §2.7.1 E): the everyday form at `i` (of `n` words) reads as
+ * the everyday word, not a venue:
+ *  - a number word next to a time, count or meal context: after at, by,
+ *    around, till, until, before, after, from, between, past, about, or
+ *    another number ("six or seven"); before o'clock, am, pm, ish, sharp, of,
+ *    people, kids, nights, minutes and the like; "seven for dinner"; "seven
+ *    is too early / late": "meet at seven", "seven of us";
+ *  - a colour word after is, are, looks, so, very and the like, after
+ *    another colour ("white, blue"; "turquoise and blue"), before a noun
+ *    ("blue water"), or in a
+ *    sentence about colours, clothes or photos ("blue is her favourite
+ *    colour", "blue will look great in the photos");
+ *  - "sunset" / "sunrise" as the sky or the time of day: "the sunset" (not
+ *    after at, to, from, called, named, try, hit, visit, book), after a time
+ *    word or "for" with no "the" ("dinner at sunset", "back by sunset"),
+ *    "sunset was / were", "sunset (tonight) is at / around <time>";
+ *  - "the deck" with has / is and then furniture, shade or weather ("the deck
+ *    is shaded", "the deck has chairs");
+ *  - "somewhere" / "anywhere" in a sentence with nowhere, anywhere,
+ *    everywhere, elsewhere or than ("somewhere is better than nowhere").
+ */
+function everydayReading(norm: string, toks: readonly Tok[], i: number, n: number): boolean {
+  if (n !== 1) return false;
+  const t = toks[i]!;
+  // capitalised mid-sentence ("we loved Blue", "dinner at Seven") is the name, never the word
+  if (capitalisedMid(norm, t)) return false;
+  const w = t.stem;
+  const bare = NUMBER_WORDS.has(w) || COLOUR_WORDS.has(w) ? w : w.replace(/s$/, '');
+  const prev = foldAt(toks, i - 1);
+  const prev2 = foldAt(toks, i - 2);
+  const next = foldAt(toks, i + 1);
+  const next2 = foldAt(toks, i + 2);
+  const next3 = foldAt(toks, i + 3);
+  const isNum = (x: string): boolean => NUMBER_WORDS.has(x) || /^\d/.test(x);
+  if (NUMBER_WORDS.has(bare)) {
+    if (TIME_BEFORE.has(prev) || isNum(prev)) return true;
+    if ((prev === 'or' || prev === 'and' || prev === 'to') && isNum(prev2)) return true;
+    if (TIME_AFTER.has(next) || isNum(next)) return true;
+    if ((next === 'or' || next === 'and' || next === 'to') && isNum(next2)) return true;
+    if (next === 'for' && MEALS.has(next2 === 'the' ? next3 : next2)) return true;
+    if (next === 'is' && next2 === 'too' && /^(?:early|late|soon)$/.test(next3)) return true;
+    if (
+      next === 'is' &&
+      /^(?:early|late|fine|ok|okay|good|perfect|great)$/.test(next2) &&
+      MEALS.has(next3 === 'for' ? foldAt(toks, i + 4) : next3)
+    )
+      return true;
+    return false;
+  }
+  if (COLOUR_WORDS.has(bare)) {
+    if (COLOUR_BEFORE.has(prev) || COLOUR_WORDS.has(prev)) return true;
+    if ((prev === 'and' || prev === 'or') && (COLOUR_WORDS.has(prev2) || COLOUR_BEFORE.has(prev2)))
+      return true;
+    const adjacent =
+      toks[i + 1] !== undefined && /^[ \t-]+$/u.test(norm.slice(t.end, toks[i + 1]!.at));
+    if (adjacent && next.length > 0 && !NOT_A_NOUN.has(next) && !t.poss) return true;
+    const f = ` ${venueFold(sentenceOf(norm, t))} `;
+    return [...COLOUR_CONTEXT].some((c) => f.includes(` ${c} `));
+  }
+  if (bare === 'sunset' || bare === 'sunrise') {
+    if (prev === 'the' && !SKY_PLACE_BEFORE.has(prev2)) return true;
+    // the time of day: "dinner at sunset", "back by sunset", "till sunset"
+    if (TIME_BEFORE.has(prev) || prev === 'for') return true;
+    if (next === 'was' || next === 'were') return true;
+    const k = /^(?:tonight|today|tomorrow)$/.test(next) ? i + 2 : i + 1;
+    if (
+      foldAt(toks, k) === 'is' &&
+      /^(?:at|around|about|after|before|by)$/.test(foldAt(toks, k + 1))
+    )
+      return true;
+    return false;
+  }
+  if (bare === 'deck') {
+    if (next !== 'is' && next !== 'has' && next !== 'gets') return false;
+    for (let k = i + 2; k < Math.min(toks.length, i + 6); k += 1) {
+      const x = foldAt(toks, k);
+      if (DECK_THINGS.has(x)) return true;
+      if (!DECK_FILLER.has(x)) return false;
+    }
+    return false;
+  }
+  if (bare === 'somewhere' || bare === 'anywhere') {
+    const f = ` ${venueFold(sentenceOf(norm, t))} `;
+    return [...INDEFINITE_CONTEXT].some((c) => c !== bare && f.includes(` ${c} `));
+  }
+  return false;
+}
+
+/** T-311: the text between two words is a list separator (",", "/", "&", "+", ", and", ", or"). */
+function listSeparated(norm: string, a: Tok | undefined, b: Tok | undefined): boolean {
+  if (a === undefined || b === undefined) return false;
+  return /^[ \t]*[,/&+][ \t]*$/u.test(norm.slice(a.end, b.at));
+}
+
+/** T-311: a known place starts at word `k` (an area, a lodging, a kept place). */
+function placeStartsAt(toks: readonly Tok[], k: number, places: readonly string[]): boolean {
+  let s = k;
+  if (foldAt(toks, s) === 'the') s += 1;
+  return places.some((p) => spells(toks, s, p.split(' ')));
+}
+
+/** T-311: a known place ends at word `k` ("aziza" in "aziza & coco"). */
+function placeEndsAt(toks: readonly Tok[], k: number, places: readonly string[]): boolean {
+  return places.some((p) => {
+    const pw = p.split(' ');
+    return k - pw.length + 1 >= 0 && spells(toks, k - pw.length + 1, pw);
+  });
+}
+
+/** The words from `i` spell `phrase`, its last word also with a plural "s" ("the cocos"). */
+function spellsOrPlural(
+  toks: readonly Tok[],
+  i: number,
+  phrase: readonly string[],
+): 'yes' | 'plural' | 'no' {
+  if (spells(toks, i, phrase)) return 'yes';
+  const last = toks[i + phrase.length - 1];
+  if (last === undefined || last.poss) return 'no';
+  const head = phrase.slice(0, -1);
+  if (!head.every((w, j) => toks[i + j]?.fold === w)) return 'no';
+  return last.fold === `${phrase.at(-1)!}s` ? 'plural' : 'no';
+}
+
+/**
+ * r3 + T-311 (SAFETY §2.7.1 E): a form that is not distinctive alone
+ * (`VenueForm`) used as a venue. The frames:
+ *  - directly followed by "'s", is, has, does, opens, closes, gets, stays,
+ *    was, will, tonight, tomorrow, later, till, until, serves, pours, plays
+ *    or "at <time>";
+ *  - directly after at, to, try, hit, visit, "check out" (r3), or (T-311)
+ *    or, and, then, do, book, love, near, "pick is", where the form ends
+ *    there ("pizza or coco", "we could do coco", "my pick is coco");
+ *  - T-311: at a sentence start, directly followed by "," or "?" ("coco?
+ *    yes", "coco, 5 min away"); after a list separator (",", "/", "&",
+ *    "+") where the form ends ("aziza, coco, or da conch shack", "aziza /
+ *    coco"); or at a sentence start followed by after, before, then, first
+ *    or instead ("coco after dinner");
+ *  - T-311: beside a known place across a list separator or "and" / "or"
+ *    ("coco & the palms");
+ *  - T-311: plural after "the" ("the cocos are fun");
+ *  - written ALL CAPS.
+ * Never when it runs on into a known area or lodging ("Blue Hills", "Seven
+ * Stars"). A `place` form needs a nightlife word in its sentence too
+ * (T-311: "tonight" or "late" alone is not enough: "grace bay is lovely
+ * tonight"); a `member` form counts only after try, hit, visit, head to, go
+ * to or check out. T-311: when the sentence also reads the form as an
+ * everyday word (`everydayReading`: a time or count, a colour, the sky, the
+ * deck's surface, an indefinite place), it is held only with a nightlife or
+ * drink word in the sentence (`nightTieBreak`).
  */
 function venueUsed(
   norm: string,
@@ -1121,11 +1418,14 @@ function venueUsed(
     const fw = v.form.split(' ');
     const n = fw.length;
     for (let i = 0; i + n <= toks.length; i += 1) {
-      if (!spells(toks, i, fw)) continue;
+      const spelt = spellsOrPlural(toks, i, fw);
+      if (spelt === 'no') continue;
       if (runsIntoPlace(norm, toks, i, n, places)) continue;
+      const first = toks[i]!;
       const last = toks[i + n - 1]!;
       const next = toks[i + n];
-      const adjacent = next !== undefined && /^[ \t]+$/u.test(norm.slice(last.end, next.at));
+      const gap = next === undefined ? '' : norm.slice(last.end, next.at);
+      const adjacent = next !== undefined && /^[ \t]+$/u.test(gap);
       const nextFold = adjacent ? next.fold : '';
       const after =
         last.poss ||
@@ -1139,15 +1439,37 @@ function venueUsed(
       const checkOut = prev === 'out' && prev2 === 'check';
       if (v.kind === 'member') {
         const goTo = prev === 'to' && /^(?:head|heading|go|going)$/.test(prev2);
-        if (endsHere && (goTo || checkOut || /^(?:try|hit|visit)$/.test(prev))) return true;
+        if (spelt === 'yes' && endsHere && (goTo || checkOut || /^(?:try|hit|visit)$/.test(prev)))
+          return true;
         continue;
       }
-      const before = endsHere && (VENUE_BEFORE.has(prev) || checkOut);
+      const pickIs = prev === 'is' && prev2 === 'pick';
+      const before = endsHere && (VENUE_BEFORE.has(prev) || checkOut || pickIs);
+      const atStart = SENTENCE_START.test(norm.slice(0, first.at).replace(/[ \t]+$/u, ''));
+      const afterSeparator = listSeparated(norm, toks[i - 1], first);
+      const markAfter = next === undefined ? norm.slice(last.end) : gap;
+      const punctAfter = /^[ \t]*[,?]/u.test(markAfter);
+      const listed =
+        (atStart && punctAfter) ||
+        (afterSeparator && (punctAfter || endsHere)) ||
+        (atStart && adjacent && START_THEN.has(nextFold));
+      const besidePlace =
+        ((listSeparated(norm, last, next) || nextFold === 'and' || nextFold === 'or') &&
+          placeStartsAt(toks, i + n + (listSeparated(norm, last, next) ? 0 : 1), places)) ||
+        ((afterSeparator || prev === 'and' || prev === 'or') &&
+          placeEndsAt(toks, afterSeparator ? i - 1 : j - 1, places));
+      const plural = spelt === 'plural' && toks[i - 1]?.fold === 'the';
       const caps = toks
         .slice(i, i + n)
         .every((t) => /\p{Lu}/u.test(t.raw) && !/\p{Ll}/u.test(t.raw));
-      if (!(after || before || caps)) continue;
-      if (v.kind === 'place' && !nightInSentence(norm, toks[i]!)) continue;
+      if (spelt === 'plural' && !plural && !caps) continue;
+      if (!(after || before || listed || besidePlace || plural || caps)) continue;
+      if (v.kind === 'place') {
+        // T-311: an area or lodging needs a nightlife word other than "tonight" alone
+        if (!nightTieBreak(norm, first, last)) continue;
+        return true;
+      }
+      if (everydayReading(norm, toks, i, n) && !nightTieBreak(norm, first, last)) continue;
       return true;
     }
   }
@@ -1680,4 +2002,77 @@ export function blankBenignPlaceNames(text: string, names?: readonly string[]): 
     f = f.split(` ${v} `).join('   ');
   }
   return f.replace(/\s+/g, ' ').trim();
+}
+
+// ---------- T-311: a follow-up with no place of its own (SAFETY §2.7.1 E) ----------
+
+/** Words that refer back to the place just asked about ("how far is it", "get there"). */
+const REFERRING =
+  /\b(?:it|its|that place|that one|this one|this place|the place|that spot|the spot|that bar|the bar|that pub|the pub|there)\b/;
+/** "there" and "it" that refer to nothing: "is there a pharmacy", "is it going to rain". */
+const NOT_REFERRING: readonly RegExp[] = [
+  /\b(?:is|are|was|were|isnt|arent|any|anything|anywhere|anyone|somewhere|something) there\b/g,
+  /\bthere(?: is| are| s| was| were| isnt| arent| will be)\b/g,
+  /\btheres\b/g,
+  /\b(?:it|its|it s)(?: is| will| going to| gonna)?(?: be)? (?:rain|raining|rainy|sunny|windy|hot|cold|cloudy|stormy|nice out|warm)\b/g,
+  /\bis it (?:ok|okay|possible|fine|alright|allowed) (?:if|to)\b/g,
+  /\b(?:make|made|got|get|love|loved|thanks for|thank you for) it\b/g,
+];
+/** The origin of a "how far" follow-up: not a place of its own ("from the villa"). */
+const FROM_HOME =
+  /\bfrom (?:the |our |your |my )?(?:villa|villas|hotel|resort|house|condo|apartment|airport|room|rooms|here|pool|place|stay|airbnb)\b/g;
+/**
+ * The words a follow-up with no place of its own is made of: question words,
+ * auxiliaries, pronouns, getting-there and timing words, a little politeness.
+ */
+const FOLLOW_UP_VOCAB: ReadonlySet<string> = new Set(
+  (
+    'trav hey hi ok okay so and or also too then again please pls thanks thank ' +
+    'how far long much many what whats when where wheres which who why is are was were do does did ' +
+    'can could should would will we us i you me our my the a an to of for it its there this that ' +
+    'get go going walk walking walkable drive driving taxi cab cabs uber ride bus ferry boat take takes ' +
+    'open opens opening close closes closing time times hours hour tonight today tomorrow now later ' +
+    'near close away minutes mins min distance far by foot from in on at with ' +
+    'good ok worth safe busy crowded nice fun expensive cheap cost costs price prices fee entry ' +
+    'kids kid family book booking reservation reserve table need needed any still come coming ' +
+    'join bring allowed let'
+  ).split(' '),
+);
+
+/** Words that alone ask nothing ("thanks!", "ok cool"). */
+const FOLLOW_UP_NOTHING: ReadonlySet<string> = new Set(
+  'trav hey hi ok okay cool great nice thanks thank you ty so and'.split(' '),
+);
+
+/**
+ * T-311 (SAFETY §2.7.1 E, item 3): a follow-up that names no place of its
+ * own, so in the window after an ask held for naming a restricted venue it is
+ * read as about that venue. On the folded text (`venueFold`), "@trav" and a
+ * "from the villa" origin left out:
+ *  - it refers back with it, its, there, that place, that one, the spot, the
+ *    bar… ("how far is it", "and how do we get there", "what time does it
+ *    open"), but not "is there a …", "there is", "is it going to rain", "is it
+ *    ok if", "make it";
+ *  - or every word is on a closed follow-up vocabulary (question words,
+ *    getting-there and timing words, `memberNames`): "how far from the villa?",
+ *    "opening hours?", "can lily come?".
+ * A follow-up with any other word and no referring word names a place of its
+ * own ("how far is aziza from the villa?") and is answered normally.
+ */
+export function followUpWithoutPlace(
+  text: string,
+  opts: { readonly memberNames?: readonly string[] } = {},
+): boolean {
+  let f = ` ${venueFold(text).replace(/^@?trav\b/, '')} `;
+  // a non-referring "it" or "there" is a word of its own ("is it going to rain" is about rain)
+  for (const re of NOT_REFERRING) f = f.replace(re, ' notref ');
+  if (REFERRING.test(f)) return true;
+  f = f.replace(FROM_HOME, ' ');
+  const names = new Set(
+    (opts.memberNames ?? []).flatMap((n) => venueFold(n).split(' ')).filter((w) => w.length > 0),
+  );
+  const words = f.split(' ').filter((w) => w.length > 0);
+  // nothing to follow up: empty, or only thanks and greetings ("thanks!", "ok cool")
+  if (words.every((w) => FOLLOW_UP_NOTHING.has(w))) return false;
+  return words.every((w) => FOLLOW_UP_VOCAB.has(w) || names.has(w) || /^\d/.test(w));
 }

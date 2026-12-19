@@ -14,7 +14,7 @@ import { isOnboardingPending } from '../domain/group.js';
 import type { ContentTag } from '../domain/trip.js';
 import { TravError } from '../errors.js';
 import { drinkFlavoured } from './drinkFlavour.js';
-import { excuseTermRegex, normalizeText, termsRegex } from './text.js';
+import { excuseTermRegex, invisibleJoinReadings, normalizeText, termsRegex } from './text.js';
 
 export const ADULT_AGE = 18;
 
@@ -608,6 +608,17 @@ function tagsIn(normalized: string, rose: boolean): ContentTag[] {
  * swim-up bar" keeps `bar`; "kids club, then cocktails" keeps `nightlife`).
  */
 export function detectContentTags(text: string): ContentTag[] {
+  // T-312 (SAFETY §2.7.1 E): an invisible character between two letters is read both ways,
+  // deleted ("cock<ZWSP>tail") and as a space ("grace bay<ZWSP>club"); every tag of either
+  // reading counts. Text without one is read once, exactly as before.
+  const readings = invisibleJoinReadings(text);
+  if (readings.length === 1) return tagsOfReading(text);
+  const found = new Set(readings.flatMap(tagsOfReading));
+  return [...new Set(COMPILED_CONTENT_TERMS.map((g) => g.tag))].filter((t) => found.has(t));
+}
+
+/** `detectContentTags` on one reading of the text. */
+function tagsOfReading(text: string): ContentTag[] {
   const full = normalizeText(text);
   const rose = ROSE_WINE.test(text.normalize('NFC'));
   const tags = tagsIn(full, rose);

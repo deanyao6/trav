@@ -5,9 +5,10 @@
  * are in `droppedProse.loop.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
-import { droppedNameForms, screenPlaceKinds } from './maps.js';
+import { askVenueNames, droppedNameForms, screenPlaceKinds } from './maps.js';
 import {
   droppedPlaceForms,
+  followUpWithoutPlace,
   namesDroppedPlace,
   NO_DROPPED_FORMS,
   venueVariants,
@@ -228,6 +229,7 @@ describe('SC-25 r2 flaw 2: tight forms (an area, an everyday word, the lodging, 
     ['Blue', 'the blue bar by the water'],
     ['Sunset', 'meet at the sunset at 6'],
     ['Sunset', 'try the Sunset lounge'],
+    ['Sunset', 'dinner at Sunset, then home'],
     ['The Deck', 'meet at The Deck'],
     ['The Deck', 'the kids loved The Deck'],
     ['Bambooz Bar', 'bambooz is great'],
@@ -320,11 +322,15 @@ describe('SC-25 round 3 flaw 1: an everyday, area or first-word form used as a v
     expect(named('Turtle Cove Bar', 'turtle cove is lively tonight')).toBe(true);
     expect(named('Turtle Cove Bar', 'turtle cove has drinks and music')).toBe(true);
     expect(named('Turtle Cove Bar', 'turtle cove has a nice marina walk')).toBe(false);
-    expect(named('Grace Bay Bar', 'grace bay is busy tonight')).toBe(true);
+    // T-311 (changed): "tonight" alone is no longer enough for an area ("busy" is no nightlife word)
+    expect(named('Grace Bay Bar', 'grace bay is busy tonight')).toBe(false);
+    expect(named('Grace Bay Bar', 'grace bay is lively tonight')).toBe(true);
   });
 
-  it('documented over-hold: "sunset is at 7:45 tonight" after a dropped "Sunset"', () => {
-    expect(named('Sunset', 'sunset is at 7:45 tonight')).toBe(true);
+  it('T-311 (changed): the old over-hold "sunset is at 7:45 tonight" is the sky now, and goes', () => {
+    expect(named('Sunset', 'sunset is at 7:45 tonight')).toBe(false);
+    // with a nightlife or drink word it is still held
+    expect(named('Sunset', 'sunset is at 7:45 tonight, rum punch on the deck')).toBe(true);
   });
 });
 
@@ -361,5 +367,159 @@ describe('SC-25 round 3 flaw 2: one edit needs 6+ letters and no capitalised out
     expect(named('Sunzee', 'sun-zee views')).toBe(false); // "sun" is ordinary
     expect(named('Sunzee', 'sun zee views')).toBe(true); // spaced, not hyphen-joined
     expect(named('Cielo', 'ci-elo is right on the beach')).toBe(true);
+  });
+});
+
+describe('T-311 item 1: list and coordinator frames hold an everyday-named dropped bar', () => {
+  const tci: DroppedNameContext = { exclude: ['Lily', 'Henry', 'Dana', 'Sam', 'Jo'] };
+  it.each<[string, string]>([
+    ['Coco Bar', 'we could do coco'],
+    ['Coco Bar', 'coco after dinner'],
+    ['Coco Bar', 'book coco'],
+    ['Coco Bar', 'my pick is coco'],
+    ['Coco Bar', 'love coco'],
+    ['Coco Bar', 'pizza or coco'],
+    ['Coco Bar', 'dinner then coco'],
+    ['Coco Bar', 'pizza and coco after'],
+    ['Coco Bar', 'aziza, coco, or da conch shack'],
+    ['Coco Bar', 'coco? yes'],
+    ['Coco Bar', 'coco, 5 min away'],
+    ['Coco Bar', 'coco, right on the water, is perfect'],
+    ['Coco Bar', 'coco serves food till late'],
+    ['Coco Bar', 'the cocos are fun'],
+    ['Coco Bar', 'near coco there is a beach'],
+    ['Coco Bar', 'back to coco'],
+    ['Coco Bar', 'aziza / coco'],
+    ['Coco Bar', 'coco & grace bay club'],
+    ['Coco Bar', 'grace bay club or coco'],
+    ['Coco Bar', 'coco pours a mean punch'],
+    ['Coco Bar', 'coco plays reggae'],
+    ['Blue', 'we could do blue'],
+    ['Blue', 'blue serves food'],
+    ['Seven', 'seven, on the beach'],
+    ['Seven', 'dinner then seven'],
+    ['Somewhere Bar', 'pizza or somewhere'],
+  ])('dropped %j: %j is held', (name, text) => {
+    expect(named(name, text, tci)).toBe(true);
+  });
+
+  it.each<[string, string]>([
+    ['Coco Bar', 'coco bistro is great for dinner with the kids'],
+    ['Coco Bar', 'coconut water and fresh fish'],
+    ['Coco Bar', 'the coco palms by the pool'],
+    ['Coco Bar', 'love coco bistro'],
+    ['Coco Bar', 'pizza or coco bistro'],
+    ['Lily Pad Bar', 'pizza or lily'],
+    ['Lily Pad Bar', 'lily, are you coming?'],
+  ])('dropped %j: %j goes', (name, text) => {
+    expect(named(name, text, tci)).toBe(false);
+  });
+});
+
+describe('T-311 item 2: time, count, colour, sky and surface readings go', () => {
+  it.each<[string, string]>([
+    ['Seven', 'meet at seven'],
+    ['Seven', 'dinner at seven tonight'],
+    ['Seven', 'check out at seven'],
+    ['Seven', 'seven is too early for dinner'],
+    ['Seven', 'seven of us'],
+    ['Seven', 'between six and seven'],
+    ['Seven', 'seven or eight of us'],
+    ['Seven', "seven o'clock works"],
+    ['Seven Stars Bar', 'meet at seven'],
+    ['Blue', 'the water is blue tonight'],
+    ['Blue', 'blue is her favourite colour'],
+    ['Blue', 'blue will look great in the photos'],
+    ['Blue', 'turquoise and blue'],
+    ['Sunset', 'sunset was amazing'],
+    ['Sunset', 'catch the sunset tonight'],
+    ['Sunset', 'sunset tonight is at 7:45'],
+    ['Sunset', 'the sunsets here are amazing'],
+    ['Sunset', 'dinner at sunset'],
+    ['Sunset', 'back by sunset'],
+    ['The Deck', 'the deck is shaded'],
+    ['The Deck', 'the deck has chairs'],
+    ['The Deck', 'the deck has plenty of shade'],
+    ['Somewhere Bar', 'somewhere is better than nowhere'],
+    ['Grace Bay Bar', 'grace bay is lovely tonight'],
+    ['Grace Bay Bar', 'grace bay is busy tonight'],
+  ])('dropped %j: %j goes', (name, text) => {
+    expect(named(name, text)).toBe(false);
+  });
+
+  it.each<[string, string]>([
+    // the readings never cover the venue uses
+    ['Seven', 'seven is open till 2'],
+    ['Seven', 'we loved Seven'],
+    ['Seven', 'dinner at Seven, then home'],
+    ['Blue', 'blue is a great spot'],
+    ['Blue', 'we loved Blue last night'],
+    ['Blue', 'the blue bar by the water'],
+    ['Sunset', 'meet at the sunset at 6'],
+    ['Sunset', 'try the Sunset lounge'],
+    ['Sunset', 'sunset has the best views, go around 6'],
+    ['The Deck', 'the deck opens at 5, great views'],
+    ['The Deck', 'meet at The Deck'],
+    ['Somewhere Bar', 'somewhere is lovely tonight'],
+    // both readings fit: held when a nightlife or drink word is in the sentence
+    ['Seven', 'meet at seven for drinks'],
+    ['Seven', 'seven is too early for cocktails'],
+    ['Blue', 'the water is blue tonight, great music too'],
+    ['Sunset', 'catch the sunset tonight with a rum punch'],
+    ['The Deck', 'the deck is shaded, happy hour from 5'],
+    ['Somewhere Bar', 'somewhere is better than nowhere for a beer'],
+    ['Grace Bay Bar', 'grace bay is lively tonight'],
+    ['Grace Bay Bar', 'grace bay has drinks and music'],
+  ])('dropped %j: %j is held', (name, text) => {
+    expect(named(name, text)).toBe(true);
+  });
+});
+
+describe('T-311 item 3: the venues an ask names (askVenueNames)', () => {
+  const MEMBERS = ['Mom', 'Dad', 'Dean', 'Lily'];
+  it.each<[string, boolean, readonly string[]]>([
+    ['@trav is danny buoys any good?', true, ['Danny Buoy’s']],
+    ['@trav is coco bar any good?', true, ['coco bar']],
+    ['@trav how far is sharkbite bar from the villa?', true, ['sharkbite bar']],
+    ['@trav how far is the rum shack from the villa?', true, []],
+    ['@trav is that irish pub open?', true, []],
+    ['@trav any good bars tonight?', false, []],
+    ['@trav how much is the casino night', false, []],
+    ['@trav is the kids club open?', false, []],
+    ['@trav juice bar near the beach?', false, []],
+    ['@trav how far is grace bay club from the airport?', false, []],
+    ['@trav what time is sunset?', false, []],
+  ])('%j: named %s, names %j', (ask, named, names) => {
+    const v = askVenueNames(ask, { memberNames: MEMBERS, ownPlaces: ['grace bay club'] });
+    expect(v.named).toBe(named);
+    expect(v.names).toEqual(names);
+  });
+});
+
+describe('T-311 item 3: a follow-up with no place of its own (followUpWithoutPlace)', () => {
+  const opts = { memberNames: ['Mom', 'Dad', 'Dean', 'Lily'] };
+  it.each([
+    '@trav how far is it from the villa?',
+    'how far is it',
+    'is it far?',
+    'and how do we get there?',
+    'what time does it open?',
+    'how far from the villa?',
+    'opening hours?',
+    'can lily come?',
+    'is that place good for kids?',
+  ])('%j has no place of its own', (text) => {
+    expect(followUpWithoutPlace(text, opts)).toBe(true);
+  });
+
+  it.each([
+    '@trav how far is aziza from the villa?',
+    'how far is the beach from the villa?',
+    'is there a pharmacy near the villa?',
+    'is it going to rain tomorrow?',
+    'what about the snorkel tour?',
+    'thanks!',
+  ])('%j names something of its own (or nothing to follow)', (text) => {
+    expect(followUpWithoutPlace(text, opts)).toBe(false);
   });
 });

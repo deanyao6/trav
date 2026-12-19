@@ -268,6 +268,7 @@ import {
 // T-237 (D-067): one message per place, each ending in a code-built maps link.
 import {
   ALL_PLACES_DONE_TEXT,
+  askVenueNames, // T-311
   droppedNameForms, // SC-25
   familyBlockedDestination,
   markerPlaces, // T-294
@@ -278,6 +279,7 @@ import {
   stripPlaceMarkers,
 } from './places/maps.js';
 import {
+  followUpWithoutPlace, // T-311
   namesDroppedPlace, // SC-25
   namesAdultsOnlyStay,
   shortVenueFormIn, // T-324
@@ -426,7 +428,7 @@ import {
 } from './balances/ask.js';
 import type { ToolRegistry } from './tools/registry.js';
 import type { TurnToolContext } from './tools/shared.js';
-import { detectInjection, stripInvisible } from './untrusted.js';
+import { detectInjection, stripInvisible, stripInvisibleKeepingJoins } from './untrusted.js';
 import { createExpenseNotices } from './notices/expenseNotices.js';
 import { createLaneTextGuard, stringLeaves } from './privacy/laneText.js';
 import { guardGroupText } from './privacy/guardSend.js';
@@ -1505,6 +1507,13 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   interface DroppedPlacesSeen {
     readonly tripId: TripId | null;
     readonly places: readonly { readonly place: string; readonly untilMs: number }[];
+    /**
+     * T-311 (item 3): when an ask in this lane was last refused or held for
+     * naming a restricted venue (epoch ms). For `FOLLOW_UP_WINDOW_MS` after it,
+     * a follow-up with no place of its own ("how far is it from the villa?")
+     * is read as naming that venue. A time only, no words, no ids.
+     */
+    readonly heldAskAtMs?: number;
   }
   const droppedPlacesSeen = new PersistedMap<DroppedPlacesSeen>(
     stateDeps,
@@ -1541,10 +1550,50 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       (e) => e.untilMs >= now && !fresh.includes(e.place),
     );
     const next = [...old, ...fresh.map((place) => ({ place, untilMs }))];
+    const held = droppedPlacesSeen.get(key)?.heldAskAtMs;
     droppedPlacesSeen.set(key, {
       tripId: r.trip?.tripId ?? null,
       places: next.slice(-DROPPED_PLACES_CAP),
+      ...(held !== undefined ? { heldAskAtMs: held } : {}),
     });
+  };
+  /** T-311: a held ask's time is live for `FOLLOW_UP_WINDOW_MS` after it. */
+  const heldAskLive = (seen: DroppedPlacesSeen | undefined, now: number): boolean => {
+    const at = seen?.heldAskAtMs;
+    return at !== undefined && now - at >= 0 && now - at <= FOLLOW_UP_WINDOW_MS;
+  };
+  /**
+   * T-311 (SAFETY §2.7.1 E, item 3): an ask in this lane was refused or held
+   * for naming a restricted venue (listed, name-shaped or remembered). Its
+   * names (`places`, possibly none: "the rum shack") are remembered like a
+   * dropped place (same entry, lifetime and deletion paths), and the lane's
+   * follow-up window starts now.
+   */
+  const noteHeldVenueAsk = (r: Resolved, memberId: MemberId, places: readonly string[]): void => {
+    rememberDroppedPlaces(r, memberId, places);
+    const key = laneKey(r.group.groupId, r.lane, memberId);
+    const seen = droppedPlacesSeen.get(key);
+    droppedPlacesSeen.set(key, {
+      tripId: seen?.tripId ?? r.trip?.tripId ?? null,
+      places: seen?.places ?? [],
+      heldAskAtMs: parseIso(r.now),
+    });
+  };
+  /** T-311: a held venue ask is inside the follow-up window: this lane's, or in a DM the group's. */
+  const heldVenueAskRecent = (r: Resolved, memberId: MemberId): boolean => {
+    const now = parseIso(r.now);
+    const keys = [laneKey(r.group.groupId, 'group', null)];
+    if (r.lane === 'dm') keys.push(laneKey(r.group.groupId, 'dm', memberId));
+    return keys.some((k) => heldAskLive(droppedPlacesSeen.get(k), now));
+  };
+  /** T-311: a follow-up that named a place of its own ends this lane's window. */
+  const endHeldVenueAsk = (r: Resolved, memberId: MemberId): void => {
+    const key = laneKey(r.group.groupId, r.lane, memberId);
+    const seen = droppedPlacesSeen.get(key);
+    if (seen?.heldAskAtMs === undefined) return;
+    const { heldAskAtMs: _h, ...rest } = seen;
+    if (rest.places.length === 0) droppedPlacesSeen.delete(key);
+    else droppedPlacesSeen.set(key, rest);
   };
   /** The places still held for this turn: the group lane's, and in a DM the DM's own. */
   const rememberedDroppedPlaces = (r: Resolved, memberId: MemberId | null): string[] => {
@@ -1556,7 +1605,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       const seen = droppedPlacesSeen.get(key);
       if (seen === undefined) continue;
       const live = seen.places.filter((e) => e.untilMs >= now);
-      if (live.length === 0) droppedPlacesSeen.delete(key);
+      // T-311: an entry holding only a held ask's time stays for its window
+      if (live.length === 0 && !heldAskLive(seen, now)) droppedPlacesSeen.delete(key);
       else if (live.length < seen.places.length)
         droppedPlacesSeen.set(key, { ...seen, places: live });
       for (const e of live) if (!out.includes(e.place)) out.push(e.place);
@@ -4233,25 +4283,66 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // turn whose ask names a remembered one ("how far is cielo?" → "about a 5 minute walk").
     // What is left goes; when nothing is, the forced fallback below answers.
     const rememberedPlaces = ageRestricted ? rememberedDroppedPlaces(r, me.memberId) : [];
+    // T-311 (item 3): the restricted venues the ask names (listed, a short form, an inventory
+    // venue or a bar-shaped name such as "coco bar"); never on a routed adults-only answer
+    const askNames = r.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]);
+    const askVenues =
+      ageRestricted && !routed
+        ? askVenueNames(placeAsk, { ownPlaces, memberNames: askNames })
+        : { named: false, names: [] as readonly string[] };
+    // T-311 (item 3): inside the follow-up window after an ask held or refused for naming a
+    // restricted venue, a follow-up with no place of its own ("how far is it from the villa?")
+    // is about that venue
+    const venueFollowUp =
+      ageRestricted &&
+      !routed &&
+      askVenues.names.length === 0 && // a definite "the bar" refers back too
+      heldVenueAskRecent(r, me.memberId) &&
+      followUpWithoutPlace(text, { memberNames: askNames });
     /** Every place left out of this lane's answers in the window, for the meaning check too. */
-    const leftOutPlaces = [...new Set([...turnDroppedPlaces, ...rememberedPlaces])];
+    const leftOutPlaces = [
+      ...new Set([...turnDroppedPlaces, ...rememberedPlaces, ...askVenues.names]),
+    ];
+    // T-311: an ask naming a venue the family screen already holds (SC-20: a listed venue or
+    // its short form, family mode) is left to that screen; any other venue ask is held here
+    const screenHolds =
+      askVenues.named &&
+      safety.isFamilyMode(r.group, r.members, r.now) &&
+      (namesNightlifeVenue(text) ||
+        shortVenueFormIn(text, { memberNames: askNames }) !== undefined);
     let heldByName = 0;
-    if (ageRestricted && leftOutPlaces.length > 0) {
-      const forms = droppedNameForms(leftOutPlaces, dropCtx);
+    let askNamesOne = false;
+    if (ageRestricted && (leftOutPlaces.length > 0 || venueFollowUp)) {
+      const forms = droppedNameForms(
+        [...turnDroppedPlaces, ...rememberedPlaces, ...(screenHolds ? [] : askVenues.names)],
+        dropCtx,
+      );
       // T-320: a benign place in the ask ("how far is grace bay club?") is not a remembered bar,
       // unless the bar's own name holds it (a dropped "Grace Bay Club Lounge")
-      const askNamesOne = namesDroppedPlace(
-        withoutBenignPlaces(placeAsk, { own: ownPlaces, keep: rememberedPlaces }),
-        droppedNameForms(rememberedPlaces, dropCtx),
-      );
+      askNamesOne =
+        rememberedPlaces.length > 0 &&
+        namesDroppedPlace(
+          withoutBenignPlaces(placeAsk, { own: ownPlaces, keep: rememberedPlaces }),
+          droppedNameForms(rememberedPlaces, dropCtx),
+        );
+      // a venue named by its name is held here; a definite generic one ("the casino") only
+      // opens the window when something else held or refused it
+      const holdAll = askNamesOne || venueFollowUp || (askVenues.names.length > 0 && !screenHolds);
       for (let i = drafts.length - 1; i >= 0; i -= 1) {
         const d = drafts[i]!;
         if (isReaction(d) || !modelDraftIds.has(d.id)) continue;
-        if (!askNamesOne && !namesDroppedPlace(d.text, forms)) continue;
+        if (!holdAll && !namesDroppedPlace(d.text, forms)) continue;
         drafts.splice(i, 1);
         heldByName += 1;
       }
       if (heldByName > 0) placesDropped = true;
+    }
+    // T-311 (item 3): a venue ask held or refused starts (or restarts) the lane's window and
+    // remembers the names like a dropped place; a follow-up naming a place of its own ends it
+    if (ageRestricted && !routed) {
+      if (askVenues.names.length > 0 || screenHolds || askNamesOne || venueFollowUp)
+        noteHeldVenueAsk(r, me.memberId, askVenues.names);
+      else if (heldVenueAskRecent(r, me.memberId)) endHeldVenueAsk(r, me.memberId);
     }
     const leftOutNote =
       leftOutPlaces.length > 0
@@ -5448,6 +5539,16 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         // T-304: a lead's "everyone's 18+" also clears the profile's caution flag
         if (out.note === 'settings:adults' || out.note === 'settings:adults:already')
           groupProfile.clearProfileMinorHint(stores.group, r.group.groupId, r.now); // T-304
+        // T-311 (item 3): a family refusal of an ask naming a restricted venue ("@trav is coco
+        // bar any good?") remembers it and opens the follow-up window, so "how far is it?" next
+        // is read as about that venue
+        if (/^refusal:minor_/u.test(out.note ?? '')) {
+          const v = askVenueNames(text, {
+            ownPlaces: ownStaysOf(r),
+            memberNames: r.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]),
+          });
+          if (v.named) noteHeldVenueAsk(r, me.memberId, v.names);
+        }
         return settingsTurn(r, out, before);
       }
     }
@@ -6751,7 +6852,14 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     event: InboundMessage,
     adultsOnly = false,
   ): SettingsTurnContext {
+    // T-312: the message's own words keeping an invisible character between two letters (a
+    // message with pasted or quoted lines is read as before: those lines are data)
+    const kept =
+      event.attachmentFollowUp === true ? undefined : stripInvisibleKeepingJoins(event.text);
+    const askJoinText =
+      kept !== undefined && splitQuoted(kept).quoted.length === 0 ? kept : undefined;
     return {
+      ...(askJoinText !== undefined ? { askJoinText } : {}),
       group: r.group,
       members: r.members,
       trip: r.trip,
@@ -8285,10 +8393,30 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     if (group === undefined || trip === undefined) return silent('scheduled:wrapped:no_trip');
     const before = snapshotAudit(group.groupId);
     await tripJournal.flush(group.groupId); // T-234
+    const r: Resolved = {
+      group,
+      members: stores.group.members.listByGroup(group.groupId),
+      trip,
+      identity: { kind: 'guest', senderId: 'scheduler' },
+      me: null,
+      lane: 'group',
+      now: clock.now(),
+    };
+    // T-311 (SC-25): the places the group lane still remembers as dropped by the age rules
+    const leftOut = groupAgeRestricted(r) ? rememberedDroppedPlaces(r, null) : [];
+    let placesNamed = false;
+    const placesNamesHeld = (line: string): boolean => {
+      if (leftOut.length === 0) return false;
+      placesNamed = namesDroppedPlace(line, droppedNameForms(leftOut, dropContextOf(r)));
+      return placesNamed;
+    };
     // T-277: the journal's places line in a family group, through the meaning check
+    // (T-311: told what was left out for this group, like the morning ideas)
     let placesHeld: safety.MeaningHoldReason | undefined;
+    const note =
+      leftOut.length > 0 ? `\n(left out for this group: ${leftOut.slice(0, 6).join('; ')})` : '';
     const placesCheck = async (line: string): Promise<boolean> => {
-      const verdict = await familyVerdict([line]);
+      const verdict = await familyVerdict([`${line}${note}`]);
       if (verdict.hold) placesHeld = verdict.reason;
       return !verdict.hold;
     };
@@ -8299,21 +8427,27 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         ids,
         ...(deps.album !== undefined ? { album: deps.album } : {}),
         placesCheck,
+        placesNamesHeld,
       },
       group.groupId,
       trip.tripId,
     );
     if (composed.kind === 'no_trip') return silent('scheduled:wrapped:no_trip');
-    const r: Resolved = {
-      group,
-      members: stores.group.members.listByGroup(group.groupId),
-      trip,
-      identity: { kind: 'guest', senderId: 'scheduler' },
-      me: null,
-      lane: 'group',
-      now: clock.now(),
-    };
     const draft = composed.kind === 'ok' ? composed.render.message : composed.message;
+    if (placesNamed)
+      audit(r, {
+        type: 'content.suppressed',
+        actor: TRAV_ACTOR,
+        visibility: 'group',
+        payload: {
+          cause: safety.isFamilyMode(r.group, r.members, r.now)
+            ? 'minor_nightlife'
+            : 'age_restricted',
+          messageDraftId: draft.id,
+          detail: 'dropped_place_named',
+          part: 'wrapped_places',
+        },
+      });
     if (placesHeld !== undefined)
       audit(r, {
         type: 'content.suppressed',

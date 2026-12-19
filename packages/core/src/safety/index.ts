@@ -79,6 +79,8 @@ export type {
 export {
   MINOR_REFERENT_TERMS,
   findNormalized,
+  hasInvisibleJoin, // T-312
+  invisibleJoinReadings, // T-312
   mentionsName,
   minorReferentIncluded,
   nameSeparatorOk,

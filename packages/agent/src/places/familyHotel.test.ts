@@ -319,6 +319,42 @@ describe('T-320 r1 #2: a stay whose "club" is the restricted part is never benig
     expect(namesAdultsOnlyStay('Hedonism II')).toBe(true);
     expect(namesAdultsOnlyStay('a week at hedonism')).toBe(true);
   });
+
+  // T-312 (review T-320 r3 #1): the name without its club words is restricted to the core
+  // tagger or says an adult word
+  it.each([
+    'Club Sex Resort',
+    'Sex Club Resort',
+    'Vape Club Inn',
+    'Spirits Club Resort',
+    'Club Ecstasy Resort',
+    'Club Molly Villa',
+    'Club Cocaine Villa',
+    '420 Club Resort',
+    'Burlesque Club Hotel',
+    'Club Nudist Resort',
+    'Club Lust Resort',
+    'Club XXX Resort',
+    'Erotic Club Hotel',
+    'Club Fetish Villa',
+    'Cannabis Club Resort',
+    'Weed Club Inn',
+    'Hash Club Hotel',
+    'Vapes Club Inn',
+    'Cocktail Lounge Club Resort',
+  ])('T-312 rejected: %s', (name) => {
+    expect(ownBenignStays([name])).toEqual([]);
+  });
+
+  it.each([
+    ['Sunset Beach Club', 'sunset beach club'],
+    ['Coral Yacht Club Villas', 'coral yacht club villas'],
+    ['Kids Club Resort', 'kids club resort'],
+    ['Spirit Cove Resort', 'spirit cove resort'],
+    ['Harbour Club Villas', 'harbour club villas'],
+  ])('T-312 still accepted: %s', (name, form) => {
+    expect(ownBenignStays([name])).toEqual([form]);
+  });
 });
 
 describe('T-320 r1 #1: a benign name never matches across a sentence, clause or line break', () => {

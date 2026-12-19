@@ -58,6 +58,36 @@ function isStripped(cp: number): boolean {
   return STRIP_RANGES.some(([lo, hi]) => cp >= lo && cp <= hi);
 }
 
+/** T-312: the invisible characters that may sit inside a word (zero-width, word joiner, BOM, soft hyphen). */
+const JOIN_CODE_POINTS: ReadonlySet<number> = new Set([
+  0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x00ad,
+]);
+
+/**
+ * T-312 (SAFETY §2.7.1 E): `stripInvisible`, except that one of
+ * `JOIN_CODE_POINTS` between two letters is kept (one per run), so a family
+ * ask-level read can tag both of its readings (`safety.invisibleJoinReadings`).
+ * Undefined when the text has none (the stripped text is the only reading).
+ */
+export function stripInvisibleKeepingJoins(text: string): string | undefined {
+  const chars = [...text];
+  let out = '';
+  let kept = false;
+  chars.forEach((ch, i) => {
+    const code = ch.codePointAt(0) ?? 0;
+    if (!isStripped(code)) {
+      out += ch;
+      return;
+    }
+    if (!JOIN_CODE_POINTS.has(code) || !/[\p{L}\p{M}]$/u.test(out)) return;
+    const next = chars.slice(i + 1).find((c) => !JOIN_CODE_POINTS.has(c.codePointAt(0) ?? 0));
+    if (next === undefined || !/^\p{L}/u.test(next)) return;
+    out += ch;
+    kept = true;
+  });
+  return kept ? out : undefined;
+}
+
 /** Remove control, zero-width and bidi-override code points (SAFETY §2.4 step 2). */
 export function stripInvisible(text: string): string {
   let out = '';

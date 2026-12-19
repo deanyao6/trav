@@ -971,7 +971,11 @@ export function maskBenignPlaceNames(text: string, names: readonly string[]): st
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`, 'giu');
   // a code-built maps link writes the name with "+" for its spaces ("Grace+Bay+Club"): read
   // inside a link only, never in prose
-  const norm = normalizeText(text).replace(/https?:\/\/\S+/gu, (u) => u.replace(/\+/gu, ' '));
+  // T-312: an invisible character between two letters is kept, so a name never matches across
+  // it ("grace bay<ZWSP>club" stays unmasked) and the tagger reads both of its readings
+  const norm = normalizeText(text, { keepJoins: true }).replace(/https?:\/\/\S+/gu, (u) =>
+    u.replace(/\+/gu, ' '),
+  );
   return norm.replace(re, '·');
 }
 

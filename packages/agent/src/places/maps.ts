@@ -558,6 +558,104 @@ export function nameShapeRestricted(
   return shapeRestricted(blankBenignPlaceNames(name, ownPlaces));
 }
 
+/** T-311: the kind words a venue's name ends in ("Coco Bar", "the rum shack"). */
+const ASK_KIND_WORDS: ReadonlySet<string> = new Set(
+  'bar bars pub pubs lounge club nightclub tavern saloon cantina brewery taproom casino shack speakeasy'.split(
+    ' ',
+  ),
+);
+/** T-311: a word after a kind word that makes the pair an event or a thing ("casino night"). */
+const ASK_KIND_NOT_VENUE_NEXT: ReadonlySet<string> = new Set(
+  'night nights crawl crawls quiz quizzes mitzvah mitzvahs sandwich sandwiches trivia game games soda sodas'.split(
+    ' ',
+  ),
+);
+/**
+ * T-311: words before a kind word that describe it rather than name it ("any
+ * good bars", "the irish pub", "a beach bar near the villa"). A name needs one
+ * word that is none of these.
+ */
+const ASK_GENERIC_WORDS: ReadonlySet<string> = new Set(
+  (
+    'a an the any some good best nice great cool fun quiet local nearby near is at to of for in on ' +
+    'our your this that which what where how and or kid kids family friendly open late night ' +
+    'sports wine cocktail cocktails rum tiki beach rooftop pool hotel resort swim up dive gay piano ' +
+    'karaoke hookah shisha cigar irish english british reggae live music jazz little big new old ' +
+    'fancy cheap busy popular lively decent top every one two the trav hey is are was do does can ' +
+    'could should we us me i you it its about from by with go get try visit book far how'
+  ).split(' '),
+);
+
+/**
+ * T-311 (SAFETY §2.7.1 E, item 3): the restricted venues a member's ask
+ * names, read on the ask with the trip's benign names blanked: a listed venue
+ * (`restrictedVenueIn`, the bundled per-country lists) or a nightlife venue
+ * from the ticket inventories, a listed venue's short form next to a venue
+ * cue (`shortVenueFormIn`), or a name shaped like a bar: up to three words
+ * before a kind word (bar, pub, lounge, club, tavern, casino, rum shack…) of
+ * which at least one is not a describing word, and which the name-shape read
+ * holds ("is coco bar any good?" → "coco bar"). A definite generic venue
+ * ("the rum shack", "that irish pub") is named with no name. `named` is true
+ * when any of these is; `names` are the names found (what the loop
+ * remembers, at most 200 characters each).
+ */
+export function askVenueNames(
+  ask: string,
+  opts: { readonly ownPlaces?: readonly string[]; readonly memberNames?: readonly string[] } = {},
+): { readonly named: boolean; readonly names: readonly string[] } {
+  const own = opts.ownPlaces ?? [];
+  const blanked = withoutBenignPlaces(ask, { own });
+  const names: string[] = [];
+  let named = false;
+  const listed = restrictedVenueIn(blanked);
+  if (listed !== undefined) {
+    named = true;
+    names.push(listed.name);
+  }
+  const short = shortVenueFormIn(blanked, { memberNames: opts.memberNames ?? [] });
+  if (short !== undefined) {
+    named = true;
+    if (!names.includes(short.name)) names.push(short.name);
+  }
+  const f = ` ${fold(blanked)} `;
+  for (const v of restrictedVenueNames())
+    if (f.includes(` ${v} `)) {
+      named = true;
+      if (!names.some((n) => fold(n) === v)) names.push(v);
+    }
+  const words = venueFold(blanked).split(' ');
+  words.forEach((w, k) => {
+    if (!ASK_KIND_WORDS.has(w) || k === 0) return;
+    // "casino night", "bar crawl", "pub quiz", "club sandwich": an event or a thing, not a venue
+    if (ASK_KIND_NOT_VENUE_NEXT.has(words[k + 1] ?? '')) return;
+    const lead: string[] = [];
+    for (let j = k - 1; j >= 0 && lead.length < 3; j -= 1) {
+      const x = words[j]!;
+      if (x === 'the' || x === 'that' || x === 'this' || x === 'a' || x === 'an') break;
+      if (ASK_GENERIC_WORDS.has(x) && lead.every((y) => ASK_GENERIC_WORDS.has(y))) {
+        // a describing word right before the kind ("irish pub"): read on, it may still be named
+        lead.unshift(x);
+        continue;
+      }
+      if (ASK_GENERIC_WORDS.has(x)) break;
+      lead.unshift(x);
+    }
+    const phrase = [...lead, w].join(' ');
+    if (!nameShapeRestricted(phrase, own)) return;
+    const before = words[k - lead.length - 1] ?? '';
+    const definite = before === 'the' || before === 'that' || before === 'this';
+    const nameWords = lead.filter((x) => !ASK_GENERIC_WORDS.has(x));
+    if (nameWords.length > 0) {
+      // the name runs from its first naming word ("coco bar", not "is coco bar")
+      const from = lead.findIndex((x) => !ASK_GENERIC_WORDS.has(x));
+      const name = [...lead.slice(from), w].join(' ').slice(0, 200);
+      named = true;
+      if (!names.includes(name)) names.push(name);
+    } else if (definite) named = true;
+  });
+  return { named, names };
+}
+
 /**
  * T-320 (SAFETY §2.7.1 E): the group's own lodging names (the trip's stays,
  * lodging bookings and activities marked as lodging) that count as benign
