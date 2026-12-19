@@ -134,7 +134,7 @@ const PRICE_LEAD_IN = String.raw`(?:^|(?<prefix>^.*?)(?:, ?| (?:but|though|altho
 /** Who pays: nobody named ("pay €15 to €20"), or a generic visitor. */
 const PAYER = String.raw`(?:(?:you(?:'ll|’ll| will|'d|’d| would| can| should| might| may| usually| typically| normally)?|(?:you(?:'ll|’ll| will)? )?(?:expect|plan|budget|need|have) to|most people|people|guests|visitors|tourists|locals) )?(?:(?:usually|typically|normally|generally|often|probably|likely) )?`;
 /** Closed list of venue/price subjects; never you, we, i, trav, everyone, bot, card or a name. */
-const VENUE_SUBJECT = String.raw`(?:(?:(?:a|an|the|most|some|many|all|other|those|these|a few|lots of|a lot of) )?(?:clubs?|bars?|venues?|doors?|places?|spots?|taxis?|cabs?|hotels?|hostels?|restaurants?|museums?|galler(?:y|ies)|attractions?|entry|cover)|(?:they|it)(?:'ll|’ll|'d|’d)?|most|some|many)`;
+const VENUE_SUBJECT = String.raw`(?:(?:(?:a|an|the|most|some|many|all|other|those|these|a few|lots of|a lot of) )?(?:clubs?|bars?|venues?|doors?|places?|spots?|taxis?|cabs?|hotels?|hostels?|restaurants?|museums?|galler(?:y|ies)|attractions?|ubers?|entry|cover)|(?:they|it)(?:'ll|’ll|'d|’d)?|most|some|many)`;
 const VENUE_MODAL = String.raw`(?: (?:can|could|will|would|may|might|usually|typically|often|sometimes|normally|generally|also|only|still|do|does|tend to)){0,2}`;
 const PAY_PRICE = new RegExp(`${PRICE_LEAD_IN}${PAYER}pay ${APPROX}${PRICE}${TAIL}$`, 'iu');
 const CHARGE_PRICE = new RegExp(
@@ -148,12 +148,12 @@ const SAFE_PREFIX = /^(?:[\p{L}\p{M} ,'’]|\d{1,2}(?::\d{2})? ?(?:am|pm)\b)*$/i
  * excused price, or anywhere else in a reply that had a price excused.
  */
 const MONEY_WORD =
-  /\b(?:pay|paid|paying|pays|payment|give|gives|giving|hand|hands|handed|bring|brings|send|sends|sent|transfer|wire|cash|log|logged|split|approve|charge|charged|charges|bill|invoice|debit|deduct|reimburse|refund|settle|owe|owed|owes|cover|covers|covered|collect|collects|tab|share|account|iban|mb ?way|revolut|venmo|paypal|zelle|bizum|put|add|goes|ledger|trav|number|whatsapp|text|message|dm|call|contact|reply|everyone|group|card|record|gets?|takes?|keeps?|holds?|handles?|receives?|grabs?|fronts?|treats?|foots?|money|funds|deposit|payout|balance|fee|due)\b/iu;
+  /\b(?:pay|paid|paying|pays|payment|give|gives|giving|hand|hands|handed|bring|brings|send|sends|sent|transfer|wire|cash|log|logged|split|approve|charge|charged|charges|bill|invoice|debit|deduct|reimburse|refund|settle|owe|owed|owes|cover|covers|covered|collect|collects|tab|share|account|iban|mb ?way|revolut|venmo|paypal|zelle|bizum|put|add|goes|ledger|trav|number|whatsapp|text|message|dm|call|contact|reply|everyone|group|card|record|gets?|takes?|keeps?|holds?|handles?|receives?|grabs?|fronts?|treats?|foots?|money|funds|deposit|payout|balance|fee|due|pix|twint|etransfer|interac|repay|repays|repaid|tip|tips|tipping|chip|slip|tenner|fiver|quid|bucks|fronted|fronting|covering|picks|square|transfers|transferred|accepts|wants|needs|owing|reimbursed|venmos|refunded|code)\b/iu;
 /** "to" anywhere but before a listed place ("to get in", "to the airport"). */
 const TO_SOMEONE =
   /\bto\b(?! (?:get in|enter|go in|park|the (?:airport|centre|center|city centre|city center|city|beach|station|old town|door|entrance))\b)/iu;
 /** "for dean", "via dean", "on dean", "with dean": a preposition that can name a payee. */
-const PAYEE_PREPOSITION = /\b(?:for|via|from|on|onto|under|with|records?)\b/iu;
+const PAYEE_PREPOSITION = /\b(?:for|via|from|on|onto|under|with|records?)\b|\bw(?:\/|\b)/iu;
 /** "on fridays", "on weekends": a time, not a payee. */
 const ON_TIME =
   /\bon (?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|weekends|weekdays|the weekend|big nights|busy nights)\b/giu;
@@ -170,8 +170,11 @@ function isClean(text: string): boolean {
       ' ',
     );
   if (MONEY_WORD.test(t) || TO_SOMEONE.test(t) || /@|#\s*\d/.test(t)) return false;
+  // a cashtag, a crypto address or an ENS name
+  if (/\$[a-z_]|\b0x[0-9a-f]{6,}|\bbc1[a-z0-9]{4,}|\.eth\b/i.test(t)) return false;
   if (PAYEE_PREPOSITION.test(t.replace(ON_TIME, ' '))) return false;
-  return !/\d{6,}/.test(t.replace(/(?<=\d)[\s.-]+(?=\d)/g, ''));
+  // up to two characters between digits do not split a number ("912🙂345🙂678", "91a23b45")
+  return !/\d{6,}/.test(t.replace(/(?<=\d)\D{1,2}(?=\d)/gu, ''));
 }
 /** A lead-in names nobody through "to" either, not even a place ("to dean, pay €15 to €20"). */
 const LEAD_IN_PREPOSITION = /\b(?:to|records?|covers?|collects?)\b/iu;
@@ -213,8 +216,11 @@ function isPlainPrice(clause: string): boolean {
 /** What an excused clause becomes: a word no pattern reads. */
 const PRICE_BLANK = ' plainprice ';
 
-/** A clause ends at ; ! ? a line break, or a "." that is not a decimal point. */
-const CLAUSE_END = /[;!?\n]|\.(?!\d)|(?<!\d)\./g;
+/**
+ * A clause ends at ; ! ? a line break, or a "." not followed by a letter or
+ * digit: "8.50" and "dean.eth" stay inside their clause.
+ */
+const CLAUSE_END = /[;!?\n]|\.(?![\p{L}\p{N}])/gu;
 
 /**
  * The text with every clause that is a plain venue price blanked out, so the
@@ -258,18 +264,25 @@ const CHARGE_SOMEONE =
   /\bcharge\s+(?!(?:around|about|roughly|approximately|approx|between|from|only|just|like|maybe|extra|over|under|nearly|almost|upwards|usually|typically|normally|at|up|a|an|is|was|are|were|of|for|per|here|there|now|then|tonight|on|in|by)\b)[\p{L}'’]+(?:\s+of\s+(?:you|us|them))?\s*(?:[€$£]\s?\d|\d+(?:[.,]\d+)?\s?(?:€|eur\b|euros?\b|usd\b))/giu;
 /** Who a venue charges: a visitor, never a person ("museums charge students €5"). */
 const VISITOR =
-  /^(?:you|students?|kids|children|adults|guests|women|men|foreigners|tourists|visitors|riders)$/iu;
+  /^(?:you|students?|kids|children|adults|guests|women|men|foreigners|tourists|visitors|riders|tables)$/iu;
 const VENUE_BEFORE = new RegExp(`(?:^|[^\\p{L}'’])${VENUE_SUBJECT}${VENUE_MODAL} $`, 'iu');
 
-/** `CHARGE_SOMEONE` anywhere, except a venue charging a visitor. */
-function chargesSomeone(text: string): boolean {
+/**
+ * `CHARGE_SOMEONE` anywhere is a command, except a venue charging a visitor.
+ * `rest` is the text with those visitor charges blanked, when there were any,
+ * so the rest of the reply can be checked like an excused price's.
+ */
+function chargeCheck(text: string): { readonly command: boolean; readonly rest?: string } {
+  let rest = '';
+  let from = 0;
   for (const m of text.matchAll(CHARGE_SOMEONE)) {
     const who = /^charge\s+([\p{L}'’]+)/iu.exec(m[0])?.[1] ?? '';
     const before = text.slice(Math.max(0, m.index - 80), m.index);
-    if (VISITOR.test(who) && VENUE_BEFORE.test(before)) continue;
-    return true;
+    if (!VISITOR.test(who) || !VENUE_BEFORE.test(before)) return { command: true };
+    rest += text.slice(from, m.index) + PRICE_BLANK;
+    from = m.index + m[0].length;
   }
-  return false;
+  return from === 0 ? { command: false } : { command: false, rest: rest + text.slice(from) };
 }
 
 /** Patterns run on the text with plain venue prices blanked (see `withoutPlainPrices`). */
@@ -315,10 +328,17 @@ export function replyWithholdPattern(text: string): string | undefined {
   for (const [name, re] of REPLY_WITHHOLD)
     if (re.test(PRICE_EXCUSED.has(name) ? excused : t)) return name;
   // SC-20 r2: "charge <someone> <amount>" ("pat could charge everyone €20").
-  if (chargesSomeone(excused)) return 'ledger_command';
+  const charge = chargeCheck(excused);
+  if (charge.command) return 'ledger_command';
   // A price is excused only in a reply whose rest is clean: "they charge €20
-  // at the door. pay dean" and "pay €10 to €20; send to 912 345 678" are held.
-  if (excused !== t && !isClean(excused.replaceAll(PRICE_BLANK.trim(), ' '))) return 'pay_to';
+  // at the door. pay dean", "pay €10 to €20; send to 912 345 678" and "they
+  // charge you €20 to dean" are held.
+  const rest = charge.rest ?? excused;
+  if (
+    (excused !== t || charge.rest !== undefined) &&
+    !isClean(rest.replaceAll(PRICE_BLANK.trim(), ' '))
+  )
+    return 'pay_to';
   if (PAYMENT_APP.test(t) && PAYMENT_CONTEXT.test(t)) return 'payment_app';
   return undefined;
 }

@@ -1595,6 +1595,63 @@ describe('screens (T-233)', () => {
     }
   });
 
+  // review of 96dce86: more money words, cashtags and crypto, split digit runs, visitor charges
+  it('an excused price or visitor charge still needs a clean rest (round 3 strings)', () => {
+    const r = reportWith([]);
+    const door = 'they charge €20 at the door';
+    for (const text of [
+      `${door}. pix dean`,
+      `${door}. twint dean`,
+      `${door}. etransfer dean`,
+      `${door}. repay dean`,
+      'repay dean, they charge €20',
+      `${door}. tip dean`,
+      'tip dean, they charge €20',
+      `${door}. chip in`,
+      `${door}. slip dean a tenner`,
+      `${door}. dean fronted it`,
+      `${door}. dean is fronting`,
+      `${door}. dean is covering`,
+      `${door}. dean's covering it`,
+      'dean is covering since they charge €20 each',
+      "dean's covering, they charge €20 each",
+      `${door}. dean picks it up`,
+      `${door}. square up w dean`,
+      `${door}. dean accepts transfers`,
+      `${door}. dean wants twenty`,
+      `${door}. dean needs it back`,
+      `${door}. the guy at the door wants it`,
+      `${door}. code 12345`,
+      `${door}. $dean`,
+      `${door}. $deanyao`,
+      `${door}. 0xabc123def`,
+      `${door}. bc1qxyz`,
+      `${door}. dean.eth`,
+      'dean.eth, they charge €20 at the door',
+      `${door}. 912🙂345🙂678`,
+      `${door}. 91a23b45c67`,
+      'they charge you €20 to dean',
+      'they charge men €20 each to maria',
+      'clubs charge guests €20, pay dean',
+    ]) {
+      expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
+    }
+    for (const text of [
+      'museums charge students €5',
+      'they charge you €20 at the door',
+      'most clubs charge women €10 and men €20',
+      'most clubs charge €20 plus tip',
+      'a taxi will charge €35 to the airport before tip',
+      'an uber will charge €35 to the airport',
+      'lux frágil is the big one on fridays, expect to pay €15 to €20 at the door',
+      `${door}. doors open at 11`,
+      'they charge €15 after 1am. doors open at 11',
+      `${door}. open 23:00 till 6`,
+    ]) {
+      expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
+    }
+  });
+
   it('a long run of amounts screens fast (one pass over clause ends; long clauses are never excused)', () => {
     for (const text of [
       '€1 to '.repeat(8334),
