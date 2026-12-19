@@ -606,3 +606,34 @@ describe('T-321 (QA Q19, H5): "our hotel" is the group\'s stay whatever its name
     expect(h.chatCalls()).toBe(0);
   });
 });
+
+describe('T-325 (QA Q23): the directions link never walks a drive', () => {
+  it('"about 20 min by car … park at sapodilla bay and walk down" links a drive', async () => {
+    const h = build({
+      reply: [
+        'about 20 min by car from grace bay, taxi or rental:',
+        '[map: Chalk Sound National Park, Chalk Sound, park]',
+        'chalk sound: park at sapodilla bay and walk down',
+      ].join('\n'),
+    });
+    const { texts } = await h.say('h_pat', 'trav how do we get to chalk sound');
+    const all = texts.join('\n');
+    expect(all).toContain('park at sapodilla bay and walk down');
+    expect(all).toMatch(/maps\/dir\/\?api=1&destination=[^\s]+&travelmode=driving$/u);
+    expect(all).not.toContain('travelmode=walking');
+  });
+
+  it('a lead by car and a place line on foot: the link has no mode', async () => {
+    const h = build({
+      reply: [
+        'about 20 min by car from grace bay:',
+        '[map: Chalk Sound, Providenciales, beach]',
+        'chalk sound: a 10 min walk along the water',
+      ].join('\n'),
+    });
+    const { texts } = await h.say('h_pat', 'trav how do we get to chalk sound');
+    const all = texts.join('\n');
+    expect(all).toContain(`${DIR}Chalk+Sound,+Providenciales`);
+    expect(all).not.toContain('travelmode=');
+  });
+});

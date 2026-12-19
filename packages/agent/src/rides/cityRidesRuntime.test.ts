@@ -304,8 +304,8 @@ describe('T-321 (QA Q19): "from the airport to the hotel" in Lisbon and Barcelon
     const t = await h.say('h_dean', ASK);
     expect(t.note).toBe('rides:links:fare');
     expect(texts(t)).toEqual([
-      "taxi from the airport to your hotel near Rossio: about €16 to €23 at the fixed fare, if offered\nairport fixed fares (since oct 2026) vary by zone and time. not a quote. that's per taxi (most take 4)",
-      'an Uber link to Rossio, near your hotel. set the exact dropoff in the app:\nhttps://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.7139&dropoff%5Blongitude%5D=-9.1394&dropoff%5Bnickname%5D=Rossio',
+      "taxi from the airport to your hotel near Baixa: about €16 to €23 at the fixed fare, if offered\nairport fixed fares (since oct 2026) vary by zone and time. not a quote. that's per taxi (most take 4)",
+      'an Uber link to Baixa, near your hotel. set the exact dropoff in the app:\nhttps://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.7105&dropoff%5Blongitude%5D=-9.1369&dropoff%5Bnickname%5D=Baixa',
     ]);
     expect(h.model.completions).toHaveLength(0);
     expect(bookingEvents(h)).toEqual([]);
@@ -325,11 +325,8 @@ describe('T-321 (QA Q19): "from the airport to the hotel" in Lisbon and Barcelon
     expect(h.model.completions).toHaveLength(0);
   });
 
-  it("no stay known, or the demo trip's Eixample flat (no area Trav has): one question, no model call", async () => {
-    for (const stay of [
-      undefined,
-      ['Eixample 3br apartment', "Carrer d'Aragó 255, Eixample"],
-    ] as const) {
+  it('no stay known, or a stay no area names: one question, no model call', async () => {
+    for (const stay of [undefined, ['Apartment 1898', 'La Rambla 109']] as const) {
       const h = harness();
       if (stay !== undefined) addStay(h, stay[0], stay[1]);
       const t = await h.say(

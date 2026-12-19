@@ -178,7 +178,7 @@ describe('Turks and Caicos family chat (a 15-year-old in the group)', () => {
         'emergency in Turks and Caicos: call 911 (999 works too) for police, ambulance or fire\nfrom my notes (dec 2026). the TCI police site lists it',
       ],
       [
-        "tipping in Turks and Caicos: restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual\nfrom my notes (dec 2026)",
+        "tipping in Turks and Caicos: restaurants often add a 10 to 15% service charge, so check the bill first. if there isn't one, about 15% is usual. taxi drivers: about 10 to 15% of the fare\nfrom my notes (dec 2026)",
       ],
       [
         'plugs in Turks and Caicos: type A and B (the US kind), 120V. chargers marked 100-240V work fine\nfrom my notes (dec 2026). the IEC world plugs page lists it',
@@ -327,5 +327,16 @@ describe('feature-absent equality', () => {
     // the asks themselves differ only because the table answers them
     const tcAsksNone = await run({ minor: true }, none, ASKS);
     for (const [note] of tcAsksNone.out) expect(note).not.toMatch(/^essentials/u);
+  });
+});
+
+describe('T-330 (QA Q35): tipping a taxi on Provo', () => {
+  it('"do we tip taxi drivers here?" gets the tipping line with a taxi figure, no model call', async () => {
+    const h = await build({ minor: true });
+    const { turn, texts } = await h.say('h_dad', '@trav do we tip taxi drivers here?');
+    expect(turn.note).toBe('essentials:tipping');
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toContain('taxi drivers: about 10 to 15% of the fare');
+    expect(texts[0]!.length).toBeLessThanOrEqual(279);
   });
 });

@@ -6777,6 +6777,10 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       !chatExpenses.awaiting(r.group.groupId, me.memberId)
     ) {
       // T-274: Lisbon and Barcelona: estimates, the apps there, an Uber link (adults only)
+      // T-329 r1: T-304's caution flag, from the settings mirror or the saved profile hint
+      const rideCaution =
+        r.group.settings.profileAgeCaution === true ||
+        groupProfile.profileMinorHint(stores.group, r.group);
       const city =
         deps.rideLinks === 'off'
           ? undefined
@@ -6790,7 +6794,18 @@ export function createTravAgent(input: AgentDeps): TravAgent {
                 ageRestricted:
                   safety.isFamilyMode(r.group, r.members, r.now) ||
                   safety.groupAgeUnconfirmed(r.group, r.members, r.now),
-                askerAdult: isConfirmedAdultForAsk(me, r.now),
+                // T-329 (D-093): the owner's allAdults counts for the link, never a minor
+                askerAdult: ridesMod.mayGetRideLink({
+                  group: r.group,
+                  members: r.members,
+                  me,
+                  now: r.now,
+                  ageCaution: rideCaution,
+                  ...(deps.spendPeople?.allAdultsGroups !== undefined
+                    ? { fileAllAdultsGroups: deps.spendPeople.allAdultsGroups }
+                    : {}),
+                }),
+                ageCaution: rideCaution, // T-329 r1: no ride link on the group lane while set
                 lane: r.lane,
                 stays: () => lodgingOf(r), // T-321: "from the airport to the hotel"
               },

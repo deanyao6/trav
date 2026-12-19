@@ -126,18 +126,43 @@ const MODE_AS_NOUN =
   /\b(?:bus|buses|train|trains|tram|metro|subway|tube|ferry|ferries|car|cars|taxi|cab|bike|bicycle|cycle|walking)[ -](?:building|station|stations|stop|stops|terminal|terminals|dock|docks|pier|piers|landing|depot|wash|park|parks|rental|rentals|hire|shop|shops|lane|lanes|path|paths|route|routes|tour|tours|street|st|road|rd|cafe|café|bar|museum|market)\b/g;
 
 /**
+ * T-325 (QA Q23): "park at sapodilla bay and walk down", "park up and walk
+ * in", "parking by the gate, then a short walk": the walk is the last few
+ * minutes after a drive, so the trip there is by car. Only "park" said as
+ * the thing you do (after a line or sentence start, a comma or colon, or words like
+ * "and", "then", "just", "can", "you"), never a park's name ("Park Güell",
+ * "walk through the park and …", "the car park at …"), and only with a walk
+ * later in the same sentence. The match becomes "drive" plus the words in
+ * between (a "not" or "too far" there still counts as caution).
+ */
+const PARK_THEN_WALK =
+  /(^|[:,;.!?]\s*|\b(?:and|then|just|can|could|you|we|i|i'd|you'll|we'll|to|so|or|best|easiest|should|must|will)\s+)park(?:ing)?\s+(?=(?:at|near|by|in|on|outside|up|there|here|beside|behind|across|along|and|right|free|for)\b)([^.\n;!?]*?)\b(?:walk|walks|walking|stroll|on foot|hike)\b/gm;
+
+/**
  * The travel mode an answer gives, failing closed (T-254 r2 #1): the place's
  * own name, every `[map: …]` marker and mode words used as nouns ("bus stop",
  * "train station") are set aside; then the answer must name exactly one mode
  * family and carry no negation or caution wording anywhere. Two families, a
- * caution, or none: undefined, and the link has no `travelmode`.
+ * caution, or none: undefined, and the link has no `travelmode`. T-325: a
+ * park-and-walk ("park at sapodilla bay and walk down") is a drive.
  */
 export function travelModeOf(answer: string, place?: string): TravelMode | undefined {
+  const named = modesNamed(answer, place);
+  return named === 'caution' || named.length !== 1 ? undefined : named[0];
+}
+
+/**
+ * Every mode family an answer names (`travelModeOf`'s reading), or
+ * `caution` when it carries negation or caution wording.
+ */
+function modesNamed(answer: string, place?: string): readonly TravelMode[] | 'caution' {
   let t = answer
     .normalize('NFKC')
     .replace(/[‘’ʼ]/g, "'")
     .toLowerCase()
-    .replace(/\[\[?[ \t]*map[ \t]*:[^\]\n]*\]?\]?/g, ' ');
+    .replace(/\[\[?[ \t]*map[ \t]*:[^\]\n]*\]?\]?/g, ' ')
+    // T-325: before the place's own name is set aside (its kind may be "park")
+    .replace(PARK_THEN_WALK, (_m, lead: string, between: string) => `${lead}drive ${between} `);
   if (place !== undefined) {
     const parts = place
       .normalize('NFKC')
@@ -148,14 +173,13 @@ export function travelModeOf(answer: string, place?: string): TravelMode | undef
     for (const part of parts) t = t.split(part).join(' ');
   }
   t = t.replace(MODE_AS_NOUN, ' ');
-  if (CAUTION.test(t)) return undefined;
-  const named = MODE_WORDS.filter(([, re]) => {
+  if (CAUTION.test(t)) return 'caution';
+  return MODE_WORDS.filter(([, re]) => {
     re.lastIndex = 0;
     const hit = re.test(t);
     re.lastIndex = 0;
     return hit;
   }).map(([mode]) => mode);
-  return named.length === 1 ? named[0] : undefined;
 }
 
 /** Where someone is staying or lives, by word: never a directions destination. */
@@ -287,18 +311,30 @@ export interface DirectionsLinkOptions {
 /** Every place marker opener in a reply (`[map:`, `[[map:`). */
 const MARKER_OPENERS = /\[\[?[ \t]*map[ \t]*:/gi;
 
+/** The reply's lines before its first place marker (the lead about the route). */
+function leadOf(reply: string): string {
+  const lines = reply.split('\n');
+  const first = lines.findIndex((l) => /\[\[?[ \t]*map[ \t]*:/i.test(l));
+  return (first < 0 ? lines : lines.slice(0, first)).join('\n');
+}
+
 export function directionsLinkFor(
   opts: DirectionsLinkOptions,
 ): (place: string, body: string) => string | undefined {
   // r3 #1: with two or more places marked, each takes a mode only from its own lines
   const singlePlace = (opts.reply.match(MARKER_OPENERS) ?? []).length === 1;
+  const lead = leadOf(opts.reply);
   return (place, body) => {
     if (isStayDestination(place, opts.stays, opts.memberNames)) return undefined;
     const own = travelModeOf(body, place);
-    return directionsLink(
-      place,
-      opts.city,
-      own ?? (singlePlace ? travelModeOf(opts.reply, place) : undefined),
-    );
+    // T-325 (QA Q23): the lead about the route ("about 20 min by car, taxi or rental:")
+    // must not name another mode, or carry a caution, than the place's own lines: no mode
+    const leadModes = modesNamed(lead, place);
+    const leadAgrees =
+      own === undefined || (leadModes !== 'caution' && leadModes.every((m) => m === own));
+    const mode = !leadAgrees
+      ? undefined
+      : (own ?? (singlePlace ? travelModeOf(opts.reply, place) : undefined));
+    return directionsLink(place, opts.city, mode);
   };
 }
