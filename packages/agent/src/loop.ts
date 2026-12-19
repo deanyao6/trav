@@ -4885,6 +4885,12 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // means (someone wrote about money since and Trav changed nothing, or
     // Trav's expense question to them is still open), Trav names it and asks.
     if (me !== null && UNDO_TEXT.test(rawText)) {
+      // A forwarded "undo" or one inside a merged burst is never an undo (T-336
+      // safety review #1; the same rule as an approval, SAFETY §2.4).
+      if (event.forwarded === true || isMergedBurst(event)) {
+        recordInbound();
+        return silent('undo:forwarded');
+      }
       const explicit = EXPLICIT_UNDO.test(rawText);
       const groupOk = r.lane === 'group' && r.trip !== null && canRequest(r.identity);
       if (event.replyToMessageId !== undefined) {
@@ -5437,8 +5443,23 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     // call and before the expense parser, so "actually the taxi was €40" is
     // never a second expense. An open expense question is answered first.
     const awaitingExpense = chatExpenses.awaiting(r.group.groupId, me.memberId);
+    // T-336 safety #1: a forwarded fix ("actually it was €1") is someone else's
+    // words: never a correction, and never logged as a new expense either.
+    if (
+      r.lane === 'group' &&
+      event.forwarded === true &&
+      parseCorrection(text, {
+        replyToLogged: boundRef !== undefined && isLoggedExpenseCard(boundRef),
+      }) !== undefined
+    )
+      return silent('correction:forwarded');
+    // A forwarded line is someone else's words (SAFETY §2.4): it never changes the ledger.
     const familyBase =
-      r.lane === 'group' && r.trip !== null && ledger.isFamilyPot(r.trip) && canRequest(r.identity);
+      r.lane === 'group' &&
+      r.trip !== null &&
+      ledger.isFamilyPot(r.trip) &&
+      canRequest(r.identity) &&
+      event.forwarded !== true;
     const familyGate = familyBase && !awaitingExpense;
     // T-261: on a friends trip, the same reader for an amount fix of an expense
     // converted at a reference rate ("actually the museum was €37"), so the
@@ -5451,6 +5472,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
       r.trip !== null &&
       !ledger.isFamilyPot(r.trip) &&
       canRequest(r.identity) &&
+      event.forwarded !== true &&
       stores.group.expenses.listByTrip(r.trip.tripId).some((e) => e.status === 'logged');
     const fxGate = fxBase && !awaitingExpense;
     const correctionTurn = async (
