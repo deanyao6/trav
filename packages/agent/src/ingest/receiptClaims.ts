@@ -39,7 +39,32 @@ export interface ClaimContext {
    * everyone, the minor included, so it never names a line or the member's words.
    */
   readonly neutralItems?: boolean;
+  /**
+   * T-585: who's in, from the clauses the claim grammar can't place ("me and
+   * crowley", "split with crowley", "just me, chase and piotr"), read the way
+   * a chat expense reads them (`readCaptionRoster`). `none`: they say nothing
+   * about who's in, so they are treated as before.
+   */
+  readonly roster?: (clauses: readonly string[], payer: MemberId) => RosterRead;
+  /** T-589: a first name from this chat for the "who had what?" example (default: none). */
+  readonly exampleName?: string;
 }
+
+export type RosterRead =
+  | { readonly kind: 'none' }
+  /** The words name someone who isn't in the chat, or a group nobody can name: one question. */
+  | {
+      readonly kind: 'question';
+      readonly question: string;
+      /** Per clause: true when it was about who's in. */
+      readonly consumed: readonly boolean[];
+    }
+  | {
+      readonly kind: 'ops';
+      readonly ops: readonly ClaimOp[];
+      /** Per clause passed in: true when it was about who's in (so it is no longer a question). */
+      readonly consumed: readonly boolean[];
+    };
 
 export type PeopleRef =
   | { readonly kind: 'members'; readonly ids: readonly MemberId[] }
@@ -58,7 +83,9 @@ export type ClaimOp =
     }
   | { readonly op: 'no_drinks'; readonly memberIds: readonly MemberId[] }
   | { readonly op: 'rest'; readonly people: PeopleRef }
-  | { readonly op: 'even' };
+  | { readonly op: 'even' }
+  /** T-585: "me and crowley": exactly these are at the table. */
+  | { readonly op: 'table'; readonly memberIds: readonly MemberId[] };
 
 export type ClaimParse =
   | {
@@ -68,6 +95,18 @@ export type ClaimParse =
       readonly noise: number;
       /** "dinner" / "lunch" / "drinks" when the words say what it was. */
       readonly occasion?: string;
+      /**
+       * T-585: who's in can't be settled from the words ("me and bob"). The
+       * ops still apply; nothing may be logged until this is answered.
+       */
+      readonly rosterQuestion?: string;
+      /** The words said who's in (even "everyone"): an answer to "who's in?". */
+      readonly rosterPlaced?: true;
+      /**
+       * T-585 r1 #4: a claim question asked beside a stated roster ("me and
+       * crowley, piotr had the fries"): the ops apply, the card asks this.
+       */
+      readonly question?: string;
     }
   | { readonly kind: 'question'; readonly question: string };
 
@@ -362,6 +401,13 @@ function parseClause(c: string, ctx: ClaimContext, last: readonly MemberId[] | u
   return { kind: 'unknown' };
 }
 
+/** A clause that names "i"/"me" or a member. */
+function namesPerson(c: string, ctx: ClaimContext): boolean {
+  const words = normalizeWords(c).split(' ');
+  if (words.some((w) => w === 'i' || w === 'me' || w === 'my' || w === 'mine')) return true;
+  return ctx.members.some((m) => words.includes(firstName(m.displayName)));
+}
+
 /** A clause that names nobody and no line is chatter ("dinner", "here's the receipt"). */
 function namesSomething(c: string, ctx: ClaimContext): boolean {
   const words = normalizeWords(c).split(' ');
@@ -410,8 +456,9 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
     })
     .filter((c) => c.length > 0);
   const ops: ClaimOp[] = [];
-  let noise = 0;
   let last: readonly MemberId[] | undefined;
+  /** Clauses the claim grammar couldn't place, in order (T-585: maybe who's in). */
+  const leftover: { readonly c: string; readonly r: Clause }[] = [];
   for (const c of clauses) {
     const r = parseOne(c, ctx, last);
     if (r.kind === 'ops') {
@@ -419,17 +466,78 @@ export function parseClaims(text: string, ctx: ClaimContext): ClaimParse {
       if (r.subject !== undefined) last = r.subject;
       continue;
     }
-    if (r.kind === 'question') return r;
-    if (namesSomething(c, ctx)) return { kind: 'question', question: GENERIC_QUESTION };
+    leftover.push({ c, r });
+  }
+  let rosterQuestion: string | undefined;
+  let consumed: readonly boolean[] = leftover.map(() => false);
+  let rosterPlaced = false;
+  if (ctx.roster !== undefined && leftover.length > 0) {
+    const payer = [...ops].reverse().find((o) => o.op === 'payer');
+    const read = ctx.roster(
+      leftover.map((l) => l.c),
+      payer?.op === 'payer' ? payer.memberId : ctx.senderId,
+    );
+    if (read.kind === 'question') {
+      // one question at a time, and this one blocks the 👍: the other clauses wait for the answer
+      rosterQuestion = read.question;
+      consumed = read.consumed;
+    } else if (read.kind === 'ops') {
+      ops.unshift(...read.ops);
+      consumed = read.consumed;
+      rosterPlaced = true;
+    }
+  }
+  let noise = 0;
+  /** A claim question beside a stated roster: the roster still applies (T-585 r1 #4). */
+  let question: string | undefined;
+  for (const [i, { c, r }] of leftover.entries()) {
+    if (consumed[i] === true) continue;
+    // the roster question blocks the 👍; other clauses are counted, not asked about
+    if (rosterQuestion !== undefined) {
+      noise += 1;
+      continue;
+    }
+    if (r.kind === 'question') {
+      if (!rosterPlaced) return r;
+      question ??= r.question;
+      continue;
+    }
+    // once the words said who's in, a clause naming nobody ("conch corner lunch",
+    // which matches a line) is what it was, not a claim to ask about
+    const chatter = rosterPlaced && !namesPerson(c, ctx);
+    if (!chatter && namesSomething(c, ctx)) {
+      if (!rosterPlaced) return { kind: 'question', question: genericQuestion(ctx) };
+      question ??= genericQuestion(ctx);
+      continue;
+    }
     noise += 1;
   }
-  return { kind: 'ops', ops, noise, ...(occasion !== undefined ? { occasion } : {}) };
+  return {
+    kind: 'ops',
+    ops,
+    noise,
+    ...(occasion !== undefined ? { occasion } : {}),
+    ...(rosterQuestion !== undefined ? { rosterQuestion } : {}),
+    ...(rosterPlaced ? { rosterPlaced: true } : {}),
+    ...(question !== undefined ? { question } : {}),
+  };
 }
 
 // ---------- questions (VOICE §4.11: one question, the last line) ----------
 
+/** T-589: no member's name in it (an example name from another trip read as a stranger). */
 export const GENERIC_QUESTION =
-  'didn\'t catch that one. who had what? like "arjun had the burrata, the fries were mine"';
+  'didn\'t catch that one. who had what? like "i had the burrata, the fries were for everyone"';
+
+/**
+ * T-589: the same question with a name from this chat in the example, never
+ * one from another trip. No name to use: the example has no name in it.
+ */
+export function genericQuestion(ctx: Pick<ClaimContext, 'exampleName'>): string {
+  const name = ctx.exampleName?.trim().toLowerCase();
+  if (name === undefined || name.length === 0) return GENERIC_QUESTION;
+  return `didn't catch that one. who had what? like "${name} had the burrata, the fries were mine"`;
+}
 
 function quoted(s: string): string {
   const t = s.replace(/["\n]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -585,6 +693,11 @@ export function applyClaims(
         if (who === undefined || who.length === 0)
           return { kind: 'question', question: countQuestion(o.people) };
         s = { ...s, rest: inOrder(who, order), excluded: without(s.excluded, who), itemInfo: true };
+        break;
+      }
+      case 'table': {
+        const table = inOrder(o.memberIds, order);
+        s = { ...s, table, excluded: without(s.excluded, table) };
         break;
       }
       case 'even': {
