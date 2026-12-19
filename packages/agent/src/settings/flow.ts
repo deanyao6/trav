@@ -63,7 +63,7 @@ import {
 } from '../personality/refusals.js';
 import { changeConsent, optedOutOfRoasts, readConsent } from './consent.js';
 import type { CapSetting, SettingChange, SettingsCommand } from './parse.js';
-import { commandText, parseSettingsCommand } from './parse.js';
+import { commandText, findMember, parseSettingsCommand } from './parse.js';
 import type { TurnSender } from '../loop.js';
 import * as T from './text.js';
 
@@ -166,14 +166,6 @@ function onOff(v: boolean): string {
 
 function capText(policy: GroupSpendingPolicy, value: number | null): string {
   return value === null ? 'off' : formatMoney(money(value, policy.currency));
-}
-
-function findMember(members: readonly Member[], name: string): Member | undefined {
-  const n = name.toLowerCase();
-  return members.find((m) => {
-    const d = m.displayName.toLowerCase();
-    return d === n || d.split(/\s+/u)[0] === n;
-  });
 }
 
 /** The current settings, in the lane they were asked in (VOICE §3.1: ≤ 4 lines, < 280 chars). */

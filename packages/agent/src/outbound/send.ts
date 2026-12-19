@@ -100,6 +100,11 @@ export interface OutboundSendOptions {
   readonly replyToMessageId?: string;
   /** T-277 (D-074): the meaning check held this draft (family mode only; see `safety.ScreenContext`). */
   readonly meaningHold?: safety.MeaningHoldReason;
+  /**
+   * T-305: the draft carries model-written words; in a group whose ages are
+   * unconfirmed it is screened as in family mode (see `safety.ScreenContext`).
+   */
+  readonly modelWritten?: boolean;
 }
 
 export type DropReason = 'no_dm_lane' | 'no_dm_handle';
@@ -383,6 +388,7 @@ export async function sendOutbound(
     ...(options.privateTerms !== undefined ? { privateTerms: options.privateTerms } : {}),
     ...(options.roastBlocklist !== undefined ? { roastBlocklist: options.roastBlocklist } : {}),
     ...(options.meaningHold !== undefined ? { meaningHold: options.meaningHold } : {}),
+    ...(options.modelWritten === true ? { modelWritten: true } : {}), // T-305
   });
   for (const s of screen.suppressed) {
     deps.audit.append(auditInput(deps, outbound, s.event, { ...s.payload }));
@@ -392,7 +398,8 @@ export async function sendOutbound(
     if (neutral !== undefined) {
       // T-290: a ledger change is never silent. The held record goes out as its
       // neutral form (amounts, no description), same id, screened again in full.
-      const again = await sendOutbound(neutral, deps, options);
+      // T-305: in full also where ages are unconfirmed, as in family mode (the mark is gone)
+      const again = await sendOutbound(neutral, deps, { ...options, modelWritten: true });
       return { ...again, suppressions: [...screen.suppressed, ...again.suppressions] };
     }
     return outcome(outbound, { suppressed: true, suppressions: screen.suppressed });

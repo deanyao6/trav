@@ -19,7 +19,10 @@
  *     card fields of suggestion-type messages, and from every field of anything
  *     addressed to a minor) in a family-mode group → whole message suppressed
  *     unless an adult explicitly asked for a named adult-only audience, the reply
- *     names it, and no minor is named as part of the plan. A code-written
+ *     names it, and no minor is named as part of the plan. T-305: in a group
+ *     whose ages are unconfirmed the same check runs on model-written drafts
+ *     (`modelWritten`) and ledger records, except a DM to a confirmed adult
+ *     (`contentScreened`). A code-written
  *     ledger line (`OutboundMessage.ledgerRecord`, T-290) is scanned with the
  *     expense words it echoes masked out, like the "logged:" card (never in a
  *     minor's DM).
@@ -43,7 +46,9 @@ import { DM_ONLY_CARD_TYPES, isReaction } from '../cards.js';
 import {
   audienceIncludesMinor,
   detectContentTags,
+  groupAgeUnconfirmed,
   groupHasMinor,
+  isConfirmedAdult,
   isFamilyMode,
   isMinor,
   RESTRICTED_TAGS,
@@ -101,9 +106,19 @@ export interface ScreenContext {
    * T-277 (D-074): the meaning check (a fast-model classifier the agent runs
    * on model-written text for a family-mode group or a minor's DM) held this
    * draft. In family mode the draft is suppressed as `minor_meaning_check`
-   * with this reason as `detail`, never the text. Ignored outside family mode.
+   * with this reason as `detail`, never the text. Outside family mode it is
+   * read only in a group whose ages are unconfirmed (T-305, see `modelWritten`).
    */
   readonly meaningHold?: MeaningHoldReason;
+  /**
+   * T-305: the draft carries model-written words (a chat reply, a place or
+   * seller line, a journal answer, the preferences blend or ack). Set by the
+   * agent's send path. In a group whose ages are unconfirmed
+   * (`groupAgeUnconfirmed`, not family mode) such a draft is screened for
+   * restricted content exactly as in family mode, unless it is a DM to a
+   * confirmed adult. Family mode screens every draft whatever this says.
+   */
+  readonly modelWritten?: boolean;
 }
 
 /**
@@ -998,12 +1013,37 @@ export function ledgerRecordNeutralText(text: string, echoes: readonly string[])
     .join('\n');
 }
 
+/**
+ * T-305: does the restricted-content screen read this draft? In family mode,
+ * every draft. In a group whose ages are unconfirmed (an active member with no
+ * known age, no `allAdultsConfirmed`, no minor known), a draft that carries
+ * model-written words (`modelWritten`, or a meaning-check hold) or a
+ * code-written ledger line (`ledgerRecord`, read as in family mode), bound for
+ * the group lane or a DM to anyone who is not a confirmed adult. A confirmed
+ * adult's own DM, and code-written lines with no model words, keep what they
+ * had. A group of confirmed adults is never screened here.
+ */
+function contentScreened(draft: OutboundMessage, ctx: ScreenContext): boolean {
+  if (isFamilyMode(ctx.group, ctx.members, ctx.now)) return true;
+  if (!groupAgeUnconfirmed(ctx.group, ctx.members, ctx.now)) return false;
+  if (
+    ctx.modelWritten !== true &&
+    ctx.meaningHold === undefined &&
+    draft.ledgerRecord === undefined
+  )
+    return false;
+  if (draft.to.kind === 'group') return true;
+  const id = draft.to.memberId;
+  const m = ctx.members.find((x) => x.memberId === id);
+  return m === undefined || !isConfirmedAdult(m, ctx.now);
+}
+
 function screenContent(
   draft: OutboundMessage,
   ctx: ScreenContext,
   out: Suppression[],
 ): OutboundMessage | null {
-  if (!isFamilyMode(ctx.group, ctx.members, ctx.now)) return draft;
+  if (!contentScreened(draft, ctx)) return draft; // T-305
   // T-277: the meaning check held it; no adult audience or wording unlocks it.
   if (ctx.meaningHold !== undefined) {
     out.push(suppression('minor_meaning_check', draft.id, ctx.meaningHold));

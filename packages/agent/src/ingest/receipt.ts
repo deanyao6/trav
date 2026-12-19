@@ -439,7 +439,10 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       lines: o.checked.lines,
       table: o.state.table,
       // T-290 r2 #1: who-had-what questions never name a line where a minor reads them
-      neutralItems: safety.isFamilyMode(group, members, clock.now()),
+      // T-305: and where the group's ages are unconfirmed
+      neutralItems:
+        safety.isFamilyMode(group, members, clock.now()) ||
+        safety.groupAgeUnconfirmed(group, members, clock.now()),
     };
   }
 
@@ -478,7 +481,9 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
     if (expense === undefined) {
       // T-290 r2 #1: in a family-mode group the question never names the merchant
       const payer = nameOf({ members: b.members }, o.state.payer);
-      return safety.isFamilyMode(b.group, b.members, clock.now())
+      // T-305: and where the group's ages are unconfirmed
+      return safety.isFamilyMode(b.group, b.members, clock.now()) ||
+        safety.groupAgeUnconfirmed(b.group, b.members, clock.now())
         ? text(
             b,
             { kind: 'group' },

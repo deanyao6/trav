@@ -67,6 +67,36 @@ describe('roastAllowed (gate 1)', () => {
     });
   });
 
+  it('T-305: a newcomer in setup still blocks roasts, even with an adult birth date', () => {
+    const newcomer = {
+      ...member({
+        memberId: 'nina',
+        displayName: 'Nina',
+        role: 'guest',
+        active: false,
+        birthDate: '1995-02-03',
+      }),
+      onboarding: 'pending' as const,
+    };
+    const confirmed = group({ roastMode: true, allAdultsConfirmed: true });
+    expect(roastAllowed(confirmed, [...members, newcomer], piotr, allIn, trip(), BCN_NOW)).toEqual({
+      allowed: false,
+      cause: 'age_unconfirmed',
+    });
+    const { onboarding: _done, ...finished } = newcomer;
+    void _done;
+    expect(
+      roastAllowed(
+        confirmed,
+        [...members, { ...finished, role: 'member', active: true }],
+        piotr,
+        allIn,
+        trip(),
+        BCN_NOW,
+      ).allowed,
+    ).toBe(true);
+  });
+
   it('age-unknown target alone (everyone else known) still blocks', () => {
     const roster = members.map((m) =>
       m.memberId === 'piotr' ? member({ memberId: 'piotr', displayName: 'Piotr' }) : m,

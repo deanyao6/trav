@@ -63,7 +63,7 @@ const NOT_A_ROUTE =
  * the market", "can we walk to the beach from here?".
  */
 const ROUTE_ASK = [
-  /\bhow (?:do|can|could|would|should|will|shall|to|does) (?:we|i|you|u|they|one|he|she|the kids|everyone|people)? ?(?:get|go|reach|make it|head) (?:to|there|over|back|down|up|out)\b/,
+  /\bhow (?:do|can|could|would|should|will|shall|to|does) (?:we|i|you|u|they|one|he|she|the kids|everyone|people)? ?(?:get|go|reach|make it|head) (?:to|from|there|over|back|down|up|out)\b/,
   /\bhow far\b/,
   /\bhow long (?:does it|will it|would it|is it|it'?ll|it'?d)? ?(?:take|takes|taking)?\b.*\b(?:to (?:get|walk|drive|cycle|bike|ride|reach|go)|by (?:car|taxi|cab|bus|foot|bike|ferry|train|metro|boat)|walk|drive|cab|taxi|ride)\b/,
   /\bhow long (?:a|of a) (?:walk|drive|ride|cab|taxi|trip)\b/,

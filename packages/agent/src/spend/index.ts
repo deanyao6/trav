@@ -220,6 +220,21 @@ export function spendTurn(input: SpendTurnInput): SpendTurn | undefined {
   };
 }
 
+/**
+ * T-322: this DM line is a spend ask that `spendTurn` answers with the
+ * numbers (or the can't-read line): any spend form, in the DM of someone who
+ * sees them. Such a line is never an open DM question's answer (the
+ * preferences question, a rename yes/no): the question stays open for the
+ * next line. Anyone else's "spend" keeps its old path, answer window included.
+ */
+export function isOperatorSpendDm(input: {
+  readonly text: string;
+  readonly lane: 'group' | 'dm';
+  readonly sees: boolean;
+}): boolean {
+  return input.lane === 'dm' && input.sees && parseSpendAsk(input.text) !== undefined;
+}
+
 export type DueSpendAlert =
   | {
       readonly kind: 'send';

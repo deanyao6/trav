@@ -276,3 +276,96 @@ describe('T-274: Lisbon', () => {
     expect(n.note).toBe('rides:no_table');
   });
 });
+
+/** T-321: the trip's lodging, as the plan holds it (a `lodging` activity). */
+function addStay(h: Harness, name: string, address: string): void {
+  h.runtime.stores.group.trips.upsertActivity({
+    activityId: 'act_t321_stay',
+    tripId: BARCELONA.tripId,
+    groupId: G,
+    kind: 'lodging',
+    name,
+    address,
+    startsAt: '2026-03-12T15:00:00+01:00',
+    contentTags: [],
+    ageRestriction: null,
+    createdAt: '2026-02-01T10:00:00+01:00',
+  } as Parameters<Harness['runtime']['stores']['group']['trips']['upsertActivity']>[0]);
+}
+
+describe('T-321 (QA Q19): "from the airport to the hotel" in Lisbon and Barcelona', () => {
+  const ASK = '@trav how much is a taxi from the airport to the hotel';
+
+  it('QA L-R1: Lisbon, stay in Baixa: the fixed-fare estimate and the Uber link, no model call', async () => {
+    const h = harness();
+    toLisbon(h);
+    h.clock.set('2026-11-07T12:00:00+00:00');
+    addStay(h, 'Hotel Avenida Palace', 'Rua 1º de Dezembro 123, Baixa, Lisbon');
+    const t = await h.say('h_dean', ASK);
+    expect(t.note).toBe('rides:links:fare');
+    expect(texts(t)).toEqual([
+      "taxi from the airport to your hotel near Rossio: about €16 to €23 at the fixed fare, if offered\nairport fixed fares (since oct 2026) vary by zone and time. not a quote. that's per taxi (most take 4)",
+      'an Uber link to Rossio, near your hotel. set the exact dropoff in the app:\nhttps://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.7139&dropoff%5Blongitude%5D=-9.1394&dropoff%5Bnickname%5D=Rossio',
+    ]);
+    expect(h.model.completions).toHaveLength(0);
+    expect(bookingEvents(h)).toEqual([]);
+    // nothing of the lodging's own text leaves in any message
+    expect(texts(t).join('\n')).not.toMatch(/avenida|dezembro|palace/iu);
+  });
+
+  it('QA B-R1: Barcelona, stay in the Gothic Quarter: the tariff estimate and the Uber link', async () => {
+    const h = harness();
+    addStay(h, 'Hotel Neri', 'Carrer de Sant Sever 5, Barri Gòtic, Barcelona');
+    const t = await h.say('h_chase', ASK);
+    expect(t.note).toBe('rides:links:fare');
+    expect(texts(t)[0]).toMatch(
+      /^taxi from the airport to your hotel near the Gothic Quarter: about €\d+ to €\d+ \(weekend rate\)\n/u,
+    );
+    expect(texts(t)[1]).toMatch(/^an Uber link to the Gothic Quarter, near your hotel\. /u);
+    expect(h.model.completions).toHaveLength(0);
+  });
+
+  it("no stay known, or the demo trip's Eixample flat (no area Trav has): one question, no model call", async () => {
+    for (const stay of [
+      undefined,
+      ['Eixample 3br apartment', "Carrer d'Aragó 255, Eixample"],
+    ] as const) {
+      const h = harness();
+      if (stay !== undefined) addStay(h, stay[0], stay[1]);
+      const t = await h.say(
+        'h_chase',
+        '@trav how much is a taxi from the airport to the apartment',
+      );
+      expect(t.note, String(stay)).toBe('rides:links:fare');
+      expect(texts(t), String(stay)).toEqual([
+        'which part of Barcelona are you staying in? ask me with it, like a taxi from the airport to the centre',
+      ]);
+      expect(h.model.completions).toHaveLength(0);
+    }
+  });
+
+  it('family mode: the figures alone; a club from the hotel is still not ours', async () => {
+    for (const setup of [familyForced, crowleyMinor]) {
+      const on = harness();
+      const off = harness({ runtime: { rideLinks: 'off' } });
+      for (const h of [on, off]) {
+        setup(h);
+        addStay(h, 'Hotel Neri', 'Carrer de Sant Sever 5, Barri Gòtic, Barcelona');
+      }
+      const ok = await on.say('h_dean', ASK);
+      expect(ok.note).toBe('rides:links:fare');
+      expect(texts(ok)).toHaveLength(1);
+      expect(texts(ok)[0]).not.toMatch(/uber|http/iu);
+      for (const line of [
+        '@trav how much is a taxi from the hotel to razzmatazz?',
+        '@trav get us an uber from our hotel to sala apolo',
+      ]) {
+        const y = await on.say('h_dean', line);
+        const x = await off.say('h_dean', line);
+        expect(y.note ?? '', line).not.toMatch(/^rides:links/u);
+        expect(texts(y), line).toEqual(texts(x));
+        expect(texts(y).join('\n'), line).not.toMatch(/uber\.com|razzmatazz|apolo/iu);
+      }
+    }
+  });
+});
