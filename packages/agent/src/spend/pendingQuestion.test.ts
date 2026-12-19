@@ -153,13 +153,16 @@ describe('T-322: the operator\'s "spend" with the preferences question open', ()
 });
 
 describe('T-322: anyone else\'s "spend" keeps its old behaviour', () => {
-  it('a lead who is not the operator: the preferences follow-up as before, no numbers', async () => {
+  // T-367 changed these three: a non-operator's "spend" is no longer the
+  // preferences question's (it got `prefs:follow_up` and, live, was read as
+  // their preferences); it gets the not-for-you line and the question stays open.
+  it('a lead who is not the operator: the not-for-you line (T-367), no numbers', async () => {
     const h = build();
-    askPrefs(h, 'mem_dean');
+    const asked = askPrefs(h, 'mem_dean');
     const turn = await h.dm('h_dean', 'spend');
-    expect(turn.note).toBe('prefs:follow_up');
-    expect(texts(turn.outbound)).toEqual([PREFS_FOLLOW_UP_TEXT]);
-    expect(openAsk(h, 'mem_dean')?.status).toBe('followed_up');
+    expect(turn.note).toBe('spend:not_for_you');
+    expect(texts(turn.outbound)).toEqual([SPEND_NOT_FOR_YOU_TEXT]);
+    expect(openAsk(h, 'mem_dean')).toEqual(asked);
     // with no question open, still the not-for-you line
     const other = build();
     const plain = await other.dm('h_dean', 'spend');
@@ -170,7 +173,7 @@ describe('T-322: anyone else\'s "spend" keeps its old behaviour', () => {
   it('a member: same; "spend?" (operator-only form) goes on as a question, never numbers', async () => {
     const h = build();
     askPrefs(h, 'mem_chase');
-    expect((await h.dm('h_chase', 'spend')).note).toBe('prefs:follow_up');
+    expect((await h.dm('h_chase', 'spend')).note).toBe('spend:not_for_you'); // T-367
     const q = await h.dm('h_chase', 'spend?');
     expect(q.note.startsWith('spend:')).toBe(false);
     expect(q.note.startsWith('prefs:')).toBe(false);
@@ -188,7 +191,7 @@ describe('T-322: anyone else\'s "spend" keeps its old behaviour', () => {
     askPrefs(h, 'mem_crowley');
     const turn = await h.dm('h_crowley', 'spend');
     expect(turn.note.startsWith('spend:answer')).toBe(false);
-    expect(turn.note).toBe('prefs:follow_up');
+    expect(turn.note).toBe('spend:not_for_you'); // T-367
     expect(texts(turn.outbound).join('\n')).not.toMatch(/\$\d/);
   });
 
@@ -360,5 +363,118 @@ describe('T-322: whole-message commands are not preference answers', () => {
       'spend',
     ])
       expect(isOwnCommand(t), t).toBe(false);
+  });
+});
+
+describe("T-367: nobody's spend ask is a trip preference", () => {
+  const SPEND_FORMS = [
+    'spend',
+    'Spend.',
+    '@trav spend',
+    'spend?',
+    'spend check',
+    'spend report',
+    'your budget',
+    'your spend',
+    'how much have you spent',
+    'your api budget',
+    'what do you cost to run',
+  ];
+
+  function makeMinor(h: H, id: string): void {
+    h.runtime.stores.group.members.upsert({
+      ...member(h, id),
+      birthDate: '2011-03-01',
+      ageBand: 'under18',
+    });
+  }
+
+  const WHO = [
+    ['a non-operator adult (Chase)', 'mem_chase', 'h_chase', false],
+    ['a non-operator lead (Dean)', 'mem_dean', 'h_dean', false],
+    ['a minor (Piotr)', 'mem_piotr', 'h_piotr', true],
+  ] as const;
+
+  for (const [label, id, handle, minor] of WHO) {
+    it.each(SPEND_FORMS)(
+      `${label}: %s gets what it gets with no question open, never numbers; the question stays open`,
+      async (ask) => {
+        const plain = build();
+        if (minor) makeMinor(plain, id);
+        const without = await plain.dm(handle, ask);
+        const h = build();
+        if (minor) makeMinor(h, id);
+        const asked = askPrefs(h, id);
+        const turn = await h.dm(handle, ask);
+        expect(turn.note).toBe(without.note);
+        expect(texts(turn.outbound)).toEqual(texts(without.outbound));
+        expect(turn.note.startsWith('prefs:')).toBe(false);
+        expect(turn.note).not.toBe('spend:answer');
+        for (const t of texts(turn.outbound)) {
+          expect(t).not.toMatch(/\$\d/);
+          expect(t).not.toBe(PREFS_FOLLOW_UP_TEXT);
+        }
+        expect(savedPrefs(h, id)).toBeUndefined();
+        expect(openAsk(h, id)).toEqual(asked);
+        const answer = await h.dm(handle, 'slow mornings, seafood, no museums');
+        expect(answer.note).toBe('prefs:answered');
+        expect(JSON.stringify(savedPrefs(h, id))).not.toMatch(/spend|budget|cost/);
+      },
+    );
+  }
+
+  it.each(WHO)(
+    '%s: the bare "spend" is the not-for-you line, with or without the question',
+    async (_l, id, handle, minor) => {
+      for (const open of [false, true]) {
+        const h = build();
+        if (minor) makeMinor(h, id);
+        if (open) askPrefs(h, id);
+        const turn = await h.dm(handle, 'spend');
+        expect(turn.note).toBe('spend:not_for_you');
+        expect(texts(turn.outbound)).toEqual([SPEND_NOT_FOR_YOU_TEXT]);
+        expect(
+          turn.outbound.map((o) => (o.to.kind === 'member' ? o.to.memberId : 'group')),
+        ).toEqual([id]);
+      }
+    },
+  );
+
+  it('after the one follow-up: a non-operator\'s "spend" does not close the question', async () => {
+    const h = build();
+    const asked = askPrefs(h, 'mem_chase', 'followed_up');
+    expect((await h.dm('h_chase', 'spend')).note).toBe('spend:not_for_you');
+    expect(openAsk(h, 'mem_chase')).toEqual(asked);
+    expect((await h.dm('h_chase', 'beaches and late dinners')).note).toBe('prefs:answered');
+  });
+
+  it('in the minutes after an answer, "spend" is not added to it', async () => {
+    const h = build();
+    askPrefs(h, 'mem_chase');
+    expect((await h.dm('h_chase', 'tapas and the beach')).note).toBe('prefs:answered');
+    const before = savedPrefs(h, 'mem_chase');
+    const turn = await h.dm('h_chase', 'spend');
+    expect(turn.note).toBe('spend:not_for_you');
+    expect(savedPrefs(h, 'mem_chase')).toEqual(before);
+  });
+
+  it.each([false, true])(
+    'the operator (Crowley), question open: %s: the numbers, question untouched (T-322 unchanged)',
+    async (open) => {
+      const h = build();
+      const asked = open ? askPrefs(h, 'mem_crowley') : undefined;
+      const turn = await h.dm('h_crowley', 'spend');
+      expect(turn.note).toBe('spend:answer');
+      expect(texts(turn.outbound)).toEqual([ANSWER]);
+      expect(openAsk(h, 'mem_crowley')).toEqual(asked);
+      expect(savedPrefs(h, 'mem_crowley')).toBeUndefined();
+    },
+  );
+
+  it('isNotAnAnswer: every spend form; isOwnCommand unchanged', () => {
+    for (const t of SPEND_FORMS) expect(isNotAnAnswer(t), t).toBe(true);
+    expect(isOwnCommand('spend')).toBe(false);
+    for (const t of ['seafood', 'spending time outdoors', 'i spend a lot on food, so cheap eats'])
+      expect(isNotAnAnswer(t), t).toBe(false); // a taste that mentions spending is still an answer
   });
 });
