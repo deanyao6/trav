@@ -1707,8 +1707,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   const hintedQuestions = new Set<string>();
   /** SC-30 r1: Trav's lines that asked a member's open fix question again, by asker. In memory. */
   const questionEchoes = new Map<string, MemberId>();
-  /** SC-30 r2 #4: of those, the ones sent to the asker (the answer pointer, the merged-burst line). */
-  const askerEchoes = new Set<string>();
+  /** SC-30 r2 #4: of those, the ones sent to the asker (the answer pointer, the merged-burst line), by asker. */
+  const askerEchoes = new Map<string, MemberId>();
   const chatExpenses = createChatExpenseFlow({
     stores,
     model,
@@ -5079,7 +5079,8 @@ export function createTravAgent(input: AgentDeps): TravAgent {
     const quotedQuestion =
       corrQ !== undefined &&
       event.replyToMessageId !== undefined &&
-      (event.replyToMessageId === corrQ.questionId || askerEchoes.has(event.replyToMessageId))
+      (event.replyToMessageId === corrQ.questionId ||
+        (me !== null && askerEchoes.get(event.replyToMessageId) === me.memberId))
         ? corrQ.questionId
         : event.replyToMessageId;
     const answersCorrection = corrQ !== undefined && quotedQuestion === corrQ.questionId;
@@ -6288,7 +6289,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
           for (const o of answered.outbound)
             if (!isReaction(o)) {
               questionEchoes.set(o.id, me.memberId);
-              askerEchoes.add(o.id);
+              askerEchoes.set(o.id, me.memberId);
             }
         return answered;
       }
@@ -6311,7 +6312,7 @@ export function createTravAgent(input: AgentDeps): TravAgent {
         for (const o of sent)
           if (!isReaction(o)) {
             questionEchoes.set(o.id, me.memberId);
-            askerEchoes.add(o.id);
+            askerEchoes.set(o.id, me.memberId);
           }
         return turnOf(r, sent, 'correction:answer_hint', before);
       }

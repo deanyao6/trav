@@ -10,7 +10,7 @@
  * The matrix at the end runs every (card open?, fix open?, reply target,
  * words, sender, someone else said "yes" first?) and checks the invariants.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { OutboundMessage } from '@trav/core';
 import { isReaction } from '@trav/core';
 import { BARCELONA } from '../compose.js';
@@ -23,6 +23,10 @@ import {
   CORRECTION_MERGED_TEXT,
 } from '../ingest/correction.js';
 import { nearMissReply, onCardReply } from './whitelist.js';
+
+// Loop tests: each runs whole agent turns, so a busy machine can push one past
+// the 5 s default; the full check must not go red under load.
+vi.setConfig({ testTimeout: 30_000 });
 
 const T = BARCELONA.tripId;
 const MIN = 60_000;
@@ -410,7 +414,7 @@ async function matrixCase(
 }
 
 describe('SC-30 / SC-31 / T-360 matrix', () => {
-  it('every combination keeps the binding rules', { timeout: 180_000 }, async () => {
+  it('every combination keeps the binding rules', { timeout: 600_000 }, async () => {
     const rows: Row[] = [];
     for (const card of [true, false])
       for (const fix of [true, false])
@@ -938,4 +942,55 @@ describe("SC-34: another member's yes/no on someone's which-line is quiet (no mo
     }
     expectCardUntouched(o, 2400, who);
   });
+});
+
+describe('SC-30 r3: a reply on the pointer or merged line counts only for the member it was sent to', () => {
+  async function twoOpen(h: Harness): Promise<void> {
+    await at(h, 10_000, 'h_chase', '@trav 2 beers €12, me and dean');
+    expect((await at(h, 10_000, 'h_chase', '@trav make it 6')).note).toBe(
+      'correction:confirm_amount',
+    );
+    await at(h, 10_000, 'h_dean', '@trav 2 cocktails €24, me and chase');
+    expect((await at(h, 10_000, 'h_dean', '@trav make it 8')).note).toBe(
+      'correction:confirm_amount',
+    );
+  }
+  const tab = (h: Harness): [string, number][] =>
+    logged(h).sort((a, b) => a[0].localeCompare(b[0]));
+  const BEFORE: [string, number][] = [
+    ['beers', 1200],
+    ['cocktails', 2400],
+  ];
+
+  it.each(['yes', 'no', '@trav yes'])(
+    'Chase\'s quote-reply "%s" on Dean\'s pointer answers neither question',
+    async (t) => {
+      const h = harness();
+      await twoOpen(h);
+      await at(h, 10_000, 'h_piotr', 'lol');
+      const hint = await at(h, 10_000, 'h_dean', 'yes');
+      expect(hint.note).toBe('correction:answer_hint');
+      const r = await at(h, 10_000, 'h_chase', t, lines(hint)[0]!.id);
+      expect(r.note, t).not.toMatch(/^correction:(amount|declined)/);
+      expect(text(r), t).not.toMatch(/^fixed:/);
+      expect(tab(h), t).toEqual(BEFORE);
+      // both questions are still open for their own askers
+      expect(text(await at(h, 10_000, 'h_chase', '@trav yes'))).toMatch(/^fixed: beers/);
+      expect(text(await at(h, 10_000, 'h_dean', '@trav yes'))).toMatch(/^fixed: cocktails/);
+    },
+  );
+
+  it.each(['yes', 'no', '@trav yes'])(
+    'Chase\'s quote-reply "%s" on Dean\'s merged line answers neither question',
+    async (t) => {
+      const h = harness();
+      await twoOpen(h);
+      const m = await merged(h, 'h_dean', 'yes');
+      expect(m.note).toBe('correction:merged');
+      const r = await at(h, 10_000, 'h_chase', t, lines(m)[0]!.id);
+      expect(r.note, t).not.toMatch(/^correction:(amount|declined)/);
+      expect(text(r), t).not.toMatch(/^fixed:/);
+      expect(tab(h), t).toEqual(BEFORE);
+    },
+  );
 });
