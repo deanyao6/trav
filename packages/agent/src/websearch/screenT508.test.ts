@@ -5,7 +5,7 @@
  * `CONTEXTS` (bare, after each price allowance, beside a place marker, beside protective advice).
  */
 import { describe, expect, it } from 'vitest';
-import { finishWebSearchReply, replyWithholdPattern } from './screen.js';
+import { finishWebSearchReply, rangeTopReading, replyWithholdPattern } from './screen.js';
 
 const report = {
   requests: 1,
@@ -199,7 +199,47 @@ const CAPITAL_HOLD: readonly string[] = [
   'entry €20, rock to Ⓢoul',
   'entry €20, rock to ⒿⒶⓏⓏ',
   'entry €20, rock to ⓙazz',
+  'entry €20, rock to ᴊazz',
+  'entry €20, rock to ꜱoul',
+  'entry €20, rock to ᴊᴀᴢᴢ',
+  'entry €20, rock to Ⅰndie',
 ];
+/**
+ * T-508 r4 guard: a range top word for each letter a top can start with. Every character the screen's
+ * own reading (`rangeTopReading`: NFKC, look-alikes, enclosed letters, small capitals, accents, any
+ * future map) reads as one of these letters is tried at the start of the top, so a new map is covered.
+ */
+const TOP_BY_LETTER: Readonly<Record<string, string>> = {
+  a: 'ambient',
+  b: 'blues',
+  c: 'cocktails',
+  d: 'disco',
+  e: 'edm',
+  f: 'funk',
+  g: 'grime', // not "garage": "rock to Garage" goes out at 4defaca too (a place, T-548)
+  h: 'house',
+  i: 'indie',
+  j: 'jazz',
+  k: 'kizomba',
+  l: 'latin',
+  m: 'metal',
+  p: 'pop',
+  r: 'rock',
+  s: 'soul',
+  t: 'techno',
+  w: 'wine',
+  z: 'zouk',
+};
+function foldedLetterRows(): string[] {
+  const rows: string[] = [];
+  for (let c = 0x80; c <= 0x1ffff; c++) {
+    if (c >= 0xd800 && c <= 0xdfff) continue;
+    const ch = String.fromCodePoint(c);
+    const top = TOP_BY_LETTER[rangeTopReading(ch)];
+    if (top !== undefined) rows.push(`entry €20, rock to ${ch}${top.slice(1)}`);
+  }
+  return rows;
+}
 /** T-508 r2: each genre or food top written in each unplain way, after each whitespace run (a day-part top such as "to Dawn" goes out at 4defaca too). */
 const TOPS: readonly string[] = ['jazz', 'techno', 'soul', 'deep house', 'cocktails', 'disco'];
 const UNPLAIN: readonly ((top: string) => string)[] = [
@@ -408,6 +448,19 @@ describe('T-508, SC-72, SC-74: web screen lane 4', () => {
       'entry €20, rock to\u00a0jazz',
     ])
       expect(replyWithholdPattern(text), text).toBeUndefined();
+  });
+  it('T-508 r4: a top starting with any character the screen folds to a letter is held', () => {
+    const rows = foldedLetterRows();
+    // NFKC forms, Cyrillic and Greek look-alikes, enclosed and squared letters, small capitals, accents
+    for (const probe of ['Ｊ', '𝐉', 'Ј', 'Ⓙ', '🄹', '🅹', 'ᴊ', 'ꜱ', 'á'])
+      expect(
+        rows.some((r) => r.includes(`to ${probe}`)),
+        probe,
+      ).toBe(true);
+    for (const text of rows) expect(replyWithholdPattern(text), text).toBeDefined();
+    // the plain twins go out
+    for (const top of Object.values(TOP_BY_LETTER))
+      expect(replyWithholdPattern(`entry €20, rock to ${top}`), top).toBeUndefined();
   });
   it('T-508 r2: no range excuses a "to" in a pay or paid clause', () => {
     for (const text of [

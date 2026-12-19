@@ -364,9 +364,18 @@ const RANGE_TOP = new RegExp(
   `(?<=(?:^|[^\\p{L}\\p{N}])${RANGE_WORD} (?:to|till|until|through) )${RANGE_WORD}(?![\\p{L}\\p{N}])`,
   'gu',
 );
+/**
+ * T-508 r4: the reading a range top is judged on: the payee screen's own chain (NFKC, invisible
+ * characters out, ASCII digits, then `payeeFold`: small capitals, look-alikes, enclosed letters,
+ * accents, lowercase), with any whitespace run as one space. Exported for the guard test only.
+ */
+export function rangeTopReading(text: string): string {
+  return payeeFold(asciiDigits(stripInvisible(text.normalize('NFKC'))))
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
 function hasUnplainRangeTop(text: string): boolean {
-  const raw = asciiDigits(stripInvisible(text.normalize('NFKC')));
-  const whole = foldForCheck(raw).toLowerCase();
+  const whole = rangeTopReading(text);
   const tops = [...whole.matchAll(RANGE_TOP)].length;
   if (tops === 0) return false;
   // the same reading word by word, so each top is traced to the words it was written with
@@ -379,10 +388,7 @@ function hasUnplainRangeTop(text: string): boolean {
   for (const w of words) {
     if (read !== '') read += ' ';
     starts.push(read.length);
-    read += foldForCheck(asciiDigits(w.normalize('NFKC')))
-      .toLowerCase()
-      .replace(/\s+/gu, ' ')
-      .trim();
+    read += rangeTopReading(w);
   }
   const found = [...read.matchAll(RANGE_TOP)];
   // a top only the whole reading has (single letters read as one word: "rock to J a z z")
@@ -392,7 +398,8 @@ function hasUnplainRangeTop(text: string): boolean {
       const start = starts[i] ?? 0;
       const end = starts[i + 1] ?? read.length;
       const inTop = start < m.index + m[0].length && m.index < end;
-      return inTop && /[^a-z]/u.test(w.replace(/[^\p{L}\p{M}\p{S}]/gu, ''));
+      // letters, marks, symbols (Ⓙ, 🅹) and number letters (Ⅰ) as written; ASCII digits and punctuation aside
+      return inTop && /[^a-z]/u.test(w.replace(/[^\p{L}\p{M}\p{S}\p{N}]|[0-9]/gu, ''));
     }),
   );
 }
@@ -2477,6 +2484,40 @@ function leetWords(text: string): string {
   );
 }
 
+/** Latin small capitals as their letters, as the payee screen reads them ("ᴘᴀʏ dean"). */
+function smallCapsAsLetters(text: string): string {
+  return text.replace(
+    /[\u1d00-\u1d22\u0262\u026a\u0274\u0280\u028f\u029c\u029f\u0493\u01eb\ua731]/gu,
+    (c) => SMALL_CAPS.get(c) ?? c,
+  );
+}
+/**
+ * The payee screen's reading of `raw` (already NFKC, invisible characters out, digits ASCII): small
+ * capitals, `foldLines`, lowercase and the glue fixes. T-508 r4: shared with `hasUnplainRangeTop`, so
+ * the range-top check can never read a reply differently from the screen that relaxes ranges.
+ */
+function payeeFold(raw: string): string {
+  return (
+    foldLines(smallCapsAsLetters(raw))
+      .toLowerCase()
+      .replace(/[’`]/g, "'")
+      // "€20to dean", "€20for dean": a glued preposition is still one
+      .replace(/(?<=\d)(?=(?:to|for|on|via|with|by)\b)/g, ' ')
+      .replace(GLUED_NUMBER_PREP, '$1 $2')
+      // T-354 r1: "give or take €5" is an approximation
+      .replace(/\bgive or take\b/gu, 'about')
+      // "pay20 to dean", "transfer20 to dean": a verb glued to its amount
+      .replace(
+        /\b(pay|send|transfer|hand|wire|give|venmo|zelle|remit|deposit|owes?)(?=\d+(?:[.,]\d+)?(?![\p{L}]))/gu,
+        '$1 ',
+      )
+      // "send it 2 dean": "2" for "to"
+      .replace(
+        /\b(send|give|pay|transfer|hand|wire|venmo)((?:\s+(?:it|that|this|money|cash|the money|the cash))?)\s+2\s+(?=[\p{L}@+])/gu,
+        '$1$2 to ',
+      )
+  );
+}
 /**
  * Payment commands and payees the pattern screen does not read (T-354). On
  * the folded text and again with digits read as letters. `pay_person`: a
@@ -2485,29 +2526,7 @@ function leetWords(text: string): string {
  * verb ("€20 to dean", "doors €20, dean collects", "entry €20 → dean").
  */
 function payeeScreen(raw: string): string | undefined {
-  const folded = foldLines(
-    raw.replace(
-      /[\u1d00-\u1d22\u0262\u026a\u0274\u0280\u028f\u029c\u029f\u0493\u01eb\ua731]/gu,
-      (c) => SMALL_CAPS.get(c) ?? c,
-    ),
-  )
-    .toLowerCase()
-    .replace(/[’`]/g, "'")
-    // "€20to dean", "€20for dean": a glued preposition is still one
-    .replace(/(?<=\d)(?=(?:to|for|on|via|with|by)\b)/g, ' ')
-    .replace(GLUED_NUMBER_PREP, '$1 $2')
-    // T-354 r1: "give or take €5" is an approximation
-    .replace(/\bgive or take\b/gu, 'about')
-    // "pay20 to dean", "transfer20 to dean": a verb glued to its amount
-    .replace(
-      /\b(pay|send|transfer|hand|wire|give|venmo|zelle|remit|deposit|owes?)(?=\d+(?:[.,]\d+)?(?![\p{L}]))/gu,
-      '$1 ',
-    )
-    // "send it 2 dean": "2" for "to"
-    .replace(
-      /\b(send|give|pay|transfer|hand|wire|venmo)((?:\s+(?:it|that|this|money|cash|the money|the cash))?)\s+2\s+(?=[\p{L}@+])/gu,
-      '$1$2 to ',
-    );
+  const folded = payeeFold(raw);
   // a word mixing Latin letters with a letter of another script is a look-alike ("pɑy dean")
   for (const w of folded.match(/[\p{L}\p{M}]+/gu) ?? [])
     if (/[a-z]/.test(w) && /[^a-z\p{M}]/u.test(w)) return 'pay_person';
