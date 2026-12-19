@@ -2075,8 +2075,15 @@ export function createReceiptFlow(deps: ReceiptFlowDeps): ReceiptFlow {
       claimContext(o, input.group, input.members, input.me.memberId, input.trip),
     );
     // T-741 round 2 (T-753): a guardian's words count only as a who's-in list
-    // inside the poster's refused one; anything else does nothing, as their "yes"
-    if (guardian && (parse.kind !== 'ops' || !guardianAnswerOk(o, parse.ops, input)))
+    // inside the poster's refused one; anything else does nothing, as their "yes".
+    // A list that comes with a question beside it ("arjun, crowley is bleeding"
+    // asks who's "bleeding") is not a clean answer either: it never changes the card
+    if (
+      guardian &&
+      (parse.kind !== 'ops' ||
+        parse.question !== undefined ||
+        !guardianAnswerOk(o, parse.ops, input))
+    )
       return undefined;
     /**
      * T-785: once an answer is acted on, the guardians' turn and the refused list

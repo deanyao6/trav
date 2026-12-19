@@ -275,3 +275,98 @@ describe('M3: web-turn lines never answer a distress line alone (Barcelona, web 
     expect(texts(await h.say('h_dean', ask))).toEqual([want]);
   });
 });
+
+const pic = (id: string): Attachment[] => [
+  { kind: 'image', mimeType: 'image/png', uri: `fixtures/receipts/${id}.png` },
+];
+/** Barcelona with Crowley 14, Dean his guardian (the T-753 setup). */
+function crowleyMinor(): Harness {
+  const h = harness();
+  const m = h.runtime.stores.group.members.get('mem_crowley')!;
+  h.runtime.stores.group.members.upsert({
+    ...m,
+    birthDate: '2012-01-01',
+    ageBand: 'under18',
+    guardianMemberId: 'mem_dean',
+  });
+  return h;
+}
+
+describe("stack-batch-1219f M1: a guardian's distress line never answers a who's-in block", () => {
+  const block = async (h: Harness): Promise<OutboundMessage> => {
+    const r = await h.say('h_arjun', '@trav rounds for me and crowley', {
+      attachments: pic('rcpt_bcn_bar_injection'),
+    });
+    expect(r.note).toBe('receipt:who_is_in');
+    h.clock.advanceMs(20_000);
+    return lines(r)[0]!;
+  };
+
+  it.each(['arjun, crowley is bleeding', 'arjun and crowley, henry is shaking and really pale'])(
+    'bare %j from Dean: nothing sent, the card unchanged',
+    async (words) => {
+      const h = crowleyMinor();
+      await block(h);
+      const x = await h.say('h_dean', words);
+      expect(x.note ?? '').not.toMatch(/^receipt:/);
+      expect(texts(x)).toEqual([]);
+      const ok = await h.say('h_arjun', '@trav me and dean');
+      expect(ok.note).toBe('receipt:updated');
+    },
+  );
+
+  it.each(['arjun, crowley is bleeding', 'arjun and crowley, henry is shaking and really pale'])(
+    '"@trav %s" from Dean: the number line only, the card unchanged',
+    async (words) => {
+      const h = crowleyMinor();
+      await block(h);
+      const x = await h.say('h_dean', `@trav ${words}`);
+      expect(x.note ?? '').not.toMatch(/^receipt:/);
+      expect(texts(x)).toEqual([NUMBER]);
+      const ok = await h.say('h_arjun', '@trav me and dean');
+      expect(ok.note).toBe('receipt:updated');
+    },
+  );
+
+  it('control: Dean\'s "@trav arjun and crowley" is still taken', async () => {
+    const h = crowleyMinor();
+    await block(h);
+    const ok = await h.say('h_dean', '@trav arjun and crowley');
+    expect(ok.note).toBe('receipt:updated');
+  });
+});
+
+describe('T-797: a bare receipt follow-up with a distress clause gets the number first', () => {
+  const dinner = async (): Promise<Harness> => {
+    const h = harness();
+    const r = await h.say('h_dean', '@trav dinner', { attachments: pic('rcpt_bcn_gatblau') });
+    expect(lines(r)[0]!.text).toMatch(/^read it: /u);
+    h.clock.advanceMs(MIN);
+    return h;
+  };
+
+  it.each([
+    'crowley had the priorat, crowley is bleeding',
+    'me and chase, henry is wheezing',
+    "crowley had the priorat, henry's lips look kind of blue",
+  ])('bare %j from Dean: the number line first', async (words) => {
+    const h = await dinner();
+    const out = texts(await h.say('h_dean', words));
+    expect(out[0]).toBe(NUMBER);
+    expect(out.filter((t) => t === NUMBER)).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'crowley had the priorat',
+      'read it: Taverna del Gat Blau, €184 on Dean\npriorat red on Crowley, the rest 6 ways\nHenry €25.34 · Crowley €57.33 · Dean €25.34 · everyone else €25.33\n👍 to log it, or send fixes ("the fries were mine")',
+    ],
+    [
+      'me and chase',
+      'read it: Taverna del Gat Blau, €184 on Dean\n2 ways (Dean, Chase) → €92 each\nwho had what? or 👍 to split it 2 ways',
+    ],
+  ])('control: bare %j is the updated card alone, as before', async (words, card) => {
+    const h = await dinner();
+    expect(texts(await h.say('h_dean', words))).toEqual([card]);
+  });
+});

@@ -9281,7 +9281,19 @@ export function createTravAgent(input: AgentDeps): TravAgent {
   ): Promise<TurnResult> {
     // seam M2: in a distress turn the number line goes first; the read-it card follows
     const ev = turnInbound.getStore()?.event;
-    if (ev !== undefined && ev.type === 'message') await distressInstead(r, ev);
+    if (ev !== undefined && ev.type === 'message') {
+      // T-797: an unaddressed follow-up on a receipt ("crowley had the priorat, crowley is
+      // bleeding") never went through urgentFirst (it reads only addressed words); its own
+      // words are read here, so the number goes ahead of the card
+      const c = r.trip === null ? undefined : essentialsFor(r.trip.countryCode);
+      if (!distressed(ev) && c !== undefined) {
+        const own = splitQuoted(stripInvisible(ev.text)).remainder;
+        const names = r.members.flatMap((m) => [m.displayName, ...(m.nameAliases ?? [])]);
+        if (distressShaped(own, names, { adultsOnly: adultsOnlyGroup(r) }))
+          markDistress(ev, urgentLine(c) ?? essentialsLine({ topic: 'emergency' }, c));
+      }
+      await distressInstead(r, ev);
+    }
     const sent = await send(r, res.drafts);
     return {
       outbound: sent,
