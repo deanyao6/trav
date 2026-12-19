@@ -568,3 +568,65 @@ describe('T-325 (QA Q23): the link mode follows the answer, never against it', (
     ]);
   });
 });
+
+describe('T-402, T-403: a walk that is only the last leg', () => {
+  it.each([
+    'leave the car at the lot and walk down',
+    'leave your rental by the gate, then walk in',
+    'drive to the car park, then walk',
+    'about 20 min by car, then a 5 min walk',
+    'taxi to the gate and walk the rest',
+    'drive over, a short walk from the lot',
+  ])('a drive: %s', (line) => {
+    expect(travelModeOf(line)).toBe('driving');
+  });
+
+  it.each([
+    ['metro to diagonal, then a 10 min walk', 'transit'],
+    ['take the ferry, a short walk from the pier', 'transit'],
+    ['then a 10 min walk along the beach', 'walking'],
+    ['a 10 min walk from the hotel', 'walking'],
+  ] as const)('%s: %s', (line, mode) => {
+    expect(travelModeOf(line)).toBe(mode);
+  });
+
+  it('a caution anywhere still means no mode; two real modes still none', () => {
+    expect(travelModeOf("leave the car at the lot, it's not a long walk")).toBeUndefined();
+    expect(travelModeOf("drive, then a 5 min walk if you don't mind the heat")).toBeUndefined();
+    expect(travelModeOf('walk along the beach or take a taxi')).toBeUndefined();
+    // a place named for a car park is not a drive
+    expect(travelModeOf('walk past the car park to the end of the pier')).toBe('walking');
+  });
+
+  it('T-403: a drive lead and a place line that is only the last-leg walk: driving', () => {
+    const got = dirMessages(
+      [
+        'about 20 min by car from grace bay:',
+        '[map: Chalk Sound, Chalk Sound]',
+        'chalk sound: then a 5 min walk from the lot',
+      ].join('\n'),
+    )!;
+    expect(got[0]!.split('\n').at(-1)).toBe(
+      `${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales&travelmode=driving`,
+    );
+  });
+
+  it('T-403 controls: a real walk in the place line under a drive lead stays modeless; a caution in the lead too', () => {
+    const real = dirMessages(
+      [
+        'about 20 min by car:',
+        '[map: Chalk Sound, Chalk Sound]',
+        'chalk sound: a 10 min walk along the water',
+      ].join('\n'),
+    )!;
+    expect(real[0]!.split('\n').at(-1)).toBe(`${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales`);
+    const caution = dirMessages(
+      [
+        "don't drive at rush hour:",
+        '[map: Chalk Sound, Chalk Sound]',
+        'chalk sound: then a 5 min walk from the lot',
+      ].join('\n'),
+    )!;
+    expect(caution[0]!.split('\n').at(-1)).toBe(`${DIR}Chalk+Sound,+Chalk+Sound,+Providenciales`);
+  });
+});

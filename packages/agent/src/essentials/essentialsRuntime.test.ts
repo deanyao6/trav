@@ -340,3 +340,14 @@ describe('T-330 (QA Q35): tipping a taxi on Provo', () => {
     expect(texts[0]!.length).toBeLessThanOrEqual(279);
   });
 });
+
+describe('T-401: tipping a taxi in Barcelona', () => {
+  it('"do we tip taxi drivers here?" gets Spain\'s line, which already says not expected (no unchecked taxi figure added)', async () => {
+    const h = await build({ countryCode: 'ES', city: 'Barcelona' });
+    const { turn, texts } = await h.say('h_dean', '@trav do we tip taxi drivers here?');
+    expect(turn.note).toBe('essentials:tipping');
+    expect(texts).toEqual([
+      'tipping in Spain: not expected. leaving the change, or 5 to 10% at a sit-down meal for good service, is plenty\nfrom my notes (dec 2026)',
+    ]);
+  });
+});

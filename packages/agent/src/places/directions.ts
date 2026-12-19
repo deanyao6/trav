@@ -139,6 +139,28 @@ const PARK_THEN_WALK =
   /(^|[:,;.!?]\s*|\b(?:and|then|just|can|could|you|we|i|i'd|you'll|we'll|to|so|or|best|easiest|should|must|will)\s+)park(?:ing)?\s+(?=(?:at|near|by|in|on|outside|up|there|here|beside|behind|across|along|and|right|free|for)\b)([^.\n;!?]*?)\b(?:walk|walks|walking|stroll|on foot|hike)\b/gm;
 
 /**
+ * T-402: "leave the car at the lot and walk down", "leave your rental by the
+ * gate, then walk": the same as a park-and-walk (a drive). The words in
+ * between are kept, so a caution there still counts.
+ */
+const LEAVE_CAR_THEN_WALK =
+  /\bleave (?:the|your|our) (?:car|rental|rental car|jeep|scooter)\b([^.\n;!?]*?)\b(?:walk|walks|walking|stroll|on foot|hike)\b/g;
+
+/**
+ * T-402, T-403: a walk that is only the last few minutes of the trip: "then a
+ * 5 min walk", "and walk the rest", "a short walk from the lot", "walk in from
+ * the car park". Set aside when another mode is named (`modeReading`'s
+ * `strict`); alone it is still a walk.
+ */
+const LAST_LEG_WALK = new RegExp(
+  [
+    String.raw`\b(?:then|and) (?:it'?s )?(?:a |an )?(?:(?:short|quick|easy|little|flat|\d+[- ]?(?:min|mins|minute|minutes))[- ])*(?:walk|stroll)(?: (?:the rest|in|down|up|over|across|along))?\b`,
+    String.raw`\b(?:a |an )?(?:(?:short|quick|easy|little|flat|\d+[- ]?(?:min|mins|minute|minutes))[- ])*(?:walk|walks|walking|stroll)(?: (?:in|down|up|over|across))? from (?:the )?(?:lot|car park|parking(?: lot)?|car|drop-?off|stop|station|pier|dock)\b`,
+  ].join('|'),
+  'g',
+);
+
+/**
  * The travel mode an answer gives, failing closed (T-254 r2 #1): the place's
  * own name, every `[map: …]` marker and mode words used as nouns ("bus stop",
  * "train station") are set aside; then the answer must name exactly one mode
@@ -153,16 +175,41 @@ export function travelModeOf(answer: string, place?: string): TravelMode | undef
 
 /**
  * Every mode family an answer names (`travelModeOf`'s reading), or
- * `caution` when it carries negation or caution wording.
+ * `caution` when it carries negation or caution wording. T-402/T-403: a
+ * last-leg walk ("then a 5 min walk") is set aside when another mode is
+ * named (`strict`), and counted when it is the only one.
  */
 function modesNamed(answer: string, place?: string): readonly TravelMode[] | 'caution' {
+  const r = modeReading(answer, place);
+  if (r === 'caution') return r;
+  return r.strict.length > 0 ? r.strict : r.all;
+}
+
+interface ModeReading {
+  /** Every family the text names. */
+  readonly all: readonly TravelMode[];
+  /** The same with last-leg walks (`LAST_LEG_WALK`) set aside. */
+  readonly strict: readonly TravelMode[];
+}
+
+function familiesIn(t: string): TravelMode[] {
+  return MODE_WORDS.filter(([, re]) => {
+    re.lastIndex = 0;
+    const hit = re.test(t);
+    re.lastIndex = 0;
+    return hit;
+  }).map(([mode]) => mode);
+}
+
+function modeReading(answer: string, place?: string): ModeReading | 'caution' {
   let t = answer
     .normalize('NFKC')
     .replace(/[‘’ʼ]/g, "'")
     .toLowerCase()
     .replace(/\[\[?[ \t]*map[ \t]*:[^\]\n]*\]?\]?/g, ' ')
     // T-325: before the place's own name is set aside (its kind may be "park")
-    .replace(PARK_THEN_WALK, (_m, lead: string, between: string) => `${lead}drive ${between} `);
+    .replace(PARK_THEN_WALK, (_m, lead: string, between: string) => `${lead}drive ${between} `)
+    .replace(LEAVE_CAR_THEN_WALK, (_m, between: string) => ` drive ${between} `);
   if (place !== undefined) {
     const parts = place
       .normalize('NFKC')
@@ -172,14 +219,11 @@ function modesNamed(answer: string, place?: string): readonly TravelMode[] | 'ca
       .filter((x) => x.length >= 3);
     for (const part of parts) t = t.split(part).join(' ');
   }
+  // the last leg is read before the nouns go ("walk from the car park")
+  const strictText = t.replace(LAST_LEG_WALK, ' ').replace(MODE_AS_NOUN, ' ');
   t = t.replace(MODE_AS_NOUN, ' ');
   if (CAUTION.test(t)) return 'caution';
-  return MODE_WORDS.filter(([, re]) => {
-    re.lastIndex = 0;
-    const hit = re.test(t);
-    re.lastIndex = 0;
-    return hit;
-  }).map(([mode]) => mode);
+  return { all: familiesIn(t), strict: familiesIn(strictText) };
 }
 
 /** Where someone is staying or lives, by word: never a directions destination. */
@@ -330,6 +374,21 @@ export function directionsLinkFor(
     // T-325 (QA Q23): the lead about the route ("about 20 min by car, taxi or rental:")
     // must not name another mode, or carry a caution, than the place's own lines: no mode
     const leadModes = modesNamed(lead, place);
+    // T-403: the place's lines say only a last-leg walk ("then a 5 min walk from the lot")
+    // after a lead that names exactly one other mode, with no caution anywhere: that mode
+    const ownReading = modeReading(body, place);
+    const lastLegOnly =
+      ownReading !== 'caution' &&
+      ownReading.strict.length === 0 &&
+      ownReading.all.length === 1 &&
+      ownReading.all[0] === 'walking';
+    if (
+      lastLegOnly &&
+      leadModes !== 'caution' &&
+      leadModes.length === 1 &&
+      leadModes[0] !== 'walking'
+    )
+      return directionsLink(place, opts.city, leadModes[0]);
     const leadAgrees =
       own === undefined || (leadModes !== 'caution' && leadModes.every((m) => m === own));
     const mode = !leadAgrees

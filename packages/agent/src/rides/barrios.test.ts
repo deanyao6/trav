@@ -157,6 +157,69 @@ describe('T-330: the main barrios', () => {
   });
 });
 
+describe('T-400: a fare verb after the place', () => {
+  it.each([
+    ['how much would a taxi to alfama be', 'fare', undefined],
+    ['how much would an uber to alfama be', 'fare', true],
+    ['what would a taxi from the airport to alfama cost', 'fare', undefined],
+    ['what would an uber to sagrada familia run', 'fare', true],
+  ] as const)('"%s"', (line, kind, app) => {
+    const a = rideAskOf(`@trav ${line}?`);
+    expect(a?.kind).toBe(kind);
+    expect(a?.to).toMatch(/^(?:alfama|sagrada familia)$/u);
+    expect(a?.app).toBe(app);
+  });
+
+  it('only the last word, only after a part: a place is never cut, a non-fare ask is untouched', () => {
+    expect(rideAskOf('@trav how much would a taxi to alfama be')?.to).toBe('alfama');
+    expect(rideAskOf('@trav how much would a taxi be to alfama')?.to).toBe('alfama');
+    // a way-there ask never takes the strip (its place stays as typed, so the gazetteer finds nothing)
+    expect(rideAskOf('@trav how do we get to alfama be')?.to).toBe('alfama be');
+  });
+
+  it('end to end in the city reader: the Lisbon estimate', () => {
+    const r = cityRideFor(
+      '@trav how much would a taxi from the airport to alfama be?',
+      [],
+      input({ trip: LIS, now: LIS_NOV }),
+    )!;
+    expect(r.messages[0]).toMatch(/^taxi from the airport to Alfama: about €16 to €23/u);
+  });
+});
+
+describe('T-404: an area word in the lodging name, beside a street named after that area', () => {
+  it('"Hotel Gràcia" on Passeig de Gràcia (the Eixample): not placed in Gràcia, the question instead', () => {
+    expect(stayRidePlace(['Hotel Gràcia', 'Passeig de Gràcia 68'], BARCELONA_RIDES)).toBe(
+      undefined,
+    );
+    expect(
+      cityRideFor(
+        '@trav how much is a taxi from the airport to the hotel',
+        [],
+        input({ stays: () => ['Hotel Gràcia', 'Passeig de Gràcia 68'] }),
+      )!.messages,
+    ).toEqual([
+      'which part of Barcelona are you staying in? ask me with it, like a taxi from the airport to the centre',
+    ]);
+  });
+
+  it('the address that names the area besides its street still places it; another area in the address wins', () => {
+    expect(
+      stayRidePlace(['Hotel Gràcia', 'Passeig de Gràcia 132, Gràcia'], BARCELONA_RIDES)?.name,
+    ).toBe('Gràcia');
+    expect(
+      stayRidePlace(['Hotel Gràcia', 'Passeig de Gràcia 68, Eixample'], BARCELONA_RIDES)?.name,
+    ).toBe('Eixample');
+    // no street named after the area: the name alone still places it, as before
+    expect(stayRidePlace(['Hotel Gràcia', 'Carrer de Verdi 10'], BARCELONA_RIDES)?.name).toBe(
+      'Gràcia',
+    );
+    expect(stayRidePlace(['Casa Born', 'Carrer del Rec 20'], BARCELONA_RIDES)?.name).toBe(
+      'El Born',
+    );
+  });
+});
+
 describe('T-330: an uber price ask is a fare ask', () => {
   it.each([
     'how much is an uber from the airport to alfama?',

@@ -204,14 +204,26 @@ function restrictedPlace(
 const STREET_BEFORE =
   /(?:^|\s)(?:carrer|calle|passeig|paseo|rua|avinguda|avenida|av|ronda|travessera|travessa|rambla|via|gran via|estrada|calcada|calcadinha|beco|escadinhas)(?:\s(?:de|del|dels|de la|de les|da|do|dos|das|d'))?\s$/u;
 
-/** Whether `needle` (space-padded) is in `text` other than as part of a street name. */
+/**
+ * Whether `needle` (space-padded) is in `text` (the stay strings joined by
+ * `|`) other than as part of a street name. T-404: once the area word is part
+ * of a street in one of the strings ("Passeig de Gràcia 68"), the same word
+ * elsewhere (the hotel's own name, "Hotel Gràcia") no longer places the stay;
+ * only the address that names the street naming the area too ("Passeig de
+ * Gràcia 68, Gràcia") does. Fails closed: the stay question instead.
+ */
 function namesArea(text: string, needle: string): boolean {
-  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
-    const before = text.slice(0, i + 1);
-    const segment = before.slice(before.lastIndexOf('|') + 1);
-    if (!STREET_BEFORE.test(segment)) return true;
-  }
-  return false;
+  const segments = text.split('|');
+  const plain = segments.map(() => false);
+  const street = segments.map(() => false);
+  segments.forEach((seg, k) => {
+    for (let i = seg.indexOf(needle); i >= 0; i = seg.indexOf(needle, i + 1)) {
+      if (STREET_BEFORE.test(seg.slice(0, i + 1))) street[k] = true;
+      else plain[k] = true;
+    }
+  });
+  if (!street.some(Boolean)) return plain.some(Boolean);
+  return segments.some((_s, k) => street[k] && plain[k]);
 }
 
 /**

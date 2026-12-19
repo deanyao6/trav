@@ -61,6 +61,7 @@ import {
   createDeterministicIdGenerator,
   createSimulatedClock,
   createSystemClock,
+  safety,
 } from '@trav/core';
 import { createMemoryStores, defaultSqlitePath } from '@trav/core/storage';
 import { LOOPBACK, resolveServerConfig } from './config.js';
@@ -597,9 +598,12 @@ export function familyModeCheck(
     });
   let states: readonly FamilyModeStatus[] | undefined;
   let report: ProvisionReport | undefined;
+  /** T-405: the stores the file was applied to (a copy), for the allAdults lines. */
+  let applied: ReturnType<typeof fresh> | undefined;
   let source = 'from the groups file (the database could not be read)';
   try {
     const copy = fresh();
+    applied = copy;
     const stored = readStoredRoster(
       resolve(config.sqlitePath ?? defaultSqlitePath()),
       groups.map((g) => g.groupId),
@@ -614,7 +618,8 @@ export function familyModeCheck(
   } catch {
     // Unreadable or locked: the file alone, said so (never a silent pass).
     try {
-      ({ states, report } = familyModeAfterStart(fresh(), groups, now));
+      applied = fresh();
+      ({ states, report } = familyModeAfterStart(applied, groups, now));
     } catch {
       return undefined; // the groups check reports a file that can't be applied
     }
@@ -623,6 +628,7 @@ export function familyModeCheck(
     (x) =>
       `${x.groupId} ${x.memberId}: stored as under 18, the groups file's birthDate says 18 or over; kept under 18`,
   );
+  mismatch.push(...allAdultsAgeLines(groups, report, applied, now));
   const note = `${source}: ${states.map((x) => x.note).join('; ')}${
     mismatch.length > 0 ? `. ${mismatch.join('; ')}` : ''
   }`;
@@ -631,6 +637,41 @@ export function familyModeCheck(
   const fix =
     'give every member a birthDate, or set "familyMode": true for a family chat, or "allAdults": true when everyone is 18+ (docs/MACMINI.md §18)';
   return liveLine ? fail('family mode', `${note}. ${fix}`) : warn('family mode', `${note}. ${fix}`);
+}
+
+/**
+ * T-405: in a group the file marks `"allAdults": true`, a member whose age the
+ * statement handles in a way the owner may not expect (ids only, never a date):
+ *  - a stored birth date that couldn't be read was dropped at start (T-283's
+ *    repair), so the statement now stands for that member's age;
+ *  - a stored birth date that still can't be read (an unknown band, which the
+ *    repair leaves alone): never an adult, so the statement doesn't cover them
+ *    (no 18+ answers or Uber link for them, D-093).
+ * Either way the fix is a readable birthDate in the file. A WARN line.
+ */
+function allAdultsAgeLines(
+  groups: readonly ProvisionedGroup[],
+  report: ProvisionReport,
+  applied:
+    | { readonly group: { readonly members: { listByGroup(id: string): readonly Member[] } } }
+    | undefined,
+  now: IsoDateTime,
+): string[] {
+  const out: string[] = [];
+  for (const g of groups) {
+    if (g.allAdults !== true) continue;
+    for (const r of report.ageRepaired)
+      if (r.groupId === g.groupId)
+        out.push(
+          `${g.groupId} ${r.memberId}: the stored birthDate couldn't be read and was dropped, so "allAdults" now stands for their age; add their real birthDate`,
+        );
+    for (const m of applied?.group.members.listByGroup(g.groupId) ?? [])
+      if (m.active && m.leftAt === undefined && safety.hasUnreadableBirthDate(m, now))
+        out.push(
+          `${g.groupId} ${m.memberId}: the stored birthDate can't be read, so "allAdults" doesn't cover them (no 18+ answers or ride links); add a readable birthDate`,
+        );
+  }
+  return out;
 }
 
 // ---------- end T-277 r2/r3 ----------
