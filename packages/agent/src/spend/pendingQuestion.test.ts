@@ -245,13 +245,91 @@ describe('T-322: whole-message commands are not preference answers', () => {
     expect(openAsk(h, 'mem_chase')).toBeDefined();
   });
 
-  it('a taste that only looks like a setting is still an answer', async () => {
-    for (const taste of ['budget', 'budget friendly stuff', 'family style']) {
+  // r1 #1-#5: a lookalike the command path would not act on for this sender now stays an answer.
+  const LOOKALIKES = [
+    'budget',
+    'budget friendly stuff',
+    'family style',
+    'no budget',
+    'chill',
+    'Chill.',
+    'ok chill',
+    'mornings at the beach',
+    'morning at a cafe',
+    'mornings for yoga',
+    'quieter',
+    "lily's photos on",
+    'set the per person cap to lots',
+  ];
+
+  it.each(LOOKALIKES)(
+    'a taste that only looks like a setting is still an answer: %s',
+    async (taste) => {
       const h = build();
       askPrefs(h, 'mem_chase');
       const turn = await h.dm('h_chase', taste);
-      expect(turn.note.startsWith('prefs:'), taste).toBe(true);
-    }
+      expect(turn.note.startsWith('prefs:'), turn.note).toBe(true);
+    },
+  );
+
+  it.each(['mornings at the beach', 'morning at a cafe', 'no budget', 'chill'])(
+    '%s: saved as the preferences answer',
+    async (taste) => {
+      const h = build();
+      askPrefs(h, 'mem_chase');
+      expect((await h.dm('h_chase', taste)).note).toBe('prefs:answered');
+      expect(savedPrefs(h, 'mem_chase')?.words).toEqual([taste]);
+      expect(openAsk(h, 'mem_chase')).toBeUndefined();
+    },
+  );
+
+  // The offline rules reader has no word for yoga, so it gets the one follow-up
+  // (as before T-322); the point is that the morning-time command never takes it.
+  it('"mornings for yoga" goes to the question, not the morning time', async () => {
+    const h = build();
+    askPrefs(h, 'mem_chase');
+    const turn = await h.dm('h_chase', 'mornings for yoga');
+    expect(turn.note).toBe('prefs:follow_up');
+    expect(openAsk(h, 'mem_chase')?.status).toBe('followed_up');
+    expect((await h.dm('h_chase', 'yoga, beaches and tapas')).note).toBe('prefs:answered');
+  });
+
+  it('"no budget" from a member answering the question leaves the trip budget alone', async () => {
+    const h = build();
+    const groupId = member(h, 'mem_chase').groupId;
+    const tripBudget = () => h.runtime.stores.group.trips.current(groupId, h.clock.now())?.budget;
+    expect(texts((await h.say('h_dean', '@trav budget 1500')).outbound)[0]).toMatch(/€1,500/);
+    const before = tripBudget();
+    expect(before).toBeDefined();
+    askPrefs(h, 'mem_chase');
+    const turn = await h.dm('h_chase', 'no budget');
+    expect(turn.note).toBe('prefs:answered');
+    expect(savedPrefs(h, 'mem_chase')?.words).toEqual(['no budget']);
+    expect(tripBudget()).toEqual(before);
+  });
+
+  it.each([false, true])(
+    '"chill" is a taste with roast mode %s: saved, roast mode unchanged',
+    async (on) => {
+      const h = build();
+      const groups = h.runtime.stores.group.groups;
+      const g = groups.get(member(h, 'mem_chase').groupId)!;
+      groups.update({ ...g, settings: { ...g.settings, roastMode: on, allAdultsConfirmed: true } });
+      askPrefs(h, 'mem_chase');
+      const turn = await h.dm('h_chase', 'chill');
+      expect(turn.note).toBe('prefs:answered');
+      expect(savedPrefs(h, 'mem_chase')?.words).toEqual(['chill']);
+      expect(groups.get(g.groupId)!.settings.roastMode).toBe(on);
+    },
+  );
+
+  it('a named consent counts only for someone in the chat', async () => {
+    const h = build();
+    const members = h.runtime.stores.group.members.listByGroup(member(h, 'mem_chase').groupId);
+    expect(isOwnCommand("lily's photos on", { members })).toBe(false);
+    expect(isOwnCommand("lily's photos on")).toBe(false);
+    expect(isOwnCommand("henry's photos on", { members })).toBe(true);
+    expect(isOwnCommand("henry's photos on")).toBe(false);
   });
 
   it('isOwnCommand / isNotAnAnswer', () => {
@@ -263,7 +341,6 @@ describe('T-322: whole-message commands are not preference answers', () => {
       'roast mode on',
       'show settings',
       'budget 1500',
-      'budget off',
       'per person cap to 80',
       'balances',
       'who owes who',
@@ -277,8 +354,8 @@ describe('T-322: whole-message commands are not preference answers', () => {
       'slow mornings, seafood, no museums',
       'budget',
       'budget friendly stuff',
-      'family style',
-      'quieter',
+      ...LOOKALIKES,
+      'budget off',
       'beaches',
       'spend',
     ])

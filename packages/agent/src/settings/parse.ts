@@ -8,7 +8,7 @@
  * a sentence that merely contains a command word ("lol stop roasting him")
  * is not a command, so nothing here fires on ordinary chat.
  */
-import type { ConsentFlag, SplitStyle } from '@trav/core';
+import type { ConsentFlag, Member, SplitStyle } from '@trav/core';
 
 /** Spending-policy fields a lead can change from chat (integer minor units). */
 export type CapSetting =
@@ -63,6 +63,15 @@ export type SettingsCommand =
       /** "turn off the per-person cap": only the trip cap can be off. */
       readonly offNotAllowed?: true;
     };
+
+/** The member a named consent ("lily's photos on") is about: full name or first name, any case. */
+export function findMember(members: readonly Member[], name: string): Member | undefined {
+  const n = name.toLowerCase();
+  return members.find((m) => {
+    const d = m.displayName.toLowerCase();
+    return d === n || d.split(/\s+/u)[0] === n;
+  });
+}
 
 const AT_TRAV = /(^|[^\w@])@trav(?![\w-])\s*[,:]?/giu;
 const LEADING_TRAV = /^\s*(?:(?:hey|hi|yo|ok|okay)\s+)?trav\b\s*[,:]?\s*/iu;
