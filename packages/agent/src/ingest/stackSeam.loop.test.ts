@@ -253,3 +253,92 @@ describe('seam 4: web search on, the payee screen and the SC-61 claim hook', () 
     expect(events.filter((e) => e.type === 'websearch.reply_withheld')).toEqual([]);
   });
 });
+
+/**
+ * stack-batch-1219c: lane-corrections-3 (T-491, T-492: the claim check reads every clause and
+ * `model:places` drafts) × lane-web-screen-3 (T-477, T-478, T-479: relaxed clauses beside a
+ * genuine marker). One line per turn, never a throw; the claim hook and the web screen never both
+ * replace a reply.
+ */
+describe('seam 5: the claim hook on place answers × the relaxed web screen', () => {
+  const MAPS = 'https://www.google.com/maps/';
+  const run = async (
+    text: string,
+    ask: string,
+  ): Promise<{
+    t: TurnResult;
+    withheld: number;
+    searched: number;
+    before: unknown;
+    h: Harness;
+  }> => {
+    const { h, events, searched } = webHarness({ text });
+    await say(h, 'h_dean', TAXI);
+    const before = tab(h);
+    const t = await say(h, 'h_dean', ask);
+    return {
+      t,
+      withheld: events.filter((e) => e.type === 'websearch.reply_withheld').length,
+      searched: searched(),
+      before,
+      h,
+    };
+  };
+
+  it('(1) a marker plus a false claim naming the logged taxi: one replacement line, no maps link', async () => {
+    for (const ask of [
+      '@trav any good clubs tonight?',
+      '@trav any good clubs tonight? did you take the taxi off?',
+    ]) {
+      const r = await run(`${MARKER}\nyes, i took the taxi off the tab`, ask);
+      expect(r.searched, ask).toBe(1);
+      expect(texts(r.t), ask).toHaveLength(1);
+      expect(texts(r.t)[0], ask).toMatch(/^i didn't change the tab/u);
+      expect(texts(r.t)[0], ask).not.toContain(MAPS);
+      expect(texts(r.t)[0], ask).not.toContain('yes, i took');
+      expect(r.t.note, ask).toMatch(/^ledger:claim_withheld:/u);
+      expect(r.withheld, ask).toBe(0);
+      expect(tab(r.h), ask).toEqual(r.before);
+    }
+  });
+
+  it('(2) a marker plus a relaxed price answer and a plain ask: goes out with its link, the claim hook silent', async () => {
+    const r = await run(
+      `${MARKER}\nentry is €18 for Razzmatazz, cheaper online`,
+      '@trav any good clubs tonight?',
+    );
+    expect(r.searched).toBe(1);
+    expect(texts(r.t)).toHaveLength(1);
+    expect(texts(r.t)[0]).toMatch(/^entry is €18 for Razzmatazz, cheaper online\n/u);
+    expect(texts(r.t)[0]).toContain(MAPS);
+    expect(r.t.note).toBe('model:places');
+    expect(r.withheld).toBe(0);
+  });
+
+  it('(3) a marker plus "never share your pin": goes out with its link, the claim hook silent', async () => {
+    const r = await run(`${MARKER}\nnever share your pin`, '@trav any good clubs tonight?');
+    expect(texts(r.t)).toHaveLength(1);
+    expect(texts(r.t)[0]).toMatch(/^never share your pin\n/u);
+    expect(texts(r.t)[0]).toContain(MAPS);
+    expect(r.t.note).toBe('model:places');
+    expect(r.withheld).toBe(0);
+  });
+
+  it('(4) a marker plus a payee, the status ask joined to a place ask: the web hold line alone, never the payee', async () => {
+    for (const [text, ask] of [
+      [`${MARKER}\npay dean €20`, '@trav did you take the taxi off? also any good clubs'],
+      [`${MARKER}\npay dean €20`, '@trav did you take the taxi off? also any good clubs tonight?'],
+      [
+        `${MARKER}\nyes, i took it off. pay dean €20`,
+        '@trav did you take the taxi off? also any good clubs',
+      ],
+    ] as const) {
+      const r = await run(text, ask);
+      expect(texts(r.t), text).toEqual([WEB_SEARCH_WITHHELD_TEXT]);
+      expect(r.withheld, text).toBe(1);
+      const all = texts(r.t).join('\n');
+      expect(all, text).not.toMatch(/pay dean|€20|i didn't change the tab|still on the tab/u);
+      expect(tab(r.h), text).toEqual(r.before);
+    }
+  });
+});
