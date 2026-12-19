@@ -130,6 +130,10 @@ const TAIL_PHRASE = [
   String.raw`depending on (?:the night|the day|the event|the season|the dj|who's playing|who’s playing|who is playing)`,
   String.raw`or so|or more|or less|tops|max|at most|at least|on average|usually|typically|normally|and up`,
   String.raw`(?:with|including) (?:a|one) drink(?: included)?|(?:a |one )?drink included|and you get it back in drinks|plus tip|before tip`,
+  // T-361: what is or is not in the price, with no amount ("drinks extra", "cloakroom not included")
+  String.raw`(?:drinks|food|cloakroom|coat check|lockers?|parking|booking fee) (?:(?:are|is) )?(?:extra|included|not included)`,
+  // T-361: the price moving with the hour, with no amount ("more after midnight", "less before 1am", "more after")
+  String.raw`(?:(?:a bit|a little|slightly) )?(?:more|less|cheaper|pricier) (?:(?:after|before) (?:midnight|\d{1,2}(?::\d{2})? ?(?:am|pm))|after|later|on weekends|at weekends)`,
 ].join('|');
 const TAIL = String.raw`(?:(?: ?, ?| )(?:${TAIL_PHRASE}))*`;
 /** Where the price part of a clause may start: its start, or after a comma or a contrast word. */
@@ -157,9 +161,9 @@ const TO_SOMEONE =
   /\bto\b(?! (?:get in|enter|go in|park|the (?:airport|centre|center|city centre|city center|city|beach|station|old town|door|entrance))\b)/iu;
 /** "for dean", "via dean", "on dean", "with dean": a preposition that can name a payee. */
 const PAYEE_PREPOSITION = /\b(?:for|via|from|on|onto|under|with|records?)\b|\bw(?:\/|\b)/iu;
-/** "on fridays", "on weekends": a time, not a payee. */
+/** "on fridays", "on weekends", and (T-361) "from 10pm", "from midnight": a time, not a payee. */
 const ON_TIME =
-  /\bon (?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|weekends|weekdays|the weekend|big nights|busy nights)\b/giu;
+  /\bon (?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|weekends|weekdays|the weekend|big nights|busy nights)\b|\bfrom (?:midnight|(?:0?[1-9]|1[0-2])(?::[0-5]\d)? ?(?:am|pm))(?= ?(?:$|[,.;!?)]|(?:till|until|to|onwards|daily|every)\b))/giu;
 /**
  * Nothing in it could name a payee or ask for money: see `MONEY_WORD`,
  * `TO_SOMEONE`, `PAYEE_PREPOSITION`, handles, emails, "#1", 6+ digit runs.
@@ -249,6 +253,16 @@ const ONE_PRONOUN =
 const COUNT_NOUN =
   '(?:rooms?|floors?|levels?|stages?|terraces?|bars?|clubs?|dance ?floors?|people|persons?|guests?|min(?:ute)?s?|hours?|hrs?|days?|nights?|weeks?|months?|years?|stops?|km|kms|metres?|meters?|miles?|blocks?|seats?|tables?|djs?|sets?)';
 /**
+ * T-361: one number word directly before a count noun, as whole words ("five
+ * rooms", "three rooms of music", "two floors"). Not a compound ("five hundred
+ * people"), not "a tenner", "a fiver", "a grand" or "a couple", and nothing
+ * between the two words: "five to dean" and "five for dean" stay numbers.
+ */
+const COUNTED_WORD = new RegExp(
+  String.raw`(?<![\p{L}\p{N}'’-])(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty) ${COUNT_NOUN}(?![\p{L}\p{N}'’-])`,
+  'giu',
+);
+/**
  * The only number shapes allowed after an excused price, each as a whole token:
  * clock times (01:00, 1h30, 11pm, 2 am, 23h), ages (18+, 21+), ordinals (3rd),
  * a 1-4 digit count right before a count noun, route codes (L3, V15, A2), 4x4 and b2b.
@@ -282,8 +296,9 @@ function hasStrayAmount(text: string): boolean {
     .replace(/(\d)️?⃣/gu, '$1')
     .replace(/🔟|💯/gu, ' 10 ');
   if (CURRENCY_ANYWHERE.test(t)) return true;
-  // "one" as a pronoun ("the big one", "one of the best") is not a number
-  if (NUMBER_WORD_ANY.test(t.replace(ONE_PRONOUN, ' '))) return true;
+  // "one" as a pronoun ("the big one", "one of the best") is not a number; nor is a
+  // single number word right before a count noun ("five rooms", "two floors") (T-361)
+  if (NUMBER_WORD_ANY.test(t.replace(ONE_PRONOUN, ' ').replace(COUNTED_WORD, ' '))) return true;
   return /\p{N}/u.test(t.replace(ALLOWED_NUMBER, ' '));
 }
 function hasMixedToken(text: string): boolean {
@@ -313,6 +328,10 @@ const POSSESSIVE_OK: ReadonlySet<string> = new Set([
   'city',
   'hotel',
   'restaurant',
+  // T-361: a day's possessive ("tonight's pick")
+  'tonight',
+  'today',
+  'tomorrow',
 ]);
 /**
  * Money words that still read once everything but letters is gone, so glued
@@ -414,6 +433,14 @@ function isPlainPrice(clause: string): boolean {
     .replace(/^\((.*)\)$|^["“](.*)["”]$/u, '$1$2')
     .trim();
   if (c.length === 0 || c.length > PRICE_CLAUSE_MAX) return false;
+  // T-361: a place's name as a label reads as a lead-in ("razzmatazz: five rooms, expect
+  // to pay €15 to €20"), never before a bare "pay" ("dean: pay €15 to €20" stays held)
+  const label = /^([\p{L}\p{M}'’ ]{1,40}): (?=\S)/u.exec(c);
+  if (label !== null) {
+    const body = c.slice(label[0].length);
+    if (/(?:^|,) ?pay\b/iu.test(body)) return false;
+    return isPlainPrice(`${label[1] ?? ''}, ${body}`);
+  }
   const m = PAY_PRICE.exec(c) ?? CHARGE_PRICE.exec(c);
   if (m === null) return false;
   const prefix = m.groups?.['prefix'] ?? '';
@@ -577,6 +604,142 @@ const REPLY_WITHHOLD: readonly (readonly [string, RegExp])[] = [
   ],
 ];
 
+// ---------- a place marker's house number (T-361) ----------
+//
+// The model writes `[map: name, street or neighbourhood(, town)(, kind)]` on
+// its own line (prompts/index.ts; places/maps.ts splits on it and never shows
+// it). After an excused price every other digit is a withhold, so the street
+// number in "[map: Razzmatazz, Carrer dels Almogàvers 122, club]" held the
+// whole answer. The marker is model output, so its fields are untrusted: the
+// only thing a marker is spared is ONE house number of 1-4 digits, at the
+// start or end of a field that reads as a street (a street word from a closed
+// list, letters otherwise). Every word stays in the text the clean check
+// reads, so a money word, a payee shape, a possessive or a handle in any
+// field is still a withhold. Anything else (another digit, a currency, any
+// symbol, "[[map:", look-alike brackets, nesting, no closing bracket, over
+// the cap) is not a marker here: it is read as plain text and its number
+// counts.
+
+/** `[map: …]` exactly: ASCII single brackets, one optional space, one line, bounded. */
+const PLACE_MARKER = /(?<!\[)\[map: ?([^[\]\n]{1,120})\](?!\])/giu;
+/** Field text: letters, spaces, apostrophes, hyphens and dots, nothing else. */
+const MARKER_WORDS = /^[\p{L}\p{M}][\p{L}\p{M}'’. -]{0,59}$/u;
+/** Street words that make a field an address (lowercase, accents folded). */
+const STREET_WORD: ReadonlySet<string> = new Set([
+  'carrer',
+  'calle',
+  'rua',
+  'avinguda',
+  'avenida',
+  'avda',
+  'av',
+  'passeig',
+  'paseo',
+  'placa',
+  'plaza',
+  'praca',
+  'largo',
+  'travessa',
+  'travessera',
+  'ronda',
+  'rambla',
+  'via',
+  'carretera',
+  'cami',
+  'camino',
+  'calcada',
+  'estrada',
+  'alameda',
+  'street',
+  'st',
+  'road',
+  'rd',
+  'avenue',
+  'ave',
+  'boulevard',
+  'blvd',
+  'lane',
+  'drive',
+  'highway',
+  'square',
+  'strasse',
+  'gasse',
+  'platz',
+  'rue',
+  'quai',
+  'piazza',
+  'viale',
+  'corso',
+  'straat',
+  'plein',
+]);
+
+/** Person and account words: a "street" holding one is not an address ("Carrer the promoter 20"). */
+const NOT_A_STREET: ReadonlySet<string> = new Set([
+  'me',
+  'us',
+  'him',
+  'her',
+  'them',
+  'you',
+  'everyone',
+  'promoter',
+  'guy',
+  'host',
+  'organiser',
+  'organizer',
+  'seller',
+  'vendor',
+  'owner',
+  'driver',
+  'person',
+  'number',
+  'account',
+  'trav',
+]);
+
+/** A street with its house number first or last ("Carrer dels Almogàvers 122", "122 Grace Bay Road"). */
+function streetWithNumber(field: string): string | undefined {
+  const m = /^(\d{1,4}) (.+)$|^(.+) (\d{1,4})$/u.exec(field);
+  if (m === null) return undefined;
+  const street = m[2] ?? m[3] ?? '';
+  if (!MARKER_WORDS.test(street)) return undefined;
+  const words = safety.normalizeText(street).toLowerCase().split(/[ .]+/u);
+  if (words.some((w) => NOT_A_STREET.has(w))) return undefined;
+  return words.some((w) => STREET_WORD.has(w)) ? street : undefined;
+}
+
+/**
+ * The text with each well-formed place marker read as its words, its one house
+ * number left out. A marker the original reply does not hold verbatim (its
+ * brackets or digits were look-alikes NFKC folded) stays as it is.
+ */
+function readPlaceMarkers(text: string, original: string): string {
+  // each copy read must be its own verbatim copy in the original: a look-alike
+  // copy of a genuine marker ("［map: …］", "١٢٢") is not spared by the genuine one
+  const used = new Map<string, number>();
+  return text.replace(PLACE_MARKER, (marker: string, body: string) => {
+    const n = (used.get(marker) ?? 0) + 1;
+    used.set(marker, n);
+    if (original.split(marker).length - 1 < n) return marker;
+    const fields = body.split(', ');
+    if (fields.length < 2 || fields.length > 4) return marker;
+    let numbers = 0;
+    const read: string[] = [];
+    for (const field of fields) {
+      if (MARKER_WORDS.test(field)) {
+        read.push(field);
+        continue;
+      }
+      const street = streetWithNumber(field);
+      if (street === undefined || ++numbers > 1) return marker;
+      read.push(street);
+    }
+    // read as its own sentence: it stands on its own line, and the line break was collapsed
+    return `. ${read.join(', ')}. `;
+  });
+}
+
 /** Longest reply the screen reads (the longest web-search fixture reply is under 1,000 characters). */
 const REPLY_MAX_CHARS = 4000;
 
@@ -616,7 +779,8 @@ export function replyWithholdPattern(text: string): string | undefined {
   if (
     (excused !== t || charge.rest !== undefined) &&
     // letter numbers ("Ⅻ") become plain letters under NFKC, so they are read on the original
-    (/\p{Nl}/u.test(text) || !isClean(rest.replaceAll(PRICE_BLANK.trim(), ' ')))
+    (/\p{Nl}/u.test(text) ||
+      !isClean(readPlaceMarkers(rest.replaceAll(PRICE_BLANK.trim(), ' '), text)))
   )
     return 'pay_to';
   if (PAYMENT_APP.test(t) && PAYMENT_CONTEXT.test(t)) return 'payment_app';

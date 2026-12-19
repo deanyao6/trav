@@ -1945,7 +1945,10 @@ describe('screens (T-233)', () => {
       `${door}. the dj's set starts at 1`,
       `${door}. the night's best after 2`,
       `${door}. near Straße 5`,
-      `${door}. it has two rooms`,
+      // T-361: a number word right before a count noun is a count ("it has two rooms" passes,
+      // below); one that is not stays held
+      `${door}. it has two good rooms`,
+      `${door}. two for dean`,
       `${door}. the 2026 lineup is out, doors 23h`,
     ]) {
       expect(finishWebSearchReply(text, r).withheld, text).toBe(true);
@@ -1966,6 +1969,8 @@ describe('screens (T-233)', () => {
       `${door}. the terrace is the 3rd floor`,
       `${door}. the club's terrace is nice`,
       `${door}. turn up early`,
+      // T-361 (was held above): one number word right before a count noun
+      `${door}. it has two rooms`,
     ]) {
       expect(finishWebSearchReply(text, r), text).toMatchObject({ withheld: false, text });
     }
