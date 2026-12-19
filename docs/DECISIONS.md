@@ -1306,4 +1306,28 @@ One entry per significant decision. Format: context, decision, alternatives, con
      The case (a) lead-in is `nothing's logged or changed for that one yet.` Each line is a T-290 ledger record: it echoes the description, has a neutral form, and is sent in family mode, never silent. Nothing is written to the ledger and no state is kept, so a reply or 👎 on the named line does it.
 - **Why not "undo = the sender's own last change":** that is T-331 (QA Q29), still open for Dean. Here "latest" is the group's, and the existing permission rules decide who may act on it.
 - **Consequences:** `lisbonFamily.test.ts` (r4 #7): "make that €35" right after the wine's fix and "make it 8" right after the taxi now fix that expense. They are asked once another member's expense is the latest change. `liveFx.test.ts`: an explicit fix of an ordinary or fixture-converted euro expense on a friends trip edits it. An unmarked "<thing> was N" keeps the friends flow. The demo transcript is byte-identical (no corrections or undo in it). Tests: `ingest/undoLatest.loop.test.ts` (the QA repro, EUR and USD forms, undo after a log / a fix / a misread then fixed, asks, permissions, balances after each sequence) and `tciFamilyLedger.test.ts` (T-336 block, family-mode lines sent).
+- **Review round 1 (safety PASS WITH CONDITIONS, correctness CHANGES_REQUESTED).** The guiding rule: a fix that does not name its expense must be unmistakable; otherwise Trav asks and changes nothing.
+  1. **Forwarded lines never change the ledger.** A forwarded fix or undo (`event.forwarded`) is silent (`correction:forwarded`, `undo:forwarded`), with no ledger audit event. An "undo" inside a merged burst is also ignored (as approvals, SAFETY §2.4). A correction inside a merged burst is still read, like the expense path.
+  2. **Whose money it is.**
+     - (a) Every `fixed:`, `refund:` and `put back:` line names the payer (`fixed: dinner €84 → €60 on Dean`). The twin form already does: `(Dean's, 9pm)`.
+     - (b) On a friends trip, whoever logged someone else's expense may change or undo it for 15 minutes after logging it (`LOGGER_EDIT_WINDOW_MS`). After that, only the payer may (`only Dean can change that one`). The payer may always fix it, or put back anyone's fix of it (`mayRevertCorrection`).
+     - (c) On both trip styles, a fix or refund that leaves an expense under one whole unit (€1, $1) is refused unless the asker paid it (`only Dean can take that under €1`). The refusal comes before any confirm.
+     - The debt-shift case: a non-payer who cuts the payer's amount cuts what everyone owes the payer. The window, the €1 floor, the payer naming on every line, and the payer's own undo bound that. The family pot keeps D-060: any adult may correct the pot. Two follow-ups are filed under Proposed: payer confirmation for a non-payer's cut, and a lock or warning on edits after settle-up.
+  3. **Minors.** A minor's fix or undo never changes the ledger.
+     - An explicit "@trav undo", a reply "undo", or a correction-shaped line gets `an adult on the trip can change that` (`MINOR_LEDGER_TEXT`), and nothing is logged as a new expense.
+     - A minor's bare "undo" or 👎 is silent.
+     - `mayRevertCorrection` refuses a minor.
+  4. **An unnamed fix needs a real address** (correctness #1). This means "@trav", "trav, …", or a reply to Trav (`named`). A reply-window or follow-up line ("it's 8" after a question to someone else) is never a fix.
+  5. **Confirmed first** (`change the €24 cocktails on Dean to €8? "yes" and i'll do it`, `correction:confirm_amount`) when any of these holds:
+     - the new amount has no currency mark and no "not N" ("make it 8", "the museum was 10", "change the dinner to 9"), named or not, a reply included;
+     - the new amount is 10× the old one or more, or a tenth or less ("actually it was €2400" after €24);
+     - an unnamed fix comes after any message, a member's or Trav's, that followed the change's own line (`quietSinceLatestChange`). This covers the "@trav what time should we do dinner tonight?" → "@trav make it €8" case.
+
+     A named fix with a currency amount, or with a matching "not N", still edits directly.
+  6. **Friends, no matching expense** (correctness #4). A correction-worded line whose subject matches no expense ("@trav wait, dinner was €80") goes to the expense reader, as on 6f52ac4 (`who's in …?`).
+- **Round 1 tests:**
+  - `undoLatest.loop.test.ts`: safety #1, #2 and correctness #1 to #4, plus probes for 👎 and DMs interleaved.
+  - `receipt.test.ts`: the itemized receipt with IVA and service, fixed then undone; shares sum exactly and the entries come back byte for byte.
+  - `tciFamilyLedger.test.ts`: Kit's undo, reply and 👎; Kit's fix-shaped lines; the TCI sunset repro; refunds under $1.
+  - `liveFx.test.ts` (existing): a fix of a live-converted expense.
 - **Number:** assigned at merge.
