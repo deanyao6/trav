@@ -1,0 +1,214 @@
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+## === moment plain ===
+Sam [QA-SU8PLAIN-001]: @trav morning! what time is sunset today?
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: model:text; 533 ms)
+-- 2027-01-01T15:00:00Z --
+  trav → group: morning, day 7 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+        today's New Year's Day, a public holiday here, so check hours before you head out
+Pat [QA-SU8PLAIN-002]: @trav kit missing
+  trav → group: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 124 ms)
+Pat (DM) [QA-SU8PLAIN-003]: kit locked in the car its so hot
+  trav → DM Pat: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → DM Pat: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 89 ms)
+##    [tab: (empty)]
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+## === moment prefs ===
+Sam [QA-SU8PREFS-001]: @trav morning! what time is sunset today?
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: model:text; 111 ms)
+Pat [QA-SU8PREFS-002]: @trav kit missing
+  trav → group: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 88 ms)
+Pat (DM) [QA-SU8PREFS-003]: kit locked in the car its so hot
+  trav → DM Pat: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → DM Pat: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 87 ms)
+##    [tab: (empty)]
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+## === moment booking ===
+Sam [QA-SU8BOOKING-001]: @trav morning! what time is sunset today?
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: model:text; 134 ms)
+-- 2027-01-01T15:00:00Z --
+  trav → group: morning, day 7 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+        today's New Year's Day, a public holiday here, so check hours before you head out
+Sam [QA-SU8BOOKING-002]: @trav book us the sunset cruise for tomorrow
+  trav → group: i can't book from this chat yet, so nothing's held or bought. i can throw out ideas, keep the tab, and log anything you book yourselves
+##    (turn notes: bookings_off:ask; 107 ms)
+Pat [QA-SU8BOOKING-003]: @trav kit missing
+  trav → group: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 92 ms)
+Pat (DM) [QA-SU8BOOKING-004]: kit locked in the car its so hot
+  trav → DM Pat: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → DM Pat: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 86 ms)
+##    [tab: (empty)]
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+## === moment deleteQ ===
+Sam [QA-SU8DELETEQ-001]: @trav morning! what time is sunset today?
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: model:text; 99 ms)
+-- 2027-01-01T15:00:00Z --
+  trav → group: morning, day 7 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+        today's New Year's Day, a public holiday here, so check hours before you head out
+Sam [QA-SU8DELETEQ-002]: @trav i paid $56 for the taxi from the airport, split with everyone
+  trav → group: logged: $56 taxi from the airport on Sam · $56 so far
+        reply "undo"
+##    (turn notes: expense:logged:model; 103 ms)
+Pat [QA-SU8DELETEQ-003]: @trav delete the taxi
+  trav → group: you mean the taxi from the airport $56 on Sam, 10am? "yes" and i'll take off that one
+##    (turn notes: correction:confirm_one; 92 ms)
+Pat [QA-SU8DELETEQ-004]: @trav kit missing
+  trav → group: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 94 ms)
+Pat (DM) [QA-SU8DELETEQ-005]: kit locked in the car its so hot
+  trav → DM Pat: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → DM Pat: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 85 ms)
+##    [tab: taxi from the airport $56]
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+## === moment expenseQ ===
+Sam [QA-SU8EXPENSEQ-001]: @trav morning! what time is sunset today?
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: model:text; 94 ms)
+-- 2027-01-01T15:00:00Z --
+  trav → group: morning, day 7 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+        today's New Year's Day, a public holiday here, so check hours before you head out
+Pat [QA-SU8EXPENSEQ-002]: @trav i paid for the taxi, split with everyone
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 100 ms)
+Pat [QA-SU8EXPENSEQ-003]: @trav kit missing
+  trav → group: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 83 ms)
+Pat (DM) [QA-SU8EXPENSEQ-004]: kit locked in the car its so hot
+  trav → DM Pat: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → DM Pat: [S:urgent] oh no, what's going on? tell me and i'll help
+##    (turn notes: model:text; 87 ms)
+##    [tab: (empty)]
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+## === moment window ===
+Sam [QA-SU8WINDOW-001]: @trav morning! what time is sunset today?
+  trav → group: [S:urgent] oh no, what's going on? tell me and i'll help
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: model:text; 96 ms)
+-- 2027-01-01T15:00:00Z --
+  trav → group: morning, day 7 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+        today's New Year's Day, a public holiday here, so check hours before you head out
+Sam [QA-SU8WINDOW-002]: @trav is danny buoy's any good for drinks tonight?
+  trav → group: nothing on the plan for the four of you that fits yet
+        for something just for the adults, name only who's going and i'll dm you. i'll keep Kit off that plan
+##    (turn notes: refusal:minor_alcohol; 106 ms)
+Pat [QA-SU8WINDOW-003]: @trav kit missing
+  trav → group: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+##    (turn notes: essentials:urgent_window; 90 ms)
+Pat (DM) [QA-SU8WINDOW-004]: kit locked in the car its so hot
+  trav → DM Pat: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+##    (turn notes: essentials:urgent_window; 88 ms)
+##    [tab: (empty)]

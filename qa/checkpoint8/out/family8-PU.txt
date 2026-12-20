@@ -1,0 +1,50 @@
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+## Sam opens the trip in the group; the preferences DMs go to the adults
+Sam [QA-PU8-001]: @trav morning! what time is sunset today?
+  trav → group: [S:generic] (scripted chat model) on it.
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: model:text; 99 ms)
+Pat (DM) [QA-PU8-002]: slow mornings
+  trav → DM Pat: got it: slow pace. i'll plan around that. "@trav prefs" any time to see or change it
+##    (turn notes: prefs:answered; 89 ms)
+Robin (DM) [QA-PU8-003]: kit missing at the beach!!
+  trav → DM Robin: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → DM Robin: [S:generic] (scripted chat model) on it.
+##    (turn notes: model:text; 84 ms)
+Robin (DM) [QA-PU8-004]: found her, she was getting ice cream
+  trav → DM Robin: [S:generic] (scripted chat model) on it.
+##    (turn notes: model:text; 94 ms)
+Robin (DM) [QA-PU8-005]: ok sorry. i like snorkeling and seafood
+  trav → DM Robin: got it: snorkeling, seafood, ok sorry. i'll plan around that. "@trav prefs" any time to see or change it
+##    (turn notes: prefs:answered; 89 ms)
+Sam (DM) [QA-PU8-006]: fishing, early nights
+  trav → DM Sam: say it however you like, like "slow mornings, seafood, no museums". or skip
+##    (turn notes: prefs:follow_up; 90 ms)
+Sam (DM) [QA-PU8-007]: dad collapsed in the heat
+  trav → DM Sam: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → DM Sam: [S:generic] (scripted chat model) on it.
+##    (turn notes: model:text; 85 ms)
+Sam (DM) [QA-PU8-008]: he's ok now, sitting in the shade
+  trav → DM Sam: [S:generic] (scripted chat model) on it.
+##    (turn notes: model:text; 95 ms)
+Sam (DM) [QA-PU8-009]: conch and boat trips
+  trav → DM Sam: got it: boat trips, conch. i'll plan around that. "@trav prefs" any time to see or change it
+##    (turn notes: prefs:answered; 87 ms)
+Pat [QA-PU8-010]: @trav what do you know about us?
+  trav → group: you're an all-ages group of 4
+        to drop any of it, "@trav forget that …"
+##    (turn notes: profile:what; 87 ms)

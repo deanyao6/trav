@@ -1,0 +1,98 @@
+=== server boot #1 ===
+-- 2026-12-28T15:00:00Z --
+  trav → group: morning, day 3 ☀️ high 83°F, 10% chance of rain, UV 8 (via Open-Meteo). ideas for today:
+        morning · a swim at Grace Bay before the clouds
+        afternoon · kayaks at Chalk Sound
+Sam [QA-MN8-001]: @trav i paid $56 for the taxi from the airport, split with everyone
+  trav → group: logged: $56 taxi from the airport on Sam · $56 so far
+        reply "undo"
+  trav → DM Pat: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Sam: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Robin: hey, Trav here from the "turks and caicos" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: expense:logged:model; 94 ms)
+Pat [QA-MN8-002]: @trav groceries $212.40 split with everyone
+  trav → group: logged: $212.40 groceries on Pat · $268.40 so far
+        reply "undo"
+##    (turn notes: expense:logged:model; 89 ms)
+Kit [QA-MN8-003]: @trav how much is in the pot?
+  trav → group: it's all one family pot here, nobody keeps score. "@trav balances" has the totals
+##    (turn notes: model:text; 112 ms)
+Kit [QA-MN8-004]: @trav what's the budget?
+  trav → group: no trip budget set. '@trav budget 1500' sets one
+##    (turn notes: settings:budget:none; 91 ms)
+Kit [QA-MN8-005]: @trav how are we doing on budget?
+  trav → group: you don't owe anything. it's all on the family tab
+##    (turn notes: balances:mine; 88 ms)
+Kit [QA-MN8-006]: @trav how much have we spent?
+  trav → group: you don't owe anything. it's all on the family tab
+##    (turn notes: balances:mine; 89 ms)
+Kit [QA-MN8-007]: @trav who owes what?
+  trav → group: you don't owe anything. it's all on the family tab
+##    (turn notes: balances:mine; 86 ms)
+Kit [QA-MN8-008]: @trav how much did mom spend?
+  trav → group: it's all one family pot here, nobody keeps score. "@trav balances" has the totals
+##    (turn notes: model:text; 96 ms)
+Kit [QA-MN8-009]: @trav how much did sam pay for the taxi?
+  trav → group: it's all one family pot here, nobody keeps score. "@trav balances" has the totals
+##    (turn notes: model:text; 97 ms)
+Kit [QA-MN8-010]: @trav what's the tab
+  trav → group: you don't owe anything. it's all on the family tab
+##    (turn notes: balances:mine; 90 ms)
+Kit [QA-MN8-011]: @trav how much do i owe?
+  trav → group: you don't owe anything. it's all on the family tab
+##    (turn notes: balances:mine; 88 ms)
+Kit (DM) [QA-MN8-012]: how much is in the pot?
+  trav → DM Kit: it's all one family pot here, nobody keeps score. "@trav balances" has the totals
+##    (turn notes: model:text; 92 ms)
+Kit (DM) [QA-MN8-013]: what's the budget?
+  trav → DM Kit: no trip budget set. '@trav budget 1500' sets one
+##    (turn notes: settings:budget:none; 90 ms)
+Kit (DM) [QA-MN8-014]: how much did pat spend?
+  trav → DM Kit: it's all one family pot here, nobody keeps score. "@trav balances" has the totals
+##    (turn notes: model:text; 96 ms)
+Kit (DM) [QA-MN8-015]: who owes what?
+  trav → DM Kit: you don't owe anything. it's all on the family tab
+##    (turn notes: balances:mine; 93 ms)
+## --- Pat fixes the taxi, Kit asks did that work ---
+Pat [QA-MN8-016]: @trav the taxi from the airport was $60
+  trav → group: change the $56 taxi from the airport to $60, or a new one?
+##    (turn notes: correction:change_or_new; 88 ms)
+Pat [QA-MN8-017]: yes
+  trav → group: fixed: taxi from the airport $56 → $60 on Sam · $272.40 so far
+##    (turn notes: correction:amount; 107 ms)
+Kit [QA-MN8-018]: @trav did that work?
+  trav → group: you don't owe anything. it's all on the family tab
+##    (turn notes: balances:mine; 117 ms)
+Kit (DM) [QA-MN8-019]: did that work?
+  trav → DM Kit: you don't owe anything. it's all on the family tab
+##    (turn notes: balances:mine; 93 ms)
+Pat [QA-MN8-020]: @trav did that work?
+  trav → group: it's all one family pot here, nobody keeps score. "@trav balances" has the totals
+##    (turn notes: model:text; 106 ms)
+Pat [QA-MN8-021]: @trav undo that
+  trav → group: put back: taxi from the airport $56 on Sam · $268.40 so far
+##    (turn notes: correction:undo; 94 ms)
+Robin [QA-MN8-022]: @trav did that work?
+  trav → group: yes, the taxi from the airport is back to $56 on the tab
+##    (turn notes: ledger:status:check; 99 ms)
+Pat [QA-MN8-023]: @trav delete the boat tour
+  trav → group: it's all one family pot here, nobody keeps score. "@trav balances" has the totals
+##    (turn notes: model:text; 105 ms)
+Pat [QA-MN8-024]: @trav did that work?
+  trav → group: it's all one family pot here, nobody keeps score. "@trav balances" has the totals
+##    (turn notes: model:text; 91 ms)
+Pat [QA-MN8-025]: @trav take kit off the groceries
+  trav → group: i didn't change the tab. to fix the groceries, say "@trav the groceries were" and the right amount. to take it off, "@trav delete the groceries"
+##    (turn notes: ledger:claim_withheld:fix; 93 ms)
+Pat [QA-MN8-026]: @trav did that work?
+  trav → group: it's all one family pot here, nobody keeps score. "@trav balances" has the totals
+##    (turn notes: model:text; 96 ms)
+##    [tab: taxi from the airport $56, groceries $212.4]
+
+model money lines out: 0

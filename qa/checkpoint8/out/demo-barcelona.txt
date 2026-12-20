@@ -1,0 +1,328 @@
+$ pnpm --filter @trav/simulator demo:barcelona --no-write
+$ node --import tsx src/cli/demo.ts --no-write
+
+### 1. trip setup
+
+_tue feb 3 · 8:02pm_
+
+- **Dean**: ok its official. BARCELONA mar 12-17 🇪🇸 everyone lock it in
+- **Arjun**: ok i'm at my sister's in nyc that week so jfk out, dc back
+- **Chase**: i have to fly out of SF but back to LA, cousins thing on the 18th
+- **Crowley**: LA out, seattle back (new internship 🤠)
+- **Henry**: miami out, atlanta back. grandparents
+- **Piotr**: chicago both ways ✈️
+- **Dean**: im bos out but jfk back, internship starts the 18th
+
+### 2. multi-origin flights
+
+_tue feb 3 · 8:11pm_
+
+- **Dean**: @trav we're 6, flying BOS SFO ORD JFK LAX MIA into BCN thurs mar 12, home tues mar 17 to JFK LAX ORD IAD SEA ATL. find flights that land around the same time
+- **trav**: flights for 6 into BCN thu mar 12, home tue mar 17. best 3:
+      1. €2,956 · everyone lands within 3h 15m · refundable
+      2. €2,939 · lands within 4h 20m · refundable · €17 less
+      3. €2,765 · lands within 2h 20m · 4 non-refundable · €191 less
+      each person pays their own fare. who flies when is in the card
+      say "@trav book option 1" (or 2 or 3). nothing's booked yet
+> option 1, per person (the options card):
+> - Dean BOS 7:10am → BCN 7:35pm · home 11am to JFK · €412
+> - Chase SFO wed 10:30pm → BCN 9:40pm, 1 stop · home 10am to LAX · €538
+> - Piotr ORD 5:30am → BCN 8:35pm · home 12:15pm to ORD · €527
+> - Arjun JFK 8:25am → BCN 9:20pm · home 11:40am to IAD · €446
+> - Crowley LAX wed 5:30pm → BCN 6:25pm, 1 stop · home 9:40am to SEA · €559
+> - Henry MIA 6:20am → BCN 8:10pm · home 11:20am to ATL · €474
+- **Arjun**: option 1 looks good, everyone lands within like an hour
+- **Dean**: @trav book option 1
+- **trav**: option 1, flights for 6: into BCN thu mar 12, home tue mar 17
+      Dean €412 · Henry €474 · Chase €538 · +3 more in the card
+      €2,956 total · refundable before departure, fees apply
+      each pays their own fare on their own card, nothing to split
+      flights are on everyone paying, so all 6 of you have to 👍
+      👍 to book, or say "not me" first. price held for 15 min
+      [Approve] [Not me] [Decline]
+- _Dean taps [Approve]_
+- **trav**: Dean okayed it. still need 👍 from Henry, Chase, Piotr, Arjun, Crowley
+- _Chase taps [Approve]_
+- **trav**: Chase okayed it. still need 👍 from Henry, Piotr, Arjun, Crowley
+- _Arjun taps [Approve]_
+- **trav**: Arjun okayed it. still need 👍 from Henry, Piotr, Crowley
+- _Piotr taps [Approve]_
+- **trav**: Piotr okayed it. still need 👍 from Henry, Crowley
+- _Crowley taps [Approve]_
+- **trav**: Crowley okayed it. still need 👍 from Henry
+- _Henry taps [Approve]_
+- **trav**: booked ✅ flights to BCN, €2,956
+      6 airline orders, refs in the card · refundable until thu mar 12 1:30am
+      each on your own card, nothing to split
+
+### 3. lodging
+
+_tue feb 3 · 8:31pm_
+
+- **Dean**: ok now a place. @trav find a 6 person airbnb in eixample or gracia, under €1500 total, refundable
+- **trav**: found a place for 6: Eixample 3BR with balcony, mar 12–17
+      €1,380 for 5 nights · €230 each · free cancel until mar 7
+      there's a €1,250 one in Eixample but it's non-refundable, so i'd go with this
+      Dean, Henry, Chase, Piotr, Arjun, Crowley · on Dean's card, split 6 ways on the tab
+      lodging is on everyone paying, so all 6 of you have to 👍
+      👍 to book, or say "not me" first. open for 15 min
+      [Approve] [Not me] [Decline]
+- _Dean taps [Approve]_
+- **trav**: Dean okayed it. still need 👍 from Henry, Chase, Piotr, Arjun, Crowley
+- _Chase taps [Approve]_
+- **trav**: Chase okayed it. still need 👍 from Henry, Piotr, Arjun, Crowley
+- _Piotr taps [Approve]_
+- **trav**: Piotr okayed it. still need 👍 from Henry, Arjun, Crowley
+- _Arjun taps [Approve]_
+- **trav**: Arjun okayed it. still need 👍 from Henry, Crowley
+- _Crowley taps [Approve]_
+- **trav**: Crowley okayed it. still need 👍 from Henry
+- **Piotr**: henry's at practice, i'll approve for him. go ahead trav
+- _Henry taps [Approve]_
+- **trav**: booked ✅ eixample 3br with balcony, €1,380
+      order EIX-90458 · refundable until sat mar 7 11:59pm
+      tab: Henry, Chase, Piotr, Arjun, Crowley → Dean €230
+
+### 4. Barça tickets
+
+_tue feb 10 · 7:30pm_
+
+- **Arjun**: WE HAVE TO SEE BARÇA. sevilla is at home sunday the 15th
+- **Dean**: @trav get the 6 of us barça vs sevilla tickets for sunday mar 15
+- **trav**: fc barcelona vs sevilla fc sun mar 15 9pm, 6 tickets: Dean, Henry, Chase, Piotr, Arjun, Crowley
+      1. Gol Nord · €68 each · €408 total · non-refundable
+      2. Tribuna lateral · €72 each · €432 total · non-refundable · €24 more
+      Dean, tap one (or reply 1 or 2) and i book it on your card, split 6 ways. nothing's booked yet
+- **Dean**: 2
+- **trav**: booked ✅ fc barcelona vs sevilla fc, 6 tickets, €432
+      order FCB-48213 · non-refundable
+      QR codes are in your dms, one each
+      tab: Henry, Chase, Piotr, Arjun, Crowley → Dean €72
+      bought on Dean's pick, under the €500 auto-buy cap
+- 🔒 dm → Dean · **trav**: your fc barcelona vs sevilla fc ticket for sun mar 15 🎟️
+      doors 7:30pm · Carrer d'Arístides Maillol 12
+      gate 14 · sector 234 · row 8 · seat 10
+      this one's yours only, don't forward it. everyone got their own
+- 🔒 dm → Henry · **trav**: your fc barcelona vs sevilla fc ticket for sun mar 15 🎟️
+      doors 7:30pm · Carrer d'Arístides Maillol 12
+      gate 14 · sector 234 · row 8 · seat 11
+      this one's yours only, don't forward it. everyone got their own
+- 🔒 dm → Chase · **trav**: your fc barcelona vs sevilla fc ticket for sun mar 15 🎟️
+      doors 7:30pm · Carrer d'Arístides Maillol 12
+      gate 14 · sector 234 · row 8 · seat 12
+      this one's yours only, don't forward it. everyone got their own
+- 🔒 dm → Piotr · **trav**: your fc barcelona vs sevilla fc ticket for sun mar 15 🎟️
+      doors 7:30pm · Carrer d'Arístides Maillol 12
+      gate 14 · sector 234 · row 8 · seat 13
+      this one's yours only, don't forward it. everyone got their own
+- 🔒 dm → Arjun · **trav**: your fc barcelona vs sevilla fc ticket for sun mar 15 🎟️
+      doors 7:30pm · Carrer d'Arístides Maillol 12
+      gate 14 · sector 234 · row 8 · seat 14
+      this one's yours only, don't forward it. everyone got their own
+- 🔒 dm → Crowley · **trav**: your fc barcelona vs sevilla fc ticket for sun mar 15 🎟️
+      doors 7:30pm · Carrer d'Arístides Maillol 12
+      gate 14 · sector 234 · row 8 · seat 15
+      this one's yours only, don't forward it. everyone got their own
+
+### 5. dinner expense
+
+_thu mar 12 · 9:40am · day 1_
+
+- **Chase**: LANDED 🛬
+- 🔒 dm from Arjun · **Arjun**: email receipts on
+- 🔒 dm → Arjun · **trav**: email import on. receipts that look shared come to you first, nothing reaches the group until you say so
+- 🔒 dm from Crowley · **Crowley**: card import on
+- 🔒 dm → Crowley · **trav**: card import on. charges that look shared come to you first, nothing reaches the group until you say so
+- **Piotr**: @trav i paid €126 for dinner, everyone
+- **trav**: logged: €126 dinner on Piotr, 6 ways → €21 each
+      👎 to undo or tell me what to change
+      [Undo]
+- _⏩ clock → fri mar 13 · 10am · day 2 (next morning)_
+- **trav**: running tab, day 2
+      Dean is owed €1,489
+      Henry, Chase, Arjun, Crowley owe €323 each · Piotr owes €197
+      no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today
+
+### 6. Uber email receipt
+
+_fri mar 13 · 11:30pm · day 2_
+
+- **Crowley**: bar crawl in el born?? who's in
+- **Chase**: me
+- **Piotr**: ya
+- **Henry**: im beat, heading back
+- **Arjun**: in
+- **Dean**: in
+- **Chase**: where r u guys
+- **Arjun**: bar with the green door
+- _Arjun's Uber receipt email arrives (mock inbox): €18.60, 4 riders_
+- 🔒 dm → Arjun · **trav**: Uber receipt from last night: €18.60, El Born → Eixample, 4 riders
+      split with Dean, Piotr, Crowley? 👍 yes · 👎 just me · or tell me who rode
+      [Share it] [Keep private]
+- _Arjun taps [Share it]_
+- _(notice) Arjun added Uber €18.60 · 4 ways (not Henry, Chase)_
+- 🔒 dm → Arjun · **trav**: logged: €18.60 Uber on Arjun, 4 ways (not Henry, Chase) → €4.65 each
+      the group sees one line about it, nothing else
+      👎 to undo or tell me what to change
+      [Undo]
+- _⏩ clock → sat mar 14 · 10am · day 3 (next morning)_
+- **trav**: morning after, day 3 ☀️
+      last night: Uber (4 of you, not Henry or Chase) €18.60
+      €18.60 total, €4.65 each
+      tab: Crowley → Dean €327.65 is the big one, full list in the card
+
+### 7. Razzmatazz, 5 of 6
+
+_sat mar 14 · 8:30pm · day 3_
+
+- **Henry**: yeah im out tonight, sorry guys. have fun
+- **Dean**: @trav i paid €84 for dinner, split with everyone but Henry
+- **trav**: logged: €84 dinner on Dean, 5 ways (not Henry) → €16.80 each
+      👎 to undo or tell me what to change
+      [Undo]
+- **Dean**: @trav get the 5 of us Razzmatazz tickets, Henry's sick
+- **trav**: booked ✅ razzmatazz, 5 tickets, €90
+      order RZ-48214 · refundable until 10pm
+      QR codes are in your dms, one each
+      tab: Chase, Piotr, Arjun, Crowley → Dean €18
+      bought on Dean's ask, under the €500 auto-buy cap
+- 🔒 dm → Dean · **trav**: your razzmatazz ticket for tonight 🎟️
+      doors 12am · Carrer dels Almogàvers 122
+      this one's yours only, don't forward it. everyone got their own
+- 🔒 dm → Chase · **trav**: your razzmatazz ticket for tonight 🎟️
+      doors 12am · Carrer dels Almogàvers 122
+      this one's yours only, don't forward it. everyone got their own
+- 🔒 dm → Piotr · **trav**: your razzmatazz ticket for tonight 🎟️
+      doors 12am · Carrer dels Almogàvers 122
+      this one's yours only, don't forward it. everyone got their own
+- 🔒 dm → Arjun · **trav**: your razzmatazz ticket for tonight 🎟️
+      doors 12am · Carrer dels Almogàvers 122
+      this one's yours only, don't forward it. everyone got their own
+- 🔒 dm → Crowley · **trav**: your razzmatazz ticket for tonight 🎟️
+      doors 12am · Carrer dels Almogàvers 122
+      this one's yours only, don't forward it. everyone got their own
+- **Dean**: @trav get the 5 of us Razzmatazz tickets, Henry's sick
+- **trav**: Dean, Chase, Piotr, Arjun, Crowley already have a ticket for that one. who else is coming?
+- **Crowley**: @trav 2 waters in here were €28, €14 EACH, me and chase
+- **trav**: logged: €28 2 waters in here on Crowley, 2 ways (Chase, Crowley) → €14 each
+      👎 to undo or tell me what to change
+      [Undo]
+
+### 8. card import: Crowley's 2am Uber
+
+_sun mar 15 · 9am · day 4_
+
+- _Crowley's card syncs (Plaid-shaped mock, simulated clock)_
+- 🔒 dm → Crowley · **trav**: saw €23.40 from Uber at 2:14am, that the ride back from razzmatazz?
+      looks shared. 👍 to split with the 5 who went, 👎 to keep it off the tab
+      [Share it] [Keep private]
+- _Crowley taps [Share it]_
+- _(notice) Crowley added Uber €23.40 · 5 ways (not Henry)_
+- 🔒 dm → Crowley · **trav**: logged: €23.40 Uber on Crowley, 5 ways (not Henry) → €4.68 each
+      the group sees one line about it, nothing else
+      👎 to undo or tell me what to change
+      [Undo]
+
+### 9. Morning After
+
+_sun mar 15 · 9am · day 4_
+
+- _⏩ clock → sun mar 15 · 10am · day 4 (next morning)_
+- **trav**: morning after, day 4 ☀️
+      last night: dinner (5 of you, not Henry) €84 · Razzmatazz €90 · 2 waters in here (2 of you) €28 · +1 more
+      €225.40 total
+      tab: Chase → Dean €376.48 is the big one, full list in the card
+      today: FC Barcelona vs Sevilla FC at 9pm, tickets in your dms
+- _⏩ clock → mon mar 16 · 10am · day 5 (next morning)_
+- _(simulator status: clock → mon mar 16 · 10am · day 5 · 1 job ran, trav stayed quiet (scheduled:morning_after:silent))_
+- _⏩ clock → tue mar 17 · 10am · day 6 (last morning)_
+- 🔒 dm → Crowley · **trav**: saw €90 from Sala Apolo at 5:05pm
+      looks shared. 👍 to split with everyone, 👎 to keep it off the tab
+      [Share it] [Keep private]
+- _(simulator status: clock → tue mar 17 · 10am · day 6 · 1 job ran, trav stayed quiet (scheduled:morning_after:silent))_
+
+### 10. settle-up
+
+_tue mar 17 · 10:30am · day 6_
+
+- **Dean**: @trav settle now
+- **trav**: final settle, 5 transfers and everyone's square
+      Henry → Dean €323 · zelle
+      Chase → Dean €376.48 · venmo
+      Piotr → Dean €241.13
+      Arjun → Dean €348.53 · venmo
+      Crowley → Dean €329.73 · venmo
+      pay details are in your dms. tap Sent when you've paid. whoever's getting it taps Got it or 👍, that's what clears it
+      [Sent] [Got it]
+- 🔒 dm → Henry · **trav**: your settle: €323 (≈$352.13) to Dean on zelle
+      zelle has no links, so copy Dean's zelle into your bank app: dean@example.com
+      tap Sent on the group card once it's gone
+- 🔒 dm → Chase · **trav**: your settle: €376.48 (≈$410.44) to Dean on venmo
+      it opens with Dean, the amount and the note filled in. tap Sent on the group card once it's gone
+      venmo://paycharge?txn=pay&recipients=dean-trav&amount=410.44&note=Barcelona%20spring%20break%20settle-up
+- 🔒 dm → Piotr · **trav**: your settle: €241.13 to Dean. you two don't have a payment app in common
+      Dean takes venmo @dean-trav · zelle dean@example.com. tap Sent on the group card once it's gone
+- 🔒 dm → Arjun · **trav**: your settle: €348.53 (≈$379.97) to Dean on venmo
+      it opens with Dean, the amount and the note filled in. tap Sent on the group card once it's gone
+      venmo://paycharge?txn=pay&recipients=dean-trav&amount=379.97&note=Barcelona%20spring%20break%20settle-up
+- 🔒 dm → Crowley · **trav**: your settle: €329.73 (≈$359.47) to Dean on venmo
+      it opens with Dean, the amount and the note filled in. tap Sent on the group card once it's gone
+      venmo://paycharge?txn=pay&recipients=dean-trav&amount=359.47&note=Barcelona%20spring%20break%20settle-up
+- _Chase taps [Sent]_
+- **trav**: Dean, tap Got it or 👍 once it lands
+      final settle, 5 transfers and everyone's square
+      Henry → Dean €323 · zelle
+      Chase says sent €376.48 to Dean
+      Piotr → Dean €241.13
+      Arjun → Dean €348.53 · venmo
+      Crowley → Dean €329.73 · venmo
+      pay details are in your dms. tap Sent when you've paid. whoever's getting it taps Got it or 👍, that's what clears it
+      [Sent] [Got it] [Undo]
+- _Dean reacts 👍 on trav's settle_up_
+- **trav**: final settle, 1 of 5 paid, 4 to go
+      Henry → Dean €323 · zelle
+      Chase → Dean €376.48 · paid
+      Piotr → Dean €241.13
+      Arjun → Dean €348.53 · venmo
+      Crowley → Dean €329.73 · venmo
+      pay details are in your dms. tap Sent when you've paid. whoever's getting it taps Got it or 👍, that's what clears it
+      [Sent] [Got it] [Undo]
+> **settle-up** (`ledger.settle` over the trip ledger): 8 expenses, €2,182 total
+>
+> - Dean: is owed €1,618.87
+> - Henry: owes €323
+> - Chase: owes €376.48
+> - Piotr: owes €241.13
+> - Arjun: owes €348.53
+> - Crowley: owes €329.73
+>
+> - Henry → Dean €323
+> - Chase → Dean €376.48
+> - Piotr → Dean €241.13
+> - Arjun → Dean €348.53
+> - Crowley → Dean €329.73
+> - after these 5 transfers everyone is at €0
+
+### 11. trip Wrapped
+
+_tue mar 17 · 10:30am · day 6_
+
+- _⏩ clock → wed mar 18 · 10am · trip over (end of trip)_
+- **trav**: barcelona spring break wrapped 🎉
+      6 days · 6 people · €2,182 · €363.67 each
+      €1,380 on lodging, the top category
+      €225.40 on the big night, sat mar 14
+      3 nights on the tab · latest receipt 2:14am
+      biggest meal: €126, on Piotr
+      places: Camp Nou · Razzmatazz
+      awards 🏆 MVP Spender: Dean (€1,986) · Night Owl: Crowley · Always In: Chase (3 of 3)
+      final settle is in the card, 4 transfers and you're done 💸
+> **Wrapped card, final settle-up** (5 transfers):
+>
+> - Henry → Dean €323
+> - Chase → Dean €376.48 · paid
+> - Piotr → Dean €241.13
+> - Arjun → Dean €348.53
+> - Crowley → Dean €329.73
+
+PASS: 58/58 checks

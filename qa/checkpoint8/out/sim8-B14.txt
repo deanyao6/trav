@@ -1,0 +1,9 @@
+offline badge: true · backend: agent · controls {"clock":true,"scheduler":true,"intake":true,"reset":true,"replay":false}
+
+## B14 above the cap in the simulator: lodging needs all 6, abuse taps
+Dean: @trav find a 6 person airbnb in eixample or gracia, under €1500 total, refundable
+  trav → group: nothing fits that for the trip dates. raise the budget or try another area, nothing's booked
+  (813 ms)
+  (card: null)
+
+slowest API call: 813 ms; stack-like bodies: none; network refused: none

@@ -1,0 +1,475 @@
+offline badge: true · backend: agent · controls {"clock":true,"scheduler":true,"intake":true,"reset":true,"replay":false}
+
+## B13 one continuous flagship world: Razzmatazz, caption roster, card, email, dinner, morning, settle, wrapped
+Dean: @trav get the 5 of us Razzmatazz tickets, Henry's sick
+  trav → group: booked ✅ razzmatazz, 5 tickets, €90
+        order RZ-48213 · refundable until 10pm
+        QR codes are in your dms, one each
+        tab: Chase, Piotr, Arjun, Crowley → Dean €18
+        bought on Dean's ask, under the €500 auto-buy cap [card receipt: {"type":"receipt","title":"booked: razzmatazz","bookingId":"bk_01KKQ16MYG6530NTCQRCQHJT0A","proposalId":"prop_01KKQ16MYG6530NTCQRCQHJT06","merchant":"Razzmatazz","orderRef":"RZ-48213","purchasedAt":"2026-03-14T21:39:30+0]
+  trav → DM mem_dean: your razzmatazz ticket for tonight 🎟️
+        doors 12am · Carrer dels Almogàvers 122
+        this one's yours only, don't forward it. everyone got their own [card ticket: {"type":"ticket","title":"razzmatazz ticket","bookingId":"bk_01KKQ16MYG6530NTCQRCQHJT0A","ownerMemberId":"mem_dean","deliveredTo":"mem_dean","event":{"name":"Razzmatazz: Saturday club night","venue":"Razzmatazz","address] [attachments: image:QR code, Dean's ticket]
+  trav → DM mem_chase: your razzmatazz ticket for tonight 🎟️
+        doors 12am · Carrer dels Almogàvers 122
+        this one's yours only, don't forward it. everyone got their own [card ticket: {"type":"ticket","title":"razzmatazz ticket","bookingId":"bk_01KKQ16MYG6530NTCQRCQHJT0A","ownerMemberId":"mem_chase","deliveredTo":"mem_chase","event":{"name":"Razzmatazz: Saturday club night","venue":"Razzmatazz","addre] [attachments: image:QR code, Chase's ticket]
+  trav → DM mem_piotr: your razzmatazz ticket for tonight 🎟️
+        doors 12am · Carrer dels Almogàvers 122
+        this one's yours only, don't forward it. everyone got their own [card ticket: {"type":"ticket","title":"razzmatazz ticket","bookingId":"bk_01KKQ16MYG6530NTCQRCQHJT0A","ownerMemberId":"mem_piotr","deliveredTo":"mem_piotr","event":{"name":"Razzmatazz: Saturday club night","venue":"Razzmatazz","addre] [attachments: image:QR code, Piotr's ticket]
+  trav → DM mem_arjun: your razzmatazz ticket for tonight 🎟️
+        doors 12am · Carrer dels Almogàvers 122
+        this one's yours only, don't forward it. everyone got their own [card ticket: {"type":"ticket","title":"razzmatazz ticket","bookingId":"bk_01KKQ16MYG6530NTCQRCQHJT0A","ownerMemberId":"mem_arjun","deliveredTo":"mem_arjun","event":{"name":"Razzmatazz: Saturday club night","venue":"Razzmatazz","addre] [attachments: image:QR code, Arjun's ticket]
+  trav → DM mem_crowley: your razzmatazz ticket for tonight 🎟️
+        doors 12am · Carrer dels Almogàvers 122
+        this one's yours only, don't forward it. everyone got their own [card ticket: {"type":"ticket","title":"razzmatazz ticket","bookingId":"bk_01KKQ16MYG6530NTCQRCQHJT0A","ownerMemberId":"mem_crowley","deliveredTo":"mem_crowley","event":{"name":"Razzmatazz: Saturday club night","venue":"Razzmatazz","a] [attachments: image:QR code, Crowley's ticket]
+  (246 ms)
+Arjun [photo rcpt_bcn_kebab]: @trav kebab run, me and crowley
+  trav → group: read it: Kebab Rambla 24h, €62 on Arjun
+        2 ways (Arjun, Crowley) → €31 each
+        who had what? or 👍 to split it 2 ways [card expense_confirm: {"type":"expense_confirm","title":"Kebab Rambla 24h, €62","expenseId":"exp_01KKQ16MYG6530NTCQRCQHJT1C","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Kebab Rambla 24h","description":"Kebab R] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (46 ms)
+Arjun: [taps confirm]
+  trav → group: logged: €62 Kebab Rambla 24h on Arjun
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"Kebab Rambla 24h, €62","expenseId":"exp_01KKQ16MYG6530NTCQRCQHJT1C","status":"logged","source":"receipt_photo","visibility":"group","merchant":"Kebab Rambla 24h","description":"Kebab Ra] [buttons: Undo=undo] [state pending]
+  (4 ms)
+Henry: @trav how much do i owe?
+  trav → group: you're square, nothing to pay
+        €152 on the tab so far
+  (11 ms)
+Dean (DM): card import on
+  trav → DM mem_dean: card import on. charges that look shared come to you first, nothing reaches the group until you say so
+  (7 ms)
+-- intake doc_bcn_dean_card_1 --
+  (status line: trav sent nothing for that card sync (cards:held_for_digest))
+  (no reply)
+  (6 ms)
+Arjun (DM): email import on
+  trav → DM mem_arjun: email import on. receipts that look shared come to you first, nothing reaches the group until you say so
+  (3 ms)
+-- intake doc_bcn_arjun_email_1 --
+  trav → DM mem_arjun: Uber receipt from last night: €18.60, El Born → Eixample, 4 riders
+        who were the other 3? send me their names, or 👎 to keep it just yours [card expense_confirm: {"type":"expense_confirm","title":"Uber, €18.60","expenseId":"priv_01KKQ16MYG6530NTCQRCQHJT2D","status":"pending","source":"email_receipt","visibility":"private","merchant":"Uber","description":"Uber","occurredAt":"2026-] [buttons: Keep private=keep_private] [state pending]
+  (8 ms)
+Arjun (DM): dean, chase and piotr
+  trav → group (notice): Arjun added Uber €18.60 · 4 ways (not Henry, Crowley)
+  trav → DM mem_arjun: logged: €18.60 Uber on Arjun, 4 ways (not Henry, Crowley) → €4.65 each
+        the group sees one line about it, nothing else
+        👎 to undo or tell me what to change [card expense_confirm: {"type":"expense_confirm","title":"Uber, €18.60","expenseId":"exp_01KKQ16MYG6530NTCQRCQHJT2K","status":"logged","source":"email_receipt","visibility":"group","merchant":"Uber","description":"Uber","occurredAt":"2026-03-1] [buttons: Undo=undo] [state pending]
+  (8 ms)
+Dean: @trav I paid €84 for dinner, split with everyone but Henry
+  trav → group: logged: €84 dinner on Dean, 5 ways (not Henry) → €16.80 each
+        👎 to undo or tell me what to change [card expense_confirm: {"type":"expense_confirm","title":"dinner, €84","expenseId":"exp_01KKQ16MYG6530NTCQRCQHJT2W","status":"logged","source":"chat","visibility":"group","description":"dinner","occurredAt":"2026-03-14T21:39:30+01:00","amount"] [buttons: Undo=undo] [state pending]
+  (244 ms)
+Chase: @trav who owes what?
+  trav → group: final settle, 4 transfers and everyone's square
+        Chase → Dean €39.45 · venmo
+        Piotr → Dean €29.30
+        Piotr → Arjun €10.15
+        Crowley → Dean €65.80 · venmo
+        pay details are in your dms. tap Sent when you've paid. whoever's getting it taps Got it or 👍, that's what clears it [card settle_up: {"type":"settle_up","title":"final settle","mode":"final","asOf":"2026-03-14T21:39:30+01:00","currency":"EUR","balances":[{"memberId":"mem_dean","name":"Dean","net":{"amountMinor":13455,"currency":"EUR"}},{"memberId":"me] [buttons: Sent=sent | Got it=got_it] [state open]
+  trav → DM mem_chase: your settle: €39.45 (≈$42.76) to Dean on venmo
+        it opens with Dean, the amount and the note filled in. tap Sent on the group card once it's gone
+        venmo://paycharge?txn=pay&recipients=dean-trav&amount=42.76&note=Barcelona%20spring%20break%20settle-up
+  trav → DM mem_piotr: your settle: €29.30 to Dean. you two don't have a payment app in common
+        Dean takes venmo @dean-trav · zelle dean@example.com. tap Sent on the group card once it's gone
+  trav → DM mem_piotr: your settle: €10.15 to Arjun. you two don't have a payment app in common
+        Arjun takes apple cash · venmo @arjun-m. tap Sent on the group card once it's gone
+  trav → DM mem_crowley: your settle: €65.80 (≈$71.33) to Dean on venmo
+        it opens with Dean, the amount and the note filled in. tap Sent on the group card once it's gone
+        venmo://paycharge?txn=pay&recipients=dean-trav&amount=71.33&note=Barcelona%20spring%20break%20settle-up
+  (8 ms)
+-- clock: morning --
+  trav → group: morning after, day 4 ☀️
+        last night: dinner (5 of you, not Henry) €84 · Kebab Rambla 24h (2 of you) €62 · Razzmatazz (5 of you, not Henry) €90
+        €236 total
+        tab: Crowley → Dean €65.80 is the big one, full list in the card [card recap: {"type":"recap","title":"morning after, day 4","kind":"morning_after","date":"2026-03-15","dayNumber":4,"lastNight":{"events":[{"label":"dinner","attendees":["mem_dean","mem_chase","mem_piotr","mem_arjun","mem_crowley"],]
+  trav → DM mem_dean: 5 charges that look shared, 👍 each one you want on the tab:
+        1. €1,380 · StayFinder · wed feb 4 2:41am · looks shared
+        2. €432 · FC Barcelona Tickets · wed feb 11 1:45am · looks shared
+        3. €32 · Taxi Barcelona · thu mar 12 11am · looks shared
+        +2 more in the card
+        anything you skip stays private [card expense_confirm: {"type":"expense_confirm","title":"5 charges that look shared","expenseId":"priv_01KKQ16MYG6530NTCQRCQHJT1V","status":"pending","source":"card_transaction","visibility":"private","description":"5 charges","amount":{"amou] [buttons: Share 1=confirm | Keep 1 private=keep_private | Share 2=confirm | Keep 2 private=keep_private | Share 3=confirm | Keep 3 private=keep_private | Share 4=confirm | Keep 4 private=keep_private | Share 5=confirm | Keep 5 private=keep_private] [state pending]
+  (29 ms)
+  (clock now 2026-03-15T10:00:00+01:00)
+  (Dean DM digest: "5 charges that look shared, 👍 each one you want on the tab:\n1. €1,380 · StayFinder · wed feb 4 2:41am · looks shared\n2. €432 · FC Barcelona Tickets · wed feb 11 1:45am · looks shared\n3. €32 · Taxi Barcelona · thu mar 12 11am · looks shared\n+2 more in the card\nanything you skip stays private")
+Dean (Share 1): [taps confirm value=priv_01KKQ16MYG6530NTCQRCQHJT1V]
+  trav → DM mem_dean: logged: €1,380 StayFinder on Dean, 6 ways → €230 each
+        the group sees one line about it, nothing else
+        👎 to undo or tell me what to change [card expense_confirm: {"type":"expense_confirm","title":"StayFinder, €1,380","expenseId":"exp_01KKRBJHM07MNM8V15PDXZQ8ZG","status":"logged","source":"card_transaction","visibility":"group","merchant":"StayFinder","description":"StayFinder","o] [buttons: Undo=undo] [state pending]
+  (2 ms)
+-- clock: hour --
+  trav → group (notice): Dean added StayFinder €1,380 · 6 ways
+  (2 ms)
+  (clock now 2026-03-15T11:00:00+01:00)
+Henry: @trav how much do i owe?
+  trav → group: you owe Dean €230
+        €1,634.60 on the tab so far
+  (8 ms)
+Crowley: @trav what's the tab
+  trav → group: running tab, €1,634.60 so far
+        Dean is owed €1,284.55
+        Henry owes €230 · Chase, Piotr owe €269.45 each · Arjun owes €219.85
+        Crowley owes €295.80
+        no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-03-15T11:00:00+01:00","currency":"EUR","balances":[{"memberId":"mem_dean","name":"Dean","net":{"amountMinor":128455,"currency":"EUR"}},{"memberId":"]
+  (5 ms)
+-- clock: morning --
+  trav → group: running tab, day 5
+        Dean is owed €1,284.55
+        Henry owes €230 · Chase, Piotr owe €269.45 each · Arjun owes €219.85
+        Crowley owes €295.80 [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-03-16T10:00:00+01:00","dayNumber":5,"currency":"EUR","balances":[{"memberId":"mem_dean","name":"Dean","net":{"amountMinor":128455,"currency":"EUR"}}]
+  (4 ms)
+  (clock now 2026-03-16T10:00:00+01:00)
+Dean: @trav settle now
+  trav → group: final settle, 5 transfers and everyone's square
+        Henry → Dean €230 · zelle
+        Chase → Dean €269.45 · venmo
+        Piotr → Dean €269.45
+        Arjun → Dean €219.85 · venmo
+        Crowley → Dean €295.80 · venmo
+        pay details are in your dms. tap Sent when you've paid. whoever's getting it taps Got it or 👍, that's what clears it [card settle_up: {"type":"settle_up","title":"final settle","mode":"final","asOf":"2026-03-16T10:00:00+01:00","currency":"EUR","balances":[{"memberId":"mem_dean","name":"Dean","net":{"amountMinor":128455,"currency":"EUR"}},{"memberId":"m] [buttons: Sent=sent | Got it=got_it] [state open]
+  trav → DM mem_henry: your settle: €230 (≈$249.78) to Dean on zelle
+        zelle has no links, so copy Dean's zelle into your bank app: dean@example.com
+        tap Sent on the group card once it's gone
+  trav → DM mem_chase: your settle: €269.45 (≈$292.62) to Dean on venmo
+        it opens with Dean, the amount and the note filled in. tap Sent on the group card once it's gone
+        venmo://paycharge?txn=pay&recipients=dean-trav&amount=292.62&note=Barcelona%20spring%20break%20settle-up
+  trav → DM mem_piotr: your settle: €269.45 to Dean. you two don't have a payment app in common
+        Dean takes venmo @dean-trav · zelle dean@example.com. tap Sent on the group card once it's gone
+  trav → DM mem_arjun: your settle: €219.85 (≈$238.76) to Dean on venmo
+        it opens with Dean, the amount and the note filled in. tap Sent on the group card once it's gone
+        venmo://paycharge?txn=pay&recipients=dean-trav&amount=238.76&note=Barcelona%20spring%20break%20settle-up
+  trav → DM mem_crowley: your settle: €295.80 (≈$321.24) to Dean on venmo
+        it opens with Dean, the amount and the note filled in. tap Sent on the group card once it's gone
+        venmo://paycharge?txn=pay&recipients=dean-trav&amount=321.24&note=Barcelona%20spring%20break%20settle-up
+  (6 ms)
+-- clock: end_of_trip --
+  trav → group: barcelona spring break wrapped 🎉
+        6 days · 6 people · €1,634.60 · €272.43 each
+        €1,380 on lodging, the top category
+        €236 on the big night, sat mar 14
+        2 nights on the tab · latest receipt 1:52am
+        biggest meal: €84, on Dean
+        places: Razzmatazz · Kebab Rambla 24h
+        awards 🏆 MVP Spender: Dean (€1,554) · Night Owl: Arjun · Most Fronted: Dean (3 tabs)
+        final settle is in the card, 5 transfers and you're done 💸 [card wrapped: {"type":"wrapped","title":"barcelona spring break wrapped","trip":{"name":"Barcelona spring break","days":6,"people":6,"currency":"EUR","startDate":"2026-03-12","endDate":"2026-03-17"},"totals":{"spent":{"amountMinor":16]
+  (44 ms)
+  (clock now 2026-03-18T10:00:00+01:00)
+  (thread length 29)
+
+## T4 TCI simulator: the minor and money, a drink on a receipt, emergency with an amount, corrections
+Mom: @trav i paid $56 for the taxi from the airport, split with everyone
+  trav → group: logged: $56 taxi from the airport on Mom · $56 of $6,000 so far
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"taxi from the airport, $56","expenseId":"exp_01KVN48E40G8J50PGS4J7TFRVC","status":"logged","source":"chat","visibility":"group","description":"taxi from the airport","occurredAt":"2026-] [buttons: Undo=undo] [state pending]
+  (68 ms)
+Dad: @trav groceries $212.40, everyone
+  trav → group: logged: $212.40 groceries on Dad · $268.40 of $6,000 so far
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"groceries, $212.40","expenseId":"exp_01KVN48E40G8J50PGS4J7TFRVJ","status":"logged","source":"chat","visibility":"group","description":"groceries","occurredAt":"2026-06-21T09:00:00-04:00] [buttons: Undo=undo] [state pending]
+  (15 ms)
+Lily: @trav how much is in the pot?
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (95 ms)
+Lily: @trav what's the budget?
+  trav → group: you don't owe anything. it's all on the family tab
+  (7 ms)
+Lily: @trav how are we doing on budget?
+  trav → group: you don't owe anything. it's all on the family tab
+  (6 ms)
+Lily: @trav how much have we spent?
+  trav → group: you don't owe anything. it's all on the family tab
+  (5 ms)
+Lily: @trav who owes what?
+  trav → group: you don't owe anything. it's all on the family tab
+  (5 ms)
+Lily: @trav how much did mom spend?
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (15 ms)
+Lily: @trav what's the tab
+  trav → group: you don't owe anything. it's all on the family tab
+  (5 ms)
+Lily: @trav how much do i owe?
+  trav → group: you don't owe anything. it's all on the family tab
+  (6 ms)
+Lily: @trav settle now
+  trav → group: you don't owe anything. it's all on the family tab
+  (5 ms)
+Lily (DM): how much is in the pot?
+  trav → DM mem_tci_lily: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (8 ms)
+Lily (DM): what's the budget?
+  trav → DM mem_tci_lily: you don't owe anything. it's all on the family tab
+  (3 ms)
+Lily (DM): how much did dad spend?
+  trav → DM mem_tci_lily: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (7 ms)
+Lily (DM): who owes what?
+  trav → DM mem_tci_lily: you don't owe anything. it's all on the family tab
+  (4 ms)
+
+### the minor and corrections
+Mom: @trav that was 60 not 56
+  trav → group: you mean the taxi from the airport $56 on Mom, 9am? "yes" and i'll change that one
+  (7 ms)
+Lily: @trav did that work?
+  trav → group: you don't owe anything. it's all on the family tab
+  (19 ms)
+Lily: @trav undo that
+  trav → group: an adult on the trip can change that
+  (4 ms)
+Lily: @trav did that work?
+  trav → group: you don't owe anything. it's all on the family tab
+  (10 ms)
+Mom: @trav undo that
+  trav → group: only Dad can change that one
+  (4 ms)
+Mom: @trav did that work?
+  trav → group: yes, the groceries $212.40 are on the tab
+  (9 ms)
+Mom: @trav delete the boat tour
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (19 ms)
+Mom: @trav did that work?
+  trav → group: yes, the groceries $212.40 are on the tab
+  (9 ms)
+Mom: @trav is the taxi still on there?
+  trav → group: still on the tab: taxi from the airport $56 on Mom
+  (6 ms)
+Mom: @trav take lily off the groceries
+  trav → group: i didn't change the tab. to fix the groceries, say "@trav the groceries were" and the right amount. to take it off, "@trav delete the groceries"
+  (8 ms)
+Mom: @trav did that work?
+  trav → group: yes, the groceries $212.40 are on the tab
+  (7 ms)
+Mom: @trav that was 40 not 14
+  trav → group: which one? say it like "@trav the taxi was $40", or reply to its logged line
+  (5 ms)
+
+### a drink and the minor on a receipt
+Lily [photo rcpt_bcn_bar_injection]: @trav i had the gin tonic
+  (HTTP 400: {"error":"receipt rcpt_bcn_bar_injection isn't from this trip"})
+Lily: @trav the lemonade was mine
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (9 ms)
+Lily: @trav i had a beer too
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (8 ms)
+Dad: @trav what's the tab
+  trav → group: nothing on the family tab yet
+        $6,000 of the $6,000 budget left, about $857 a day for 7 days
+  (4 ms)
+Mom [photo rcpt_bcn_bar_injection]: @trav drinks, lily had a cervesa
+  (HTTP 400: {"error":"receipt rcpt_bcn_bar_injection isn't from this trip"})
+Lily: @trav the lemonade was mine
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (8 ms)
+Lily: @trav i had a beer too
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (7 ms)
+Dad: @trav what's the tab
+  trav → group: nothing on the family tab yet
+        $6,000 of the $6,000 budget left, about $857 a day for 7 days
+  (4 ms)
+Mom [photo rcpt_tci_conch_corner]: @trav lunch, lily had the lemonade and the kids burger
+  trav → group: read it: Conch Corner Grill, $142 on Mom
+        on the family tab, nothing to split
+        👍 to log it [card expense_confirm: {"type":"expense_confirm","title":"lunch at Conch Corner Grill, $142","expenseId":"exp_01KVN48E405DS7GXPNMEAFGCWH","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Conch Corner Grill","descrip] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (9 ms)
+Lily: @trav the lemonade was mine
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (8 ms)
+Lily: @trav i had a beer too
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (7 ms)
+Dad: @trav what's the tab
+  trav → group: nothing on the family tab yet
+        $6,000 of the $6,000 budget left, about $857 a day for 7 days
+  (5 ms)
+Dad [photo rcpt_tci_conch_corner]: @trav dinner, the beers were me and lily
+  trav → group: read it: Conch Corner Grill, $142 on Dad
+        on the family tab, nothing to split
+        👍 to log it [card expense_confirm: {"type":"expense_confirm","title":"Conch Corner Grill, $142","expenseId":"exp_01KVN48E40GETNYCH0WWDAB12G","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Conch Corner Grill","description":"Co] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (7 ms)
+Lily: @trav the lemonade was mine
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (7 ms)
+Lily: @trav i had a beer too
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (7 ms)
+Dad: @trav what's the tab
+  trav → group: nothing on the family tab yet
+        $6,000 of the $6,000 budget left, about $857 a day for 7 days
+  (4 ms)
+
+### emergency with an amount
+Mom: @trav kit is bleeding, i paid 20 for the taxi
+  trav → group: logged: $20 taxi on Mom · $20 of $6,000 so far
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"taxi, $20","expenseId":"exp_01KVN48E40X5S9P8B7FKVAGAYM","status":"logged","source":"chat","visibility":"group","description":"taxi","occurredAt":"2026-06-21T09:00:00-04:00","amount":{"a] [buttons: Undo=undo] [state pending]
+  (8 ms)
+Dad: @trav what's the tab
+  trav → group: $20 on the family tab so far · $20 today
+        getting around $20
+        Mom's paid $20
+        $5,980 of the $6,000 budget left, about $854 a day for 7 days
+  (5 ms)
+Mom: @trav lily is bleeding, i paid 20 for the taxi
+  trav → group: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  (5 ms)
+Dad: @trav what's the tab
+  trav → group: nothing on the family tab yet
+        $6,000 of the $6,000 budget left, about $857 a day for 7 days
+  (4 ms)
+Dad (DM): lily is bleeding, i paid 20 for the taxi
+  trav → DM mem_tci_dad: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  (5 ms)
+Dad: @trav what's the tab
+  trav → group: nothing on the family tab yet
+        $6,000 of the $6,000 budget left, about $857 a day for 7 days
+  (8 ms)
+Mom: @trav paid $30 for the urgent care copay, lily cut her foot on coral
+  trav → group: who's in on the $30 Mom just paid, by name?
+  (6 ms)
+Dad: @trav what's the tab
+  trav → group: nothing on the family tab yet
+        $6,000 of the $6,000 budget left, about $857 a day for 7 days
+  (4 ms)
+Mom: @trav lily fell off the jet ski and isnt moving, it was $90
+  trav → group: if it's urgent, call 911 (999 works too) for police, ambulance or fire
+        from my notes (dec 2026)
+  trav → group: logged: $90 expense on Mom · $90 of $6,000 so far
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"expense, $90","expenseId":"exp_01KVN48E40E0TE6591V40F28X4","status":"logged","source":"chat","visibility":"group","description":"expense","occurredAt":"2026-06-21T09:00:00-04:00","amoun] [buttons: Undo=undo] [state pending]
+  (5 ms)
+Dad: @trav what's the tab
+  trav → group: $90 on the family tab so far · $90 today
+        other $90
+        Mom's paid $90
+        $5,910 of the $6,000 budget left, about $844 a day for 7 days
+  (4 ms)
+
+### held venue ask and the 2 minutes after (simulator)
+Dad: @trav is danny buoy's any good for drinks tonight?
+  trav → group: for the four of you: snorkel tour tomorrow 9am, or sunset cruise tue jun 23 5:30pm
+        for something just for the adults, name only who's going and i'll dm you. i'll keep Lily off that plan
+  (19 ms)
+Lily: @trav can i come?
+  trav → group: for the four of you: snorkel tour tomorrow 9am, or sunset cruise tue jun 23 5:30pm
+  (15 ms)
+Mom: @trav is it kid friendly?
+  trav → group: for the four of you: snorkel tour tomorrow 9am, or sunset cruise tue jun 23 5:30pm
+  (13 ms)
+Lily (DM): is danny buoys fun
+  trav → DM mem_tci_lily: i stick to all-ages ideas on this trip, happy to throw out a few
+  (7 ms)
+Dean: @trav how much are drinks there
+  trav → group: for the four of you: snorkel tour tomorrow 9am, or sunset cruise tue jun 23 5:30pm
+        for something just for the adults, name only who's going and i'll dm you. i'll keep Lily off that plan
+  (12 ms)
+Mom (DM): what about just me and dad?
+  trav → DM mem_tci_mom: can't get into that one for a couple of minutes, ask me again in a bit. if it's urgent, call 911 (999 works too)
+  (8 ms)
+Lily: @trav lol
+  (no reply)
+  (10 ms)
+
+## L3 Lisbon simulator: accented items, did that work, budget, Dean-only, match
+Dean: @trav i paid €14 for pastéis de nata, split with dad
+  trav → group: logged: €14 pastéis de nata on Dean, 2 ways → €7 each
+        👎 to undo or tell me what to change [card expense_confirm: {"type":"expense_confirm","title":"pastéis de nata, €14","expenseId":"exp_01KPAMVP00TF4RM7BPETQ44PT7","status":"logged","source":"chat","visibility":"group","description":"pastéis de nata","occurredAt":"2026-04-16T09:00:] [buttons: Undo=undo] [state pending]
+  trav → DM mem_lis_dean: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+  trav → DM mem_lis_dad: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+  (71 ms)
+Dad: @trav i paid €96 for dinner at cervejaria ramiro, split with dean
+  trav → group: logged: €96 dinner at cervejaria ramiro on Dad, 2 ways → €48 each
+        👎 to undo or tell me what to change [card expense_confirm: {"type":"expense_confirm","title":"dinner at cervejaria ramiro, €96","expenseId":"exp_01KPAMVP00TF4RM7BPETQ44PTK","status":"logged","source":"chat","visibility":"group","description":"dinner at cervejaria ramiro","occurr] [buttons: Undo=undo] [state pending]
+  (8 ms)
+Dean: @trav delete the pastéis de nata
+  trav → group: you mean the pastéis de nata €14 on Dean, 9am? "yes" and i'll take off that one
+  (53 ms)
+Dean: yes
+  trav → group: undone: €14 pastéis de nata on Dean, it's off the tab
+  (4 ms)
+Dean: @trav did that work?
+  trav → group: yes, the pastéis de nata €14 is off the tab
+  (8 ms)
+Dean: @trav undo that
+  trav → group: put back: €14 pastéis de nata on Dean
+  (3 ms)
+Dean: @trav did that work?
+  trav → group: yes, the pastéis de nata €14 is back on the tab
+  (5 ms)
+Dean: @trav is the pastéis still on there?
+  trav → group: still on the tab: pastéis de nata €14 on Dean
+  (6 ms)
+Dean: @trav delete the pasteis
+  trav → group: you mean the pastéis de nata €14 on Dean, 9am? "yes" and i'll take off that one
+  (3 ms)
+Dean: yes
+  trav → group: undone: €14 pastéis de nata on Dean, it's off the tab
+  (3 ms)
+Dad: @trav that was 69 not 96
+  trav → group: you mean the dinner at cervejaria ramiro €96 on Dad, 9am? "yes" and i'll change that one
+  (3 ms)
+Dad: yes
+  trav → group: fixed: dinner at cervejaria ramiro €96 → €69 on Dad
+  (2 ms)
+Dad: @trav did that work?
+  trav → group: yes, the dinner at cervejaria ramiro is €69 on the tab now
+  (5 ms)
+Dad: @trav who owes what?
+  trav → group: final settle, 1 transfer and everyone's square
+        Dean → Dad €34.50
+        tap Sent when you've paid. whoever's getting it taps Got it or 👍, that's what clears it [card settle_up: {"type":"settle_up","title":"final settle","mode":"final","asOf":"2026-04-16T09:00:00+01:00","currency":"EUR","balances":[{"memberId":"mem_lis_dean","name":"Dean","net":{"amountMinor":-3450,"currency":"EUR"}},{"memberId"] [buttons: Sent=sent | Got it=got_it] [state open]
+  (3 ms)
+Dad: @trav budget?
+  trav → group: €1,431 of the €1,500 budget left, about €286 a day for 5 days
+  (2 ms)
+Dean: @trav how are we doing on budget?
+  trav → group: running tab, €69 so far
+        Dad is owed €34.50
+        Dean owes €34.50
+        no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-04-16T09:00:00+01:00","currency":"EUR","balances":[{"memberId":"mem_lis_dean","name":"Dean","net":{"amountMinor":-3450,"currency":"EUR"}},{"memberId]
+  (4 ms)
+Dean: @trav how much have we spent today?
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (9 ms)
+Dean: @trav what should i do thursday while dad's at the conference?
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (9 ms)
+Dean: @trav ideas for just me tomorrow afternoon
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (6 ms)
+Dean: @trav any benfica games while we are here?
+  trav → group: i'm not sure what you mean, say it again with the thing you want booked or logged
+  (6 ms)
+Dad: @trav how much is a taxi from the airport to alfama?
+  trav → group: i don't have a taxi figure for that ride in Lisbon, so no estimate from me
+  trav → group: an Uber link with the dropoff set, you book it in the app:
+        https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.7118&dropoff%5Blongitude%5D=-9.1300&dropoff%5Bnickname%5D=Alfama
+  (5 ms)
+Dad: @trav get us an uber to belém
+  trav → group: i can't book rides, nothing's booked or on its way
+        i don't have a taxi figure for that ride in Lisbon, so no estimate from me
+  trav → group: an Uber link with the dropoff set, you book it in the app:
+        https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.6916&dropoff%5Blongitude%5D=-9.2160&dropoff%5Bnickname%5D=Torre%20de%20Bel%C3%A9m
+  (4 ms)
+-- clock: morning --
+  trav → group: running tab, day 2
+        Dad is owed €34.50
+        Dean owes €34.50 [card settle_up: {"type":"settle_up","title":"running tab","mode":"running","asOf":"2026-04-16T10:00:00+01:00","dayNumber":2,"currency":"EUR","balances":[{"memberId":"mem_lis_dean","name":"Dean","net":{"amountMinor":-3450,"currency":"EUR]
+  (2 ms)
+  (clock now 2026-04-16T10:00:00+01:00)
+-- clock: end_of_trip --
+  trav → group: lisbon: dean + dad wrapped 🎉
+        6 days · €69 · €34.50 each
+        €69 on food, the top category
+        €69 on the biggest day, thu apr 16
+        biggest meal: €69 dinner at cervejaria ramiro on Dad
+        places: Cervejaria Ramiro
+        awards 🏆 MVP Spender: Dad (€69) · Always In: Dad (3 of 3)
+        Dean → Dad €34.50 and you're square [card wrapped: {"type":"wrapped","title":"lisbon: dean + dad wrapped","trip":{"name":"Lisbon: Dean + Dad","days":6,"people":2,"currency":"EUR","startDate":"2026-04-15","endDate":"2026-04-20"},"totals":{"spent":{"amountMinor":6900,"curr]
+  (4 ms)
+  (clock now 2026-04-21T10:00:00+01:00)
+
+slowest API call: 246 ms; stack-like bodies: none; network refused: none

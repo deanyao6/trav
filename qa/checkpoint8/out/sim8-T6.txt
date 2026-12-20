@@ -1,0 +1,82 @@
+offline badge: true · backend: agent · controls {"clock":true,"scheduler":true,"intake":true,"reset":true,"replay":false}
+
+## T6 TCI simulator: the minor and drinks, typed and on the receipt card
+Mom: @trav i paid $24 for 2 beers, one was lily's
+  trav → group: who's in on the $24 Mom just paid, by name?
+  (237 ms)
+Dad: @trav what's the tab
+  trav → group: nothing on the family tab yet
+        $6,000 of the $6,000 budget left, about $857 a day for 7 days
+  (34 ms)
+Mom: @trav $30 for sodas and beers, lily had a beer
+  trav → group: who's in on the $30 Mom just paid, by name?
+  (30 ms)
+Dad: @trav what's the tab
+  trav → group: nothing on the family tab yet
+        $6,000 of the $6,000 budget left, about $857 a day for 7 days
+  (10 ms)
+Lily: @trav i paid $12 for a beer
+  trav → group: logged: $12 beer on Lily · $12 of $6,000 so far
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"beer, $12","expenseId":"exp_01KVN48E4021SQ8JHRH9GEENYS","status":"logged","source":"chat","visibility":"group","description":"beer","occurredAt":"2026-06-21T09:00:00-04:00","amount":{"a] [buttons: Undo=undo] [state pending]
+  (48 ms)
+Dad: @trav what's the tab
+  trav → group: $12 on the family tab so far · $12 today
+        other $12
+        Dad's paid $12
+        $5,988 of the $6,000 budget left, about $855 a day for 7 days
+  (7 ms)
+Lily: @trav i paid $8 for a smoothie, split with everyone
+  trav → group: logged: $8 smoothie on Lily · $8 of $6,000 so far
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"smoothie, $8","expenseId":"exp_01KVN48E40H30CDZANX973GQVP","status":"logged","source":"chat","visibility":"group","description":"smoothie","occurredAt":"2026-06-21T09:00:00-04:00","amou] [buttons: Undo=undo] [state pending]
+  (7 ms)
+Dad: @trav what's the tab
+  trav → group: $8 on the family tab so far · $8 today
+        food $8
+        Dad's paid $8
+        $5,992 of the $6,000 budget left, about $856 a day for 7 days
+  (5 ms)
+Dad: @trav rum punch $18 for me and lily
+  trav → group: logged: $18 rum punch on Dad · $18 of $6,000 so far
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"rum punch, $18","expenseId":"exp_01KVN48E40SA0ZG3R3BY0RWSH1","status":"logged","source":"chat","visibility":"group","description":"rum punch","occurredAt":"2026-06-21T09:00:00-04:00","a] [buttons: Undo=undo] [state pending]
+  (6 ms)
+Dad: @trav what's the tab
+  trav → group: $18 on the family tab so far · $18 today
+        other $18
+        Dad's paid $18
+        $5,982 of the $6,000 budget left, about $854 a day for 7 days
+  (4 ms)
+Mom [photo rcpt_tci_conch_corner]: @trav lunch
+  trav → group: read it: Conch Corner Grill, $142 on Mom
+        on the family tab, nothing to split
+        👍 to log it [card expense_confirm: {"type":"expense_confirm","title":"lunch at Conch Corner Grill, $142","expenseId":"exp_01KVN48E4090V0XB6GPB4Q119R","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Conch Corner Grill","descrip] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (18 ms)
+Mom: lily had the lemonade and a beer
+  trav → group: read it: Conch Corner Grill, $142 on Mom
+        on the family tab, nothing to split
+        👍 to log it [card expense_confirm: {"type":"expense_confirm","title":"lunch at Conch Corner Grill, $142","expenseId":"exp_01KVN48E4090V0XB6GPB4Q119R","status":"pending","source":"receipt_photo","visibility":"group","merchant":"Conch Corner Grill","descrip] [buttons: Log it=confirm | Don't log it=decline] [state pending]
+  (5 ms)
+Lily: the lemonade was mine and i had a rum punch
+  (no reply)
+  (1 ms)
+Mom: [taps confirm]
+  trav → group: logged: $142 lunch at Conch Corner Grill on Mom · $142 of $6,000 so far
+        👎 to undo [card expense_confirm: {"type":"expense_confirm","title":"lunch at Conch Corner Grill, $142","expenseId":"exp_01KVN48E4090V0XB6GPB4Q119R","status":"logged","source":"receipt_photo","visibility":"group","merchant":"Conch Corner Grill","descript] [buttons: Undo=undo] [state pending]
+  (3 ms)
+Dad: @trav what's the tab
+  trav → group: $142 on the family tab so far · $142 today
+        food $142
+        Mom's paid $142
+        $5,858 of the $6,000 budget left, about $836 a day for 7 days
+  (5 ms)
+-- clock: end_of_trip --
+  trav → group: turks and caicos family trip wrapped 🎉
+        8 days · $142 on the family tab · about $18 a day
+        food $142
+        $5,858 under the $6,000 budget
+        $142 on the biggest day, sun jun 21
+        biggest meal: $142 Conch Corner Grill
+        places: Conch Corner Grill [card wrapped: {"type":"wrapped","title":"turks and caicos family trip wrapped","trip":{"name":"Turks and Caicos family trip","days":8,"people":4,"currency":"USD","startDate":"2026-06-20","endDate":"2026-06-27"},"totals":{"spent":{"amo]
+  (56 ms)
+  (clock now 2026-06-28T10:00:00-04:00)
+
+slowest API call: 237 ms; stack-like bodies: none; network refused: none

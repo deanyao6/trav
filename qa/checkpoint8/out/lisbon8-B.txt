@@ -1,0 +1,78 @@
+=== server boot #1 ===
+-- 2026-12-19T10:00:00Z --
+## a busy morning: Dean asks a lot, Trav sends prefs and payment DMs
+Dean [QA-B7-001]: @trav i paid €22 for the taxi from the airport, split with dad
+  trav → group: logged: €22 taxi from the airport on Dean, 2 ways (not Chase, Piotr) → €11 each
+        reply "undo" or tell me what to change
+  trav → DM Dean: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+  trav → DM Dad: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+  trav → DM Dean: hey, Trav here from the "lisbon crew" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Dad: hey, Trav here from the "lisbon crew" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Chase: hey, Trav here from the "lisbon crew" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+  trav → DM Piotr: hey, Trav here from the "lisbon crew" chat. what do you like on a trip?
+        pace, food, must-dos, hard no's. a few words is plenty, like "slow mornings, seafood, no long hikes"
+        i use it in a mix with everyone's, and don't say whose is whose. or just say skip
+##    (turn notes: expense:logged:model; 92 ms)
+Dean [QA-B7-002]: @trav what time is sunset?
+  trav → group: [S:generic] sounds good
+##    (turn notes: model:text; 102 ms)
+Dean [QA-B7-003]: @trav will it rain today?
+  trav → group: [S:generic] sounds good
+##    (turn notes: model:text; 91 ms)
+Dean [QA-B7-004]: @trav how much is a taxi from the airport to alfama?
+  trav → group: taxi from the airport to Alfama: about €16 to €23 at the fixed fare, if offered
+        airport fixed fares (since oct 2026) vary by zone and time. not a quote
+  trav → group: an Uber link with the dropoff set, you book it in the app:
+        https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=38.7118&dropoff%5Blongitude%5D=-9.1300&dropoff%5Bnickname%5D=Alfama
+##    (turn notes: rides:links:fare; 88 ms)
+Dean [QA-B7-005]: @trav whats the tab
+  trav → group: running tab, €22 so far
+        Dean is owed €11
+        Dad owes €11
+        no rush, i'll do one clean settle at the end. "@trav settle now" if you'd rather square up today
+##    (turn notes: balances:tab; 87 ms)
+Dean [QA-B7-006]: @trav i paid €36 for the tram tickets, everyone
+  trav → group: logged: €36 tram tickets on Dean, 4 ways → €9 each
+        reply "undo" or tell me what to change
+  trav → DM Chase: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+  trav → DM Piotr: quick one so settling up is painless later: which of these do you use? venmo, cash app, paypal, zelle, apple cash, cash. and which is your favourite?
+        like "venmo and zelle, venmo's my fave". i only ask once, and it stays between us
+##    (turn notes: expense:logged:model; 89 ms)
+Dean [QA-B7-007]: @trav whats the tab
+  trav → group: running tab, €58 so far
+        Dean is owed €38
+        Dad owes €20 · Chase, Piotr owe €9 each
+##    (turn notes: balances:tab; 83 ms)
+Dean [QA-B7-008]: @trav i paid €18 for the uber, me chase and piotr
+  trav → group: logged: €18 uber to belém on Dean, 3 ways (not Dad) → €6 each
+        reply "undo" or tell me what to change
+##    (turn notes: expense:logged:model; 88 ms)
+## now the confirmation round
+Dean [QA-B7-009]: @trav the tram tickets were €40
+  trav → group: change the €36 tram tickets to €40, or a new one?
+##    (turn notes: correction:change_or_new; 121 ms)
+Dean [QA-B7-010]: @trav that was 46 not 36
+  trav → group: you mean the tram tickets €36 on Dean, 10:05am? "yes" and i'll change that one
+##    (turn notes: correction:confirm_one; 85 ms)
+Dean [QA-B7-011]: yes
+  trav → group: fixed: tram tickets €36 → €46 on Dean
+##    (turn notes: correction:amount; 87 ms)
+Dean [QA-B7-012]: @trav dinner €96 at cervejaria ramiro, i paid, split everyone
+  trav → group: logged: €96 dinner on Dean, 4 ways → €24 each
+        reply "undo" or tell me what to change
+##    (turn notes: expense:logged:model; 90 ms)
+(after the last line)
+  (nothing sent)
+(after +2 min)
+  (nothing sent)
+
+[ledger: taxi from the airport €22, tram tickets €46, uber to belém €18, dinner €96]
